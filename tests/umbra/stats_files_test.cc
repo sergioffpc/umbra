@@ -144,7 +144,7 @@ TEST_F(StatsFilesTest, JoinsTheWrittenFramesOfARunNotCompleted) {
   Write("1-2", "stats.0001.json", Report("1"));
   Write("1-2", "stats.0002.json", Report("2"));
   Write("3-6", "stats.0003.json", Report("3"));
-  Write("7-8", "checkpoint", "");
+  Write("7-8", "checkpoint.0007", "");
   const std::vector<RunToJoin> runs = {
       Run("1-2", 2), Run("3-6", 4, RunProgress::kNotCompleted),
       Run("7-8", 2, RunProgress::kNotCompleted)};

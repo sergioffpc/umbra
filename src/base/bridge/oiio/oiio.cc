@@ -43,7 +43,8 @@
 // 2. Take each part's name, windows and channel names. Take the attributes of
 //    its header that are strings, integers, doubles or made of floats.
 // 3. Read every channel of the part as floats, interleaved as written.
-//    ReadFirstPartHeader leaves this step out, and stops at the first part.
+//    ReadMultipartHeaders leaves this step out. So does ReadFirstPartHeader,
+//    which stops at the first part.
 
 #include "umbra/base/bridge/oiio/oiio.h"
 
@@ -139,6 +140,49 @@ Channels ChannelsOf(const ExrImage& image) {
   return channels;
 }
 
+// Sets the attribute `name` of `spec` to `value`. A string or an int goes
+// in as OIIO takes it. A double is stored as a double explicitly, since
+// OIIO would take it as a float.
+template <typename Value>
+void SetAttribute(OIIO::ImageSpec& spec, std::string_view name,
+                  const Value& value) {
+  if constexpr (std::is_same_v<Value, double>) {
+    spec.attribute(name, OIIO::TypeDesc::DOUBLE, &value);
+  } else {
+    spec.attribute(name, value);
+  }
+}
+
+// Gives `spec` each of `attributes`.
+void SetAttributes(OIIO::ImageSpec& spec,
+                   std::span<const ExrAttribute> attributes) {
+  for (const ExrAttribute& attribute : attributes) {
+    std::visit(
+        [&spec, &attribute](const auto& value) {
+          SetAttribute(spec, attribute.name, value);
+        },
+        attribute.value);
+  }
+}
+
+// Gives `spec` the place of `image` in a sequence: its frame, and the rate of
+// the frames. An image without them gets neither.
+void SetSequence(OIIO::ImageSpec& spec, const ExrImage& image) {
+  if (image.time_code.has_value()) {
+    const double frame = image.time_code->Value();
+    spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &frame);
+  }
+  if (image.frames_per_second.has_value()) {
+    // OpenImageIO's rational: two ints, the denominator's bits unsigned.
+    // A Rational's denominator is above 0, so its bits are the same.
+    const std::array<std::uint32_t, 2> rational{
+        static_cast<std::uint32_t>(image.frames_per_second->Numerator()),
+        static_cast<std::uint32_t>(image.frames_per_second->Denominator()),
+    };
+    spec.attribute("framesPerSecond", OIIO::TypeRational, rational.data());
+  }
+}
+
 // The spec of `image`: its windows, its channels and its metadata.
 OIIO::ImageSpec SpecOf(const ExrImage& image) {
   Channels channels = ChannelsOf(image);
@@ -166,19 +210,8 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
                    chromaticities.data());
   }
   spec.attribute("software", image.software);
-  if (image.time_code.has_value()) {
-    const double frame = image.time_code->Value();
-    spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &frame);
-  }
-  if (image.frames_per_second.has_value()) {
-    // OpenImageIO's rational: two ints, the denominator's bits unsigned.
-    // A Rational's denominator is above 0, so its bits are the same.
-    const std::array<std::uint32_t, 2> rational{
-        static_cast<std::uint32_t>(image.frames_per_second->Numerator()),
-        static_cast<std::uint32_t>(image.frames_per_second->Denominator()),
-    };
-    spec.attribute("framesPerSecond", OIIO::TypeRational, rational.data());
-  }
+  SetSequence(spec, image);
+  SetAttributes(spec, image.attributes);
   return spec;
 }
 
@@ -446,19 +479,6 @@ std::expected<ExrReadPart, Error> ReadPart(OIIO::ImageInput& input,
   return read;
 }
 
-// Sets the attribute `name` of `spec` to `value`. A string or an int goes
-// in as OIIO takes it. A double is stored as a double explicitly, since
-// OIIO would take it as a float.
-template <typename Value>
-void SetAttribute(OIIO::ImageSpec& spec, std::string_view name,
-                  const Value& value) {
-  if constexpr (std::is_same_v<Value, double>) {
-    spec.attribute(name, OIIO::TypeDesc::DOUBLE, &value);
-  } else {
-    spec.attribute(name, value);
-  }
-}
-
 // The spec of `part`: its windows, its float channels, its name and its
 // attributes.
 OIIO::ImageSpec SpecOf(const ExrPart& part) {
@@ -479,13 +499,7 @@ OIIO::ImageSpec SpecOf(const ExrPart& part) {
   spec.channelnames = std::move(names);
   spec.attribute("compression", kExrCompression);
   spec.attribute("name", part.name);
-  for (const ExrAttribute& attribute : part.attributes) {
-    std::visit(
-        [&spec, &attribute](const auto& value) {
-          SetAttribute(spec, attribute.name, value);
-        },
-        attribute.value);
-  }
+  SetAttributes(spec, part.attributes);
   return spec;
 }
 
@@ -504,6 +518,7 @@ std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
       .software = {},
       .time_code = std::nullopt,
       .frames_per_second = std::nullopt,
+      .attributes = {},
   };
   return Interleaved(image, channels);
 }
@@ -589,12 +604,19 @@ std::expected<void, Error> CheckParts(std::string_view file,
   return {};
 }
 
+// Whether the pixels of a file are read, or its headers alone.
+enum class Pixels : std::uint8_t { kRead, kLeft };
+
 // Reads every part of `input`, the multipart file `file`, in the file's
-// order.
+// order. `pixels` says whether their pixels are read too.
 std::expected<std::vector<ExrReadPart>, Error> ReadParts(
-    OIIO::ImageInput& input, std::string_view file) {
+    OIIO::ImageInput& input, std::string_view file, Pixels pixels) {
   std::vector<ExrReadPart> parts;
   for (int part = 0; input.seek_subimage(part, 0); ++part) {
+    if (pixels == Pixels::kLeft) {
+      parts.push_back(HeaderPartOf(input.spec()));
+      continue;
+    }
     auto read = ReadPart(input, file, part);
     if (!read.has_value()) {
       return std::unexpected(read.error());
@@ -602,6 +624,21 @@ std::expected<std::vector<ExrReadPart>, Error> ReadParts(
     parts.push_back(*std::move(read));
   }
   return parts;
+}
+
+// Reads every part of the OpenEXR file `file`, as ReadMultipartExr does.
+// `pixels` says whether their pixels are read too.
+std::expected<std::vector<ExrReadPart>, Error> ReadMultipart(
+    std::string_view file, Pixels pixels) {
+  try {
+    auto input = OpenExr(file);
+    if (!input.has_value()) {
+      return std::unexpected(input.error());
+    }
+    return ReadParts(**input, file, pixels);
+  } catch (const std::exception& exception) {
+    return std::unexpected(CannotRead(file, exception.what()));
+  }
 }
 
 }  // namespace
@@ -635,15 +672,12 @@ std::expected<std::vector<float>, Error> ReadExrRgb(std::string_view file,
 
 std::expected<std::vector<ExrReadPart>, Error> ReadMultipartExr(
     std::string_view file) {
-  try {
-    auto input = OpenExr(file);
-    if (!input.has_value()) {
-      return std::unexpected(input.error());
-    }
-    return ReadParts(**input, file);
-  } catch (const std::exception& exception) {
-    return std::unexpected(CannotRead(file, exception.what()));
-  }
+  return ReadMultipart(file, Pixels::kRead);
+}
+
+std::expected<std::vector<ExrReadPart>, Error> ReadMultipartHeaders(
+    std::string_view file) {
+  return ReadMultipart(file, Pixels::kLeft);
 }
 
 std::expected<ExrReadPart, Error> ReadFirstPartHeader(std::string_view file) {

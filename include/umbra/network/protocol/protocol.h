@@ -26,7 +26,7 @@
 //                                            files it read
 //     kAccepted, or kRefused: why     ────►
 //   each frame
-//     kFrame: the frame's products    ────►  gives the frame to its devices
+//     kFrame: its products, the next  ────►  gives the frame to its devices
 //                                     ◄────  kCommitted: which devices fit it
 //                                     ◄────  kBlockRequest: more passes
 //     kBlock: passes to render, T     ────►  renders them
@@ -81,8 +81,7 @@
 // node first says that it has a film (kFilmReady), and sends it only once the
 // coordinator node grants it (kFilmSend). Its devices render on meanwhile.
 //
-// src/network/protocol/wire.h says how a message becomes bytes. A message whose
-// bytes do not read as its kind fails with kInvalidArgument.
+// src/network/protocol/wire.h says how a message becomes bytes.
 
 #pragma once
 
@@ -182,14 +181,13 @@ struct NodeDevice {
     std::span<const base::machine::LiveFigures> figures);
 
 // kReady: the render node has opened the stage, and is ready to render. Its
-// hello has already named its host
-// (include/umbra/network/transport/transport.h).
+// hello has already named its host.
 struct NodeReady {
   // The devices the render node renders on, in its order.
   std::vector<NodeDevice> devices;
-  // The digests of the files the render node read for the stage
-  // (include/umbra/contract/provenance/stage_identity.h). The coordinator node
-  // compares them with its own, and refuses a render node of another scene.
+  // The digests of the files the render node read for the stage, which must
+  // equal the coordinator node's
+  // (include/umbra/contract/provenance/stage_identity.h).
   contract::provenance::StageIdentity identity;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
@@ -209,6 +207,9 @@ struct FrameAnnouncement {
   std::optional<base::quantity::TimeCode> time_code;
   // The prim paths of the frame's products, in the RenderSettings' order.
   std::vector<std::string> products;
+  // The next frame to be announced, which the render node syncs ahead. A run
+  // that resumes skips the finished frames. None after the last to render.
+  std::optional<base::quantity::FrameIndex> next = std::nullopt;
 };
 
 // Whether a frame's render data fit a device's memory.

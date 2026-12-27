@@ -33,6 +33,12 @@ presence of an image then says something of the run that its directory is of,
 and never of an older one. `--root` chooses where the run directories go.
 
 This decision is revised by
+docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. The checkpoint of
+each frame is `checkpoint.<frame>`, and a movie is `<scene>-<product>.mp4`.
+`umbra encode` takes a run that has not completed when every frame has its
+image.
+
+This decision is revised by
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md. Under
 ADR 0039, a run directory's contents decide what a run does:
 

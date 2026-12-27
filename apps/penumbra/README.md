@@ -413,7 +413,7 @@ mistake shows now and not hours later on a host:
    | The run directory | The task |
    | --- | --- |
    | is missing or empty | starts |
-   | has a checkpoint, the file that umbra goes on from | resumes |
+   | has a checkpoint, a file that umbra goes on from: `checkpoint.<frame>` | resumes |
    | has a `stats.<frame>.json` for each frame of the task | is completed already, and is not queued |
    | holds anything else | is refused, and the whole job with it |
 
@@ -465,10 +465,10 @@ number that every program ends with, decides what comes next:
 | umbra's exit status | The task |
 | --- | --- |
 | 0 | is completed |
-| 75 | was suspended: umbra wrote a checkpoint, or had not started yet. The task goes back into the queue, first of its job |
+| 75 | was suspended: umbra wrote a checkpoint and the images so far, or had not started yet. The task goes back into the queue, first of its job |
 | 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
 | 2 | has failed: a usage error, which another try would repeat |
-| 130 | is cancelled, by someone on its host |
+| 130 | is cancelled, by someone on its host. Its files stay, and it resumes from its last checkpoint when the job is rendered again |
 
 A task that fails leaves the other tasks of its job running.
 
@@ -488,7 +488,9 @@ the queue, first of its job, and this does not count as a retry:
   [Taking a host out](#taking-a-host-out)).
 
 A task that goes back into the queue resumes from its checkpoint. umbra writes
-one when it is suspended, and every 15 minutes while it renders. A task that
+one when it is suspended, and every 15 minutes while it renders. An image may
+be there before its frame is finished: while a frame has a checkpoint, its
+image has fewer samples than it will have. A task that
 is killed before its first checkpoint, but after it wrote an image, cannot go
 on. umbra refuses its run directory, since it cannot tell whose files these
 are, and the task fails with exit status 2. Remove the run directory, and

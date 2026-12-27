@@ -298,7 +298,7 @@ std::expected<JoinedRuns, Error> Join(const SettingsRuns& runs) {
         .directory = run.directory,
         .name = run.directory.filename().string(),
         .frames = FrameCountOf(run),
-        .progress = run.progress,
+        .progress = run.progress(),
     });
   }
   return stats::JoinRuns(joined);

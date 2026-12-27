@@ -24,7 +24,7 @@
 //   ├── 25-48/               ├──▶  one movie
 //   │   ├── beauty.0025.exr ─┘
 //   │   └── ...
-//   └── beauty.mp4                 the movie
+//   └── shot010-beauty.mp4         the movie
 //
 // Finding the frames. The productName of a product holds a frame token, such as
 // `$F4` in `beauty.$F4.exr`. A render puts the frame's number in its place
@@ -39,12 +39,17 @@
 // Settings without a product render the implicit product, named after the
 // scene: `<scene>.<frame>.exr`. Its movie is `<scene>.mp4`.
 //
-// The name of the movie. It is the product's file name, without the extension
-// and the token, and without a separator (`.`, `_`, `-` or a space) that is
-// left at either end. So `beauty.$F4.exr` gives `beauty.mp4`. The movie goes
-// beside the run directories. When the productName has directories before the
-// token, such as `color/beauty.$F4.exr`, the movie goes into the same
-// directories there: `color/beauty.mp4`.
+// The name of the movie. It is the scene's name, a `-`, and the product's file
+// name, without the extension and the token, and without a separator (`.`, `_`,
+// `-` or a space) that is left at either end. So `beauty.$F4.exr` of
+// `shot010.usda` gives `shot010-beauty.mp4`. The movie goes beside the run
+// directories. When the productName has directories before the token, such as
+// `color/beauty.$F4.exr`, the movie goes into the same directories there:
+// `color/shot010-beauty.mp4`.
+//
+// A movie of unfinished frames has the local time at its end too, as
+// `shot010-beauty-20261227154210.mp4`. So the movies of several reviews lie
+// side by side, and the name without the time is that of the final movie.
 //
 // What umbra refuses. It never guesses which file is meant, and destroys
 // nothing:
@@ -87,7 +92,8 @@ struct PlannedMovie {
   // The product as messages name it: its prim's path, or "the implicit
   // product".
   std::string product;
-  // The movie's file, `<product>.mp4`.
+  // The movie's file, `<scene>-<product>.mp4`, with the timestamp before the
+  // extension if there is one.
   std::filesystem::path file;
   // The paths of the product's frames, in the order of their names as text.
   // "beauty.10.exr" comes before "beauty.9.exr", so this is not the order of
@@ -103,6 +109,7 @@ struct PlannedMovie {
 
 // Plans the movies of the runs of `scene`, whose render plan is `plan`.
 // `settings` is the settings' directory, and `runs` are its runs of frames.
+// `timestamp` ends the name of every movie, unless it is empty.
 // Each product with a frame token gets its frames and its movie's file. A
 // product without a frame token is left out with a warning, since one frame
 // makes no movie. The file of every product lies in the run directory
@@ -122,7 +129,8 @@ struct PlannedMovie {
 [[nodiscard]] std::expected<std::vector<PlannedMovie>, base::core::Error>
 PlanMovies(const render::frontend::session::RenderPlan& plan,
            std::string_view scene, const std::filesystem::path& settings,
-           std::span<const coordinator::directory::FoundRun> runs);
+           std::span<const coordinator::directory::FoundRun> runs,
+           std::string_view timestamp);
 
 }  // namespace umbra
 

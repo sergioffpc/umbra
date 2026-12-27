@@ -98,39 +98,19 @@ std::expected<void, Error> FramePasses::StartFree() {
     if (product_frame.product_film != nullptr || !previous_->IsFree(index)) {
       continue;
     }
-    if (index.Position() >= product_films_->size()) {
-      return std::unexpected(
-          Error(ErrorCode::kInternal,
-                std::format("{} products, films reserved for {}",
-                            product_frames_->size(), product_films_->size())));
-    }
-    product_frame.product_film = &product_films_->at(index.Position());
-    if (auto started = product_frame.product_film->Start(product_frame.layout);
+    if (auto started = StartFilm(product_frame, *product_films_);
         !started.has_value()) {
-      return std::unexpected(
-          Error(ErrorCode::kInternal,
-                std::format("{}: {}", product_frame.product.file,
-                            started.error().message())));
+      return started;
     }
-    if (auto resumed = Resumed(product_frame); !resumed.has_value()) {
-      return resumed;
-    }
+    Resumed(product_frame);
   }
   AnswerWaiting();
   return {};
 }
 
-std::expected<void, Error> FramePasses::Resumed(
-    ProductFrameState& product_frame) {
+void FramePasses::Resumed(ProductFrameState& product_frame) {
   if (product_frame.resumed == nullptr) {
-    return {};
-  }
-  if (auto resumed = product_frame.product_film->Resume(
-          product_frame.resumed->ranges, ResumedFilmOf(product_frame));
-      !resumed.has_value()) {
-    return std::unexpected(Error(
-        ErrorCode::kInternal, std::format("{}: {}", product_frame.product.file,
-                                          resumed.error().message())));
+    return;
   }
   if (product_frame.figures.product == shown_ && shown_film_.has_value()) {
     shown_film_.value().Show(product_frame.product_film->film());
@@ -139,7 +119,6 @@ std::expected<void, Error> FramePasses::Resumed(
       product_frame.ended == ProductFrameState::Told::kNo) {
     End(product_frame);
   }
-  return {};
 }
 
 void FramePasses::AnswerWaiting() {
@@ -497,8 +476,7 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
   const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.product_film->folded().passes(),
-                  into.product.samples_per_pixel, into.product_film->films(),
-                  member.Name());
+                  into.wanted, into.product_film->films(), member.Name());
   into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
   measures.passes += base::quantity::TotalOf(into.arriving.passes());

@@ -756,7 +756,7 @@ TEST_F(LossesTest, ARunWithoutAClusterFailsOnceItsJoiningRenderNodeIsLost) {
   const auto figures = run.Result();
   ASSERT_FALSE(figures.has_value());
   EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kUnavailable);
-  EXPECT_TRUE(figures.error().message().contains("lost before it joined"))
+  EXPECT_TRUE(figures.error().message().contains("the one it started was lost"))
       << figures.error().message();
 }
 

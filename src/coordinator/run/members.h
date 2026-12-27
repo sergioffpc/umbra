@@ -248,6 +248,11 @@ class Members {
   // connection closes. It stays in accepted().
   void Remove(Member& member) UMBRA_EXCLUDES(reached_mutex_);
 
+  // Takes `member`, lost between two frames because of `why`, out of the run,
+  // as Remove does. Logs it, and HasLostIdle holds from now on.
+  void Lose(Member& member, std::string_view why)
+      UMBRA_EXCLUDES(reached_mutex_);
+
   // The accepted render node of number `number`, or null when there is
   // none.
   [[nodiscard]] Member* UMBRA_NULLABLE
@@ -267,10 +272,11 @@ class Members {
   // not accepted, refused or lost yet.
   [[nodiscard]] bool HasJoining() UMBRA_EXCLUDES(mutex_);
 
-  // Whether a render node was lost before it joined. A render node that was
+  // Whether a render node was lost while no frame was in progress for it:
+  // before it joined, or between two frames (Lose). A render node that was
   // refused, or that said why it leaves, does not count.
-  [[nodiscard]] bool HasLostJoining() const {
-    return lost_joining_ == LostJoining::kYes;
+  [[nodiscard]] bool HasLostIdle() const {
+    return lost_idle_ == LostIdle::kYes;
   }
 
   // The render nodes refused, or unable to open the stage.
@@ -279,15 +285,19 @@ class Members {
     return turned_away_;
   }
 
-  // Tells each render node in the run that the run ends (kEnd). Returns once
-  // each kEnd has gone, or failed. The connections stay open until Close, for
-  // the figures of the last frame.
+  // Tells each of the Listeners that the run ends (kEnd). Returns once each
+  // kEnd has gone, or failed. The connections stay open until Close, for the
+  // figures of the last frame.
   void End();
 
   // Closes every connection.
   void Close() UMBRA_EXCLUDES(reached_mutex_);
 
  private:
+  // The render nodes that hear of the run's end: each one in the run, and each
+  // that is joining it and has read what it was sent. A joining render node
+  // that reads nothing would hold the end up, and no frame depends on it.
+  [[nodiscard]] std::vector<Member*> Listeners();
   // Takes up the render node of `link`: gives it its outbox, and posts it the
   // run. It is joining from then on.
   void Admit(network::transport::Link link) UMBRA_EXCLUDES(reached_mutex_);
@@ -400,9 +410,9 @@ class Members {
   // The render nodes refused, whose refusal may not have gone yet. Each is
   // destroyed once its outbox has sent the refusal, or failed to.
   std::vector<std::unique_ptr<Member>> leaving_;
-  // Whether a render node was lost before it joined. See HasLostJoining().
-  enum class LostJoining : std::uint8_t { kNo, kYes };
-  LostJoining lost_joining_ = LostJoining::kNo;
+  // See HasLostIdle().
+  enum class LostIdle : std::uint8_t { kNo, kYes };
+  LostIdle lost_idle_ = LostIdle::kNo;
   // Guards what the listener's thread hands over.
   std::mutex mutex_;
   // The connections opened that have not been sent the run yet.

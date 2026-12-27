@@ -10,12 +10,12 @@
 //   its name alone;
 // - a missing or empty directory renders from the start;
 // - a directory that holds a checkpoint, the file from which a stopped run goes
-//   on, resumes. The checkpoint also tells `umbra encode` that the run has not
-//   completed;
+//   on, resumes. The checkpoint also tells `umbra encode` that its frame is not
+//   finished;
 // - any other directory is refused, and left as it is. The error names it.
 //   umbra cannot tell whose files they are, so it must not delete them;
 // - a run is refused when the file of a product would lie outside the
-// directory;
+//   directory;
 // - a run whose frames would write a product to the same file is refused, since
 //   the later frame would replace the earlier.
 
@@ -214,12 +214,50 @@ TEST(RunDirectoryTest, RefusesAFileForADirectory) {
 // resume from it. The run directory that holds it is refused.
 TEST(RunDirectoryTest, ACheckpointThatIsADirectoryIsRefused) {
   const checkpoint::ScratchDirectory scratch;
-  std::filesystem::create_directory(scratch.path() / kCheckpointFile);
+  std::filesystem::create_directory(scratch.path() / "checkpoint");
 
   const auto classified = ClassifyRunDirectory(scratch.path());
 
   ASSERT_FALSE(classified.has_value());
   EXPECT_EQ(classified.error().code(), ErrorCode::kInvalidArgument);
+}
+
+// The checkpoint of a frame is named after its time code, as the frame's stats
+// file is. A frame at the default time has no number.
+TEST(CheckpointFileNameTest, HoldsTheNumberOfTheFrame) {
+  EXPECT_EQ(CheckpointFileName(std::nullopt), "checkpoint");
+  EXPECT_EQ(CheckpointFileName(base::quantity::TimeCode(12)),
+            "checkpoint.0012");
+  EXPECT_EQ(CheckpointFileName(base::quantity::TimeCode(12.5)),
+            "checkpoint.0012.5");
+  EXPECT_EQ(CheckpointFileName(base::quantity::TimeCode(-0.5)),
+            "checkpoint.-000.5");
+}
+
+// CheckpointsIn finds the checkpoint of every frame, and nothing else. The
+// cases left out are a checkpoint cut short as it was written, a name that
+// umbra does not write, a directory and an image.
+TEST(CheckpointsInTest, AreTheCheckpointsOfTheFrames) {
+  const checkpoint::ScratchDirectory scratch;
+  for (const std::string_view name : {
+           "checkpoint.0002",
+           "checkpoint.0001.5",
+           "checkpoint.-001",
+           "checkpoint.0003.tmp",
+           "checkpoint.4",
+           "checkpoint.txt",
+           "beauty.0001.exr",
+       }) {
+    WriteFile(scratch.path() / name);
+  }
+  std::filesystem::create_directory(scratch.path() / "checkpoint.0005");
+
+  const auto found = CheckpointsIn(scratch.path());
+
+  ASSERT_TRUE(found.has_value()) << found.error().message();
+  EXPECT_EQ(*found, (std::vector{scratch.path() / "checkpoint.-001",
+                                 scratch.path() / "checkpoint.0001.5",
+                                 scratch.path() / "checkpoint.0002"}));
 }
 
 // CreateRunDirectory creates a missing directory with its parents, and
@@ -233,9 +271,9 @@ TEST(RunDirectoryTest, CreatesAMissingDirectoryWithItsParents) {
   EXPECT_TRUE(std::filesystem::is_directory(directory));
   EXPECT_TRUE(std::filesystem::is_empty(directory));
   // A directory that exists keeps what it holds.
-  WriteFile(directory / kCheckpointFile);
+  WriteFile(directory / "checkpoint");
   ASSERT_TRUE(CreateRunDirectory(directory).has_value());
-  EXPECT_TRUE(std::filesystem::exists(directory / kCheckpointFile));
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
 }
 
 // A directory with a checkpoint resumes, and keeps the frames beside the
@@ -243,7 +281,7 @@ TEST(RunDirectoryTest, CreatesAMissingDirectoryWithItsParents) {
 // same run.
 TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
   const checkpoint::ScratchDirectory scratch;
-  const std::filesystem::path checkpoint = scratch.path() / kCheckpointFile;
+  const std::filesystem::path checkpoint = scratch.path() / "checkpoint.1001";
   checkpoint::CheckpointProduct product{
       .file = "beauty.1001.exr",
       .resolution = {1, 1},
@@ -254,6 +292,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
           .first = base::quantity::PassIndex(0),
           .end = base::quantity::PassIndex(2),
       }},
+      .view = {},
       .samples = {2.0F},
       .vars = {{.name = "color",
                 .channels = base::quantity::ChannelCount(1),
@@ -295,11 +334,11 @@ std::filesystem::path MakeRun(const std::filesystem::path& settings,
   return run;
 }
 
-// RunsWithoutCheckpoint lists the run directories of frames, sorted by their
+// RunsOfFrames lists the run directories of frames, sorted by their
 // frames. The case sorts "100-148" after "25-99x2", where a sort of the names
 // as text puts it before. It leaves out a run of the default time, a movie and
 // a name that FramesName does not write.
-TEST(RunsWithoutCheckpointTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
+TEST(RunsOfFramesTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   const checkpoint::ScratchDirectory scratch;
   const std::filesystem::path late = MakeRun(scratch.path(), "100-148");
   const std::filesystem::path early = MakeRun(scratch.path(), "1-24");
@@ -310,8 +349,7 @@ TEST(RunsWithoutCheckpointTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   MakeRun(scratch.path(), "01-24");
   WriteFile(scratch.path() / "beauty.mp4");
 
-  const auto runs =
-      RunsWithoutCheckpoint(scratch.path(), "output", "umbra render");
+  const auto runs = RunsOfFrames(scratch.path(), "output", "umbra render");
 
   ASSERT_TRUE(runs.has_value()) << runs.error().message();
   std::vector<std::filesystem::path> directories;
@@ -322,32 +360,34 @@ TEST(RunsWithoutCheckpointTest, AreTheRunDirectoriesOfFramesInTheirOrder) {
   EXPECT_EQ(directories, (std::vector{early, middle, late}));
 }
 
-// RunsWithoutCheckpoint refuses a settings' directory with a run that holds a
-// checkpoint. The error names the run and suggests `umbra render`.
-TEST(RunsWithoutCheckpointTest, RefusesARunWithACheckpoint) {
+// RunsOfFrames lists a run that holds checkpoints, and names each of them. Its
+// frames may have images to see, so the caller decides whether they make a
+// movie.
+TEST(RunsOfFramesTest, ListARunWithTheCheckpointsItHolds) {
   const checkpoint::ScratchDirectory scratch;
   MakeRun(scratch.path(), "1-24");
-  const std::filesystem::path suspended = MakeRun(scratch.path(), "25-48");
-  WriteFile(suspended / kCheckpointFile);
+  const std::filesystem::path unfinished = MakeRun(scratch.path(), "25-48");
+  WriteFile(unfinished / "checkpoint.0026");
+  WriteFile(unfinished / "checkpoint.0025");
 
-  const auto runs =
-      RunsWithoutCheckpoint(scratch.path(), "output", "umbra render");
+  const auto runs = RunsOfFrames(scratch.path(), "output", "umbra render");
 
-  ASSERT_FALSE(runs.has_value());
-  EXPECT_EQ(runs.error().code(), ErrorCode::kInvalidArgument);
-  EXPECT_TRUE(runs.error().message().contains(suspended.string()));
-  EXPECT_TRUE(runs.error().message().contains("'umbra render'"));
-  EXPECT_FALSE(runs.error().message().contains("--resume"));
+  ASSERT_TRUE(runs.has_value()) << runs.error().message();
+  ASSERT_EQ(runs->size(), 2U);
+  EXPECT_TRUE(runs->front().checkpoints.empty());
+  EXPECT_EQ(runs->back().checkpoints,
+            (std::vector{unfinished / "checkpoint.0025",
+                         unfinished / "checkpoint.0026"}));
 }
 
-// RunsWithoutCheckpoint refuses a settings' directory with no run of frames,
+// RunsOfFrames refuses a settings' directory with no run of frames,
 // and names the command that renders it. The cases are a missing directory, and
 // one that holds only the run of the default time.
-TEST(RunsWithoutCheckpointTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
+TEST(RunsOfFramesTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
   const checkpoint::ScratchDirectory scratch;
 
-  const auto missing = RunsWithoutCheckpoint(scratch.path() / "none", "output",
-                                             "umbra render shot010.usda");
+  const auto missing = RunsOfFrames(scratch.path() / "none", "output",
+                                    "umbra render shot010.usda");
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(missing.error().message().contains("output"));
@@ -355,8 +395,7 @@ TEST(RunsWithoutCheckpointTest, RefusesASettingsDirectoryWithoutARunOfFrames) {
       missing.error().message().contains("with 'umbra render shot010.usda'"));
 
   MakeRun(scratch.path(), "default");
-  const auto still =
-      RunsWithoutCheckpoint(scratch.path(), "output", "umbra render");
+  const auto still = RunsOfFrames(scratch.path(), "output", "umbra render");
   ASSERT_FALSE(still.has_value());
   EXPECT_EQ(still.error().code(), ErrorCode::kInvalidArgument);
 }
@@ -370,7 +409,7 @@ TEST(RunsInTest, AreEveryRunDirectoryWithItsProgress) {
   const std::filesystem::path late = MakeRun(scratch.path(), "100-148");
   const std::filesystem::path early = MakeRun(scratch.path(), "1-24");
   const std::filesystem::path still = MakeRun(scratch.path(), "default");
-  WriteFile(late / kCheckpointFile);
+  WriteFile(late / "checkpoint.0112");
   MakeRun(scratch.path(), "01-24");
   WriteFile(scratch.path() / "beauty.mp4");
 
@@ -380,14 +419,14 @@ TEST(RunsInTest, AreEveryRunDirectoryWithItsProgress) {
   ASSERT_EQ(runs->size(), 3U);
   EXPECT_EQ(runs->at(0).directory, still);
   EXPECT_EQ(runs->at(0).frames, std::nullopt);
-  EXPECT_EQ(runs->at(0).progress, RunProgress::kCompleted);
+  EXPECT_EQ(runs->at(0).progress(), RunProgress::kCompleted);
   EXPECT_EQ(runs->at(1).directory, early);
   EXPECT_EQ(runs->at(1).frames,
             (RunFrames{.first = base::quantity::TimeCode(1.0),
                        .last = base::quantity::TimeCode(24.0)}));
-  EXPECT_EQ(runs->at(1).progress, RunProgress::kCompleted);
+  EXPECT_EQ(runs->at(1).progress(), RunProgress::kCompleted);
   EXPECT_EQ(runs->at(2).directory, late);
-  EXPECT_EQ(runs->at(2).progress, RunProgress::kNotCompleted);
+  EXPECT_EQ(runs->at(2).progress(), RunProgress::kNotCompleted);
 }
 
 // RunsIn finds no run in a settings' directory that does not exist.

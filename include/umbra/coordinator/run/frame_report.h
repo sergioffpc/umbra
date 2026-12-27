@@ -200,6 +200,9 @@ struct ProductReport {
   base::quantity::PixelCount pixels;
   // The product's samples per pixel.
   base::quantity::SampleCount samples_per_pixel;
+  // The passes that its image holds. They are fewer than its samples per pixel
+  // when the run stopped the frame at an earlier pass (RunRequest::to_pass).
+  base::quantity::PassCount passes;
   // The partial films folded into the product film.
   contract::film::PartialFilmCount films;
   // The product's denoise. None when it has no denoised render var.

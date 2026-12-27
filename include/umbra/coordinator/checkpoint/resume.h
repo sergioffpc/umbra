@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Resuming a run: going on from its checkpoint. `umbra render` does so whenever
-// its run directory holds one
+// Resuming a run: going on from its checkpoints. `umbra render` does so
+// whenever its run directory holds any. Each checkpoint holds one frame
 // (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md). This
 // file owns how umbra makes sure that the checkpoint belongs to the run it is
 // about to render, and where the run goes on. What a checkpoint holds is in
@@ -36,10 +36,11 @@
 // 6. the size and modification time of every texture that the checkpoint lists,
 //    read again from the disk.
 //
-// At the first difference, umbra refuses to resume, and says what changed. No
-// option overrides the refusal. The checkpoint stays, so whoever undoes the
-// change can still resume. The other choice is to remove the run directory and
-// render again from the start.
+// It does so for every checkpoint of the run directory. At the first
+// difference, umbra refuses to resume, and says what changed. No option
+// overrides the refusal. The checkpoint stays, so whoever undoes the change can
+// still resume. The other choice is to remove the run directory and render
+// again from the start.
 //
 // What the check does not see. Two things can change the image without a
 // refusal:
@@ -55,19 +56,20 @@
 // Which devices and machines render is not part of the identity, and may
 // change. A sample is the same on any device of one kind, up to rounding.
 //
-// Where the run goes on. The checkpoint holds one frame, the frame in progress.
-// umbra looks for its time code among the frames to render. For example, a run
-// of the frames 1001 to 1010 has a checkpoint of frame 1004:
+// Where the run goes on. umbra looks for the time code of each checkpoint among
+// the frames to render. The files of a frame say how far it is
+// (include/umbra/coordinator/directory/run_directory.h). For example, a run of
+// the frames 1001 to 1010 has the images of 1001 to 1003, and a checkpoint of
+// 1004:
 //
 //   frame    1001  1002  1003  1004         1005  …  1010
-//            written before    goes on,     rendered whole
-//            the checkpoint    with the
+//            finished          goes on,     rendered whole
+//                              with the
 //                              passes that
 //                              it lacks
 //
-// The frames before 1004 are in their files already, and the run skips them.
-// The frames after it render whole, even if a process that crashed had already
-// written some of them.
+// The run skips the frames 1001 to 1003. Several frames may have a checkpoint,
+// as after `umbra render --to-pass`. Each of them goes on from its own.
 //
 // The time code may be missing among the frames. The frames of a run are part
 // of its directory's name
@@ -112,6 +114,12 @@ struct StoredCheckpoint {
 [[nodiscard]] std::expected<StoredCheckpoint, base::core::Error> ReadCheckpoint(
     std::string_view path);
 
+// Reads the checkpoint at `path` as ReadCheckpoint does, but for its pixels:
+// the counts and the means are empty. So it is quick for a checkpoint of any
+// size. It does not notice a damaged pixel.
+[[nodiscard]] std::expected<StoredCheckpoint, base::core::Error>
+ReadCheckpointHeader(std::string_view path);
+
 // Reads the kind of device of the checkpoint at `path`: the kind that its run
 // renders on. It reads the header alone, and no pixel, so it is quick for a
 // checkpoint of any size. `umbra render --dry-run` lists the kinds of many
@@ -136,14 +144,13 @@ ReadCheckpointKind(std::string_view path);
 using TimeCodeAt = std::function<std::optional<base::quantity::TimeCode>(
     base::quantity::FrameIndex)>;
 
-// Returns the frame where the resumed run starts: the index of the frame in
-// progress of `stored` among the frames to render. The run renders `count`
-// frames, at the time codes that `time_code_at` gives. Fails with
-// kInvalidArgument when the frame in progress is not among them.
+// Returns the index of the frame of `stored` among the frames to render. The
+// run renders `count` frames, at the time codes that `time_code_at` gives.
+// Fails with kInvalidArgument when the frame in progress is not among them.
 [[nodiscard]] std::expected<base::quantity::FrameIndex, base::core::Error>
-FirstFrameToRender(const StoredCheckpoint& stored,
-                   base::quantity::FrameCount count,
-                   const TimeCodeAt& time_code_at);
+FrameOfCheckpoint(const StoredCheckpoint& stored,
+                  base::quantity::FrameCount count,
+                  const TimeCodeAt& time_code_at);
 
 }  // namespace umbra::coordinator::checkpoint
 

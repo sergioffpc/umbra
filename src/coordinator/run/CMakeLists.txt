@@ -23,6 +23,7 @@ umbra_add_module(
   product_progress.cc
   products.cc
   run.cc
+  run_start.cc
   DEPENDS
   base::bridge::json
   base::bridge::oiio
@@ -40,6 +41,7 @@ umbra_add_module(
   contract::product
   contract::provenance
   coordinator::checkpoint
+  coordinator::directory
   coordinator::image
   network::protocol
   network::transport)

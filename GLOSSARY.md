@@ -944,7 +944,7 @@ _Avoid:_ job, render for the whole run
 
 **Run directory**:
 The run directory holds every file that a run writes: its render products,
-its checkpoint and its report. It is at `<root>/<scene>/<settings>/<frames>/`.
+its checkpoints and its report. It is at `<root>/<scene>/<settings>/<frames>/`.
 So the tasks of a render farm that share a root each have their own. What the
 run directory holds decides whether a run starts, resumes or is refused
 (docs/adr/0030-a-run-writes-into-its-own-directory.md,
@@ -955,29 +955,32 @@ _Avoid:_ output directory, render folder
 **Frame in progress**:
 A frame in progress is a frame of a run that is started and not finished. On
 the coordinator node, it is the frame whose passes the coordinator node hands
-out and folds. A checkpoint holds that frame. On a render node, it is the
-frame that the devices render. The next frame is in progress too, synced on
-the host ahead of the devices. So a render node has two frames in progress at
-most (docs/adr/0036-frames-render-one-after-another.md).
+out and folds. Its checkpoint holds it. With `--to-pass`, a frame that reached
+the pass and has passes left is in progress too, although nothing renders it. On
+a render node, it is the frame that the devices render. The next frame is in
+progress too, synced on the host ahead of the devices. So a render node has two
+frames in progress at most (docs/adr/0036-frames-render-one-after-another.md).
 _Owner:_ `include/umbra/coordinator/run/coordinator_node.h`
 _Avoid:_ frame in flight
 
 **Checkpoint**:
-A checkpoint is the one file from which a suspended or failed run resumes. It
-holds the run's frame in progress, its product films and the passes they
-hold, with the run's identity. The coordinator node writes it every 15 minutes
-while the run renders, and as the run suspends
-(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
-docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+A checkpoint is the file from which an unfinished frame of a run goes on. It
+holds the frame's product films and the passes they hold, with the run's
+identity. The coordinator node writes it every 15 minutes while the frame
+renders, as the run suspends, and when the frame stops at the pass of
+`--to-pass`. A frame with a checkpoint is not finished, whether or not it has
+images (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md,
+docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
 _Owner:_ `include/umbra/coordinator/checkpoint/checkpoint.h`
 _Avoid:_ snapshot
 
 **Resume**:
-To resume is to continue a suspended or failed run from the checkpoint in its
-run directory. `umbra render` resumes whenever it finds a checkpoint there,
-once it knows the checkpoint is of the same run. It skips the frames written
-before the checkpoint. The frame in progress renders only the passes the
-checkpoint lacks (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+To resume is to continue a run that has not completed from the checkpoints in
+its run directory. `umbra render` resumes whenever it finds one there, once it
+knows that every checkpoint is of the same run. It skips the frames that are
+finished. A frame with a checkpoint renders only the passes that the checkpoint
+lacks (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 _Owner:_ `include/umbra/coordinator/checkpoint/resume.h`
 _Avoid:_ restart (a run that starts over from its first frame)
@@ -986,15 +989,18 @@ _Avoid:_ restart (a run that starts over from its first frame)
 To suspend is to stop a running run so that it can be resumed. The
 coordinator node asks every render node to stop. The devices of each render
 node finish the batch each renders, and the render node sends its partial
-films. Then the coordinator node writes the checkpoint from its product films
-(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+films. Then the coordinator node writes the checkpoint of the frame in progress
+from its product films, and after it the images of the passes so far
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
 _Owner:_ `include/umbra/coordinator/run/coordinator_node.h`
 _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
-To cancel is to stop a running run for good. Its devices finish the batch each
-renders. The coordinator node writes nothing of the frame in progress, and
-deletes the checkpoint (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+To cancel is to stop a running run at once. Its devices finish the batch each
+renders. The coordinator node writes nothing more of the frame in progress, and
+deletes nothing, so what rendered since the last checkpoint is lost
+(docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
 _Owner:_ `include/umbra/coordinator/run/cancel_confirmation.h`
 _Avoid:_ abort, kill
 
@@ -1041,11 +1047,12 @@ _Owner:_ `include/umbra/movie/encode.h`
 _Avoid:_ video, clip, sequence (the frames it is made from)
 
 **Encode**:
-To encode is to turn the frames of a render product of a completed run into a
-movie. `umbra encode` finds the frames in the run directory through the
-stage's render settings
+To encode is to turn the frames of a render product into a movie. `umbra encode`
+finds the frames in the run directories through the stage's render settings. A
+frame that is not finished takes part with its image so far
 (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md,
-docs/adr/0030-a-run-writes-into-its-own-directory.md).
+docs/adr/0030-a-run-writes-into-its-own-directory.md,
+docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
 _Owner:_ `include/umbra/movie/encode.h`
 _Avoid:_ export, transcode, render (which makes the frames)
 

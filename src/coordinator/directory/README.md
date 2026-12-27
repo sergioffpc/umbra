@@ -17,7 +17,7 @@ What the directory holds decides what the run does
 | The run directory | The run |
 | --- | --- |
 | does not exist, or is empty | renders from its first frame |
-| holds a checkpoint, the file from which a stopped run goes on | resumes |
+| holds a checkpoint, the file from which an unfinished frame goes on | resumes |
 | holds anything, and no checkpoint | is refused, with an error that says to remove the directory |
 
 The module deletes nothing. It cannot tell the frames of an earlier run from a
@@ -27,8 +27,9 @@ user's files, so the user decides.
 parts of the path, the files, what the absence of a checkpoint does not tell,
 and how a completed run is told from another.
 
-The module names the checkpoint's file, and `checkpoint` owns what is in it
-(`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The module depends
+The module names the checkpoint of each frame, `checkpoint.<frame>`. The module
+`checkpoint` owns what is in it
+(`include/umbra/coordinator/checkpoint/checkpoint_file.h`). This module depends
 on `core` and `quantity`, and on `product` for the render products it checks.
 It does not depend on `checkpoint`. `apps/umbra` calls it from `umbra render`,
 `umbra encode` and `umbra stats`.
@@ -48,11 +49,12 @@ Public headers (`include/umbra/coordinator/directory/`):
   - `ClassifyRunDirectory` decides whether the run starts, resumes or is
     refused. It runs before anything slow.
   - `CreateRunDirectory` creates the run directory.
+  - `CheckpointFileName` names the checkpoint of a frame, and `CheckpointsIn`
+    finds those of a run directory.
   - `RunsIn` lists every run directory of a settings' directory, each with
-    whether it holds a checkpoint. `umbra stats` joins them all.
-  - `RunsWithoutCheckpoint` lists the runs whose frames `umbra encode` joins.
-    It refuses when one of them holds a checkpoint. `umbra encode` then looks
-    for every frame that each directory's name gives.
+    the checkpoints that it holds. `umbra stats` joins them all.
+  - `RunsOfFrames` lists the runs whose frames `umbra encode` joins. `umbra
+    encode` then looks for every frame that each directory's name gives.
   - `RemoveToRenderAgain`, `RemoveToEncodeAgain`, `RenderFirst` and
     `HeldTwiceList` give the words that the errors of the commands share.
 

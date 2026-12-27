@@ -67,12 +67,12 @@
 // - penumbra, the render farm manager, takes a run for completed only when
 //   every frame has its file.
 //
-// A frame rendered again. A run that crashed goes on from its last checkpoint,
-// and renders again the frames that finished after it
-// (include/umbra/coordinator/checkpoint/checkpoint.h). The new file of such a
-// frame replaces the old one, and the other frames keep theirs. Two tasks of a
-// render farm never write the same file, because each has a run directory of
-// its own.
+// A frame reported again. A crash may come just after a frame is finished,
+// while its checkpoint is still there. The run then goes on with that frame
+// from the checkpoint (include/umbra/coordinator/checkpoint/checkpoint.h). The
+// new file of the frame replaces the old one, and the other frames keep theirs.
+// Two tasks of a render farm never write the same file, because each has a run
+// directory of its own.
 
 #pragma once
 

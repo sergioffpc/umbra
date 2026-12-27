@@ -5,7 +5,8 @@
 // removed. This file owns the layout. What a checkpoint is, what it holds and
 // why is in include/umbra/coordinator/checkpoint/checkpoint.h.
 //
-// The file is named `checkpoint`, in the run directory
+// Each file holds one frame. It is named `checkpoint.<frame>`, or `checkpoint`
+// at the default time, in the run directory
 // (include/umbra/coordinator/directory/run_directory.h,
 // docs/adr/0030-a-run-writes-into-its-own-directory.md).
 //
@@ -58,6 +59,10 @@
 //   umbra:passes            how many passes the part's means average
 //   umbra:passRanges        which passes those are: "[0,4) [12,16)" is the
 //                           passes 0 to 3 and 12 to 15
+//   umbra:worldToCamera     how the product's camera sees the frame: the 16
+//   umbra:worldToNDC        numbers of each matrix, row by row, in text, so
+//                           that no digit is lost
+//   umbra:pixelAspectRatio  the width of a pixel over its height
 //
 // The header also says which run the checkpoint is of. These attributes are the
 // same in every part:
@@ -81,33 +86,34 @@
 //                           checkpoints of a coordinator node, which holds
 //                           no texture
 //
-// A reader takes four absences as follows. A part without umbra:value holds
+// A reader takes five absences as follows. A part without umbra:value holds
 // its var's own channels. A part without umbra:resolution has its display
 // window as the product's resolution. A file without umbra:colorConfig is of
 // another build, and its color configuration is empty. A file without
-// umbra:deviceKind is of another build too, and its kind is unknown. The file
+// umbra:deviceKind is of another build too, and its kind is unknown. So is one
+// without the camera's attributes, and its camera is the default one. The file
 // still reads, so the refusal to resume from it names that build.
 //
 // The name. The file has no `.exr` suffix, so `*.exr` finds the images of a run
 // and not its checkpoint. The tools above know the format by the file's
 // contents.
 //
-// What a crash leaves. A new checkpoint replaces the last one. The process may
-// end while it writes, and the last checkpoint must not be lost with the new
-// one. So WriteCheckpoint writes the new one into a second file,
-// `checkpoint.tmp`. It waits until the disk has all of it, and only then
-// renames it over `checkpoint`. Then it waits until the disk has the new name
-// too (include/umbra/base/bridge/oiio/oiio.h):
+// What a crash leaves. A new checkpoint of a frame replaces the last one. The
+// process may end while it writes, and the last checkpoint must not be lost
+// with the new one. So WriteCheckpoint writes the new one into a second file.
+// For frame 7, that is `checkpoint.0007.tmp`. It waits until the disk has all
+// of it, and only then renames it over `checkpoint.0007`. Then it waits until
+// the disk has the new name too (include/umbra/base/bridge/oiio/oiio.h):
 //
-//   crash                        checkpoint     checkpoint.tmp
-//   while it writes              the last one   part of the new one
+//   crash                        checkpoint.0007  checkpoint.0007.tmp
+//   while it writes              the last one     part of the new one
 //   after the write, before
-//   the rename                   the last one   the new one
-//   after the rename             the new one    none
+//   the rename                   the last one     the new one
+//   after the rename             the new one      none
 //
 // A power cut just after the rename, before the disk has the new name, may
-// bring back the last checkpoint. So `checkpoint` is always a whole one, also
-// after a power cut. No resumed run reads `checkpoint.tmp`. The next write
+// bring back the last checkpoint. So `checkpoint.0007` is always a whole one,
+// also after a power cut. No resumed run reads the `.tmp` file. The next write
 // starts it over, and RemoveCheckpoint deletes it.
 
 #pragma once
@@ -190,8 +196,8 @@ WriteCheckpoint(std::string_view path, const CheckpointIdentity& identity,
                 const CheckpointFrame& frame);
 
 // Removes the checkpoint at `path`, if any, with its temporary file. The
-// run calls it when the run completes or is cancelled. Fails with
-// kUnavailable when a file is there and cannot be removed.
+// run calls it once the frame is finished. Fails with kUnavailable when a file
+// is there and cannot be removed.
 [[nodiscard]] std::expected<void, base::core::Error> RemoveCheckpoint(
     std::string_view path);
 

@@ -10,6 +10,10 @@ pattern and no `-o`.
 Revised by docs/adr/0084-color-samples-lie-on-the-top-left-pixel.md. A movie's
 color samples lie on the top left pixel of their block, and the file says so.
 
+Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. A movie
+is named `<scene>-<product>.mp4`. It may show frames that are not finished, and
+the date and time of the encode are then in its name.
+
 umbra renders a run of frames into one OpenEXR file per frame and render
 product. Those frames hold scene-linear ACEScg
 (docs/adr/0007-spectral-rendering-from-acescg.md). They are right for

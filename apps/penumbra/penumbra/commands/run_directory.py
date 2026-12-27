@@ -15,15 +15,16 @@ into it:
 
 - the images of each frame, and after them the frame's
   ``stats.<frame>.json``. So a stats file says that its frame is complete;
-- while it is not finished, a file named ``checkpoint``, from which umbra can
-  go on. umbra deletes it when the run completes.
+- a checkpoint of each frame that is not finished, from which umbra can go on:
+  ``checkpoint.<frame>``, numbered as the stats files are, or ``checkpoint``
+  for the scene's default time. umbra deletes it once the frame is finished.
 
 The rule. The first line that holds decides:
 
     the run directory                        the task
     ──────────────────────────────────────   ───────────────────────────────
     does not exist                           starts
-    has a checkpoint                         resumes from it
+    has a checkpoint of any frame            resumes
     is empty                                 starts
     has a stats file for every frame         is completed, and is not queued
     has anything else, or is a plain file    is refused, and the job with it
@@ -54,12 +55,15 @@ from collections.abc import Sequence
 import enum
 import json
 import pathlib
+import re
 
 from penumbra import frames as frames_module
 from penumbra import models
 
-# The file of a run's checkpoint, as umbra names it.
-CHECKPOINT = "checkpoint"
+# The file of the checkpoint of a frame, as umbra names it: "checkpoint" at the
+# default time, or else "checkpoint.0012" and "checkpoint.12.5". umbra writes a
+# checkpoint as "checkpoint.0012.tmp" until it is whole, which does not count.
+CHECKPOINT = re.compile(r"checkpoint(\.-?\d+(\.\d+)?)?")
 
 
 class TaskStart(enum.StrEnum):
@@ -67,7 +71,7 @@ class TaskStart(enum.StrEnum):
 
     # Every frame is there. The task is not queued.
     COMPLETED = "completed"
-    # The task is queued, and goes on from its checkpoint.
+    # The task is queued, and goes on from its checkpoints.
     RESUMES = "resumes"
     # The task is queued, and renders from its first frame.
     STARTS = "starts"
@@ -86,7 +90,10 @@ def classify(directory: pathlib.Path, time_codes: Sequence[float]) -> TaskStart:
         return TaskStart.STARTS
     if not directory.is_dir():
         return TaskStart.REFUSED
-    if (directory / CHECKPOINT).is_file():
+    if any(
+        CHECKPOINT.fullmatch(entry.name) and entry.is_file()
+        for entry in directory.iterdir()
+    ):
         return TaskStart.RESUMES
     if not any(directory.iterdir()):
         return TaskStart.STARTS

@@ -266,8 +266,7 @@ contract::metric::PassSpread SpreadOf(const FrameReport& report) {
       .announced = {},
   };
   for (const ProductReport& product : report.products) {
-    spread.passes += base::quantity::TotalOf(
-        base::quantity::PassesOf(product.samples_per_pixel));
+    spread.passes += base::quantity::TotalOf(product.passes);
   }
   for (const RenderNodeFrame& node : report.render_nodes) {
     if (const auto fit = DevicesFitOf(node); fit.has_value()) {

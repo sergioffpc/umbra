@@ -254,7 +254,9 @@ std::expected<transport::Received, RunEnd> Await(
 
 // The run the coordinator node sends first on `connection`. Leaves once `leave`
 // is requested. Gives how the run ends, and logs it, when the render node
-// leaves, or when the coordinator node is lost or sends something else.
+// leaves, or when the coordinator node is lost or sends something else. A run
+// may end before it needs the render node, which the coordinator node says with
+// kEnd.
 //
 // The coordinator node sends nothing before the run, so its silence says
 // nothing yet.
@@ -263,6 +265,9 @@ std::expected<protocol::RunMessage, RunEnd> AwaitRun(
   const auto first = Await(connection, leave, nullptr, "its run");
   if (!first.has_value()) {
     return std::unexpected(first.error());
+  }
+  if (first->kind == MessageKind::kEnd) {
+    return std::unexpected(RunEnd::kRunEnded);
   }
   if (first->kind != MessageKind::kRun) {
     UMBRA_LOG_WARNING(kCluster, "Lost the coordinator node before its run");
@@ -279,8 +284,8 @@ std::expected<protocol::RunMessage, RunEnd> AwaitRun(
 
 // Waits for the coordinator node on `connection` to accept the render node.
 // Leaves once `leave` is requested. Gives how the run ends when the render node
-// leaves, or when the coordinator node does not accept it. `silence` measures
-// the coordinator node's silence.
+// leaves, when the run ends first, or when the coordinator node does not accept
+// it. `silence` measures the coordinator node's silence.
 std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection,
                                       const std::stop_token& leave,
                                       protocol::SilenceWatch& silence) {
@@ -294,6 +299,9 @@ std::optional<RunEnd> AwaitAcceptance(transport::Connection& connection,
                       "The coordinator node refused this render node: {}",
                       refusal.has_value() ? refusal->reason : "no reason");
     return RunEnd::kRefused;
+  }
+  if (answer->kind == MessageKind::kEnd) {
+    return RunEnd::kRunEnded;
   }
   if (answer->kind != MessageKind::kAccepted) {
     connection.Close();

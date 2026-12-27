@@ -17,10 +17,14 @@
 
 #include "umbra/coordinator/image/product_file.h"
 
+#include <array>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/oiio/oiio.h"
@@ -29,12 +33,19 @@
 #include "umbra/base/core/version.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
 #include "umbra/coordinator/image/frame_rate.h"
 
 namespace umbra::coordinator::image {
+namespace {
+
+// The attribute that says how many passes an image holds.
+constexpr std::string_view kPassesAttribute = "umbra:passes";
+
+}  // namespace
 
 std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
     const contract::product::RenderedProduct& rendered,
@@ -54,6 +65,11 @@ std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
         .pixels = var.pixels,
     });
   }
+  const base::bridge::oiio::ExrAttribute passes{
+      .name = kPassesAttribute,
+      .value = static_cast<std::int32_t>(rendered.passes.Value()),
+  };
+  const std::array attributes{passes};
   const std::string software = std::format("umbra {}", base::core::Version());
   // The display window is the resolution. The data window is the product's
   // pixel window, and its origin is counted from the display window's top left.
@@ -72,7 +88,25 @@ std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
       .frames_per_second = time_code.has_value()
                                ? FrameRateOf(time_codes_per_second)
                                : std::nullopt,
+      .attributes = attributes,
   });
+}
+
+std::optional<base::quantity::PassCount> PassesInFile(std::string_view file) {
+  const auto header = base::bridge::oiio::ReadFirstPartHeader(file);
+  if (!header.has_value()) {
+    return std::nullopt;
+  }
+  for (const base::bridge::oiio::ExrReadAttribute& attribute :
+       header->attributes) {
+    const std::int32_t* const passes =
+        std::get_if<std::int32_t>(&attribute.value);
+    if (attribute.name == kPassesAttribute && passes != nullptr &&
+        *passes >= 0) {
+      return base::quantity::PassCount(static_cast<std::uint32_t>(*passes));
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace umbra::coordinator::image

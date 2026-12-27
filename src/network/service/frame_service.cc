@@ -315,7 +315,8 @@ std::optional<RunEnd> FrameService::Announced(
     std::span<const std::byte> payload) {
   auto frame = protocol::ReadFrame(payload);
   if (!frame.has_value() ||
-      frame->frame.Position() >= run_->time_codes.size()) {
+      std::max(frame->frame, frame->next.value_or(frame->frame)).Position() >=
+          run_->time_codes.size()) {
     UMBRA_LOG_WARNING(kCluster, "A malformed frame from the coordinator node");
     connection_->Close();
     return RunEnd::kFailed;
@@ -356,10 +357,8 @@ void FrameService::Frames() {
       return;
     }
     const base::quantity::FrameIndex number = announced->frame;
-    if (auto rendered =
-            Render(number, base::quantity::ProductCount(
-                               static_cast<std::uint32_t>(synced->size())));
-        !rendered.has_value()) {
+    const std::optional<base::quantity::FrameIndex> next = announced->next;
+    if (auto rendered = Render(*announced); !rendered.has_value()) {
       LeaveFailed(std::format("it failed to render frame {}", number),
                   std::string(rendered.error().message()));
       return;
@@ -368,9 +367,11 @@ void FrameService::Frames() {
     if (!announced.has_value()) {
       return;
     }
-    if (announced->frame != number + base::quantity::FrameCount(1)) {
-      Fail(std::format("Frame {} announced after frame {}", announced->frame,
-                       number));
+    if (announced->frame != next) {
+      Fail(
+          std::format("Frame {} announced after frame {}, not the frame that "
+                      "was synced ahead",
+                      announced->frame, number));
       return;
     }
     synced = std::move(next_);
@@ -500,10 +501,12 @@ void FrameService::PostFigures(protocol::RenderNodeFigures figures) {
 }
 
 std::expected<void, base::core::Error> FrameService::Render(
-    base::quantity::FrameIndex number, base::quantity::ProductCount products) {
+    const protocol::FrameAnnouncement& announced) {
+  const base::quantity::FrameIndex number = announced.frame;
   span_ = std::move(next_span_);
   next_span_.reset();
-  feeds_->Begin(number, products);
+  feeds_->Begin(number, base::quantity::ProductCount(static_cast<std::uint32_t>(
+                            announced.products.size())));
   const auto committed = stage_->CommitFrame();
   if (!committed.has_value()) {
     return std::unexpected(committed.error());
@@ -528,10 +531,8 @@ std::expected<void, base::core::Error> FrameService::Render(
   feeds_->Committed(fit);
   next_ = std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                             "no frame synced ahead"));
-  if (const base::quantity::FrameIndex next =
-          number + base::quantity::FrameCount(1);
-      next.Position() < run_->time_codes.size()) {
-    next_ = Sync(next);
+  if (announced.next.has_value()) {
+    next_ = Sync(*announced.next);
   }
   return stage_->FinishFrame();
 }

@@ -13,24 +13,25 @@
 // The solution. The command takes the scene, the settings' name and the root as
 // `umbra render` does, so it finds the directories that the runs wrote
 // (include/umbra/coordinator/directory/run_directory.h). For each render
-// product, it joins the frames of every completed run into one movie,
-// `<product>.mp4`. The movie goes in the settings' directory, beside the run
-// directories (apps/umbra/movies.h). include/umbra/movie/encode.h explains the
-// movie, which is HDR10 AV1.
+// product, it joins the frames of every run into one movie,
+// `<scene>-<product>.mp4`. The movie goes in the settings' directory, beside
+// the run directories (apps/umbra/movies.h). include/umbra/movie/encode.h
+// explains the movie, which is HDR10 AV1.
+//
+// A movie to review. Frames that are not finished have images too, with noise,
+// after a render with --to-pass or a suspended one
+// (apps/umbra/commands/render.h). They make a movie as finished ones do. The
+// command warns how many they are, and puts the time in the movie's name, so it
+// never takes the name of the final movie.
 //
 // An encode takes long, so the command checks everything first:
 //
 // 1. Check the options, then initialize the libraries.
 // 2. Read the render settings from the scene's layers. Then check that:
-//    a. no run directory holds a checkpoint, the sign of a run that has not
-//       completed;
-//    b. every product has its frames, each in one run directory only, and every
-//       frame that the name of a run directory gives is there;
-//    c. no movie's file exists.
+//    a. every product has its frames, each in one run directory only, and every
+//       frame that the name of a run directory gives has its image;
+//    b. no movie's file exists.
 // 3. Encode each movie in two passes. A summary line ends each movie.
-//
-// A run that was killed before its first checkpoint has none either. It lacks
-// frames that its directory's name gives, so 2b refuses it.
 
 #pragma once
 

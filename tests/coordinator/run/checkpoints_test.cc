@@ -6,9 +6,9 @@
 // how it suspends, cancels and resumes its run.
 //
 // A render may last hours, and the machine may stop before it ends. So the
-// coordinator node saves what it has folded in one file, the checkpoint
-// (include/umbra/coordinator/checkpoint/checkpoint.h). A run that resumes from
-// it renders only the passes that the checkpoint lacks.
+// coordinator node saves what it has folded of a frame in a file, the
+// checkpoint (include/umbra/coordinator/checkpoint/checkpoint.h). A run that
+// resumes from it renders only the passes that the checkpoint lacks.
 //
 // The test plays the render nodes by hand, over a network in memory, and moves
 // the clock itself (tests/coordinator/run/fake_render_node.h). The tests check
@@ -19,7 +19,7 @@
 // 2. A suspend asks each render node to stop. The coordinator node folds the
 //    partial films that the render nodes send as they leave. Then it writes the
 //    checkpoint and ends the run.
-// 3. A cancel ends the run and deletes the checkpoint.
+// 3. A cancel ends the run, and neither writes nor deletes a checkpoint.
 // 4. A run without a cluster that loses its last render node writes a
 //    checkpoint, then fails.
 // 5. A run resumed from a checkpoint hands out only the passes the checkpoint
@@ -49,6 +49,7 @@
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/coordinator/image/product_file.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/transport/message.h"
@@ -83,8 +84,8 @@ Configure WithCheckpoints(const std::filesystem::path& directory,
                           RunStart start = RunStart::kNew,
                           checkpoint::RunControl* control = nullptr) {
   return [=](RunRequest& request) {
+    request.directory = directory.string();
     request.checkpoints = RunCheckpoints{
-        .path = (directory / "checkpoint").string(),
         .interval = interval,
         .build = {.version = "test", .commit = "test"},
         .start = start,
@@ -127,7 +128,7 @@ TEST_F(CheckpointsTest,
   auto stage = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
-  const std::filesystem::path checkpoint = directory / "checkpoint";
+  const std::filesystem::path checkpoint = directory / "checkpoint.0001";
   CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
                          WithCheckpoints(directory, std::chrono::seconds(2)));
   FakeRenderNode node(run, 1);
@@ -180,12 +181,12 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   auto stage = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
-  const std::filesystem::path checkpoint = directory / "checkpoint";
+  const std::filesystem::path checkpoint = directory / "checkpoint.0001";
   checkpoint::RunControl control;
   CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kYes,
                          [&](RunRequest& request) {
+                           request.directory = directory.string();
                            request.checkpoints = RunCheckpoints{
-                               .path = checkpoint.string(),
                                .build = {.version = "test", .commit = "test"},
                            };
                            request.control = &control;
@@ -222,8 +223,9 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
 }
 
 // A suspend stops the render nodes, folds the partial films they still send,
-// and writes a checkpoint. The render node holds pass 1 when the suspend comes.
-// It sends that pass before it leaves, so the checkpoint holds passes 0 and 1.
+// writes a checkpoint, and then the image so far. The render node holds pass 1
+// when the suspend comes. It sends that pass before it leaves, so the
+// checkpoint and the image hold passes 0 and 1.
 TEST_F(CheckpointsTest,
        ASuspendStopsTheRenderNodesFoldsTheirFilmsAndCheckpoints) {
   auto stage = StageRender::Open(scripted::StageOf(8));
@@ -253,17 +255,20 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   EXPECT_TRUE(figures->products.empty());
-  EXPECT_EQ(PassesIn(directory / "checkpoint"), PassRanges({BatchOf(0, 2)}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
+            PassRanges({BatchOf(0, 2)}));
+  EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
+            base::quantity::PassCount(2));
 }
 
-// A cancel ends the run and deletes the checkpoint. The run directory already
-// holds a checkpoint of an earlier run. The coordinator node tells the render
-// node that the run ended, and the file is gone.
-TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
+// A cancel ends the run, and neither writes nor deletes anything. The run
+// directory already holds a checkpoint. The coordinator node tells the render
+// node that the run ended, and the file is as it was.
+TEST_F(CheckpointsTest, ACancelEndsTheRunAndLeavesTheCheckpointAsItWas) {
   auto stage = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
-  std::ofstream(directory / "checkpoint") << "an earlier checkpoint";
+  std::ofstream(directory / "checkpoint.0001") << "an earlier checkpoint";
   checkpoint::RunControl control;
   CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
                          WithCheckpoints(directory, std::chrono::hours(1),
@@ -278,7 +283,81 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kCancel);
-  EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
+  std::string kept;
+  std::getline(std::ifstream(directory / "checkpoint.0001"), kept);
+  EXPECT_EQ(kept, "an earlier checkpoint");
+  EXPECT_FALSE(std::filesystem::exists(directory / "beauty.exr"));
+}
+
+// A cancel of a resumed run leaves the checkpoint and the image of the frame in
+// progress as the run before left them. The first run suspends after pass 0.
+// The second folds pass 1, and is cancelled. The files still hold pass 0 alone.
+TEST_F(CheckpointsTest, ACancelOfAResumedRunLeavesTheFrameAsItWas) {
+  auto opened = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(opened.has_value());
+  const std::shared_ptr<StageRender> stage = *std::move(opened);
+  const std::filesystem::path directory = stage->directory();
+  for (const RunStart start : {RunStart::kNew, RunStart::kResume}) {
+    const std::uint32_t pass = start == RunStart::kNew ? 0 : 1;
+    checkpoint::RunControl control;
+    CoordinatorNodeRun run(
+        stage, 1, Cluster::kNo,
+        WithCheckpoints(directory, std::chrono::hours(1), start, &control));
+    FakeRenderNode node(run, 1);
+    ASSERT_TRUE(node.Join().has_value());
+    EXPECT_EQ(node.AwaitFrame(), 0U);
+    EXPECT_EQ(node.Ask(0), (Passes{pass, pass + 1}));
+    node.SendFilm(0, pass, pass + 1);
+    // The answer to the next request comes once the pass is folded.
+    EXPECT_EQ(node.Ask(0), (Passes{pass + 1, pass + 2}));
+    if (start == RunStart::kNew) {
+      control.Request(checkpoint::RunStop::kSuspend);
+      EXPECT_EQ(node.Next().kind, MessageKind::kStop);
+      node.Leave("the coordinator node asked it to stop");
+    } else {
+      control.Request(checkpoint::RunStop::kCancel);
+      EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+    }
+    ASSERT_TRUE(run.Result().has_value());
+    EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
+              PassRanges({BatchOf(0, 1)}));
+    EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
+              base::quantity::PassCount(1));
+  }
+}
+
+// A suspend writes the images it can. The first product has pass 0, and a
+// directory has its image's name, so its write fails. The second has no pass,
+// and gets no image. The run is suspended all the same, with its checkpoint.
+TEST_F(CheckpointsTest, ASuspendGoesOnWithoutTheImagesItCannotWrite) {
+  auto stage = StageRender::Open(scripted::StageOf(8, 2));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
+  FakeRenderNode node(run, 1);
+  ASSERT_TRUE(node.Join().has_value());
+  EXPECT_EQ(node.AwaitFrame(), 0U);
+  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  node.SendFilm(0, 0, 1);
+  std::filesystem::create_directories(directory / "beauty.exr" / "in the way");
+  node.AskOnly(0);
+  EXPECT_NE(node.Next().kind, MessageKind::kNone);
+  control.Request(checkpoint::RunStop::kSuspend);
+  EXPECT_EQ(node.Next().kind, MessageKind::kStop);
+  node.Leave("the coordinator node asked it to stop");
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+  const auto stored =
+      checkpoint::ReadCheckpoint((directory / "checkpoint.0001").string());
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  ASSERT_EQ(stored->frame.products.size(), 2U);
+  EXPECT_EQ(stored->frame.products.front().ranges, PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(stored->frame.products.back().ranges, PassRanges());
+  EXPECT_FALSE(std::filesystem::exists(directory / "second.exr"));
 }
 
 // When a run without a cluster loses its last render node, it writes a
@@ -308,7 +387,8 @@ TEST_F(CheckpointsTest,
     EXPECT_NE(figures.error().message().find("checkpoint"), std::string::npos)
         << figures.error().message();
   }
-  EXPECT_EQ(PassesIn(directory / "checkpoint"), PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
+            PassRanges({BatchOf(0, 1)}));
 
   // Two render nodes join the resumed run.
   CoordinatorNodeRun resumed(
@@ -341,7 +421,7 @@ TEST_F(CheckpointsTest,
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().folded, PassRanges({BatchOf(0, 8)}));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 8U);
-  EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint"));
+  EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
 
 // A run refuses to resume from the checkpoint of another build, and keeps the
@@ -353,7 +433,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
   const std::filesystem::path directory = (*opened)->directory();
   ASSERT_TRUE(
       checkpoint::WriteCheckpoint(
-          (directory / "checkpoint").string(),
+          (directory / "checkpoint.0001").string(),
           {.build = {.version = "another", .commit = {}},
            .scene = "shot.usda",
            .settings = "/Render/final",
@@ -369,6 +449,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                     .data_size = {2, 2},
                     .samples_per_pixel = base::quantity::SampleCount(8),
                     .ranges = PassRanges({BatchOf(0, 1)}),
+                    .view = {},
                     .samples = std::vector<float>(4, 1.0F),
                     .vars = {{.name = "color",
                               .channels = base::quantity::ChannelCount(4),
@@ -388,7 +469,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
             std::string::npos)
       << figures.error().message();
   // umbra never deletes a checkpoint it cannot use.
-  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
 
 // A run refuses to resume under another color configuration, and keeps the
@@ -403,7 +484,7 @@ TEST_F(CheckpointsTest, RefusesToResumeUnderAnotherColorConfiguration) {
   ASSERT_TRUE(opened.has_value());
   const std::shared_ptr<StageRender> stage = *std::move(opened);
   const std::filesystem::path directory = stage->directory();
-  const std::string checkpoint = (directory / "checkpoint").string();
+  const std::string checkpoint = (directory / "checkpoint.0001").string();
   {
     CoordinatorNodeRun run(stage, 1, Cluster::kNo,
                            WithCheckpoints(directory, std::chrono::hours(1)));
@@ -455,7 +536,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
   ASSERT_TRUE(opened.has_value());
   const std::shared_ptr<StageRender> stage = *std::move(opened);
   const std::filesystem::path directory = stage->directory();
-  const std::string checkpoint = (directory / "checkpoint").string();
+  const std::string checkpoint = (directory / "checkpoint.0001").string();
   {
     CoordinatorNodeRun run(stage, 1, Cluster::kNo,
                            WithCheckpoints(directory, std::chrono::hours(1)));
@@ -494,7 +575,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromACorruptCheckpoint) {
   auto opened = StageRender::Open(scripted::StageOf(8));
   ASSERT_TRUE(opened.has_value());
   const std::filesystem::path directory = (*opened)->directory();
-  std::ofstream(directory / "checkpoint") << "not an OpenEXR file";
+  std::ofstream(directory / "checkpoint.0001") << "not an OpenEXR file";
   CoordinatorNodeRun run(
       *std::move(opened), 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
@@ -505,7 +586,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromACorruptCheckpoint) {
   EXPECT_TRUE(figures.error().message().starts_with(
       "the checkpoint cannot be resumed: "))
       << figures.error().message();
-  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
 
 }  // namespace

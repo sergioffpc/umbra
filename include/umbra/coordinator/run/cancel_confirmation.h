@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a user cancels a run. To cancel is to stop a run for good: nothing of the
-// frame in progress is written, and the checkpoint is deleted. The images of
-// the frames before stay. This file owns the rule: Ctrl-C cancels only when a
-// second Ctrl-C comes within 5 s of the first
+// How a user cancels a run. To cancel is to stop a run at once: nothing more of
+// the frame in progress is written, and no file is deleted. What rendered since
+// the last checkpoint is lost. This file owns the rule: Ctrl-C cancels only
+// when a second Ctrl-C comes within 5 s of the first
 // (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md, "The
 // signals").
 //
-// The problem. A cancel throws away what may be hours of render. But Ctrl-C is
-// a key that people press by reflex, or in the wrong terminal. One slip must
-// not cost that much.
+// The problem. A cancel throws away up to 15 minutes of render on every device
+// of a run, which is a lot on a large cluster. But Ctrl-C is a key that people
+// press by reflex, or in the wrong terminal. One slip must not cost that much.
 //
 // The solution. The first Ctrl-C only asks. A prompt says "Ctrl-C again within
 // 5 s to cancel", and counts down. A second Ctrl-C in that time cancels the

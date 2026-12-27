@@ -159,14 +159,31 @@
 // With no render node left, a run of a cluster (--cluster) waits for another of
 // its kind of device to join. A run without one fails.
 //
-// Checkpoints. A checkpoint is a file from which the run can go on after its
+// Checkpoints. A checkpoint is a file from which one frame can go on after the
 // process has ended (include/umbra/coordinator/checkpoint/checkpoint.h). The
 // coordinator node has all that it needs: the product films, and which passes
-// they hold. It writes one every 15 minutes. It waits for the write of the
-// frame before, so every frame up to the checkpoint is in its files or in the
-// checkpoint. After a crash, the run resumes from the last checkpoint. What was
-// rendered since then is lost, and is rendered again. A run that crashes in its
-// first 15 minutes has no checkpoint, and starts over.
+// they hold. It writes that of the frame in progress every 15 minutes. It waits
+// for the write of the frame before, so that frame is in its files by then.
+// After a crash, the run resumes from the last checkpoint, and renders again
+// what came since. A crash in its first 15 minutes leaves none, and it starts
+// over.
+//
+// Stopping at a pass. A long render is worth a look before it is paid for in
+// full. With --to-pass (RunRequest::to_pass), every frame stops at that pass
+// (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md). Say that the
+// products have 1024 passes, and that the run stops at 64:
+//
+//   pass       0      64                     1024
+//   frame 1    ███████ · · · · · · · · · · · ·    █ rendered now
+//   frame 2    ███████ · · · · · · · · · · · ·    · left for later
+//
+// Each frame gets its checkpoint, and then its images, made of the 64 passes.
+// They have the names of the final images, and more grain. A run without the
+// option then goes on from the checkpoints. It renders passes 64 to 1023 of
+// each frame, and replaces the images. A product with 64 passes or fewer ends
+// at its own last pass, and a frame whose products all do is finished. What a
+// run finds on the disk decides what is left to do of each frame
+// (src/coordinator/run/run_start.h).
 //
 // Suspend. To suspend a run is to stop it so that it can be resumed. SIGTERM or
 // Ctrl-Z asks for it:
@@ -176,21 +193,26 @@
 // 2. Each render node finishes the passes that its devices are on, sends its
 //    films and leaves.
 // 3. Once every render node has left or is lost, the coordinator node writes
-//    the checkpoint, and the process ends.
+//    the checkpoint of the frame in progress.
+// 4. It then writes the images of that frame, made of the passes so far. A
+//    product without a pass gets none. An image that cannot be written gives a
+//    warning, since the checkpoint has everything already.
 //
 // So a suspend loses nothing, unless a render node is lost on the way. The same
-// command resumes the run. It starts at the checkpoint's frame with the
-// checkpoint's films, and hands out only the passes that they lack, to any
-// render nodes of the run's kind of device. It refuses to go on if the kind, a
-// layer of the scene or the color configuration has changed
-// (include/umbra/coordinator/checkpoint/resume.h). It does not notice a changed
-// texture, nor a changed file that the configuration names, since the
-// coordinator node's checkpoint records neither. Three other things end a run
-// early:
+// command resumes the run. It skips the frames that are finished, and goes on
+// with each of the others from its checkpoint, if it has one. It hands out only
+// the passes that the checkpoint lacks, to any render nodes of the run's kind
+// of device. It refuses to go on if the kind, a layer of the scene or the color
+// configuration has changed (include/umbra/coordinator/checkpoint/resume.h). It
+// does not notice a changed texture, nor a changed file that the configuration
+// names, since the coordinator node's checkpoint records neither. Three other
+// things end a run early:
 //
 // - A cancel, two Ctrl-C (include/umbra/coordinator/run/cancel_confirmation.h).
-//   The coordinator node gives the frame in progress up, ends the run (kEnd)
-//   and deletes the checkpoint.
+//   The coordinator node gives up what it rendered of the frame in progress
+//   since its last checkpoint, and ends the run (kEnd). It writes nothing of
+//   that frame and deletes nothing. So the same command goes on from the last
+//   checkpoint, as after a crash.
 // - The loss of the last render node, in a run without a cluster. The
 //   coordinator node writes the checkpoint, and the run fails.
 // - A frame that cannot be denoised or written. The coordinator node writes the
@@ -250,7 +272,8 @@ using FrameWriting = std::function<void(base::quantity::FrameIndex frame)>;
 // Called with the report of each frame, in the order of the frames, on the
 // coordinator node's thread. The frame is over by then, and each of its
 // products is in its file. The frame's `stats.<frame>.json` is written from the
-// report. A frame that cannot be written gets no call.
+// report. A frame that cannot be written, or that is left unfinished, gets no
+// call.
 using FrameEnded = std::function<void(const FrameReport& report)>;
 
 // Whether the render node that a run without a cluster counts on may still
@@ -278,34 +301,33 @@ enum class Cluster : std::uint8_t {
   kYes,
 };
 
-// Whether a run starts anew or resumes from its checkpoint.
+// Whether a run starts anew or resumes from its checkpoints.
 enum class RunStart : std::uint8_t {
-  // The run starts anew, and writes over a checkpoint written before.
+  // The run starts anew, and renders every frame from its first pass.
   kNew,
-  // The run resumes from the checkpoint in its run directory.
+  // The run resumes from the checkpoints in its run directory.
   kResume,
 };
 
-// How often a run writes its checkpoint while it renders. So a crash, an OOM
-// kill (Linux ends the process for want of memory) or a power cut loses about
-// this much of the render. It can be somewhat more, since a checkpoint waits
-// for the write of the frame before, and takes time to write itself. The user
-// cannot change the interval
+// How often a run writes the checkpoint of its frame while it renders. So a
+// crash, an OOM kill (Linux ends the process for want of memory) or a power cut
+// loses about this much of the render. It can be somewhat more, since a
+// checkpoint waits for the write of the frame before, and takes time to write
+// itself. The user cannot change the interval
 // (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 inline constexpr std::chrono::minutes kCheckpointInterval{15};
 
-// Where and how often a run writes its checkpoint, and whether it resumes from
-// it (include/umbra/coordinator/checkpoint/checkpoint_file.h).
+// How often a run writes its checkpoints, and whether it resumes from those
+// that its run directory holds (RunRequest::directory). Each frame has a file
+// of its own there (directory::CheckpointFileName).
 struct RunCheckpoints {
-  // The checkpoint's file: `checkpoint` in the run directory.
-  std::string path;
   // How often the run writes a checkpoint while it renders, by the coordinator
   // node's clock. umbra always uses kCheckpointInterval. The tests shorten it.
   std::chrono::duration<double> interval = kCheckpointInterval;
   // The build of umbra, which the checkpoint records of its run. The
   // coordinator node supplies the rest of the run's identity.
   base::core::Build build;
-  // Whether the run resumes from the checkpoint at `path`.
+  // Whether the run resumes from the checkpoints in its run directory.
   RunStart start = RunStart::kNew;
 };
 
@@ -331,6 +353,10 @@ struct RunRequest {
   // The time code of each frame, in the order the frames render. An empty
   // optional means the default time. The vector holds at least one frame.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
+  // How many passes to render of each product before the run goes on to the
+  // next frame (--to-pass), at least 1. A product with no more samples per
+  // pixel than that is finished. An empty optional renders every pass.
+  std::optional<base::quantity::PassCount> to_pass = std::nullopt;
   // What shows the products while they render, or null for nothing.
   image::Display* UMBRA_NULLABLE display = nullptr;
   // Called as each frame's write starts, when set. umbra sets none: it is for
@@ -341,9 +367,9 @@ struct RunRequest {
   FrameEnded frame_ended;
   // Whether render nodes may join from a cluster. See Cluster.
   Cluster cluster = Cluster::kNo;
-  // Where and how often the run writes its checkpoint, and whether it
-  // resumes from it. An empty optional writes no checkpoint. umbra never
-  // asks for that: only the tests' runs that need no checkpoint do.
+  // How often the run writes its checkpoints, and whether it resumes from
+  // those of its run directory. An empty optional writes no checkpoint. umbra
+  // never asks for that: only the tests' runs that need no checkpoint do.
   std::optional<RunCheckpoints> checkpoints = std::nullopt;
   // What asks the run to suspend or cancel, or null for nothing. It outlives
   // the run. The run requests the cancel in it once a second interrupt confirms
@@ -363,7 +389,8 @@ struct ProductFrameFigures {
   // RenderSettings' order.
   base::quantity::FrameIndex frame;
   base::quantity::ProductIndex product;
-  // The passes folded. They are every pass of the product.
+  // The passes folded. They are every pass of the product, unless the run
+  // stopped the frame at an earlier one.
   contract::film::PassRanges folded;
   // The number of passes in `folded`.
   base::quantity::PassCount passes_folded;
@@ -408,17 +435,21 @@ struct RunFigures {
   std::vector<ProductFrameFigures> products;
   // The render nodes that joined, in the order they joined.
   std::vector<RenderNodeRun> render_nodes;
-  // The report of every frame, in frame order.
+  // The report of every frame that the run wrote, in frame order.
   std::vector<FrameReport> frames;
+  // How many frames are left unfinished when the run stops at a pass
+  // (RunRequest::to_pass). Each has its checkpoint, and its images so far.
+  base::quantity::FrameCount unfinished;
   // The render nodes refused or unable to open the stage, in the order the
   // coordinator node turned them away.
   std::vector<TurnedAway> turned_away;
   // The bytes reserved for the product film of each product, by product
   // index. Each is twice the film of the product's largest frame.
   std::vector<base::quantity::Bytes> film_bytes;
-  // How the run stopped before its last frame. kNone means that it completed,
-  // kSuspend that it was suspended with its checkpoint written, and kCancel
-  // that it was cancelled.
+  // How the run stopped before its last frame. kNone means that it went through
+  // every frame, and completed unless some are `unfinished`. kSuspend means
+  // that it was suspended with its checkpoint written, and kCancel that it was
+  // cancelled.
   checkpoint::RunStop stopped = checkpoint::RunStop::kNone;
   // The checkpoints written.
   contract::metric::CheckpointStatistics checkpoints;
@@ -455,8 +486,8 @@ struct RunFigures {
 // - kResourceExhausted, when no device has room for a frame;
 // - kUnavailable, when the listener fails, or when a run without a cluster has
 //   no render node left: the last one is lost or left, or the one it waits for
-//   is gone (RunRequest::awaited) or lost before it joined;
-// - kFailedPrecondition, and only then, when the checkpoint cannot be resumed.
+//   is gone (RunRequest::awaited) or lost;
+// - kFailedPrecondition, and only then, when a checkpoint cannot be resumed.
 //   It cannot be read, is of another run, or holds products that are not the
 //   scene's. The message is "the checkpoint cannot be resumed: <why>";
 // - the error of the denoise, of a write or of the checkpoint.

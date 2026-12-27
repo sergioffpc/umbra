@@ -9,6 +9,7 @@ umbra_add_module(
   DEPENDS
   base::bridge::oiio
   base::core
+  base::math
   base::quantity
   contract::film
   contract::metric

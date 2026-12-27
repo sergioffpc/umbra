@@ -18,6 +18,8 @@
 //    light in RGB must not mix with one in CIE XYZ. Then the ledger starts with
 //    the passes of the checkpoint folded, and the film with its counts and
 //    means.
+// 4. A run that stops at a pass gives the ledger only the passes before it. The
+//    ledger then runs out there, as it does after the last pass.
 
 #include "product_frame_state.h"
 
@@ -40,6 +42,8 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/product_film.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/film_value.h"
@@ -92,8 +96,6 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
                     contract::film::kMostSamplesCounted)));
   }
   product_frame->layout = *planned;
-  product_frame->ledger = std::make_unique<contract::pass::PassLedger>(
-      product_frame->product.samples_per_pixel);
   product_frame->figures.file = product_frame->product.file;
   product_frame->figures.frame = frame;
   product_frame->figures.product = index;
@@ -193,6 +195,12 @@ checkpoint::CheckpointProduct CheckpointProductOf(
       .data_size = {product.window.width(), product.window.height()},
       .samples_per_pixel = product.samples_per_pixel,
       .ranges = {},
+      .view =
+          {
+              .world_to_camera = product.world_to_camera,
+              .world_to_ndc = product.world_to_ndc,
+              .pixel_aspect_ratio = double{product.file_pixel_aspect_ratio},
+          },
       .samples = {},
       .vars = {},
   };
@@ -214,6 +222,23 @@ checkpoint::CheckpointProduct CheckpointProductOf(
                  : std::span<const float>(),
              out);
   return out;
+}
+
+// The film that `product_frame` starts from when it is resumed: the
+// checkpoint's counts and means, each in its plane.
+std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame) {
+  std::vector<float> floats(
+      static_cast<std::size_t>(product_frame.layout.floats.Value()), 0.0F);
+  std::ranges::copy(product_frame.resumed->samples, floats.begin());
+  const std::vector<SlotPlane> planes = PlanesOf(product_frame);
+  for (std::size_t index = 0; index < planes.size(); ++index) {
+    const std::vector<float>& means =
+        product_frame.resumed->vars.at(index).means;
+    std::ranges::copy(
+        means, floats.begin() + static_cast<std::ptrdiff_t>(
+                                    planes.at(index).plane.offset.Position()));
+  }
+  return floats;
 }
 
 }  // namespace
@@ -268,8 +293,8 @@ std::string HeldPasses(const checkpoint::CheckpointFrame& frame) {
 
 std::expected<void, Error> Resume(
     ProductFrameState& product_frame,
-    const checkpoint::CheckpointProduct& resumed) {
-  if (resumed.ranges.passes() == base::quantity::PassCount()) {
+    std::shared_ptr<const checkpoint::CheckpointProduct> resumed) {
+  if (resumed->ranges.passes() == base::quantity::PassCount()) {
     return {};
   }
   const contract::product::RenderProduct& product = product_frame.product;
@@ -279,17 +304,17 @@ std::expected<void, Error> Resume(
       product.window.width(),
       product.window.height(),
   };
-  bool matches = resumed.file == product.file &&
-                 resumed.samples_per_pixel == product.samples_per_pixel &&
-                 resumed.data_size == size &&
-                 resumed.samples.size() == pixels &&
-                 resumed.vars.size() == planes.size() &&
-                 (resumed.ranges.ranges().empty() ||
-                  resumed.ranges.ranges().back().end <=
+  bool matches = resumed->file == product.file &&
+                 resumed->samples_per_pixel == product.samples_per_pixel &&
+                 resumed->data_size == size &&
+                 resumed->samples.size() == pixels &&
+                 resumed->vars.size() == planes.size() &&
+                 (resumed->ranges.ranges().empty() ||
+                  resumed->ranges.ranges().back().end <=
                       base::quantity::PassIndex() +
                           base::quantity::PassesOf(product.samples_per_pixel));
   for (std::size_t index = 0; matches && index < planes.size(); ++index) {
-    const checkpoint::CheckpointVar& var = resumed.vars.at(index);
+    const checkpoint::CheckpointVar& var = resumed->vars.at(index);
     const contract::film::FilmPlane& plane = planes.at(index).plane;
     matches = var.channels == plane.channels &&
               var.value == FilmValueOf(product_frame, planes.at(index).slot) &&
@@ -301,25 +326,67 @@ std::expected<void, Error> Resume(
                     "data window or vars changed, or what its films hold",
                     product.file)));
   }
-  product_frame.resumed = &resumed;
-  product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-      product.samples_per_pixel, resumed.ranges);
+  product_frame.product.world_to_camera = resumed->view.world_to_camera;
+  product_frame.product.world_to_ndc = resumed->view.world_to_ndc;
+  product_frame.product.file_pixel_aspect_ratio =
+      static_cast<float>(resumed->view.pixel_aspect_ratio);
+  product_frame.resumed = std::move(resumed);
   return {};
 }
 
-std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame) {
-  std::vector<float> floats(
-      static_cast<std::size_t>(product_frame.layout.floats.Value()), 0.0F);
-  std::ranges::copy(product_frame.resumed->samples, floats.begin());
-  const std::vector<SlotPlane> planes = PlanesOf(product_frame);
-  for (std::size_t index = 0; index < planes.size(); ++index) {
-    const std::vector<float>& means =
-        product_frame.resumed->vars.at(index).means;
-    std::ranges::copy(
-        means, floats.begin() + static_cast<std::ptrdiff_t>(
-                                    planes.at(index).plane.offset.Position()));
+base::quantity::PassCount PassesAsked(
+    base::quantity::SampleCount samples_per_pixel,
+    std::optional<base::quantity::PassCount> to_pass) {
+  const base::quantity::PassCount all =
+      base::quantity::PassesOf(samples_per_pixel);
+  return std::min(all, to_pass.value_or(all));
+}
+
+void HandOut(ProductFrameState& product_frame,
+             std::optional<base::quantity::PassCount> to_pass) {
+  const base::quantity::PassCount end =
+      PassesAsked(product_frame.product.samples_per_pixel, to_pass);
+  const contract::film::PassBatch until_end{
+      .first = base::quantity::PassIndex(),
+      .end = base::quantity::PassIndex() + end,
+  };
+  const contract::film::PassRanges asked({until_end});
+  const contract::film::PassRanges held = product_frame.resumed != nullptr
+                                              ? product_frame.resumed->ranges
+                                              : contract::film::PassRanges();
+  if (held.passes() >= end) {
+    product_frame.wanted = held.passes();
+    product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
+        base::quantity::SamplesIn(end), asked);
+    return;
   }
-  return floats;
+  product_frame.wanted =
+      held.passes() + contract::film::Without(asked, held).passes();
+  product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
+      base::quantity::SamplesIn(end), held);
+}
+
+std::expected<void, Error> StartFilm(
+    ProductFrameState& product_frame,
+    std::vector<contract::film::ProductFilm>& product_films) {
+  const std::size_t index = product_frame.figures.product.Position();
+  if (index >= product_films.size()) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal,
+              std::format("no film is reserved for product {}", index)));
+  }
+  product_frame.product_film = &product_films.at(index);
+  auto started = product_frame.product_film->Start(product_frame.layout);
+  if (started.has_value() && product_frame.resumed != nullptr) {
+    started = product_frame.product_film->Resume(product_frame.resumed->ranges,
+                                                 ResumedFilmOf(product_frame));
+  }
+  if (!started.has_value()) {
+    return std::unexpected(Error(
+        ErrorCode::kInternal, std::format("{}: {}", product_frame.product.file,
+                                          started.error().message())));
+  }
+  return {};
 }
 
 }  // namespace umbra::coordinator::run

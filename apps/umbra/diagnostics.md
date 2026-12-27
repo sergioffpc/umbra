@@ -79,7 +79,7 @@ and `suspended.` when it is suspended
 
 ```text
 Rendering output/cornell_box/final/default/cornell_box.exr:  12% (31/256 spp), cancelled.
-Cancelled: the frame in progress is not written, and the frames written before it stay
+Cancelled: the frame in progress is not written, and every file that was there before stays
 ```
 
 A render node started with `umbra join` shows its own phases on its
@@ -672,7 +672,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.network_read_bytes`, `network_written_bytes` | The bytes the coordinator node's machine read from and wrote to its NFS and SMB servers during the write. They are the whole machine's, summed over every such mount. They are null when the machine has no NFS or SMB mount. See below. |
 | `products[].write.sampled_disk_blocked_seconds` | The sampled time of the write during which a thread of umbra's waited in a read, a write or a sync on a virtiofs mount. It is 0 when no sample caught such a wait. It is null when umbra cannot sample its threads. See [Sampled waits](#sampled-waits). |
 | `products[].write.sampled_network_blocked_seconds` | The same for a FUSE network mount, such as `fuse.sshfs`. |
-| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. These are the periodic ones: the one written when a run suspends or fails comes after the last report. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
+| `checkpoints` | Each checkpoint the coordinator node wrote since the report of the frame before, in the order it wrote them. These are the periodic ones: the one written when a run suspends or fails comes after the last report. The first checkpoint of a frame may come early, before the frame has a pass: umbra writes it so that it can delete that of the frame before. It is empty when it wrote none. Each gives its `seconds` and the `bytes` of its file on disk. It then gives its `blocked_seconds`, `major_faults`, `read_bytes`, `written_bytes`, `network_read_bytes`, `network_written_bytes`, `sampled_disk_blocked_seconds` and `sampled_network_blocked_seconds`, as `products[].write` gives them. The `checkpoint-io` hint reads them. |
 | `render_nodes` | Each render node that took part in the frame, in the order they joined. |
 | `render_nodes[].number`, `host` | The render node's number in the run, and its host's name. |
 | `render_nodes[].passes`, `films` | The passes the coordinator node folded from the render node's partial films of the frame, and the count of those films. |

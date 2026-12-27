@@ -133,7 +133,7 @@ enum class PhaseStop : std::uint8_t {
   // The run is suspended: it can go on later from its checkpoint
   // (include/umbra/coordinator/checkpoint/checkpoint.h).
   kSuspended,
-  // The run is cancelled: it stops for good.
+  // The run is cancelled: what the phase did is given up.
   kCancelled,
 };
 

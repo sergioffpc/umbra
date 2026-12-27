@@ -80,9 +80,9 @@ They write these files (see
 
 ```text
 output/cornell_box_movie/final/
-├── 1-24/              cornell_box.0001.exr to cornell_box.0024.exr
-├── 25-48/             cornell_box.0025.exr to cornell_box.0048.exr
-└── cornell_box.mp4    the movie of the 48 frames
+├── 1-24/                                cornell_box.0001.exr to cornell_box.0024.exr
+├── 25-48/                               cornell_box.0025.exr to cornell_box.0048.exr
+└── cornell_box_movie-cornell_box.mp4    the movie of the 48 frames
 ```
 
 Each run directory also holds a file of figures per frame,

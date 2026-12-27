@@ -316,7 +316,7 @@ class DeviceKindTest(CommandTestCase):
         """
         directory = self.run_directory("2-2")
         directory.mkdir(parents=True)
-        (directory / "checkpoint").write_text("")
+        (directory / "checkpoint.0002").write_text("")
         self.podman.checkpoints = {"2-2": "gpu"}
         status, _, err = self.render()
         self.assertEqual(status, 2)
@@ -335,7 +335,7 @@ class DeviceKindTest(CommandTestCase):
         """
         directory = self.run_directory("1-1")
         directory.mkdir(parents=True)
-        (directory / "checkpoint").write_text("")
+        (directory / "checkpoint.0001").write_text("")
         self.podman.checkpoints = {"1-1": None}
         self.assertEqual(self.render()[0], 0)
 
@@ -364,7 +364,7 @@ class DeviceKindTest(CommandTestCase):
         self.podman.time_codes = [1, 2]
         directory = self.run_directory("1-2")
         directory.mkdir(parents=True)
-        (directory / "checkpoint").write_text("")
+        (directory / "checkpoint.0002").write_text("")
         (directory / "stats.0001.json").write_text(stats("gpu"))
         self.podman.checkpoints = {"1-2": None}
         self.assertEqual(self.render("--chunk=2")[0], 2)
@@ -394,8 +394,8 @@ class RunDirectoryTest(CommandTestCase):
     def test_the_run_directory_rule(self):
         """Each task's run directory decides whether the task is queued.
 
-        Of four tasks, the completed one is not queued. The one with a
-        checkpoint resumes, and the empty and missing ones start.
+        Of four tasks, the completed one is not queued. The one with the
+        checkpoint of a frame resumes, and the empty and missing ones start.
         """
         self.podman.time_codes = [1, 2, 3, 4]
         completed = self.run_directory("1-1")
@@ -404,7 +404,7 @@ class RunDirectoryTest(CommandTestCase):
         (completed / "beauty.0001.exr").write_text("")
         resumes = self.run_directory("2-2")
         resumes.mkdir()
-        (resumes / "checkpoint").write_text("")
+        (resumes / "checkpoint.0002").write_text("")
         (resumes / "beauty.0002.exr").write_text("")
         self.run_directory("3-3").mkdir()
         status, out, err = self.render()
@@ -414,6 +414,31 @@ class RunDirectoryTest(CommandTestCase):
             [t.name for t in self.farm.job(1).task_list],
             ["2-2", "3-3", "4-4"],
         )
+
+    def test_the_checkpoint_of_any_time_code_resumes(self):
+        """The default time and any time code may have a checkpoint."""
+        for name in ("checkpoint", "checkpoint.12.5", "checkpoint.-0003"):
+            with self.subTest(name):
+                directory = self.run_directory(name)
+                directory.mkdir(parents=True)
+                (directory / name).write_text("")
+                self.assertEqual(
+                    run_directory.classify(directory, [1]),
+                    run_directory.TaskStart.RESUMES,
+                )
+
+    def test_a_checkpoint_not_yet_whole_does_not_resume(self):
+        """A checkpoint that umbra had not finished writing is none.
+
+        The run was killed while it wrote its first one, so its directory holds
+        files and no checkpoint, and refuses the job.
+        """
+        directory = self.run_directory("1-1")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint.0001.tmp").write_text("")
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn(str(directory), err)
 
     def test_a_directory_it_cannot_tell_refuses_the_job_naming_each(self):
         """A run directory that refuses its task refuses the job.

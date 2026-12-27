@@ -71,14 +71,17 @@ struct ProductFrameState {
   // in the order of the slots (include/umbra/contract/film/film_layout.h).
   contract::film::FilmLayout layout;
   // Where each pass of the product is: not handed out yet, held by a
-  // render node, returned, or folded. Made with the product.
+  // render node, returned, or folded. HandOut makes it.
   std::unique_ptr<contract::pass::PassLedger> ledger;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
   contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;
   // The product of the checkpoint that this product frame goes on from. Null
   // when it starts with no pass.
-  const checkpoint::CheckpointProduct* UMBRA_NULLABLE resumed = nullptr;
+  std::shared_ptr<const checkpoint::CheckpointProduct> resumed;
+  // How many passes the product holds once this run is done with the frame. It
+  // is every pass, unless the run stops the frame at an earlier one (HandOut).
+  base::quantity::PassCount wanted;
   // What has been folded, with the product's file, frame and index.
   ProductFrameFigures figures;
   // The passes of the partial film that is arriving, from its header. Only
@@ -103,11 +106,15 @@ struct ProductFrameState {
   std::unique_ptr<base::diagnostic::ProgressPhase> phase;
   ProductProgress progress;
 
-  // Whether every pass of the product is folded.
+  // Whether every pass that this run renders of the product is folded.
   [[nodiscard]] bool IsDone() const {
-    return product_film != nullptr &&
-           product_film->folded().passes() >=
-               base::quantity::PassesOf(product.samples_per_pixel);
+    return product_film != nullptr && product_film->folded().passes() >= wanted;
+  }
+
+  // Whether the product is finished once IsDone: no pass of it is left for
+  // another run.
+  [[nodiscard]] bool IsLast() const {
+    return wanted >= base::quantity::PassesOf(product.samples_per_pixel);
   }
 };
 
@@ -137,21 +144,44 @@ base::core::Error NotResumable(std::string_view why);
 // A product without a file name is named by its index in the render settings.
 std::string HeldPasses(const checkpoint::CheckpointFrame& frame);
 
-// Makes `product_frame` go on from `resumed`, a product of the checkpoint. The
-// ledger then hands out only the passes that the checkpoint lacks, and
-// ResumedFilmOf gives the film to start from. When the checkpoint holds no pass
-// of the product, nothing changes.
+// Makes `product_frame` go on from `resumed`, a product of the checkpoint. It
+// takes the camera's view from there too, and StartFilm the film. When the
+// checkpoint holds no pass of the product, nothing changes.
 //
 // Fails as NotResumable, naming the product, when `resumed` is another product:
 // its file, its samples per pixel, the size of its data window or its vars
 // differ, or its numbers do not fill that window.
 std::expected<void, base::core::Error> Resume(
     ProductFrameState& product_frame,
-    const checkpoint::CheckpointProduct& resumed);
+    std::shared_ptr<const checkpoint::CheckpointProduct> resumed);
 
-// The film that `product_frame` starts from when it is resumed: the
-// checkpoint's counts and means, each in its plane.
-std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame);
+// How many passes a run asks of a product of `samples_per_pixel`: all of them,
+// or those before `to_pass` when it comes first.
+[[nodiscard]] base::quantity::PassCount PassesAsked(
+    base::quantity::SampleCount samples_per_pixel,
+    std::optional<base::quantity::PassCount> to_pass);
+
+// Decides which passes the run renders of `product_frame`, and makes the ledger
+// that hands them out. Call it after Resume. The run renders the passes that
+// the checkpoint lacks. With `to_pass`, it renders none from that pass on, and
+// none at all when the checkpoint holds that many already. For example, a
+// product has 1024 passes, and its checkpoint holds [0, 64):
+//
+//   to_pass    renders       holds in the end
+//   none       [64, 1024)    1024 passes
+//   256        [64, 256)     256 passes
+//   32         nothing       64 passes
+void HandOut(ProductFrameState& product_frame,
+             std::optional<base::quantity::PassCount> to_pass);
+
+// Starts the product film of `product_frame`: the one of its product among
+// `product_films`, which nothing else reads. It holds the passes of the
+// checkpoint that the product goes on from, if any. Fails with kInternal when
+// no product film was reserved for the product, or when the frame is larger
+// than what was reserved.
+std::expected<void, base::core::Error> StartFilm(
+    ProductFrameState& product_frame,
+    std::vector<contract::film::ProductFilm>& product_films);
 
 }  // namespace umbra::coordinator::run
 

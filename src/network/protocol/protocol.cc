@@ -343,6 +343,8 @@ std::expected<void, Error> Send(transport::Connection& connection,
   for (const std::string& product : frame.products) {
     out.PutString(product);
   }
+  out.Put<std::uint8_t>(frame.next.has_value() ? 1 : 0);
+  out.Put(frame.next.value_or(base::quantity::FrameIndex()));
   return SendWritten(connection, MessageKind::kFrame, out);
 }
 
@@ -565,6 +567,14 @@ std::expected<FrameAnnouncement, Error> ReadFrame(
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
        ++index) {
     frame.products.push_back(wire.GetString());
+  }
+  const auto has_next = wire.Get<std::uint8_t>();
+  const auto next = wire.Get<base::quantity::FrameIndex>();
+  if (has_next > 1) {
+    wire.Fail();
+  }
+  if (has_next == 1) {
+    frame.next = next;
   }
   return Whole(wire, std::move(frame), MessageKind::kFrame);
 }

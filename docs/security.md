@@ -20,7 +20,7 @@ which argues why umbra meets them. Other documents cover the rest:
   ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)).
 - **It writes only where it is told to.** A render writes into its own run
   directory, `<root>/<scene>/<settings>/<frames>/`. It resumes the run whose
-  checkpoint is there. It refuses a run directory that holds other files,
+  checkpoints are there. It refuses a run directory that holds other files,
   and deletes none of them
   ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md),
   [ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)).

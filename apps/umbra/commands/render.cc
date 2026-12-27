@@ -105,6 +105,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -390,13 +392,10 @@ std::expected<void, Error> HandleRunSignals() {
 }
 
 // The checkpoints of the run whose plan is `plan`. The coordinator node writes
-// one every coordinator::run::kCheckpointInterval, to `checkpoint` in the run
-// directory. The run resumes from it when the plan says so.
+// one every coordinator::run::kCheckpointInterval into the run directory. The
+// run resumes from those there when the plan says so.
 coordinator::run::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
   return {
-      .path = (std::filesystem::path(plan.directory) /
-               coordinator::directory::kCheckpointFile)
-                  .string(),
       .interval = coordinator::run::kCheckpointInterval,
       .build = base::core::ThisBuild(),
       .start = plan.start,
@@ -406,6 +405,7 @@ coordinator::run::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
 // The exit status of the run whose plan is `plan`, which ended as
 // `figures` say. The coordinator node has already said how the run ended:
 // - 0 when the run completed;
+// - 3 when --to-pass left a frame unfinished;
 // - 75 when it was suspended;
 // - 130 when it was cancelled.
 //
@@ -434,7 +434,26 @@ int ExitOf(const RunPlan& plan,
     case coordinator::checkpoint::RunStop::kNone:
       break;
   }
-  return kExitSuccess;
+  return figures->unfinished == base::quantity::FrameCount() ? kExitSuccess
+                                                             : kExitUnfinished;
+}
+
+// Says that the run of `request` did what --to-pass asks, and how to render the
+// rest, when `figures` say that it left a frame unfinished.
+void LogUnfinished(
+    const RenderRequest& request,
+    const std::expected<coordinator::run::RunFigures, Error>& figures) {
+  if (!figures.has_value() || !request.to_pass.has_value() ||
+      figures->stopped != coordinator::checkpoint::RunStop::kNone ||
+      figures->unfinished == base::quantity::FrameCount()) {
+    return;
+  }
+  UMBRA_LOG_INFO(
+      kCore,
+      "Every frame reached pass {}, and {} of them {} passes left; "
+      "running the same command without --to-pass renders the rest",
+      *request.to_pass, figures->unfinished,
+      figures->unfinished == base::quantity::FrameCount(1) ? "has" : "have");
 }
 
 // The coordinator node's announcement of its cluster. While it lives, it claims
@@ -487,6 +506,7 @@ coordinator::run::RunRequest RunRequestOf(
       .idle_gpus = {},
       .directory = plan.directory,
       .time_codes = TimeCodesOf(plan.frames),
+      .to_pass = request.to_pass,
       .display = display,
       .writing = {},
       .frame_ended = FilesTo(report, identity),
@@ -509,6 +529,16 @@ void LogStatsCommand(const RenderRequest& request,
         kCore, "Stats: {}",
         SceneCommand("stats", request.scene, request.settings, request.root));
   }
+}
+
+// Names the commands to type after the run of `request` in `directory`, which
+// ended with `figures`: the one that shows its report, and the one that renders
+// the frames left unfinished.
+void LogNextCommands(
+    const RenderRequest& request, const std::filesystem::path& directory,
+    const std::expected<coordinator::run::RunFigures, Error>& figures) {
+  LogStatsCommand(request, directory);
+  LogUnfinished(request, figures);
 }
 
 // The devices of the render node of the fork, and the GPUs that it leaves idle.
@@ -626,7 +656,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
     run.awaited = [&child] { return child.JoinOutlook(); };
   }
   const auto figures = coordinator::run::Coordinate(*listening.listener, run);
-  LogStatsCommand(request, plan->directory);
+  LogNextCommands(request, plan->directory, figures);
   return ExitOf(*plan, figures);
 }
 

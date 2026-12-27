@@ -52,7 +52,7 @@
 //               ├── beauty.0025.exr
 //               ├── stats.0025.json
 //               ├── ...              up to the last frame written
-//               └── checkpoint
+//               └── checkpoint.0031  the frame that renders now
 //
 // The files. A run directory holds:
 //
@@ -63,22 +63,36 @@
 // - the report, a file of figures for each frame: `stats.<frame>.json`. A run
 //   of the default time, that of a scene without animation, writes
 //   `stats.json`;
-// - the checkpoint, from which a stopped run goes on
-//   (include/umbra/coordinator/checkpoint/checkpoint.h). It holds the frame
-//   that was not finished.
+// - the checkpoints. A checkpoint is the file from which one unfinished frame
+//   goes on (include/umbra/coordinator/checkpoint/checkpoint.h). It is named
+//   after its frame, as the report is: `checkpoint.<frame>`, or `checkpoint` at
+//   the default time.
 //
 // umbra writes each file under a temporary name first, `<name>.tmp`, and then
 // gives it its own name. So if umbra is killed while it writes, a `.tmp` file
 // may stay behind.
 //
-// Movies. `umbra encode` makes a movie of each product, such as `beauty.mp4`.
-// The movie lies in the settings' directory, beside the run directories,
-// because it joins the frames of all of them.
+// Movies. `umbra encode` makes a movie of each product, such as
+// `shot010-beauty.mp4`. The movie lies in the settings' directory, beside the
+// run directories, because it joins the frames of all of them.
 //
 // Why the frames are in the path. A render farm splits an animation among many
 // machines. Each renders its own frames, and all write under one root on a
 // shared disk. With the frames in the path, each machine has a directory, a
 // checkpoint and reports of its own, and goes on by itself after it stops.
+//
+// What the files of a frame say. A checkpoint says that the frame lacks work,
+// and an image says that there is something to see. A frame may have both
+// (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md):
+//
+//   the files of the frame               the frame
+//   ──────────────────────────────────   ─────────────────────────────────
+//   none                                 has not started
+//   a checkpoint, and no image           is in progress, with nothing to see
+//   a checkpoint, and its images         is in progress, and can be seen. It
+//                                        has fewer passes than it will have
+//   the images of all its products,
+//   and no checkpoint                    is finished
 //
 // What the contents decide. `umbra render` has no option that says "go on" or
 // "start again". It looks at what the run directory holds
@@ -88,7 +102,7 @@
 //   ──────────────────────────────────   ─────────────────────────────────
 //   does not exist, or is empty          renders from its first frame
 //   holds a checkpoint, and any others   resumes, and keeps the frames
-//                                        written before the checkpoint
+//                                        that are finished
 //   holds anything, and no checkpoint    is refused, before anything slow
 //
 // A checkpoint found is not yet a checkpoint that can be used. The scene may
@@ -96,18 +110,19 @@
 // it. The coordinator node, which directs the run, checks that later
 // (include/umbra/coordinator/checkpoint/resume.h).
 //
-// What a checkpoint tells. A run writes its checkpoint every 15 minutes. It
-// also writes one when it is suspended, when it fails because no render node is
-// left, and when it fails because an image cannot be written. It deletes the
-// checkpoint when it completes or is cancelled. So a checkpoint means that the
-// run has not completed: it is suspended, it failed, or it still renders.
+// What a checkpoint tells. A run writes the checkpoint of the frame that it
+// renders every 15 minutes. It also writes one when it is suspended, when it
+// fails because no render node is left, when it fails because an image cannot
+// be written, and for each frame that --to-pass leaves unfinished. It deletes
+// the checkpoint of a frame once the frame is finished. So a checkpoint means
+// that the run has not completed: it is suspended, it was cancelled, it failed,
+// it waits for the passes after --to-pass, or it still renders.
 //
 // The absence of a checkpoint tells less. Files without one may come from:
 //
 // - a run that completed;
-// - a run that was cancelled, whose finished frames stay;
 // - a run that ended before its first checkpoint, such as one that was killed
-//   after 10 minutes;
+//   or cancelled after 10 minutes;
 // - a run that still renders, and has not written its first checkpoint;
 // - somebody who put files of their own there.
 //
@@ -134,12 +149,12 @@
 // directory, and each looks at the files that it needs:
 //
 // - `umbra encode` looks for the images of each product that it encodes. It
-//   refuses a run of frames that has not completed, since the movie would lack
-//   frames;
+//   refuses a run that lacks the image of a frame. A frame that is unfinished
+//   and has its image goes into the movie as it is;
 // - `umbra stats` counts the reports. It shows the frames written so far, and
 //   names the run that has not completed.
 //
-// This module does the first check, and the command does the second
+// This module lists the checkpoints, and the command looks for the frames
 // (apps/umbra/movies.h and apps/umbra/stats_files.h).
 //
 // Frame tokens. A frame's number gets into its file's name through a token
@@ -174,10 +189,23 @@ namespace umbra::coordinator::directory {
 // relative to the directory umbra runs in.
 inline constexpr std::string_view kDefaultRoot = "output";
 
-// The name of the checkpoint in the run directory.
+// The name of the checkpoint of the frame at `time_code` in its run directory.
+// It is "checkpoint.<frame>", with <frame> the number that the frame's stats
+// file has (contract::product::FrameNumber): "checkpoint.0012". At the default
+// time it is "checkpoint".
 // include/umbra/coordinator/checkpoint/checkpoint_file.h says what is in the
 // file.
-inline constexpr std::string_view kCheckpointFile = "checkpoint";
+[[nodiscard]] std::string CheckpointFileName(
+    std::optional<base::quantity::TimeCode> time_code);
+
+// The checkpoints in the run directory `directory`, sorted by their names. A
+// checkpoint is a regular file with a name that CheckpointFileName gives for
+// some frame. So a file that a write left behind, "checkpoint.0012.tmp", is
+// none. The files are not read. Fails with kUnavailable when the directory
+// cannot be read.
+[[nodiscard]] std::expected<std::vector<std::filesystem::path>,
+                            base::core::Error>
+CheckpointsIn(const std::filesystem::path& directory);
 
 // The name of the run directory of a run that renders the default time alone.
 // Such a run has no --frames, and its scene has no range of time codes.
@@ -215,7 +243,7 @@ struct RunFrames {
 // only a name that FramesName writes, to the letter. It returns none for:
 // - frames spelled another way: "01-24", "1-24x1";
 // - a range that runs backward, or a step of 0: "24-1", "1-24x0";
-// - a name of something else: "default", "beauty.mp4".
+// - a name of something else: "default", "shot010-beauty.mp4".
 [[nodiscard]] std::optional<RunFrames> ParseFramesName(std::string_view name);
 
 // The settings' directory: the parent of the run directories of one scene and
@@ -271,8 +299,8 @@ enum class RunDirectoryState : std::uint8_t {
   // The directory is missing or empty. The run renders from its first
   // frame.
   kEmpty,
-  // The directory holds a checkpoint. The run resumes from it, once the
-  // checkpoint is known to be of the same run
+  // The directory holds a checkpoint, or several. The run resumes from them,
+  // once each is known to be of the same run
   // (include/umbra/coordinator/checkpoint/resume.h).
   kResumable,
 };
@@ -285,8 +313,8 @@ enum class RunDirectoryState : std::uint8_t {
 // The advice that ends the refusal of `umbra encode` when its movies already
 // exist. umbra never replaces a movie either, so the words follow
 // RemoveToRenderAgain:
-// - one movie: "remove 'beauty.mp4' to encode it again";
-// - several: "remove 'beauty.mp4', 'albedo.mp4' to encode them again".
+// - one movie: "remove 'shot010-beauty.mp4' to encode it again";
+// - several: "remove 'a-beauty.mp4', 'a-albedo.mp4' to encode them again".
 // `movies` holds at least one movie.
 [[nodiscard]] std::string RemoveToEncodeAgain(
     std::span<const std::filesystem::path> movies);
@@ -296,16 +324,15 @@ enum class RunDirectoryState : std::uint8_t {
 // ClassifyRunDirectory only looks: it creates, changes and deletes nothing.
 // Returns:
 // - kEmpty when the directory is missing or empty;
-// - kResumable when the directory holds a checkpoint, whatever else it
-//   holds. A checkpoint is a regular file named kCheckpointFile. Its contents
-//   are not read here.
+// - kResumable when the directory holds a checkpoint (CheckpointsIn), whatever
+//   else it holds.
 //
 // Fails with kInvalidArgument when the directory holds anything and no
 // checkpoint. The error names the directory, and says why there may be no
 // checkpoint. It ends with RemoveToRenderAgain.
 //
-// Fails with kUnavailable when the directory, or its checkpoint's entry,
-// cannot be read, or when the path is not a directory.
+// Fails with kUnavailable when the directory cannot be read, or when the path
+// is not a directory.
 [[nodiscard]] std::expected<RunDirectoryState, base::core::Error>
 ClassifyRunDirectory(const std::filesystem::path& directory);
 
@@ -316,15 +343,14 @@ ClassifyRunDirectory(const std::filesystem::path& directory);
 [[nodiscard]] std::expected<void, base::core::Error> CreateRunDirectory(
     const std::filesystem::path& directory);
 
-// Whether the run in a run directory has completed, as far as its checkpoint
-// tells. The frames in the directory tell the rest: the top of this file says
+// Whether the run in a run directory has completed, as far as its checkpoints
+// tell. The frames in the directory tell the rest: the top of this file says
 // how.
 enum class RunProgress : std::uint8_t {
   // The directory holds no checkpoint. The run has completed if the directory
   // also holds every frame that its name gives.
   kCompleted,
-  // The directory holds a checkpoint: the run is suspended, failed or still
-  // rendering.
+  // The directory holds a checkpoint: the run has an unfinished frame.
   kNotCompleted,
 };
 
@@ -335,8 +361,16 @@ struct FoundRun {
   std::optional<RunFrames> frames;
   // The run directory.
   std::filesystem::path directory;
-  // Whether the run has completed, as far as its checkpoint tells.
-  RunProgress progress = RunProgress::kCompleted;
+  // The checkpoints that it holds, as CheckpointsIn gives them. Each is of a
+  // frame that is not finished. Empty as well when the directory cannot be
+  // read.
+  std::vector<std::filesystem::path> checkpoints;
+
+  // Whether the run has completed, as far as its checkpoints tell.
+  [[nodiscard]] RunProgress progress() const {
+    return checkpoints.empty() ? RunProgress::kCompleted
+                               : RunProgress::kNotCompleted;
+  }
 };
 
 // Every run directory in `settings`, a settings' directory. A run directory is
@@ -383,21 +417,18 @@ struct FrameHeldTwice {
 // still makes no movie, so `frames` of each is there. `settings` is a settings'
 // directory under `root`.
 //
-// None of the runs holds a checkpoint. RunsWithoutCheckpoint does not look for
-// the frames of a run. PlanMovies does (apps/umbra/movies.h), since the scene's
-// products give the frames their file names.
+// A run may hold checkpoints, and still have an image of every frame.
+// RunsOfFrames does not look for the frames of a run. PlanMovies does
+// (apps/umbra/movies.h), since the scene's products give the frames their file
+// names.
 //
-// Fails with kInvalidArgument when:
-// - `settings` does not exist, or holds no run directory of frames. The
-//   error names `settings`, `render`, the command that renders the scene
-//   into it, and the root;
-// - a run directory holds a checkpoint, so its run has not completed. The
-//   error names the run directory, and suggests `umbra render`, which
-//   resumes it.
-// Fails with kUnavailable when `settings` cannot be read.
+// Fails with kInvalidArgument when `settings` does not exist, or holds no run
+// directory of frames. The error names `settings`, `render`, the command that
+// renders the scene into it, and the root. Fails with kUnavailable when
+// `settings` cannot be read.
 [[nodiscard]] std::expected<std::vector<FoundRun>, base::core::Error>
-RunsWithoutCheckpoint(const std::filesystem::path& settings,
-                      std::string_view root, std::string_view render);
+RunsOfFrames(const std::filesystem::path& settings, std::string_view root,
+             std::string_view render);
 
 }  // namespace umbra::coordinator::directory
 

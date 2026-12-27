@@ -19,8 +19,7 @@
 //    node opens it, so that both have the same layers to compare.
 // 3. Reserve the product film of each product, for its largest frame. A run
 //    that needs more memory than there is fails here, before anything renders.
-//    Then find where the run starts: at the first frame, or at the frame of the
-//    checkpoint.
+//    Then find what is left to do of each frame (run_start.h).
 // 4. Give Members the run, which goes to each render node, and begin with the
 //    frames.
 
@@ -43,6 +42,7 @@
 #include "members.h"
 #include "product_frame_state.h"
 #include "run.h"
+#include "run_start.h"
 #include "umbra/base/bridge/usd/scene.h"
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
@@ -55,12 +55,11 @@
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
-#include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
-#include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
 
 namespace umbra::coordinator::run {
@@ -194,77 +193,57 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   return read;
 }
 
-// Where the run of `request` starts. A new run starts at its first frame, and a
-// resumed one at the frame of its checkpoint. `identity` says which run this
-// is. Fails as NotResumable when the checkpoint cannot be read, is of another
-// run, or holds a frame that this run does not render.
-std::expected<RunStartAt, Error> StartOf(
-    const RunRequest& request, const RunCheckpoints& checkpoints,
-    const checkpoint::CheckpointIdentity& identity) {
-  if (checkpoints.start == RunStart::kNew) {
-    return RunStartAt{};
-  }
-  auto stored = checkpoint::ReadCheckpoint(checkpoints.path);
-  if (!stored.has_value()) {
-    return std::unexpected(NotResumable(stored.error().message()));
-  }
-  if (auto same = checkpoint::CheckSameRun(*stored, identity);
-      !same.has_value()) {
-    return std::unexpected(NotResumable(same.error().message()));
-  }
-  const auto first = checkpoint::FirstFrameToRender(
-      *stored,
-      base::quantity::FrameCount(
-          static_cast<std::uint32_t>(request.time_codes.size())),
-      [&request](base::quantity::FrameIndex index) {
-        return request.time_codes.at(index.Position());
-      });
-  if (!first.has_value()) {
-    return std::unexpected(NotResumable(first.error().message()));
-  }
-  const checkpoint::CheckpointFrame& in_progress = stored->frame;
-  UMBRA_LOG_INFO(kCluster,
-                 "Resuming the run in '{}' from its checkpoint, at {}, which "
-                 "holds {}",
-                 request.directory,
-                 in_progress.time_code.has_value()
-                     ? std::format("frame {}", *in_progress.time_code)
-                     : std::string("the default time"),
-                 HeldPasses(in_progress));
-  return RunStartAt{
-      .frame = *first,
-      .resumed = std::move(stored->frame),
+// Which run `request` is, as its checkpoints record it. `read` is what was read
+// of its stage.
+checkpoint::CheckpointIdentity RunIdentityOf(const RunRequest& request,
+                                             const StageRead& read) {
+  return {
+      .build = request.checkpoints.has_value() ? request.checkpoints->build
+                                               : base::core::Build{},
+      .scene = checkpoint::CanonicalScenePath(request.scene),
+      .settings = read.settings,
+      .kind = request.kind,
+      .layers = read.identity.layers,
+      .color_config = read.identity.color_config,
   };
 }
 
-// Where the run of `request` starts (StartOf), and its checkpoints. `settings`
-// is the path of its RenderSettings prim, `identity` its stage identity, and
-// `clock` times the checkpoints. A checkpoint records the whole identity. A
-// request that asks for no checkpoints gets a new run without any. Fails as
-// StartOf does.
-std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
-CheckpointsOf(const RunRequest& request, const std::string& settings,
-              const contract::provenance::StageIdentity& identity,
-              const network::protocol::Clock& clock) {
+// The checkpoints of the run of `request`, which starts at `start`. `read` is
+// what was read of its stage. `clock` times them. Null when the request asks
+// for none.
+std::unique_ptr<Checkpoints> CheckpointsOf(
+    const RunRequest& request, const StageRead& read, const RunStartAt& start,
+    const network::protocol::Clock& clock) {
   if (!request.checkpoints.has_value()) {
-    return std::pair(RunStartAt{}, std::unique_ptr<Checkpoints>());
+    return nullptr;
   }
-  const RunCheckpoints& asked = *request.checkpoints;
-  checkpoint::CheckpointIdentity run{
-      .build = asked.build,
-      .scene = checkpoint::CanonicalScenePath(request.scene),
-      .settings = settings,
+  return std::make_unique<Checkpoints>(
+      request.directory, RunIdentityOf(request, read),
+      request.checkpoints->interval, clock, start.Checkpoints());
+}
+
+// The index of the first frame that the run renders, or 0 when it renders none.
+base::quantity::FrameIndex FirstToRender(const RunStartAt& start) {
+  const auto first =
+      std::ranges::find(start.frames, FrameWork::kRender, &FrameStart::work);
+  return base::quantity::FrameIndex(
+      first == start.frames.end()
+          ? 0U
+          : static_cast<std::uint32_t>(first - start.frames.begin()));
+}
+
+// What each render node is told of the run of `request`, which starts at
+// `start`. `read` is what was read of its stage.
+network::protocol::RunMessage RunMessageOf(const RunRequest& request,
+                                           const StageRead& read,
+                                           const RunStartAt& start) {
+  return {
+      .scene = request.scene,
+      .settings = read.settings,
       .kind = request.kind,
-      .layers = identity.layers,
-      .color_config = identity.color_config,
+      .time_codes = request.time_codes,
+      .current_frame = FirstToRender(start),
   };
-  auto start = StartOf(request, asked, run);
-  if (!start.has_value()) {
-    return std::unexpected(start.error());
-  }
-  return std::pair(*std::move(start),
-                   std::make_unique<Checkpoints>(asked.path, std::move(run),
-                                                 asked.interval, clock));
 }
 
 }  // namespace
@@ -291,24 +270,17 @@ std::expected<RunFigures, Error> Coordinate(
   if (!product_films.has_value()) {
     return std::unexpected(product_films.error());
   }
-  auto started = CheckpointsOf(request, read->settings, read->identity, clock);
-  if (!started.has_value()) {
-    return std::unexpected(started.error());
+  auto start = StartOf(request, read->products, RunIdentityOf(request, *read));
+  if (!start.has_value()) {
+    return std::unexpected(start.error());
   }
-  auto& [start, checkpoints] = *started;
-  members.Begin(
-      {
-          .scene = request.scene,
-          .settings = read->settings,
-          .kind = request.kind,
-          .time_codes = request.time_codes,
-          .current_frame = start.frame,
-      },
-      read->identity);
+  LogCheckpointSpace(request, read->products, *start);
+  auto checkpoints = CheckpointsOf(request, *read, *start, clock);
+  members.Begin(RunMessageOf(request, *read, *start), read->identity);
   // The rounds of the frames look for a cancel from here on.
   watch.reset();
   return Run(request, *read, members, *std::move(product_films), clock,
-             std::move(start), std::move(checkpoints), confirmation)
+             *std::move(start), std::move(checkpoints), confirmation)
       .Render();
 }
 

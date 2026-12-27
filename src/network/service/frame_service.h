@@ -201,7 +201,7 @@ class FrameService {
   // Goes through the frames, on the frame's thread:
   // 1. Syncs the first frame announced.
   // 2. For each frame, checks its products and commits it.
-  // 3. Syncs the next frame of the run while the frame renders.
+  // 3. Syncs the frame that is announced next while the frame renders.
   // 4. Finishes the frame, and waits for the next announcement.
   // A failure ends the frames, as does a mismatch of products or a frame
   // announced out of order. The calling thread then ends the run.
@@ -253,14 +253,14 @@ class FrameService {
   // Sends `figures` through the outbox, after what the outbox holds.
   void PostFigures(protocol::RenderNodeFigures figures);
 
-  // Renders frame `number`, already synced, with `products` products:
+  // Renders the frame of `announced`, already synced:
   // 1. Begins its feeds and commits it on the devices.
   // 2. Says so (kCommitted), with its products' views.
-  // 3. Syncs the next frame of the run, if any, into next_, while the
-  //    devices render this one.
+  // 3. Syncs the frame that `announced` names as the next, if any, into next_,
+  //    while the devices render this one.
   // 4. Finishes the frame. Each product's last partial film is sent.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
-      base::quantity::FrameIndex number, base::quantity::ProductCount products);
+      const protocol::FrameAnnouncement& announced);
 
   // Leaves the run for a problem that gives no error, `reason`. Says why
   // (kBye), and has the calling thread end the run.

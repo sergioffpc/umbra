@@ -143,6 +143,14 @@ struct ExrLayer {
   std::span<const float> pixels;
 };
 
+// An attribute of a part's header: a string, an integer or a double.
+struct ExrAttribute {
+  // Its name ("umbra:passes").
+  std::string_view name;
+  // Its value, of the type the header stores.
+  std::variant<std::string_view, std::int32_t, double> value;
+};
+
 // A single-part scanline OpenEXR file, as WriteExr writes it.
 struct ExrImage {
   // The path of the file to write.
@@ -178,6 +186,8 @@ struct ExrImage {
   // frames. None writes no attribute. OpenEXR stores a rational as a signed
   // numerator and an unsigned denominator, which the bridge converts to.
   std::optional<quantity::Rational> frames_per_second;
+  // The other attributes of its header.
+  std::span<const ExrAttribute> attributes;
 };
 
 // How WriteExr compresses a file's pixels, by OpenImageIO's name. ZIP loses
@@ -252,14 +262,6 @@ struct ExrHeader {
 [[nodiscard]] std::expected<std::vector<float>, core::Error> ReadExrRgb(
     std::string_view file, std::string_view layer);
 
-// An attribute of a part's header: a string, an integer or a double.
-struct ExrAttribute {
-  // Its name ("umbra:passes").
-  std::string_view name;
-  // Its value, of the type the header stores.
-  std::variant<std::string_view, std::int32_t, double> value;
-};
-
 // One part of a multipart OpenEXR file, as WriteMultipartExr writes it. Its
 // channels are float32, over its data window.
 struct ExrPart {
@@ -325,6 +327,12 @@ struct ExrReadPart {
 // read or is not an OpenEXR file.
 [[nodiscard]] std::expected<std::vector<ExrReadPart>, core::Error>
 ReadMultipartExr(std::string_view file);
+
+// Reads every part of the OpenEXR file `file` as ReadMultipartExr does, but for
+// their pixels: `pixels` is empty. It fails as ReadMultipartExr does, and does
+// not notice a damaged pixel, since nothing looks at them.
+[[nodiscard]] std::expected<std::vector<ExrReadPart>, core::Error>
+ReadMultipartHeaders(std::string_view file);
 
 // Reads the first part of the OpenEXR file `file` as ReadMultipartExr does, but
 // for its pixels: `pixels` is empty. So it reads a few kilobytes of a file of

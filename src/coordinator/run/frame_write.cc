@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // How the coordinator node denoises and writes the products of a frame. See
-// src/coordinator/run/frame_write.h. For each product:
+// src/coordinator/run/frame_write.h. A frame that is left unfinished is saved
+// in its checkpoint first. Then, for each product:
 //
 // 1. Find the pixels of each render buffer of the product:
 //    a. A buffer that a device rendered is a plane of the product film. It is
@@ -33,6 +34,7 @@
 #include <utility>
 #include <vector>
 
+#include "checkpoints.h"
 #include "product_frame_state.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
@@ -194,6 +196,7 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
   contract::product::RenderedProduct rendered{
       .product = &product_frame.product,
       .vars = {},
+      .passes = product_frame.product_film->folded().passes(),
   };
   for (std::size_t index = 0; index < product_frame.product.vars.size();
        ++index) {
@@ -222,14 +225,11 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
   return statistics;
 }
 
-// Denoises the product of `product_frame` with `denoiser`, if it asks for it,
-// and writes its file. The file records `time_code` and
-// `time_codes_per_second`. Returns the report of the product.
-std::expected<ProductReport, Error> Finish(
-    ProductFrameState& product_frame,
-    std::optional<base::quantity::TimeCode> time_code,
-    base::quantity::TimeCodesPerSecond time_codes_per_second,
-    RunDenoiser& denoiser) {
+}  // namespace
+
+std::expected<ProductReport, Error> WriteImage(ProductFrameState& product_frame,
+                                               const WrittenFrame& frame,
+                                               RunDenoiser& denoiser) {
   FrameBuffers buffers =
       BuffersOf(product_frame, product_frame.product_film->film());
   ProductReport report{
@@ -238,6 +238,7 @@ std::expected<ProductReport, Error> Finish(
           static_cast<std::uint64_t>(product_frame.product.window.width()) *
           static_cast<std::uint64_t>(product_frame.product.window.height())),
       .samples_per_pixel = product_frame.product.samples_per_pixel,
+      .passes = product_frame.product_film->folded().passes(),
       .films = product_frame.product_film->films(),
       .denoise = std::nullopt,
       .write = {},
@@ -257,8 +258,8 @@ std::expected<ProductReport, Error> Finish(
   product_frame.figures.passes_folded =
       product_frame.product_film->folded().passes();
   product_frame.figures.films = product_frame.product_film->films();
-  auto written =
-      Write(product_frame, buffers, time_code, time_codes_per_second);
+  auto written = Write(product_frame, buffers, frame.time_code,
+                       frame.time_codes_per_second);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
@@ -266,15 +267,14 @@ std::expected<ProductReport, Error> Finish(
   return report;
 }
 
-}  // namespace
-
 FrameWrite::FrameWrite(
     const WrittenFrame& frame,
     std::vector<std::unique_ptr<ProductFrameState>> product_frames,
     RunDenoiser& denoiser, const FrameWriting& writing)
     : product_frames_(std::move(product_frames)),
       release_(base::quantity::ProductCount(
-          static_cast<std::uint32_t>(product_frames_.size()))) {
+          static_cast<std::uint32_t>(product_frames_.size()))),
+      kept_(frame.kept) {
   thread_ = std::jthread([this, frame, &denoiser, writing] {
     base::thread::ConfigureThread("write");
     if (writing) {
@@ -290,7 +290,6 @@ checkpoint::CheckpointFrame FrameWrite::CheckpointOfFailed(
     std::optional<base::quantity::TimeCode> time_code) {
   for (std::size_t index = 0; index < reports_.size(); ++index) {
     product_frames_.at(index)->product_film = nullptr;
-    product_frames_.at(index)->resumed = nullptr;
   }
   return CheckpointOf(time_code, product_frames_);
 }
@@ -306,11 +305,18 @@ std::expected<std::vector<ProductFrameFigures>, Error> FrameWrite::Join() {
 }
 
 void FrameWrite::WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
+  if (frame.save_in != nullptr) {
+    result_ =
+        frame.save_in->WriteNow(CheckpointOf(frame.time_code, product_frames_));
+    if (!result_.has_value()) {
+      return;
+    }
+    kept_ = Kept::kYes;
+  }
   for (base::quantity::ProductIndex index;
        index.Position() < product_frames_.size(); ++index) {
     ProductFrameState& product_frame = *product_frames_.at(index.Position());
-    auto finished = Finish(product_frame, frame.time_code,
-                           frame.time_codes_per_second, denoiser);
+    auto finished = WriteImage(product_frame, frame, denoiser);
     if (!finished.has_value()) {
       result_ = std::unexpected(finished.error());
       return;

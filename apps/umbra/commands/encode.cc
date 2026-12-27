@@ -6,6 +6,8 @@
 
 #include "commands/encode.h"
 
+#include <cstdint>
+#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -24,6 +26,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/base/quantity/rational.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -146,9 +149,44 @@ struct EncodePlan {
   std::vector<umbra::movie::Sequence> sequences;
 };
 
+// How many frames of `runs` are not finished: each has a checkpoint.
+base::quantity::FrameCount UnfinishedIn(
+    std::span<const coordinator::directory::FoundRun> runs) {
+  base::quantity::FrameCount count;
+  for (const coordinator::directory::FoundRun& run : runs) {
+    count += base::quantity::FrameCount(
+        static_cast<std::uint32_t>(run.checkpoints.size()));
+  }
+  return count;
+}
+
+// Warns that `unfinished` frames are not finished, if any is.
+void WarnOfUnfinished(base::quantity::FrameCount unfinished) {
+  if (unfinished == base::quantity::FrameCount()) {
+    return;
+  }
+  const bool is_one = unfinished == base::quantity::FrameCount(1);
+  UMBRA_LOG_WARNING(kCore,
+                    "encode: {} {} not finished, and the movie shows the noise "
+                    "{} still {}",
+                    unfinished, is_one ? "frame is" : "frames are",
+                    is_one ? "it" : "they", is_one ? "has" : "have");
+}
+
+// The local time now, as the names of movies of unfinished frames hold it:
+// "20261227154210", for 27 December 2026 at 15:42:10.
+std::string LocalTimestamp() {
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+  localtime_r(&now, &local);
+  return std::format("{:04}{:02}{:02}{:02}{:02}{:02}", local.tm_year + 1900,
+                     local.tm_mon + 1, local.tm_mday, local.tm_hour,
+                     local.tm_min, local.tm_sec);
+}
+
 // The plan of `request`. PlanEncode reads the scene's render settings. It
-// finds the run directories, and each product's frames in them. A run that has
-// not completed is refused.
+// finds the run directories, and each product's frames in them. Frames that are
+// not finished take part with their images so far, and a warning counts them.
 // It checks all of them before anything is encoded. On failure, PlanEncode
 // reports the error and returns the exit status. Settings that the name
 // does not choose, a product whose file leads out of the run directory, and
@@ -166,13 +204,17 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   const std::filesystem::path settings =
       coordinator::directory::SettingsDirectory(request.root, request.scene,
                                                 plan->settings);
-  const auto runs = coordinator::directory::RunsWithoutCheckpoint(
+  const auto runs = coordinator::directory::RunsOfFrames(
       settings, request.root,
       SceneCommand("render", request.scene, request.settings, request.root));
   if (!runs.has_value()) {
     return std::unexpected(Refused(runs.error()));
   }
-  auto movies = PlanMovies(*plan, request.scene, settings, *runs);
+  const base::quantity::FrameCount unfinished = UnfinishedIn(*runs);
+  auto movies =
+      PlanMovies(*plan, request.scene, settings, *runs,
+                 unfinished > base::quantity::FrameCount() ? LocalTimestamp()
+                                                           : std::string());
   if (!movies.has_value()) {
     return std::unexpected(Refused(movies.error()));
   }
@@ -180,6 +222,7 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   if (!sequences.has_value()) {
     return std::unexpected(Refused(sequences.error()));
   }
+  WarnOfUnfinished(unfinished);
   return EncodePlan{
       .movies = std::move(*movies),
       .sequences = std::move(*sequences),
@@ -188,8 +231,8 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
 
 // Creates the directory of the movie `file`, if it is missing. A movie lies in
 // the settings' directory, in the subdirectories that its productName has:
-// `color/beauty.$F4.exr` gives `color/beauty.mp4`. Fails with kUnavailable when
-// the directory cannot be created.
+// `color/beauty.$F4.exr` gives `color/shot010-beauty.mp4`. Fails with
+// kUnavailable when the directory cannot be created.
 std::expected<void, Error> CreateMovieDirectory(
     const std::filesystem::path& file) {
   std::error_code error;

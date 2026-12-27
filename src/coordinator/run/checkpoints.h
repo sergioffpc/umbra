@@ -29,7 +29,25 @@
 // When a run suspends, loses its last render node or cannot write a frame,
 // there is nothing left to go on with. So the coordinator node's thread writes
 // that checkpoint itself. It first waits for a periodic one that is still being
-// written.
+// written. The checkpoint of a frame that stops at the pass of --to-pass is
+// written by the thread that writes its images, just before them
+// (src/coordinator/run/frame_write.h).
+//
+// One file per frame. Each frame has a checkpoint of its own in the run
+// directory (include/umbra/coordinator/directory/run_directory.h). Once the
+// frame is finished, its checkpoint has no more use of its own. But a
+// checkpoint also says which run the directory is of, and a run directory with
+// images and no checkpoint cannot be resumed. So the checkpoint of a finished
+// frame waits until the disk holds that of an unfinished one, which is written
+// at once for that, even before the frame has a pass. Say that frame 1 took an
+// hour, and frame 2 renders:
+//
+//   event                              checkpoints on the disk
+//   frame 1 is in its images           1
+//   frame 2 is saved, with no pass     1, 2
+//   that of frame 1 is removed         2
+//
+// After the last frame, all of them go.
 //
 // What it measures. Each write is a phase, with its time, its bytes and the
 // time that it waited on the disk
@@ -43,8 +61,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <expected>
+#include <filesystem>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -53,6 +75,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -67,16 +90,20 @@ namespace umbra::coordinator::run {
 inline constexpr base::quantity::Fraction kSlowCheckpointShare(0.05F);
 
 // The checkpoints of a run on the coordinator node, as the file description
-// says. Only the coordinator node's thread calls it.
+// says. The coordinator node's thread calls it. The thread that writes a frame
+// calls WriteNow, and the coordinator node's thread then asks for no write
+// until that thread is done with the frame.
 class Checkpoints {
  public:
-  // Writes the checkpoints of the run `identity` at `path`. A periodic
-  // checkpoint is due every `interval` of `clock`, from now. `clock`
-  // outlives the Checkpoints.
-  Checkpoints(std::string path, checkpoint::CheckpointIdentity identity,
-              std::chrono::duration<double> interval,
-              const network::protocol::Clock& clock
-                  UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  // Writes the checkpoints of the run `identity` into `directory`, its run
+  // directory. A periodic checkpoint is due every `interval` of `clock`, from
+  // now. `clock` outlives the Checkpoints. `found` holds the checkpoints that
+  // the run found there and goes on from.
+  Checkpoints(
+      std::filesystem::path directory, checkpoint::CheckpointIdentity identity,
+      std::chrono::duration<double> interval,
+      const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      std::set<std::string> found);
   Checkpoints(const Checkpoints&) = delete;
   Checkpoints& operator=(const Checkpoints&) = delete;
   Checkpoints(Checkpoints&&) = delete;
@@ -84,14 +111,20 @@ class Checkpoints {
   // Waits for the periodic checkpoint being written, if any.
   ~Checkpoints() = default;
 
-  // The checkpoint's file.
-  [[nodiscard]] const std::string& path() const UMBRA_LIFETIMEBOUND {
-    return path_;
+  // The run directory, which holds the checkpoints.
+  [[nodiscard]] const std::filesystem::path& directory() const
+      UMBRA_LIFETIMEBOUND {
+    return directory_;
   }
 
-  // Whether a periodic checkpoint is due. It is due when an interval has
-  // passed since the last one, and none is being written.
-  [[nodiscard]] bool IsDue() const;
+  // The file of the checkpoint of the frame at `time_code`.
+  [[nodiscard]] std::string PathOf(
+      std::optional<base::quantity::TimeCode> time_code) const;
+
+  // Whether a periodic checkpoint is due, while none is being written. It is
+  // due when an interval has passed since the last one. It is also due once
+  // every checkpoint on the disk is of a finished frame, so that those can go.
+  [[nodiscard]] bool IsDue() const UMBRA_EXCLUDES(mutex_);
 
   // Writes `frame`, the frame in progress, as the periodic checkpoint, on a
   // thread of its own. The next one is due an interval from now. When the write
@@ -105,10 +138,17 @@ class Checkpoints {
   [[nodiscard]] std::expected<void, base::core::Error> WriteNow(
       const checkpoint::CheckpointFrame& frame);
 
-  // Removes the checkpoint, when the run completes or is cancelled. It first
-  // waits for any periodic checkpoint being written. Fails as
-  // checkpoint::RemoveCheckpoint does.
-  [[nodiscard]] std::expected<void, base::core::Error> Remove();
+  // Takes note that the frame at `time_code` is finished: its images are on the
+  // disk, and it is reported. Its checkpoint, if there is one, goes as soon as
+  // the disk holds that of an unfinished frame, as the file description says.
+  void Finished(std::optional<base::quantity::TimeCode> time_code)
+      UMBRA_EXCLUDES(mutex_);
+
+  // Removes the checkpoints of the finished frames that are left, once no frame
+  // is left to render. It first waits for any periodic checkpoint being
+  // written. Fails as checkpoint::RemoveCheckpoint does.
+  [[nodiscard]] std::expected<void, base::core::Error> RemoveFinished()
+      UMBRA_EXCLUDES(mutex_);
 
   // The figures of the checkpoints written so far. It first waits for any
   // periodic checkpoint being written.
@@ -128,9 +168,15 @@ class Checkpoints {
       base::diagnostic::ProgressLine line) UMBRA_EXCLUDES(mutex_);
   // Waits for the periodic checkpoint being written, if any.
   void AwaitWrite();
+  // Removes the checkpoints of the finished frames, if the disk holds that of
+  // an unfinished one. Warns of one that cannot be removed, which
+  // RemoveFinished then tries again.
+  void RemoveReplaced() UMBRA_EXCLUDES(mutex_);
+  // Whether the disk holds the checkpoint of an unfinished frame.
+  [[nodiscard]] bool HasUnfinished() const UMBRA_REQUIRES(mutex_);
 
-  // See path().
-  std::string path_;
+  // See directory().
+  std::filesystem::path directory_;
   // The run's identity, which every checkpoint records.
   checkpoint::CheckpointIdentity identity_;
   // The time between two periodic checkpoints.
@@ -141,8 +187,15 @@ class Checkpoints {
   std::chrono::steady_clock::time_point due_;
   // Whether a periodic checkpoint is being written.
   std::atomic<bool> writing_{false};
-  // Guards the figures.
-  std::mutex mutex_;
+  // Guards what follows, up to the thread.
+  mutable std::mutex mutex_;
+  // The files of the checkpoints on the disk, and those that the finished
+  // frames have or would have.
+  std::set<std::string> on_disk_ UMBRA_GUARDED_BY(mutex_);
+  std::set<std::string> finished_ UMBRA_GUARDED_BY(mutex_);
+  // How many frames were finished when the last periodic checkpoint was handed
+  // over. One that could not be written is then not tried again at once.
+  std::size_t finished_then_ UMBRA_GUARDED_BY(mutex_) = 0;
   // See Statistics.
   contract::metric::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
   // See TakeWrites.

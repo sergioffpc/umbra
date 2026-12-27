@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A run, the states it goes through, and its checkpoint: the file from which a
-// stopped run goes on. This file owns what a run is, what its states are, and
-// what a checkpoint holds and why that is enough.
+// A run, the states it goes through, and its checkpoints: the files from which
+// a stopped run goes on, one for each frame. This file owns what a run is, what
+// its states are, and what a checkpoint holds and why that is enough.
 //
 // A run. A run is one `umbra render` over its frames, the images of an
 // animation, which it renders one after another. A run may take hours or days,
@@ -14,18 +14,23 @@
 // The states. A run is in one of six states:
 //
 //                                ┌──▶ completed
-//   pending ──────▶ running ─────┼──▶ cancelled
-//      ▲                         ├──▶ suspended ──┐
+//   pending ──────▶ running ─────┼──▶ suspended ──┐
+//      ▲                         ├──▶ cancelled ──┤
 //      │                         └──▶ failed ─────┤
 //      └───────── the same command, again ────────┘
 //
 // - pending: umbra loads the scene. Nothing renders.
 // - running: the frames render, from the first commit on. A commit gives the
 //   devices a frame to render.
-// - completed: every frame is in its files. The checkpoint is deleted.
-// - cancelled: the user gave the run up. Nothing of the frame in progress is
-//   kept, and the checkpoint is deleted. The frames written before it stay.
-// - suspended: the run stopped on request, and wrote a checkpoint first.
+// - completed: every frame is finished: it is in its files, with all its
+//   passes. No checkpoint is left.
+// - suspended: the run stopped on request, and wrote a checkpoint first. A run
+//   that went through its frames up to an earlier pass is suspended too: each
+//   unfinished frame has its checkpoint (`umbra render --to-pass`,
+//   include/umbra/coordinator/run/coordinator_node.h).
+// - cancelled: the user gave up what rendered since the last checkpoint.
+//   Nothing more is written, and every file stays as it was. The run goes on
+//   from its last checkpoint, if it wrote one.
 // - failed: an error, a crash or a kill ended the process. The run goes on from
 //   its last checkpoint, if it wrote one.
 //
@@ -55,7 +60,7 @@
 //
 // Why a checkpoint. A frame may take hours, and it is in no file until it is
 // whole. If the process ended before that, all the work on the frame would be
-// lost. So the coordinator node saves the frame in progress to a file, the
+// lost. So the coordinator node saves the frame in progress to a file, its
 // checkpoint, every 15 minutes and as the run suspends
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
 // docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
@@ -88,34 +93,38 @@
 // pixel becomes 0.6. That is the mean of all 16 samples, as if the run had
 // never stopped, up to the rounding of the additions.
 //
-// One frame. Frames render one after another
-// (docs/adr/0036-frames-render-one-after-another.md), so a checkpoint holds one
-// frame. It holds each product of that frame. A product that is whole has all
-// its passes, one that has not started has none, and its numbers are 0.
+// One frame. A checkpoint holds one frame, with each product of that frame. A
+// product that is whole has all its passes, one that has not started has none,
+// and its numbers are 0. Several frames of a run may be unfinished, and each
+// then has a checkpoint of its own
+// (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
 //
-// A checkpoint never holds a frame while the frame before it is still being
-// written to its files. The coordinator node waits for that write to end, and a
-// write ends only once the disk has the image. So the images of every frame
-// before the checkpoint's own are on the disk before the checkpoint is.
+// Frames render one after another
+// (docs/adr/0036-frames-render-one-after-another.md), and a frame is saved only
+// once the frame before it has been written to its files. The coordinator node
+// waits for that write to end, and a write ends only once the disk has the
+// image. So every frame that the run went through is on the disk, in its images
+// or in its checkpoint, before the checkpoint of the next one is.
 //
 // What a crash loses. A crash, or a power cut, gives no time to write anything.
 // The run goes on from the last checkpoint that was written. That one is up to
 // 15 minutes old, or a little more when the coordinator node had to wait for
-// the disk or for the frame before. What was rendered after it is rendered
-// again:
+// the disk or for the frame before. The passes that joined the frame after it
+// are rendered again.
 //
-// - the passes that joined the frame after the checkpoint;
-// - the frames that finished after the checkpoint. If it holds frame 7, and the
-//   crash comes in frame 9, the run finishes frame 7 and renders frame 8 again.
-//   The new files replace the old ones.
+// A frame that finished before the crash is safe: it has its images, and no
+// checkpoint. The checkpoint of a finished frame stays for a moment, until the
+// next frame has one (src/coordinator/run/checkpoints.h). After a crash in that
+// moment, the frame counts as unfinished. It goes on from that checkpoint, and
+// its images are written again.
 //
 // A run that crashes before its first checkpoint has nothing to go on from.
 //
 // The files themselves are safe from a power cut. umbra waits until the disk
 // has a checkpoint or an image, and only then gives it its name. So a power cut
 // leaves each of them whole: the new one, or the one that it was to replace.
-// The resumed run skips the frames before the checkpoint's own, and their
-// images are all there. Only on a file system that cannot flush a directory may
+// The resumed run skips the frames that are finished, and their images are all
+// there. Only on a file system that cannot flush a directory may
 // the last ones be missing (include/umbra/base/bridge/oiio/oiio.h).
 //
 // Two other files own the rest. The layout of the file, and how a crash in the
@@ -136,6 +145,9 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/projection.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -152,8 +164,8 @@ enum class RunStop : std::uint8_t {
   kNone,
   // Stop with a checkpoint, to be resumed. SIGTERM and SIGTSTP ask it.
   kSuspend,
-  // Stop and keep nothing of the frame in progress. SIGINT asks it, once a
-  // second SIGINT confirms it
+  // Stop at once. Nothing more of the frame in progress is written, and nothing
+  // is deleted. SIGINT asks it, once a second SIGINT confirms it
   // (include/umbra/coordinator/run/cancel_confirmation.h).
   kCancel,
 };
@@ -258,6 +270,19 @@ struct CheckpointVar {
   std::vector<float> means;
 };
 
+// How a product's camera sees the frame. The product's image records it
+// (include/umbra/coordinator/image/product_file.h), and the coordinator node
+// learns it from a render node. The checkpoint keeps it, so that a resumed run
+// can write the image of a frame that needs no render node any more.
+struct CheckpointView {
+  // From the scene's world space to the camera's space.
+  base::math::Transformd<base::math::World, base::math::Camera> world_to_camera;
+  // From world space to a position in the image, in NDC.
+  base::math::Projectiond<base::math::World> world_to_ndc;
+  // The width of a pixel over its height, as the image records it.
+  double pixel_aspect_ratio = 1.0;
+};
+
 // One render product of a frame in progress, in a checkpoint.
 struct CheckpointProduct {
   // The product's file, with the frame's number in its name:
@@ -274,6 +299,8 @@ struct CheckpointProduct {
   base::quantity::SampleCount samples_per_pixel;
   // The passes that the product's means average.
   contract::film::PassRanges ranges;
+  // How its camera sees the frame. It means nothing for a product of no pass.
+  CheckpointView view;
   // The count plane of the product film: how many samples each pixel's means
   // average (include/umbra/contract/film/film_layout.h). It holds one float
   // per pixel of the data window, row by row from the window's top left.

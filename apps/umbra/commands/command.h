@@ -20,6 +20,8 @@
 //   1        a failure that umbra gives up on           "fatal: ..."
 //   2        a usage error: a command line or an        "error: ..."
 //            environment that umbra cannot accept
+//   3        a render reached the pass of --to-pass,
+//            and left frames with passes to render
 //   75       a render was suspended, and the same
 //            command resumes it
 //   130      a render was cancelled
@@ -53,6 +55,10 @@ namespace umbra::commands {
 inline constexpr int kExitSuccess = 0;
 inline constexpr int kExitFailure = 1;
 inline constexpr int kExitUsage = 2;
+// The exit status of a render that did all that --to-pass asks, and left at
+// least one frame unfinished. The same command without the option renders the
+// rest.
+inline constexpr int kExitUnfinished = 3;
 // The exit statuses of a render that stops early. A suspended render
 // leaves a checkpoint to resume from, and exits with EX_TEMPFAIL of
 // sysexits.h. A render cancelled by SIGINT exits with 128 + SIGINT. A shell

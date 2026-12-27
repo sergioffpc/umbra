@@ -112,6 +112,7 @@ FrameReport ReportOf(std::uint32_t samples,
       {.file = "beauty.exr",
        .pixels = base::quantity::PixelCount(4),
        .samples_per_pixel = base::quantity::SampleCount(samples),
+       .passes = base::quantity::PassCount(samples),
        .films = contract::film::PartialFilmCount(6),
        .denoise = std::nullopt,
        .write = {}});

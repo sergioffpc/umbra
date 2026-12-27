@@ -26,8 +26,8 @@
 // 4. Work out the frames that each run directory's name gives, and the name
 //    of the product's file at each. A name that is not among the frames
 //    gathered from that run is a frame that the run lacks, which is refused.
-// 5. Name the movie after the pattern. Two products with the same movie are
-//    refused.
+// 5. Name the movie after the scene and the pattern. Two products with the same
+//    movie are refused.
 // 6. Once every movie is planned, check that none exists. The error names all
 //    that do, so that the user deletes them at once.
 
@@ -253,13 +253,13 @@ bool IsSeparator(char letter) {
   return letter == '.' || letter == '_' || letter == '-' || letter == ' ';
 }
 
-// The name of the movie of the frames that `pattern` matches, for the
-// product `product`. It is the pattern's file name without its extension, its
-// frame tokens and the separators then left at its two ends, and with ".mp4".
-// Separators in the middle stay: "beauty.$F4.v2.exr" gives "beauty..v2.mp4".
+// The name of the product `product` in its movie's name, when `pattern` matches
+// its frames. It is the pattern's file name without its extension, its
+// frame tokens and the separators then left at its two ends. Separators in the
+// middle stay: "beauty.$F4.v2.exr" gives "beauty..v2".
 // When nothing is left, the last element of the product's path stands for the
 // name.
-std::string MovieName(std::string_view pattern, std::string_view product) {
+std::string ProductStem(std::string_view pattern, std::string_view product) {
   const std::string file_name =
       std::filesystem::path(pattern).filename().replace_extension().string();
   std::string stem;
@@ -277,7 +277,7 @@ std::string MovieName(std::string_view pattern, std::string_view product) {
   if (stem.empty()) {
     stem = std::string(product.substr(product.rfind('/') + 1));
   }
-  return stem + ".mp4";
+  return stem;
 }
 
 // A product with a frame token, as PlanMovies sees it.
@@ -294,6 +294,28 @@ struct Product {
   // implicit product. None for a product of the settings.
   std::optional<std::string> scene;
 };
+
+// What the names of the movies of one command share.
+struct MovieNaming {
+  // The scene's name, at their start.
+  std::string scene;
+  // The date and time at their end. Empty when every frame is finished.
+  std::string timestamp;
+};
+
+// The name of the movie of `product`, whose frames `pattern` matches. The movie
+// of the implicit product has the scene's name alone.
+std::string MovieName(const MovieNaming& naming, const Product& product,
+                      std::string_view pattern) {
+  std::string name = naming.scene;
+  if (!product.scene.has_value()) {
+    name += "-" + ProductStem(pattern, product.name);
+  }
+  if (!naming.timestamp.empty()) {
+    name += "-" + naming.timestamp;
+  }
+  return name + ".mp4";
+}
 
 // The layer that the movie of a product with `vars` shows by default. It is
 // the first denoised var, else the first color var, else none.
@@ -422,6 +444,19 @@ std::string FrameFileName(const Product& product, std::string_view pattern,
              : contract::product::ExpandFrame(pattern, time_code);
 }
 
+// What to do about a frame that `run` lacks. A run with a checkpoint goes on
+// from it. Any other has to be deleted to render again.
+std::string AdviceForMissing(const FoundRun& run) {
+  if (!run.checkpoints.empty()) {
+    return "The run has a checkpoint: running its render command again goes on "
+           "with it";
+  }
+  return std::format(
+      "The run may have been killed or cancelled, may still render, or may be "
+      "older than the product. If it ended too soon, {}",
+      coordinator::directory::RemoveToRenderAgain(run.directory));
+}
+
 // Checks that `gathered` holds, from the directory of `run`, every frame of
 // `product` that the directory's name gives. It stops at the first that is
 // missing. Fails with kInvalidArgument, naming the run directory and that
@@ -446,16 +481,13 @@ std::expected<void, Error> CheckEveryFrame(const Product& product,
     const std::string name = FrameFileName(product, files.pattern, time_code);
     const auto found = gathered.frames.find(name);
     if (found == gathered.frames.end() || found->second != files.directory) {
-      return std::unexpected(Error(
-          ErrorCode::kInvalidArgument,
-          std::format(
-              "encode: the run in '{}' lacks frame {} of {}, '{}'. The run may "
-              "have been killed or cancelled, may still render, or may be "
-              "older than the product. If it ended too soon, {}",
-              run.directory.string(),
-              time_code.value_or(base::quantity::TimeCode()), product.name,
-              name,
-              coordinator::directory::RemoveToRenderAgain(run.directory))));
+      return std::unexpected(
+          Error(ErrorCode::kInvalidArgument,
+                std::format("encode: the run in '{}' lacks frame {} of {}, "
+                            "'{}'. {}",
+                            run.directory.string(),
+                            time_code.value_or(base::quantity::TimeCode()),
+                            product.name, name, AdviceForMissing(run))));
     }
   }
   return {};
@@ -496,13 +528,13 @@ std::expected<void, Error> CheckGathered(const Product& product,
 }
 
 // Plans the movie of `product` in `settings`, beside the directories of `runs`
-// that hold its frames. Fails with kInvalidArgument when the product has no
-// frames, when two runs hold the same frame, or when a run lacks a frame that
-// its directory's name gives. Fails with kUnavailable when a directory cannot
-// be read.
+// that hold its frames. `naming` gives its name. Fails with kInvalidArgument
+// when the product has no frames, when two runs hold the same frame, or when a
+// run lacks a frame that its directory's name gives. Fails with kUnavailable
+// when a directory cannot be read.
 std::expected<PlannedMovie, Error> PlanMovie(
     const Product& product, const std::filesystem::path& settings,
-    std::span<const FoundRun> runs) {
+    std::span<const FoundRun> runs, const MovieNaming& naming) {
   const FrameFiles movie = FilesOf(product.pattern, settings);
   Gathered gathered;
   if (auto added =
@@ -522,7 +554,7 @@ std::expected<PlannedMovie, Error> PlanMovie(
   }
   return PlannedMovie{
       .product = product.name,
-      .file = movie.directory / MovieName(movie.pattern, product.name),
+      .file = movie.directory / MovieName(naming, product, movie.pattern),
       .frames = std::move(frames),
       .directories = std::move(gathered.directories),
       .layer = product.layer,
@@ -577,7 +609,8 @@ std::expected<void, Error> CheckNoMovieExists(
 
 std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
     const render::frontend::session::RenderPlan& plan, std::string_view scene,
-    const std::filesystem::path& settings, std::span<const FoundRun> runs) {
+    const std::filesystem::path& settings, std::span<const FoundRun> runs,
+    std::string_view timestamp) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);
   if (products.empty()) {
     return std::unexpected(
@@ -586,9 +619,13 @@ std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
                           "token, so there is no movie to make",
                           plan.settings)));
   }
+  const MovieNaming naming{
+      .scene = std::filesystem::path(scene).stem().string(),
+      .timestamp = std::string(timestamp),
+  };
   std::vector<PlannedMovie> movies;
   for (const Product& product : products) {
-    auto movie = PlanMovie(product, settings, runs);
+    auto movie = PlanMovie(product, settings, runs, naming);
     if (!movie.has_value()) {
       return std::unexpected(movie.error());
     }

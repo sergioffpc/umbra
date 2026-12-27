@@ -307,6 +307,17 @@ std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartExr(
   return parts;
 }
 
+std::expected<std::vector<ExrReadPart>, core::Error> ReadMultipartHeaders(
+    std::string_view file) {
+  auto parts = ReadMultipartExr(file);
+  if (parts.has_value()) {
+    for (ExrReadPart& part : *parts) {
+      part.pixels.clear();
+    }
+  }
+  return parts;
+}
+
 std::expected<ExrReadPart, core::Error> ReadFirstPartHeader(
     std::string_view file) {
   auto parts = ReadMultipartExr(file);

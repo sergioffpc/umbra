@@ -228,6 +228,7 @@ How a run is directed:
 | Render nodes and coordinator nodes prove a shared cluster token ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end proves that it holds it, by challenge and response, through libsodium's HMAC-SHA-256. It does so before any run crosses, and never sends the token. The messages are not encrypted: the network has to keep them private. |
 | Render nodes find their coordinator node by mDNS ([ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md)) | The coordinator node announces its cluster as a DNS-SD service, once it knows that the name is free. A render node browses for it. umbra speaks mDNS itself, with no daemon. |
 | A run directory's contents decide what a run does ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)) | A missing or empty run directory renders from the start. One with a checkpoint resumes. umbra refuses one that holds other files, and says to remove it. The coordinator node writes the checkpoint every 15 minutes, and a stats report for each frame. `--root` is the only option about the run directory. |
+| A frame can be seen before it is finished ([ADR 0090](adr/0090-a-frame-can-be-seen-before-it-is-finished.md)) | Each unfinished frame has a checkpoint of its own, and may have its images too, with fewer passes. `--to-pass` stops every frame of a run at a pass, and a suspend leaves the images of the frame it stops. The same command goes on from the checkpoints. |
 
 How umbra is written and shipped:
 
@@ -238,7 +239,7 @@ How umbra is written and shipped:
 | A bridge makes a dependency ergonomic, and is not a gateway to it ([ADR 0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [ADR 0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly. It goes through the dependency's bridge where the bridge offers what it needs. |
 | Diagnostic signals are handled in-process ([ADR 0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [ADR 0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes the stack of every thread, and umbra carries on. SIGQUIT writes them, and umbra dies ([Errors and diagnostics](#errors-and-diagnostics)). |
 | Releases are a chiseled image ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)) | The image holds only what umbra loads, with no shell and no package manager. |
-| Movies are encoded by FFmpeg with libaom ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md), [ADR 0084](adr/0084-color-samples-lie-on-the-top-left-pixel.md)) | `umbra encode` finds the completed runs of a scene and settings, and joins their frames. It encodes each product into one MP4 movie, in two passes: one measures the light, and one encodes. |
+| Movies are encoded by FFmpeg with libaom ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md), [ADR 0084](adr/0084-color-samples-lie-on-the-top-left-pixel.md), [ADR 0090](adr/0090-a-frame-can-be-seen-before-it-is-finished.md)) | `umbra encode` finds the runs of a scene and settings, and joins their frames, finished or not. It encodes each product into one MP4 movie, in two passes: one measures the light, and one encodes. |
 | `umbra stats` shows a run's report ([ADR 0073](adr/0073-umbra-stats-shows-a-runs-report.md), [ADR 0080](adr/0080-umbra-stats-draws-a-runs-frames.md), [ADR 0081](adr/0081-umbra-stats-takes-the-scene.md)) | A render ends with a short summary, and names the command that shows the rest. `umbra stats` takes the scene as `umbra encode` does. It joins the stats files of every run, lays out their figures one per line, and can compare them with those of other runs. |
 
 **The path tracer.** The problem: no path can visit every light and every
@@ -514,7 +515,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | --- | --- |
 | `umbra render` | It finds the run directory with `directory`, and has `run` direct the render. It forks the render node of its machine. With `--cluster`, it announces its cluster through `discovery`. It turns the stop signals into a suspend or a cancel, and the end of the run into an exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). |
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
-| `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that has not completed, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
+| `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that lacks the image of a frame, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
 | `umbra devices`, `version`, `help`, `completion` | They list the devices, as text or as JSON for the agents of a render farm, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
@@ -606,7 +607,7 @@ its headers. In the order of the drawing:
 | `device/cpu` | The CPU device, one per NUMA node. It finds what rays meet with Embree, in the node's memory, and renders on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX. It also reads each GPU's memory, slowdown and load from NVML, and renders on a machine without NVML too. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
-| `coordinator/checkpoint` | A run's checkpoint, the file from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). It is one multipart OpenEXR of the frame in progress. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
+| `coordinator/checkpoint` | A run's checkpoints, the files from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). Each is one multipart OpenEXR of one unfinished frame. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
 | `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
@@ -1114,7 +1115,10 @@ the denoise and write of the last. Both run beside the render:
                                            every pass of N is folded: kFrame N+1
 ```
 
-- The coordinator node announces N+1 once every product of N is folded.
+- The coordinator node announces N+1 once every product of N is folded. The
+  announcement of N names the frame that comes after it, for the render node to
+  sync ahead. That is N+1, unless N+1 needs no render, as when an earlier
+  process of the run finished it.
 - A thread of its own denoises N, on the CPU, and writes it, product by product
   (`src/coordinator/run/frame_write.h`). A product film stays N's until its
   file is written. Until then, the coordinator node grants no film of N+1 of
@@ -1391,7 +1395,7 @@ other. A word in brackets is a phase, a step that umbra times:
  open the stage, read the products       (welcomed, waits for the run)
    and the stage identity, close it
  reserve the product films                create the devices
- read the checkpoint, to resume
+ read the checkpoints, to resume
               ──── kRun ───────────────►  open the stage [load]
  compare the  ◄─── kReady: identity ────
  identities   ──── kAccepted ──────────►
@@ -1415,7 +1419,7 @@ other. A word in brackets is a phase, a step that umbra times:
               ──── kEnd ───────────────►  the run is over
               ◄─── kFigures of the last
  close the connections                    destroy the devices; the child exits
- delete the checkpoint, or keep it
+ delete the checkpoints of finished frames
  log the cluster map and the hints
  withdraw the cluster's name
  close the sockets, reap the child
@@ -1511,9 +1515,10 @@ on nothing, forks nothing, reads no hardware and creates nothing. It does not
 judge the run directory, which is the business of whatever runs the render,
 such as penumbra ([ADR
 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). The line only gives
-the kind of device of each checkpoint in the settings' directory, which it reads
-from the checkpoint's header. penumbra compares it with the kind of its job
-([ADR 0089](adr/0089-a-penumbra-job-uses-one-kind-of-device.md)). The fields are in
+the kind of device of each run directory with a checkpoint in the settings'
+directory, which it reads from the header of one. penumbra compares it with the
+kind of its job ([ADR
+0089](adr/0089-a-penumbra-job-uses-one-kind-of-device.md)). The fields are in
 [apps/umbra/README.md](../apps/umbra/README.md#checking-a-render-without-rendering-it).
 penumbra refuses the line of another build than its own. The two ship in one
 release, so the line is not a format that outlives a build ([Formats that
@@ -1654,11 +1659,10 @@ can stop early in two ways:
 
 - To **suspend** a run is to stop it so that it can go on later. SIGTERM and
   SIGTSTP (Ctrl-Z) ask for it. The same command resumes the run.
-- To **cancel** a run is to give it up. Two SIGINT (Ctrl-C) within 5 s ask for
-  it. Nothing of the frame in progress is kept. The frames already written
-  stay.
+- To **cancel** a run is to stop it at once. Two SIGINT (Ctrl-C) within 5 s ask
+  for it. Nothing more is written, and every file stays as it was.
 
-A **checkpoint** is the file that a run goes on from ([ADR
+A **checkpoint** is the file that a frame goes on from ([ADR
 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). The coordinator node
 writes it, since it holds all that a checkpoint needs, and asks no render node
 for anything ([ADR 0035](adr/0035-only-the-render-node-renders.md)).
@@ -1687,9 +1691,10 @@ rests 1 ms:
   thread of its own, `cancel watch`, reads the count until the first round
   (`src/coordinator/run/cancel_watch.h`).
 
-**The second Ctrl-C.** One slip must not throw hours of render away. So
-`CancelConfirmation` (`include/umbra/coordinator/run/cancel_confirmation.h`)
-looks at the count of SIGINT with the coordinator node's clock:
+**The second Ctrl-C.** One slip must not throw minutes of render on many
+machines away. So `CancelConfirmation`
+(`include/umbra/coordinator/run/cancel_confirmation.h`) looks at the count of
+SIGINT with the coordinator node's clock:
 
 1. A first SIGINT starts a pending cancel of 5 s. A notice counts down, at the
    end of the progress line, on a line of its own while no progress line shows,
@@ -1698,17 +1703,42 @@ looks at the count of SIGINT with the coordinator node's clock:
 3. Without a second one, the cancel lapses, and the next SIGINT asks anew.
 
 **How a run stops early.** In every case, a write of the frame before that
-still goes on ends first, before the checkpoint is written or deleted:
+still goes on ends first, before anything else is written:
 
 | What happens | What the coordinator node does | The run ends |
 |---|---|---|
-| Suspend | Hands out no more blocks, and sends `kStop` to every render node, and to each that joins. Each device finishes its batch. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint. | exit status 75 |
-| Cancel | Gives up the frame in progress, sends `kEnd` and deletes the checkpoint. | exit status 130 |
+| Suspend | Hands out no more blocks, and sends `kStop` to every render node, and to each that joins. Each device finishes its batch. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint, and then the images of the passes so far. | exit status 75 |
+| Cancel | Gives up the frame in progress and sends `kEnd`. It writes nothing of that frame, and deletes nothing. | exit status 130 |
 | The last render node is gone, without a cluster | Writes the checkpoint. | failed, resumable |
 | A frame cannot be denoised or written | Gives up the frame that renders, and writes the checkpoint of the frame that failed. | failed, resumable |
 
 If the last frame of the run is already whole when a stop is asked, the run
-completes instead. A run that completes deletes its checkpoint.
+completes instead. A run that completes leaves no checkpoint.
+
+**The files of a frame.** A checkpoint says that work is missing, and an image
+says that there is something to see. A frame may have both ([ADR
+0090](adr/0090-a-frame-can-be-seen-before-it-is-finished.md)):
+
+| The files of the frame | The frame |
+|---|---|
+| none | has not started |
+| `checkpoint.<frame>`, no image | is in progress, with nothing to see |
+| `checkpoint.<frame>`, and its images | is in progress, and can be seen |
+| the images of all its products, no checkpoint | is finished |
+
+The checkpoint is always on the disk before an unfinished image. So an image
+without a checkpoint is never one that lacks passes.
+
+**Stopping at a pass.** `umbra render --to-pass=<N>` stops every frame at pass
+N, for a look at the whole sequence. It is `RunRequest::to_pass`. The ledger of
+each product hands out no pass from N on, and the frame ends once those before N
+are folded. The write of the frame then saves its checkpoint, and denoises and
+writes its images, while the next frame renders. When a product is left with
+passes, the run ends with `RunFigures::unfinished` frames and exit status 3. The
+images say how many passes they hold, in the attribute `umbra:passes`
+(`include/umbra/coordinator/image/product_file.h`). So a later run knows whether
+an image is behind its checkpoint, and writes it again if so
+(`src/coordinator/run/run_start.h`).
 
 **The periodic checkpoint.** A crash leaves no time to write anything. So the
 coordinator node also writes a checkpoint every 15 minutes
@@ -1722,19 +1752,25 @@ coordinator node also writes a checkpoint every 15 minutes
 It makes the copy between two folds, so the copy is whole. The render nodes
 hear nothing of it (`src/coordinator/run/checkpoints.h`). A crash loses what
 rendered since the last checkpoint: about 15 minutes, or a little more when
-the checkpoint had to wait. Frames that finished after it render again.
+the checkpoint had to wait.
 
-**What a checkpoint holds.** Frames render one after another ([ADR
-0036](adr/0036-frames-render-one-after-another.md)), so it holds one frame. For
+**When a checkpoint goes.** The checkpoint of a finished frame has no more use
+for that frame. But it holds the run's identity, and a run directory with images
+and no checkpoint is refused. So it goes once the frame is reported and an unfinished
+frame has one, or once the run has completed. A run killed before the report
+then writes the frame's stats file when it resumes. The coordinator node writes
+the checkpoint of the next frame at once for this, even without a pass.
+
+**What a checkpoint holds.** It holds one frame. For
 each product, it holds the product film: the mean and the count of each pixel,
 and which passes they are of (`PassRanges`,
 `include/umbra/contract/film/pass_ranges.h`). So a checkpoint says exactly
 which passes are left to render.
 
-**Every frame is in its files or in the checkpoint.** The next frame already
-renders while a frame is written. A checkpoint of the next frame would replace
-the last one, and a frame not yet in its files would then be nowhere. Two
-rules prevent that:
+**Every frame is in its images or in a checkpoint.** The next frame already
+renders while a frame is written. If the run crashed after a checkpoint of the
+next frame, a frame not yet in its files would be nowhere. Two rules prevent
+that:
 
 - A periodic checkpoint waits until every product of the frame before is in
   its file, and the disk has that file.
@@ -1752,18 +1788,19 @@ A write may also fail, as on a full disk:
    frame that renders. What that frame had rendered is given up.
 3. It writes the checkpoint of the frame that failed
    (`FrameWrite::CheckpointOfFailed`, `src/coordinator/run/frame_write.h`). The
-   products already written hold no pass there, since their films serve the
-   next frame. A resumed run renders them again. It only writes the others.
+   products already written hold there only the passes of the checkpoint that
+   the frame went on from, if any, since their films serve the next frame. A
+   resumed run renders the rest of them again. It only writes the others.
 4. It ends the run with the error of the write, and makes no report of that
    frame.
 
-**The file.** It is an OpenEXR file named `checkpoint`, in the run directory,
-written through `bridge::oiio`
+**The file.** It is an OpenEXR file named `checkpoint.<frame>`, or `checkpoint`
+at the default time, in the run directory, written through `bridge::oiio`
 (`include/umbra/coordinator/checkpoint/checkpoint_file.h`). The new one is
 written beside the last one, flushed to the disk and renamed over it, so there
 is always a whole one, also after a loss of power. The images are written the
-same way (`include/umbra/base/bridge/oiio/oiio.h`). Every part names the run
-it is of:
+same way (`include/umbra/base/bridge/oiio/oiio.h`). Every part names the run it
+is of:
 
 - umbra's version and commit;
 - the scene and the render settings;
@@ -1775,7 +1812,8 @@ the OpenColorIO config names. So a resumed run does not notice when one of them
 has changed.
 
 `RunRequest` and `RunFigures` carry all this between the app and the
-coordinator node: `RunRequest::checkpoints` says where and how often,
+coordinator node: `RunRequest::directory` says where,
+`RunRequest::checkpoints` how often,
 `RunRequest::control` is the `RunControl`, `RunFigures::stopped` says how the
 run ended, and `RunFigures::checkpoints` has the figures of the writes.
 
@@ -1784,20 +1822,23 @@ run ended, and `RunFigures::checkpoints` has the figures of the writes.
 `umbra render` has no option to resume. It looks at what the run directory
 holds, and its path follows from what the run renders,
 `<root>/<scene>/<settings>/<frames>`. So the same command finds its own
-checkpoint and goes on from it
+checkpoints and goes on from them
 ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md),
 [ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). Each
 task of a render farm resumes its own run in this way. What the user sees is in
 [apps/umbra/README.md](../apps/umbra/README.md#resuming-a-render).
 
 ```text
- app: a `checkpoint` in the run directory ─► RunCheckpoints::start = kResume
+ app: a checkpoint in the run directory ─► RunCheckpoints::start = kResume
  coordinator node:
    read the stage's products and its identity
-   ReadCheckpoint ─► CheckSameRun ─► FirstFrameToRender
+   each checkpoint:
+     ReadCheckpointHeader ─► CheckSameRun ─► FrameOfCheckpoint
      │ a check fails: "the checkpoint cannot be resumed: ..."
      ▼
-   each product of the checkpoint's frame:
+   each frame: finished, far enough, or to render
+   each frame to render that has a checkpoint, in its turn: ReadCheckpoint
+   each product of that frame:
      check its file, samples, data window and vars
      PassLedger(samples per pixel, passes held): hands out the others
      ProductFilm::Resume: the checkpoint's film is the current buffer
@@ -1806,7 +1847,7 @@ task of a render farm resumes its own run in this way. What the user sees is in
 
 **The checks.** The samples of a checkpoint are of the scene as it was. Mixed
 with samples of another scene, they would give an image of neither. So the
-coordinator node compares the identity in the checkpoint with the current
+coordinator node compares the identity in every checkpoint with the current
 run's, and refuses at the first difference. The identity holds the kind of device
 too. It also refuses a checkpoint that
 it cannot read. No option overrides that. A refusal is a usage error, which
@@ -1814,11 +1855,15 @@ says to remove the run directory. umbra leaves the directory as it is.
 `include/umbra/coordinator/checkpoint/resume.h` owns these checks, and what
 they do not see.
 
-**Where the run goes on.** The run skips the frames before the checkpoint's.
-That frame is the frame in progress that `kRun` names to each render node, and
-the run replaces its stats file. The frames after it render whole. The
-coordinator node logs the run directory, the frame, and how many passes of
-each product the checkpoint holds.
+**Where the run goes on.** The run looks at the files of every frame
+(`src/coordinator/run/run_start.h`). It skips those that are finished. It goes
+on with each that has a checkpoint, and renders the others whole, all in the
+order of the frames. So the frames that a run renders need not follow each
+other, and `kFrame` tells the render nodes which one is next, for them to sync
+ahead. The headers are read at the start. The films, which may take gigabytes,
+are read when the frame's turn comes. The coordinator node logs the run
+directory, the first frame it goes on with, and how many passes of each product
+the checkpoint holds.
 
 **Only the missing passes.** The ledger is the coordinator node's record of
 where each pass is (`include/umbra/contract/pass/pass_ledger.h`). It starts
@@ -2207,14 +2252,16 @@ umbra encode scene.usda
      from the stage's layers                               session
    list the run directories of frames in                 coordinator/
      <root>/<scene>/<settings>; refuse if there is         directory
-     none, or if one holds a checkpoint
+     none
    for each product with a frame token in its name:      apps/umbra
      gather its frames from every run directory;           (movies.h)
      refuse a frame that two of them hold, and a
      directory that lacks a frame its name gives;
      choose its layer: the denoised var, else the
      color var, unless --layer names one
-   refuse if any <product>.mp4 exists, and name each     apps/umbra
+   warn of the frames that have a checkpoint, and        apps/umbra
+     put the time into the movies' names
+   refuse if any movie exists, and name each             apps/umbra
    for each movie: read the header of every frame;       movie,
      refuse frames that differ in rate, display            bridge::oiio
      window or pixel shape, have an odd size, lack
@@ -2224,10 +2271,10 @@ umbra encode scene.usda
    [measuring] for each frame: read its layer into       movie,
      the display window, convert it to PQ, and             bridge::oiio,
      measure its light                                     bridge::ocio
-   open <product>.mp4.tmp with MaxCLL and MaxFALL        bridge::ffmpeg
+   open <movie>.mp4.tmp with MaxCLL and MaxFALL          bridge::ffmpeg
    [encoding] for each frame: read and convert it        movie, and the
      again, into Y′CbCr 4:2:0, and append it               three bridges
-   finish the movie, and rename it <product>.mp4         bridge::ffmpeg
+   finish the movie, and rename it <movie>.mp4           bridge::ffmpeg
    log the movie's summary line                          apps/umbra
 ```
 
@@ -2971,6 +3018,7 @@ the progress and a JSON file per frame all show that one time
 | 0 | Success |
 | 1 | A failure that umbra gives up on |
 | 2 | A usage error: a command line or an environment that umbra cannot accept |
+| 3 | Every frame reached the pass of `--to-pass`, and some have passes left |
 | 75 | The render was suspended, and the same command resumes it |
 | 130 | The render was cancelled |
 
@@ -3388,7 +3436,7 @@ cost to anyone, and one-way when it cannot:
 | The greeting's layout: the frame's header, the numbers of `kHello` and `kWelcome`, and the greeting's magic, role, render node id and build, then a hello's host ([ADR 0077](adr/0077-a-hello-names-the-render-nodes-host.md)) | Every build, to refuse another naming both. A build of 0.5.0 or earlier reads a hello with a host as no greeting | `include/umbra/network/transport/frame.h`, `include/umbra/network/transport/message.h` | One-way. Builds on either side of the change no longer refuse each other clearly |
 | The mDNS service type, `_umbra._tcp` | Every build that browses the link | `include/umbra/network/discovery/cluster.h` | One-way. A render node no longer finds a coordinator node of an earlier build |
 | The TXT keys of a coordinator node's build, `version` and `commit` ([ADR 0070](adr/0070-the-txt-record-says-the-build.md)) | People and their scripts, through `avahi-browse`. No program of umbra's reads them | `include/umbra/network/discovery/cluster.h` | Two-way. No build reads them |
-| The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/coordinator/directory/`, `src/coordinator/checkpoint/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way. penumbra is released with umbra |
+| The run directory's file names: `checkpoint.<frame>`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/coordinator/directory/`, `src/coordinator/checkpoint/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way. penumbra is released with umbra |
 | The stats file's schema, its `schema` field | Scripts, run after run, and `umbra stats` of the same build | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way. `schema` is 1 while umbra is 0.X.Y, and a change keeps it. From 1.0, a change other than a new field bumps it |
 
 Two formats look as if they belonged here, and do not:

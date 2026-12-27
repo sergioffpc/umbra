@@ -1,5 +1,10 @@
 # A run directory's contents decide what a run does
 
+Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. The files
+of each frame say how far that frame is. A resumed run skips the frames that are
+finished, and goes on with each of the others from its own checkpoint. A cancel
+deletes no checkpoint.
+
 This decision revises:
 - docs/adr/0023-phases-are-timed-and-reported.md: every run writes its
   stats report, one `stats.<frame>.json` per frame. `--stats` is gone.
