@@ -1685,6 +1685,17 @@ class SuspendingDevice final : public device::pipeline::Device {
     return inner_.last_commit();
   }
 
+  void Guide(const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+                 field) override {
+    inner_.Guide(field);
+  }
+
+  std::expected<std::vector<contract::pass::LightSample>, base::core::Error>
+  Learn(const contract::product::FrameParameters& frame,
+        const contract::film::PassBatch& passes) override {
+    return inner_.Learn(frame, passes);
+  }
+
   std::expected<void, base::core::Error> Render(
       const contract::product::FrameParameters& frame,
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,
@@ -1828,6 +1839,100 @@ TEST_F(CoordinatorNodeTest,
     ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
+}
+
+// Runs frames 1 and 2 of GuidedStage, guided, into `out`, until the own
+// render node's device asks to suspend in the middle of frame 2.
+void SuspendGuided(const StageRender& local, const std::filesystem::path& out) {
+  network::transport::InMemoryNetwork network;
+  SteppedClock clock;
+  checkpoint::RunControl control;
+  SuspendingDevice suspending(control);
+  TestRenderNode node(network, out / "node", clock.AsClock(), {&suspending},
+                      "render-01", nullptr, nullptr, StillClock(),
+                      network::protocol::NodeOrigin::kForked);
+  RunRequest request{
+      .scene = local.scene().string(),
+      .settings = {},
+      .idle_gpus = {},
+      .directory = out.string(),
+      .time_codes = {base::quantity::TimeCode(1.0),
+                     base::quantity::TimeCode(2.0)},
+      .display = nullptr,
+      .writing = {},
+      .frame_ended = {},
+      .checkpoints = CheckpointsAt(RunStart::kNew),
+      .control = &control,
+  };
+  request.own = OwnRenderNode::kForked;
+  const auto figures = Coordinate(network, request, StillClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kLeft);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+  ASSERT_EQ(figures->frames.size(), 1U);
+  EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kGuided);
+}
+
+// Resumes the run that SuspendGuided suspended in `out`, with one render node
+// of `origin`. Expects every pass of frame 2 to be folded once, and returns
+// how frame 2 was guided.
+std::optional<GuidingOutcome> ResumeGuided(
+    const StageRender& local, const std::filesystem::path& out,
+    network::protocol::NodeOrigin origin) {
+  network::transport::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, out / "resumed", clock.AsClock(), {},
+                      "render-02", nullptr, nullptr, StillClock(), origin);
+  RunRequest request{
+      .scene = local.scene().string(),
+      .settings = {},
+      .idle_gpus = {},
+      .directory = out.string(),
+      .time_codes = {base::quantity::TimeCode(1.0),
+                     base::quantity::TimeCode(2.0)},
+      .display = nullptr,
+      .writing = {},
+      .frame_ended = {},
+      .checkpoints = CheckpointsAt(RunStart::kResume),
+      .control = nullptr,
+  };
+  request.own = origin == network::protocol::NodeOrigin::kForked
+                    ? OwnRenderNode::kForked
+                    : OwnRenderNode::kNone;
+  const auto figures = Coordinate(network, request, StillClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
+  if (!figures.has_value() || figures->frames.size() != 1) {
+    ADD_FAILURE() << (figures.has_value() ? "no frame"
+                                          : figures.error().message());
+    return std::nullopt;
+  }
+  for (const ProductFrameFigures& product : figures->products) {
+    const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
+    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
+        << product.file;
+  }
+  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0002"));
+  return figures->frames.front().guiding.outcome;
+}
+
+// A guided run suspended in the middle of a frame resumes, and folds every
+// pass of the frame once. With a render node of its own, the resumed frame
+// learns again and is guided. Without one, as with --devices=none,cpu, the
+// rest of the frame renders unguided.
+TEST_F(CoordinatorNodeTest, AGuidedRunResumesGuidedOrNot) {
+  auto local = StageRender::Open(GuidedStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path own = (*local)->directory() / "own";
+  const std::filesystem::path none = (*local)->directory() / "none";
+  std::filesystem::create_directories(own);
+  std::filesystem::create_directories(none);
+
+  SuspendGuided(**local, own);
+  EXPECT_EQ(ResumeGuided(**local, own, network::protocol::NodeOrigin::kForked),
+            GuidingOutcome::kGuided);
+  SuspendGuided(**local, none);
+  EXPECT_EQ(ResumeGuided(**local, none, network::protocol::NodeOrigin::kJoined),
+            GuidingOutcome::kNoOwnRenderNode);
 }
 
 // A frame whose write fails ends the run with the write's error, and the run

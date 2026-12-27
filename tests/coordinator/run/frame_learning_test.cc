@@ -24,14 +24,17 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
+#include "product_frame_state.h"
 #include "stage_render.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
@@ -337,6 +340,30 @@ TEST_F(FrameLearningTest, ACancelWhileLearningIsNoFailure) {
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kCancel);
 }
 
+// --to-pass counts the passes of the image alone: the eight passes of the
+// learning phase's small image do not count, and a run that stops at pass 2 of
+// 4 renders two passes of the image after them.
+TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
+  CoordinatorNodeRun run(4, 1, Cluster::kYes, [](RunRequest& request) {
+    request.own = OwnRenderNode::kForked;
+    request.to_pass = base::quantity::PassCount(2);
+  });
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(LearnBothRounds(own, FloorSamples(1.0F)).has_value());
+
+  RenderEveryPass(own, 2);
+  EXPECT_TRUE(own.NextBlock().IsEmpty());
+  EXPECT_TRUE(EndsOn(own));
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->unfinished.Value(), 1U);
+  ASSERT_EQ(figures->products.size(), 1U);
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 2U);
+}
+
 // A run without a render node of its own announces its frames unguided.
 TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
   CoordinatorNodeRun run(2, 1, Cluster::kYes);
@@ -370,6 +397,32 @@ TEST(FrameGuidingTest, OnlyACpuRunWithItsOwnRenderNodeIsGuided) {
             GuidingOutcome::kGpu);
   EXPECT_EQ(GuidingOf(none, contract::product::PathGuiding::kOn),
             GuidingOutcome::kNoOwnRenderNode);
+}
+
+// A product frame of camera prim `camera`, whose data window is `width` by
+// `height` pixels.
+std::unique_ptr<ProductFrameState> ProductOf(std::string camera,
+                                             std::int32_t width,
+                                             std::int32_t height) {
+  auto state = std::make_unique<ProductFrameState>();
+  state->product.camera_prim = std::move(camera);
+  state->product.window = {.first = {0, 0}, .end = {width, height}};
+  return state;
+}
+
+// A learning phase traces each camera prim once, through its product with the
+// largest data window, the first on a tie. Two products that look through
+// different cameras are both traced.
+TEST(FrameCamerasTest, EachCameraPrimIsTracedOnceAtItsLargest) {
+  std::vector<std::unique_ptr<ProductFrameState>> products;
+  products.push_back(ProductOf("/World/near", 100, 100));
+  products.push_back(ProductOf("/World/far", 50, 50));
+  products.push_back(ProductOf("/World/near", 200, 100));
+  products.push_back(ProductOf("/World/far", 50, 50));
+
+  EXPECT_EQ(CamerasOf(products),
+            (std::vector{base::quantity::ProductIndex(1),
+                         base::quantity::ProductIndex(2)}));
 }
 
 }  // namespace

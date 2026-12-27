@@ -232,6 +232,54 @@ std::expected<void, base::core::Error> RenderGuided(
   return (*render)->RenderFrame();
 }
 
+// Inserts `text` into `stage` before the first `at`.
+void InsertBefore(std::string& stage, std::string_view at,
+                  std::string_view text) {
+  stage.insert(stage.find(at), text);
+}
+
+// kDomeStage with a second camera, which looks the other way, at a second
+// plane, through a second product. The first plane lies at z = -250 cm, and
+// the second at z = +250 cm.
+std::string TwoCameraStage() {
+  std::string stage(kDomeStage);
+  InsertBefore(stage, "    def DomeLight \"sky\"", R"(    def Camera "back"
+    {
+        float focalLength = 50
+        float horizontalAperture = 20
+        float verticalAperture = 20
+        float2 clippingRange = (1, 100000)
+        float3 xformOp:rotateXYZ = (0, 180, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Mesh "wall" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/gray>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1000, -1000, 250), (1000, -1000, 250),
+                            (1000, 1000, 250), (-1000, 1000, 250)]
+    }
+
+)");
+  stage.replace(stage.find("rel products = </Render/product>"),
+                std::string_view("rel products = </Render/product>").size(),
+                "rel products = [</Render/product>, </Render/back>]");
+  InsertBefore(stage, "    def RenderVar \"color\"",
+               R"(    def RenderProduct "back"
+    {
+        rel camera = </World/back>
+        token productName = "back.exr"
+        rel orderedVars = [</Render/color>]
+    }
+
+)");
+  return stage;
+}
+
 class LearningRenderTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -319,6 +367,38 @@ TEST_F(LearningRenderTest, AFieldThatDoesNotReadFailsTheFrame) {
             std::string::npos)
       << rendered.error().message();
   EXPECT_TRUE(guidance.IsStopped());
+}
+
+// A round through two products of different cameras traces the small image
+// of each: its samples lie on the plane that each camera sees.
+TEST_F(LearningRenderTest, ARoundTracesEachCamera) {
+  device::cpu::CpuDevice cpu0(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 1> devices{&cpu0};
+  ScriptedGuidance guidance({
+      {.kind = GuidanceStep::Kind::kTrace,
+       .round = 0,
+       .products = {base::quantity::ProductIndex(0),
+                    base::quantity::ProductIndex(1)},
+       .field = {}},
+      {.kind = GuidanceStep::Kind::kRender,
+       .round = 0,
+       .products = {},
+       .field = {}},
+  });
+  auto render = StageRender::Open(TwoCameraStage(), devices);
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  (*render)->Guide(&guidance);
+
+  ASSERT_TRUE((*render)->RenderFrame().has_value());
+
+  const std::vector<LightSample> samples = guidance.SortedSamples();
+  const auto on_plane = [&samples](float sign) {
+    return std::ranges::count_if(samples, [sign](const LightSample& sample) {
+      return sign * sample.position.z() > 0.0F;
+    });
+  };
+  EXPECT_GE(on_plane(-1.0F), 8 * 8 * 4);
+  EXPECT_GE(on_plane(1.0F), 8 * 8 * 4);
 }
 
 }  // namespace
