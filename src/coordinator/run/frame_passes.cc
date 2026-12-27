@@ -213,7 +213,7 @@ void FramePasses::Serve(Member& member) {
     return;
   }
   TellEnded(member);
-  if (HandBlock(member) != nullptr) {
+  if (held_ == Held::kNo && HandBlock(member) != nullptr) {
     return;
   }
   const base::identity::RenderNodeId number = member.figures.number;

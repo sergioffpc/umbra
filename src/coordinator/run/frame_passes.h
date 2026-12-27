@@ -175,6 +175,16 @@ class FramePasses {
   // Forgets the block requests that wait, as the run starts to suspend.
   void DropWaitingRequests() { waiting_requests_.clear(); }
 
+  // Holds every block request from now on, until Release: a guided frame's
+  // passes go out only once the render nodes have the field to render with
+  // (include/umbra/contract/pass/learning.h).
+  void Hold() { held_ = Held::kYes; }
+  // Answers the requests held, and those that come from now on.
+  void Release() {
+    held_ = Held::kNo;
+    AnswerWaitingRequests();
+  }
+
  private:
   // Takes up `product_frame`, whose product film has just started, when it goes
   // on from a checkpoint. Shows the film, when it is that product frame's turn
@@ -285,6 +295,9 @@ class FramePasses {
   // The render nodes whose block request waits, by their ids, in the order
   // they asked.
   std::vector<base::identity::RenderNodeId> waiting_requests_;
+  // Whether the block requests are held (Hold).
+  enum class Held : std::uint8_t { kNo, kYes };
+  Held held_ = Held::kNo;
   // Which render nodes know of which products' ends, as pairs of the render
   // node's number and the product's index. A render node counts only when it
   // had committed the frame as it was told.

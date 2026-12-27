@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of a frame's learning phase on the coordinator node
+// (src/coordinator/run/frame_learning.h), with render nodes that the test
+// plays by hand (tests/coordinator/run/fake_render_node.h).
+//
+// The own render node sends light samples of a scene lit by one point light
+// above a floor, so that the field that the coordinator node trains has light
+// to learn. The checks:
+//
+// - The own render node traces two rounds, and every render node gets the
+//   field before any pass. A render node that joins later gets it too.
+// - Samples with no light render the frame unguided.
+// - Losing the own render node while it learns fails the run; a suspend or a
+//   cancel does not.
+// - Only a CPU run with a render node of its own is guided.
+
+#include "frame_learning.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "fake_render_node.h"
+#include "stage_render.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/render_product.h"
+#include "umbra/coordinator/checkpoint/checkpoint.h"
+#include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/coordinator/run/frame_report.h"
+#include "umbra/network/protocol/learning_messages.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/transport/message.h"
+
+namespace umbra::coordinator::run {
+namespace {
+
+using ::umbra::contract::pass::LightSample;
+using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
+using ::umbra::coordinator::run::scripted::FakeRenderNode;
+using ::umbra::network::protocol::FieldUse;
+using ::umbra::network::protocol::FrameGuiding;
+using ::umbra::network::transport::MessageKind;
+using ::umbra::render::frontend::session::StageRender;
+
+// The samples of each round that the own render node sends.
+constexpr std::size_t kSamples = 4096;
+
+// The samples of points of a floor, 2 m across, each lit by a point light
+// 2 m above its middle with `light`. Each direction points at the light, drawn
+// over the half of the directions above the floor.
+std::vector<LightSample> FloorSamples(float light) {
+  std::vector<LightSample> samples;
+  constexpr std::size_t kSide = 64;
+  for (std::size_t index = 0; index < kSamples; ++index) {
+    const float across =
+        -1.0F + (2.0F * static_cast<float>(index % kSide) / kSide);
+    const float deep =
+        -1.0F + (2.0F * static_cast<float>(index / kSide) / kSide);
+    const float length =
+        std::sqrt((across * across) + (deep * deep) + (2.0F * 2.0F));
+    samples.push_back({
+        .position = base::math::Pointf<base::math::World>(across, 0.0F, deep),
+        .direction = base::math::Vectorf<base::math::World>(
+            -across / length, 2.0F / length, -deep / length),
+        .light = light,
+        .density = 1.0F / (2.0F * std::numbers::pi_v<float>),
+        .distance = base::quantity::Meters<float>(length),
+    });
+  }
+  return samples;
+}
+
+// Makes a run's frames learn on the own render node, and stop through
+// `control`, if any.
+scripted::Configure Learning(
+    checkpoint::RunControl* UMBRA_NULLABLE control = nullptr) {
+  return [control](RunRequest& request) {
+    request.own = OwnRenderNode::kForked;
+    request.control = control;
+  };
+}
+
+// Reads the messages of `node` until kEnd. Returns whether it came.
+bool EndsOn(FakeRenderNode& node) {
+  for (scripted::Message message = node.Next();
+       message.kind != MessageKind::kNone; message = node.Next()) {
+    if (message.kind == MessageKind::kEnd) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Has `node` render every pass of frame 0, of `samples` passes, asking
+// for each block.
+void RenderEveryPass(FakeRenderNode& node, std::uint32_t samples) {
+  for (std::uint32_t folded = 0; folded < samples;) {
+    const scripted::Passes block = node.Ask(0);
+    if (block.first >= block.second) {
+      ADD_FAILURE() << "no block";
+      return;
+    }
+    node.SendFilm(0, block.first, block.second);
+    folded += block.second - block.first;
+  }
+}
+
+// Plays the own render node through both rounds of frame 0 with `samples`,
+// and returns the field of the render that it gets.
+std::optional<network::protocol::FieldMessage> LearnBothRounds(
+    FakeRenderNode& own, const std::vector<LightSample>& samples) {
+  const auto round0 = own.AwaitLearn();
+  EXPECT_TRUE(round0.has_value());
+  if (!round0.has_value()) {
+    return std::nullopt;
+  }
+  EXPECT_EQ(round0->round, contract::pass::RoundIndex(0));
+  EXPECT_EQ(round0->products, std::vector{base::quantity::ProductIndex(0)});
+  own.SendSamples(0, 0, samples);
+  const auto learning = own.AwaitField();
+  EXPECT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning &&
+              !learning->bytes.empty());
+  const auto round1 = own.AwaitLearn();
+  EXPECT_TRUE(round1.has_value() &&
+              round1->round == contract::pass::RoundIndex(1));
+  own.SendSamples(0, 1, samples);
+  return own.AwaitField();
+}
+
+class FrameLearningTest : public testing::Test {
+ protected:
+  static void SetUpTestSuite() {
+    ASSERT_TRUE(StageRender::Initialize().has_value());
+  }
+};
+
+// The own render node traces two rounds, and both render nodes get the field
+// of the render before a pass: the other render node's request waits until
+// then. The learning phase counts apart from the render phase.
+TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+  EXPECT_EQ(own.guiding(), FrameGuiding::kGuided);
+  EXPECT_EQ(other.guiding(), FrameGuiding::kGuided);
+  other.AskOnly(0);
+  EXPECT_TRUE(other.StaysQuiet());
+
+  const auto field = LearnBothRounds(own, FloorSamples(1.0F));
+
+  ASSERT_TRUE(field.has_value());
+  EXPECT_EQ(field->use, FieldUse::kRendering);
+  EXPECT_FALSE(field->bytes.empty());
+  const auto others = other.AwaitField();
+  ASSERT_TRUE(others.has_value());
+  EXPECT_EQ(others->bytes, field->bytes);
+  const contract::film::PassBatch block = other.NextBlock();
+  ASSERT_FALSE(block.IsEmpty());
+  other.SendFilm(0, block);
+  RenderEveryPass(other, 2 - block.size().Value());
+  EXPECT_TRUE(EndsOn(own));
+  EXPECT_TRUE(EndsOn(other));
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->frames.size(), 1U);
+  const GuidingReport& guiding = figures->frames.front().guiding;
+  EXPECT_EQ(guiding.outcome, GuidingOutcome::kGuided);
+  EXPECT_EQ(guiding.samples.Value(), 2 * kSamples);
+  EXPECT_GT(guiding.learning, contract::metric::PhaseTime::zero());
+  EXPECT_LE(figures->frames.front().render + guiding.learning,
+            figures->frames.front().time);
+}
+
+// A render node that joins once the field has gone out gets it after the
+// frame's announcement.
+TEST_F(FrameLearningTest, ARenderNodeThatJoinsLaterGetsTheField) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  const auto field = LearnBothRounds(own, FloorSamples(1.0F));
+  ASSERT_TRUE(field.has_value());
+
+  FakeRenderNode late(run, 1, 0, "render-02");
+  ASSERT_TRUE(late.Join().has_value());
+  ASSERT_EQ(late.AwaitFrame(), 0U);
+  const auto lates = late.AwaitField();
+
+  ASSERT_TRUE(lates.has_value());
+  EXPECT_EQ(lates->bytes, field->bytes);
+  RenderEveryPass(own, 2);
+  EXPECT_TRUE(EndsOn(own));
+  EXPECT_TRUE(EndsOn(late));
+  EXPECT_TRUE(run.Result().has_value());
+}
+
+// Samples that carry no light leave nothing to guide toward: after round 0,
+// every render node gets an empty field, and the frame renders unguided.
+TEST_F(FrameLearningTest, SamplesWithNoLightRenderTheFrameUnguided) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+
+  own.SendSamples(0, 0, FloorSamples(0.0F));
+  const auto field = own.AwaitField();
+
+  ASSERT_TRUE(field.has_value());
+  EXPECT_EQ(field->use, FieldUse::kRendering);
+  EXPECT_TRUE(field->bytes.empty());
+  RenderEveryPass(own, 2);
+  EXPECT_TRUE(EndsOn(own));
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->frames.size(), 1U);
+  EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kNoLight);
+}
+
+// The own render node lost while it learns fails the run, naming the frame:
+// no render node could render the frame with its field.
+TEST_F(FrameLearningTest, LosingTheOwnRenderNodeWhileItLearnsFailsTheRun) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+
+  own.Vanish();
+
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_NE(
+      figures.error().message().find("the learning phase of frame 0 failed"),
+      std::string::npos)
+      << figures.error().message();
+}
+
+// A suspend while the own render node learns stops the phase, and is no
+// failure: the render nodes are asked to stop, and the run suspends.
+TEST_F(FrameLearningTest, ASuspendWhileLearningIsNoFailure) {
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning(&control));
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+
+  control.Request(checkpoint::RunStop::kSuspend);
+  EXPECT_EQ(own.Next().kind, MessageKind::kStop);
+  own.Leave("asked to stop");
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+}
+
+// A cancel while the own render node learns ends the run at once, and is no
+// failure.
+TEST_F(FrameLearningTest, ACancelWhileLearningIsNoFailure) {
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning(&control));
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+  own.SendSamples(0, 0, FloorSamples(1.0F));
+
+  control.Request(checkpoint::RunStop::kCancel);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kCancel);
+}
+
+// A run without a render node of its own announces its frames unguided.
+TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes);
+  FakeRenderNode node(run, 1);
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  EXPECT_EQ(node.guiding(), FrameGuiding::kUnguided);
+  RenderEveryPass(node, 2);
+  EXPECT_TRUE(EndsOn(node));
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kOff);
+}
+
+// Only a frame of a CPU run that asks for guiding, with a render node of its
+// own, is guided. A GPU run is not, with no warning.
+TEST(FrameGuidingTest, OnlyACpuRunWithItsOwnRenderNodeIsGuided) {
+  RunRequest cpu;
+  cpu.own = OwnRenderNode::kForked;
+  RunRequest gpu = cpu;
+  gpu.kind = contract::metric::DeviceKind::kGpu;
+  RunRequest none;
+  none.own = OwnRenderNode::kNone;
+
+  EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOn),
+            FrameGuiding::kGuided);
+  EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOff),
+            FrameGuiding::kUnguided);
+  EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOn),
+            FrameGuiding::kUnguided);
+  EXPECT_EQ(GuidingOf(none, contract::product::PathGuiding::kOn),
+            FrameGuiding::kUnguided);
+}
+
+}  // namespace
+}  // namespace umbra::coordinator::run

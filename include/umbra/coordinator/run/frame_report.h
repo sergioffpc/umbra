@@ -89,6 +89,7 @@
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -211,6 +212,34 @@ struct ProductReport {
   contract::metric::WriteStatistics write;
 };
 
+// How the bounces of a frame's paths were guided
+// (include/umbra/contract/pass/learning.h).
+enum class GuidingOutcome : std::uint8_t {
+  // The frame rendered unguided, with no learning phase: umbra:pathGuiding
+  // is false, the run renders on GPUs, or it has no render node of its own.
+  kOff,
+  // The learning phase trained a field, and the frame rendered with it.
+  kGuided,
+  // The learning phase found no light: no sample of its paths carried any.
+  // The frame rendered unguided.
+  kNoLight,
+  // The run suspended or cancelled during the learning phase.
+  kStopped,
+};
+
+// The learning phase of a frame.
+struct GuidingReport {
+  // How the frame's paths were guided.
+  GuidingOutcome outcome = GuidingOutcome::kOff;
+  // The learning phase's time: from the own render node's commit of the
+  // frame until the field went to every render node. The frame's render
+  // phase starts after it. 0 with no learning phase.
+  contract::metric::PhaseTime learning{};
+  // The light samples that the coordinator node trained the field on, over
+  // every round.
+  contract::pass::LightSampleCount samples;
+};
+
 // A frame of a distributed render, once it is over.
 struct FrameReport {
   // The frame's number in the run.
@@ -223,6 +252,8 @@ struct FrameReport {
   // node, counts only in `time`. It is 0 when no render node committed the
   // frame.
   contract::metric::PhaseTime render{};
+  // The frame's learning phase, which comes before its render phase.
+  GuidingReport guiding;
   // The frame's whole time on the coordinator node, from its announcement to
   // the end of its last write.
   contract::metric::PhaseTime time{};

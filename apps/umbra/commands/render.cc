@@ -513,6 +513,9 @@ coordinator::run::RunRequest RunRequestOf(
       .cluster = request.cluster.cluster.has_value()
                      ? coordinator::run::Cluster::kYes
                      : coordinator::run::Cluster::kNo,
+      .own = HasOwnRenderNode(request)
+                 ? coordinator::run::OwnRenderNode::kForked
+                 : coordinator::run::OwnRenderNode::kNone,
       .checkpoints = CheckpointsOf(plan),
       .control = &run_control,
   };

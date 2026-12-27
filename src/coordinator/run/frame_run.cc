@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "frame_learning.h"
 #include "frame_measures.h"
 #include "frame_passes.h"
 #include "members.h"
@@ -136,6 +137,13 @@ std::expected<void, Error> FrameRun::BeginRound() {
   if (auto settled = (*settle_)(); !settled.has_value()) {
     return settled;
   }
+  const auto learned = learning_->Advance(*members_);
+  if (!learned.has_value()) {
+    return std::unexpected(learned.error());
+  }
+  if (*learned == Released::kYes) {
+    passes_.Release();
+  }
   passes_.Advance();
   return passes_.StartFree();
 }
@@ -156,6 +164,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
   const checkpoint::RunStop asked =
       control_ != nullptr ? control_->requested() : checkpoint::RunStop::kNone;
   if (asked == checkpoint::RunStop::kCancel) {
+    learning_->Stop();
     return FrameEnd::kCancelled;
   }
   if (asked != checkpoint::RunStop::kSuspend) {
@@ -172,6 +181,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
 
 void FrameRun::StartSuspending() {
   suspending_ = Suspending::kYes;
+  learning_->Stop();
   passes_.DropWaitingRequests();
   UMBRA_LOG_INFO(kCluster,
                  "Suspending: each render node sends its films and leaves");
@@ -242,6 +252,7 @@ void FrameRun::Lose(Member& member, std::string_view why) {
 
 void FrameRun::Announce(Member& member) const {
   members_->Send(member, *announced_);
+  learning_->Announce(member, *members_);
 }
 
 std::expected<void, Fault> FrameRun::Act(
@@ -268,6 +279,8 @@ std::expected<void, Fault> FrameRun::Act(
       return passes_.Hear(member, received.payload);
     case MessageKind::kFigures:
       return Figures(member, received.payload);
+    case MessageKind::kSamples:
+      return learning_->Samples(member, received.payload);
     default:
       UMBRA_LOG_DEBUG(kCluster, "a {} message of {} ignored",
                       network::transport::MessageKindName(received.kind),
@@ -306,6 +319,7 @@ std::expected<void, Fault> FrameRun::Committed(
         committed->devices, network::protocol::DeviceFit::kFits,
         &network::protocol::DeviceCommit::fit));
     View(committed->views);
+    learning_->Committed(member, *members_);
   }
   member.figures.commits.push_back(*std::move(committed));
   return {};
@@ -356,6 +370,7 @@ void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
     return;
   }
   member.figures.gone = std::string(why);
+  learning_->Gone(member, why);
   FrameMeasures::Taking& taking = measures_.TakingOf(member);
   FrameMeasures::StopTaking(member, taking);
   taking.loss = loss;

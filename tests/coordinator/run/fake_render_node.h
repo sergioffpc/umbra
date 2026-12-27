@@ -70,10 +70,12 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/film_sender.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -299,8 +301,10 @@ class FakeRenderNode {
       ADD_FAILURE() << identity_.error().message();
       return false;
     }
-    network::protocol::NodeReady join{
-        .devices = {}, .identity = *identity_, .load_time = {}};
+    network::protocol::NodeReady join{.devices = {},
+                                      .identity = *identity_,
+                                      .load_time = {},
+                                      .origin = origin_};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back({.name = CpuName(index),
                               .kind = contract::metric::DeviceKind::kCpu,
@@ -324,6 +328,9 @@ class FakeRenderNode {
     const std::uint32_t number =
         announced.has_value() ? announced->frame.Value() : 0;
     frame_ = number;
+    guiding_ = announced.has_value()
+                   ? announced->guiding
+                   : network::protocol::FrameGuiding::kUnguided;
     network::protocol::CommittedFrame committed{
         .frame = base::quantity::FrameIndex(number),
         .devices = {},
@@ -522,6 +529,76 @@ class FakeRenderNode {
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 
+  // Joins as the coordinator node's own render node, the one that `umbra
+  // render` forks, which learns the guiding fields. Call it before Join.
+  void BeOwn() { origin_ = network::protocol::NodeOrigin::kForked; }
+
+  // Whether the frame AwaitFrame took is guided, as its announcement said.
+  [[nodiscard]] network::protocol::FrameGuiding guiding() const {
+    return guiding_;
+  }
+
+  // The next kLearn. Fails the test, and returns none, when another message
+  // comes, or none does.
+  std::optional<network::protocol::LearnRound> AwaitLearn() {
+    const Message learn = Next();
+    EXPECT_EQ(learn.kind, MessageKind::kLearn);
+    auto read = network::protocol::ReadLearn(learn.payload);
+    if (!read.has_value()) {
+      ADD_FAILURE() << "no round";
+      return std::nullopt;
+    }
+    return *std::move(read);
+  }
+
+  // The next field, from its kField chunks. Fails the test, and returns
+  // none, when another message comes first, or none does.
+  std::optional<network::protocol::FieldMessage> AwaitField() {
+    network::protocol::FieldAssembly assembly;
+    while (true) {
+      const Message chunk = Next();
+      EXPECT_EQ(chunk.kind, MessageKind::kField);
+      auto read = network::protocol::ReadField(chunk.payload);
+      if (chunk.kind != MessageKind::kField || !read.has_value()) {
+        ADD_FAILURE() << "no field";
+        return std::nullopt;
+      }
+      auto added = assembly.Add(*std::move(read));
+      if (!added.has_value()) {
+        ADD_FAILURE() << added.error().message();
+        return std::nullopt;
+      }
+      if (added->has_value()) {
+        return **std::move(added);
+      }
+    }
+  }
+
+  // Sends `samples` of round `round` of frame `frame`, in chunks, the last
+  // one saying that the round is traced.
+  void SendSamples(std::uint32_t frame, std::uint32_t round,
+                   std::span<const contract::pass::LightSample> samples) {
+    constexpr std::size_t kPerChunk = network::protocol::kSampleChunkBytes /
+                                      network::protocol::kLightSampleBytes;
+    for (std::size_t first = 0; first == 0 || first < samples.size();
+         first += kPerChunk) {
+      const auto part =
+          samples.subspan(first, std::min(kPerChunk, samples.size() - first));
+      EXPECT_TRUE(network::protocol::Send(
+                      *control(),
+                      network::protocol::SampleChunk{
+                          .frame = base::quantity::FrameIndex(frame),
+                          .round = contract::pass::RoundIndex(round),
+                          .traced = base::quantity::PassCount(4),
+                          .part = first + part.size() == samples.size()
+                                      ? network::protocol::ChunkPart::kLast
+                                      : network::protocol::ChunkPart::kMore,
+                          .samples = {part.begin(), part.end()},
+                      })
+                      .has_value());
+    }
+  }
+
   // Sends a heartbeat of frame `frame`, with no pass finished.
   void Beat(std::uint32_t frame) { BeatWith(frame, {}); }
 
@@ -711,6 +788,12 @@ class FakeRenderNode {
 
   // The run's network, which outlives the render node.
   network::transport::InMemoryNetwork* network_;
+  // How the render node joins: as the coordinator node's own, or not.
+  network::protocol::NodeOrigin origin_ =
+      network::protocol::NodeOrigin::kJoined;
+  // Whether the frame AwaitFrame took last is guided.
+  network::protocol::FrameGuiding guiding_ =
+      network::protocol::FrameGuiding::kUnguided;
   // The stage identity the render node joins with.
   std::expected<contract::provenance::StageIdentity, base::core::Error>
       identity_;

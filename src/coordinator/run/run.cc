@@ -56,6 +56,7 @@
 #include <vector>
 
 #include "checkpoints.h"
+#include "frame_learning.h"
 #include "frame_run.h"
 #include "frame_write.h"
 #include "members.h"
@@ -129,6 +130,7 @@ void StopPhases(
 }  // namespace
 
 std::expected<RunFigures, Error> Run::Render() {
+  WarnIfNoneLearns(*request_, read_->guiding);
   RunFigures figures;
   for (const contract::film::ProductFilm& product_film : product_films_) {
     figures.film_bytes.push_back(product_film.reserved_bytes());
@@ -636,41 +638,53 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
     const FilmRelease& previous) {
   PendingReport pending = PendingOf(frame, product_frames);
   BeginProgress(product_frames);
-  const network::protocol::FrameAnnouncement announced =
+  network::protocol::FrameAnnouncement announced =
       AnnouncementOf(frame, next, product_frames);
+  announced.guiding = GuidingOf(*request_, read_->guiding.at(frame.Position()));
+  FrameLearning learning(frame, announced.guiding, CamerasOf(product_frames),
+                         request_->awaited);
   members_->SetCurrentFrame(frame);
   Announce(announced);
   FrameRun run(announced, *members_, product_frames,
-               {
-                   .product_films = &product_films_,
-                   .previous = &previous,
-                   .pace = &pace_,
-                   .cluster = request_->cluster,
-                   .awaited = &request_->awaited,
-                   .control = request_->control,
-                   .confirmation = confirmation_,
-                   .checkpoints = checkpoints_.get(),
-                   .book = &book_,
-                   .settle = &settle_,
-               },
-               request_->display);
+               SharesOf(previous, learning), request_->display);
   const auto ended = run.Run();
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
-  // The render phase starts at the frame's first commit, so that what comes
-  // before it, such as a render node's start, counts in the frame's time
-  // alone. A frame that no render node committed rendered nothing.
+  // The render phase starts at the frame's first commit, or once the
+  // learning phase has sent the field, so that what comes before it, such as
+  // a render node's start, counts in the frame's time alone. A frame that no
+  // render node committed rendered nothing.
   const std::optional<std::chrono::steady_clock::time_point> committed =
       run.first_committed();
-  pending.report.render = committed.has_value()
-                              ? std::chrono::steady_clock::now() - *committed
-                              : contract::metric::PhaseTime::zero();
+  pending.report.render =
+      committed.has_value()
+          ? std::chrono::steady_clock::now() -
+                std::max(*committed, learning.ended().value_or(*committed))
+          : contract::metric::PhaseTime::zero();
+  pending.report.guiding = learning.report();
   pending.report.render_nodes = run.Result();
   return FrameRan{
       .end = *ended,
       .why = run.abandoned(),
       .pending = std::move(pending),
+  };
+}
+
+FrameShares Run::SharesOf(const FilmRelease& previous,
+                          FrameLearning& learning) {
+  return {
+      .product_films = &product_films_,
+      .previous = &previous,
+      .pace = &pace_,
+      .cluster = request_->cluster,
+      .awaited = &request_->awaited,
+      .control = request_->control,
+      .confirmation = confirmation_,
+      .checkpoints = checkpoints_.get(),
+      .book = &book_,
+      .settle = &settle_,
+      .learning = &learning,
   };
 }
 

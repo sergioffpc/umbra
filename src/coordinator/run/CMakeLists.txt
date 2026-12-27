@@ -12,6 +12,7 @@ umbra_add_module(
   device_report.cc
   film_display.cc
   film_interval.cc
+  frame_learning.cc
   frame_measures.cc
   frame_passes.cc
   frame_report.cc
@@ -26,6 +27,7 @@ umbra_add_module(
   run_start.cc
   DEPENDS
   base::bridge::json
+  base::bridge::openpgl
   base::bridge::oiio
   base::bridge::usd
   base::core

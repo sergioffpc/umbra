@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "checkpoints.h"
+#include "frame_learning.h"
 #include "frame_measures.h"
 #include "frame_passes.h"
 #include "frame_write.h"
@@ -113,7 +114,8 @@ using Settle = std::function<std::expected<void, base::core::Error>()>;
 // - `confirmation`: what confirms a cancel;
 // - `checkpoints`: the run's checkpoints, if any;
 // - `book`: where the figures of the render nodes go;
-// - `settle`: what the run does between two rounds.
+// - `settle`: what the run does between two rounds;
+// - `learning`: the frame's learning phase (frame_learning.h).
 struct FrameShares {
   std::vector<contract::film::ProductFilm>* product_films;
   const FilmRelease* previous;
@@ -125,6 +127,7 @@ struct FrameShares {
   Checkpoints* UMBRA_NULLABLE checkpoints;
   FrameBook* book;
   const Settle* settle;
+  FrameLearning* learning;
 };
 
 // How a frame ended, when it did not fail.
@@ -174,10 +177,15 @@ class FrameRun {
         checkpoints_(shares.checkpoints),
         book_(shares.book),
         settle_(shares.settle),
+        learning_(shares.learning),
         measures_(announced.frame, members, *shares.pace),
         passes_(announced.frame, members, product_frames, *shares.product_films,
                 *shares.previous, *shares.pace, shares.control, display,
-                measures_) {}
+                measures_) {
+    if (learning_->IsHolding()) {
+      passes_.Hold();
+    }
+  }
 
   // Runs the frame, round after round, until it ends. A render node that joins
   // meanwhile is told of the frame.
@@ -223,6 +231,8 @@ class FrameRun {
 
   // Does what is due at the start of a round:
   // - what the run does between two rounds (Settle);
+  // - moves the learning phase on, and answers the block requests it held
+  //   once the field has gone out. Fails as the learning phase fails;
   // - moves the display and the progress line on;
   // - starts each product whose product film the write of the frame before has
   //   freed.
@@ -327,6 +337,7 @@ class FrameRun {
   Checkpoints* UMBRA_NULLABLE checkpoints_;
   FrameBook* book_;
   const Settle* settle_;
+  FrameLearning* learning_;
   // Whether the products have their views of the frame, from a render
   // node's commit of it.
   enum class Viewed : std::uint8_t { kNo, kYes };

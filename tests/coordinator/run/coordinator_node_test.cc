@@ -392,6 +392,8 @@ class SessionStage final : public network::service::NodeStage {
 // - It connects only once the run of `after`, if set, has ended.
 // - `silence` is the clock by which it judges the coordinator node silent. By
 //   default that clock stands still, as StillClock does.
+// - `origin` says whether it is the coordinator node's own render node,
+//   which learns the guiding fields.
 class TestRenderNode {
  public:
   TestRenderNode(network::transport::InMemoryNetwork& network,
@@ -400,8 +402,11 @@ class TestRenderNode {
                  std::vector<device::pipeline::Device*> devices = {},
                  std::string host = "render-01", Rendezvous* meeting = nullptr,
                  const TestRenderNode* after = nullptr,
-                 network::protocol::Clock silence = StillClock())
+                 network::protocol::Clock silence = StillClock(),
+                 network::protocol::NodeOrigin origin =
+                     network::protocol::NodeOrigin::kJoined)
       : host_(std::move(host)),
+        origin_(origin),
         directory_(std::move(directory)),
         devices_(devices.empty()
                      ? std::vector<device::pipeline::Device*>{&device_}
@@ -437,7 +442,7 @@ class TestRenderNode {
       ADD_FAILURE() << link.error().message();
       return;
     }
-    network::service::RenderNode node{.devices = {}};
+    network::service::RenderNode node{.devices = {}, .origin = origin_};
     for (const device::pipeline::Device* const device : devices_) {
       node.devices.push_back({.name = std::string(device->name()),
                               .kind = contract::metric::DeviceKind::kCpu,
@@ -463,6 +468,8 @@ class TestRenderNode {
 
   // The name of the render node's machine.
   std::string host_;
+  // Whether it is the coordinator node's own render node.
+  network::protocol::NodeOrigin origin_;
   // The directory that stands for the one the render node runs in.
   std::filesystem::path directory_;
   // The device of a render node that is given none.
@@ -1546,6 +1553,105 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
     ASSERT_TRUE(RenderAsInRun(**local, frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
+}
+
+// MovingStage under a dome as well, so that light reaches the ball from
+// every side and a bounce off it finds light: its learning phase trains a
+// field.
+std::string GuidedStage() {
+  std::string stage = MovingStage();
+  const std::string_view sun = "    def DistantLight \"sun\"";
+  stage.insert(stage.find(sun), R"(    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.5
+    }
+
+)");
+  return stage;
+}
+
+// Renders frame 1 of GuidedStage, guided, into `out`, with the own render
+// node on `own` devices and `others` more render nodes. Returns how the
+// frame was guided.
+std::optional<GuidingOutcome> RenderGuided(const StageRender& local,
+                                           const std::filesystem::path& out,
+                                           std::size_t own,
+                                           std::size_t others) {
+  std::filesystem::create_directories(out);
+  network::transport::InMemoryNetwork network;
+  SteppedClock clock;
+  Rendezvous meeting(static_cast<int>(1 + others));
+  std::vector<std::unique_ptr<device::cpu::CpuDevice>> devices;
+  std::vector<device::pipeline::Device*> owns;
+  for (std::size_t index = 0; index < own; ++index) {
+    owns.push_back(devices
+                       .emplace_back(std::make_unique<device::cpu::CpuDevice>(
+                           base::identity::NumaNode{0}))
+                       .get());
+  }
+  TestRenderNode forked(network, out / "own", clock.AsClock(), owns,
+                        "render-01", &meeting, nullptr, StillClock(),
+                        network::protocol::NodeOrigin::kForked);
+  std::vector<std::unique_ptr<TestRenderNode>> joined;
+  for (std::size_t index = 0; index < others; ++index) {
+    joined.push_back(std::make_unique<TestRenderNode>(
+        network, out / std::format("node{}", index), clock.AsClock(),
+        std::vector<device::pipeline::Device*>{},
+        std::format("render-{:02}", index + 2), &meeting));
+  }
+  RunRequest request{
+      .scene = local.scene().string(),
+      .settings = {},
+      .idle_gpus = {},
+      .directory = out.string(),
+      .time_codes = {base::quantity::TimeCode(1.0)},
+      .display = nullptr,
+      .writing = {},
+      .frame_ended = {},
+  };
+  request.own = OwnRenderNode::kForked;
+  const auto figures = Coordinate(network, request, StillClock());
+  EXPECT_EQ(forked.Join(), network::service::RunEnd::kRunEnded);
+  for (const std::unique_ptr<TestRenderNode>& node : joined) {
+    EXPECT_EQ(node->Join(), network::service::RunEnd::kRunEnded);
+  }
+  if (!figures.has_value() || figures->frames.size() != 1) {
+    ADD_FAILURE() << (figures.has_value() ? "no frame"
+                                          : figures.error().message());
+    return std::nullopt;
+  }
+  return figures->frames.front().guiding.outcome;
+}
+
+// The color of the beauty of frame 1 that a run wrote into `out`.
+std::vector<float> BeautyIn(const std::filesystem::path& out) {
+  const auto beauty =
+      base::bridge::oiio::ReadMultipartExr((out / "beauty.0001.exr").string());
+  if (!beauty.has_value()) {
+    ADD_FAILURE() << beauty.error().message();
+    return {};
+  }
+  return VarOf(beauty->at(0), "color",
+               contract::product::RenderVarSource::kColor, 4);
+}
+
+// A guided frame renders the same image, up to float rounding, whatever the
+// number of render nodes and of devices: the own render node's samples, and
+// so the field, do not depend on how many devices trace them, and every
+// render node renders each pass with the same field.
+TEST_F(CoordinatorNodeTest,
+       AGuidedFrameIsTheSameWhateverTheRenderNodesAndDevices) {
+  auto local = StageRender::Open(GuidedStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path alone = (*local)->directory() / "alone";
+  const std::filesystem::path many = (*local)->directory() / "many";
+
+  EXPECT_EQ(RenderGuided(**local, alone, 1, 0), GuidingOutcome::kGuided);
+  EXPECT_EQ(RenderGuided(**local, many, 2, 1), GuidingOutcome::kGuided);
+
+  const std::vector<float> one = BeautyIn(alone);
+  ASSERT_FALSE(one.empty());
+  ExpectSameImage(BeautyIn(many), one, "guided color");
 }
 
 // A CPU device that asks the run to suspend in the middle of a frame. It asks

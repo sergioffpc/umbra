@@ -90,6 +90,7 @@
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
+#include "umbra/network/protocol/learning_messages.h"  // IWYU pragma: keep, for Send.
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -117,6 +118,9 @@ struct Member {
   // - gone: it was accepted, and was lost or left since.
   enum class State : std::uint8_t { kJoining, kAccepted, kGone };
   State state = State::kJoining;
+  // How the render node came to the run, as its kReady said: the coordinator
+  // node's own render node is the one that `umbra render` forked.
+  network::protocol::NodeOrigin origin = network::protocol::NodeOrigin::kJoined;
   // The number of devices that fit the current frame, once the render node
   // has committed the frame.
   std::optional<std::uint32_t> fit;
@@ -271,6 +275,10 @@ class Members {
   // Whether a render node is on its way into the run: it has connected, and is
   // not accepted, refused or lost yet.
   [[nodiscard]] bool HasJoining() UMBRA_EXCLUDES(mutex_);
+
+  // The coordinator node's own render node, the one that `umbra render`
+  // forked, once it is accepted: live, or gone since. Null before.
+  [[nodiscard]] const Member* UMBRA_NULLABLE Own() const;
 
   // Whether a render node was lost while no frame was in progress for it:
   // before it joined, or between two frames (Lose). A render node that was
