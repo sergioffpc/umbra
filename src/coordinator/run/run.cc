@@ -78,7 +78,6 @@
 #include "umbra/coordinator/run/cluster_map.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
-#include "umbra/coordinator/run/product_progress.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -637,7 +636,6 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
     std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
     const FilmRelease& previous) {
   PendingReport pending = PendingOf(frame, product_frames);
-  BeginProgress(product_frames);
   network::protocol::FrameAnnouncement announced =
       AnnouncementOf(frame, next, product_frames);
   const GuidingOutcome guiding =
@@ -733,21 +731,6 @@ std::expected<void, Error> Run::Joined(RunFigures& figures) {
   figures.products.insert(figures.products.end(), written->begin(),
                           written->end());
   return {};
-}
-
-void Run::BeginProgress(
-    std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
-  for (const std::unique_ptr<ProductFrameState>& product_frame :
-       product_frames) {
-    product_frame->phase = std::make_unique<base::diagnostic::ProgressPhase>(
-        std::format("Rendering {}", product_frame->product.file), "spp",
-        product_frame->wanted.Value(), base::diagnostic::ProgressRate::kShown,
-        base::diagnostic::ProgressLine::kLater);
-    product_frame->progress = ProductProgress(product_frame->phase.get());
-    if (product_frame->resumed != nullptr) {
-      product_frame->progress.Resumed(product_frame->resumed->ranges.passes());
-    }
-  }
 }
 
 network::protocol::FrameAnnouncement Run::AnnouncementOf(

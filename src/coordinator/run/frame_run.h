@@ -184,6 +184,8 @@ class FrameRun {
                 measures_) {
     if (learning_->IsHolding()) {
       passes_.Hold();
+    } else {
+      passes_.BeginProgress();
     }
   }
 

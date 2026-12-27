@@ -528,9 +528,10 @@ What a frame learns is its **guiding field**. Each frame learns it in a
 4. The coordinator node sends the field to every render node, also to one
    that joins later. Every pass of the frame renders with it.
 
-At 4K, the phase takes about half a pass of the image. The small images go
-nowhere: not into the images, the checkpoint or a file. `--to-pass` counts
-the passes of the image alone.
+The phase has a progress line of its own, before those of the products, and
+its time is not in the render's. The small images go nowhere: not into the
+images, the checkpoint or a file. `--to-pass` counts the passes of the image
+alone.
 
 A frame renders unguided:
 

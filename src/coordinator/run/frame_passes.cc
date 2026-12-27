@@ -47,6 +47,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
@@ -59,6 +60,7 @@
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/coordinator/run/product_progress.h"
 #include "umbra/network/protocol/protocol.h"
 
 namespace umbra::coordinator::run {
@@ -514,7 +516,31 @@ std::expected<void, Fault> FramePasses::Hear(
   return {};
 }
 
+void FramePasses::Release() {
+  held_ = Held::kNo;
+  BeginProgress();
+  AnswerWaitingRequests();
+}
+
+void FramePasses::BeginProgress() {
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       *product_frames_) {
+    product_frame->phase = std::make_unique<base::diagnostic::ProgressPhase>(
+        std::format("Rendering {}", product_frame->product.file), "spp",
+        product_frame->wanted.Value(), base::diagnostic::ProgressRate::kShown,
+        base::diagnostic::ProgressLine::kLater);
+    product_frame->progress = ProductProgress(product_frame->phase.get());
+    if (product_frame->resumed != nullptr) {
+      product_frame->progress.Resumed(product_frame->resumed->ranges.passes());
+    }
+  }
+}
+
 void FramePasses::Advance() {
+  // A held frame's products have no progress line yet.
+  if (held_ == Held::kYes) {
+    return;
+  }
   while (shown_.Position() < product_frames_->size()) {
     ProductFrameState& product_frame = *product_frames_->at(shown_.Position());
     if (turn_ == Turn::kWaiting) {

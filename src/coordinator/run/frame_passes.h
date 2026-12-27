@@ -178,12 +178,18 @@ class FramePasses {
   // Holds every block request from now on, until Release: a guided frame's
   // passes go out only once the render nodes have the field to render with
   // (include/umbra/contract/pass/learning.h).
+  // The products' progress lines wait meanwhile, so that their times leave
+  // out the learning phase.
   void Hold() { held_ = Held::kYes; }
-  // Answers the requests held, and those that come from now on.
-  void Release() {
-    held_ = Held::kNo;
-    AnswerWaitingRequests();
-  }
+  // Begins the products' progress (BeginProgress), and answers the requests
+  // held, and those that come from now on.
+  void Release();
+
+  // Gives each product frame its line "Rendering <file>", and the progress
+  // that counts into it. A product that goes on from a checkpoint starts with
+  // the passes of the checkpoint. The frame calls it once, as its passes may
+  // first go out: at once, or at Release for a frame held.
+  void BeginProgress();
 
  private:
   // Takes up `product_frame`, whose product film has just started, when it goes

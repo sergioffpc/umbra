@@ -334,12 +334,6 @@ class Run {
   [[nodiscard]] std::expected<void, base::core::Error> Joined(
       RunFigures& figures);
 
-  // Gives each of `product_frames` its line "Rendering <file>", and the
-  // progress that counts into it. A product that goes on from a checkpoint
-  // starts with the passes of the checkpoint.
-  static void BeginProgress(
-      std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
-
   // The announcement of frame `frame`, which `next` follows. It names the
   // products of `product_frames` by the paths of their prims.
   [[nodiscard]] network::protocol::FrameAnnouncement AnnouncementOf(

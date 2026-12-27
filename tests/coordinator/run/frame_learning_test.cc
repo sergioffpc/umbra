@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -169,7 +170,7 @@ class FrameLearningTest : public testing::Test {
 // The own render node traces two rounds, and both render nodes get the field
 // of the render before a pass: the other render node's request waits until
 // then. The learning phase counts apart from the render phase, and shows in
-// the progress as a phase of two rounds.
+// the progress as a phase of eight passes, before the product's line.
 TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const ProgressCapture shown;
   CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
@@ -223,6 +224,18 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   EXPECT_EQ(events.back().done, 8U);
   ASSERT_EQ(events.back().sizes.size(), 3U);
   EXPECT_EQ(events.back().sizes.front(), "8192 samples");
+  // The product's line begins after the learning phase's ends, so that its
+  // time leaves the phase out.
+  const std::vector<ProgressEvent> all = shown.Events();
+  const auto learned = std::ranges::find_if(all, [](const ProgressEvent& e) {
+    return e.kind == ProgressEvent::Kind::kFinished &&
+           e.text.starts_with("Learning light");
+  });
+  const auto rendering = std::ranges::find_if(all, [](const ProgressEvent& e) {
+    return e.kind == ProgressEvent::Kind::kBegan &&
+           e.text.starts_with("Rendering");
+  });
+  EXPECT_LT(learned, rendering);
 }
 
 // A render node that joins once the field has gone out gets it after the
