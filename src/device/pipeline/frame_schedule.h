@@ -18,8 +18,8 @@
 //   what happens                       slot of 0     slot of 1
 //   the frame is added                 2, waiting    2, waiting
 //   cpu0 starts product 0              2, started    2, waiting
-//   gpu0 finds no pass left, leaves    1, started    2, waiting
-//   gpu0 starts product 1              1, started    2, started
+//   cpu1 finds no pass left, leaves    1, started    2, waiting
+//   cpu1 starts product 1              1, started    2, started
 //   cpu0 ends its last batch, leaves   0, started    2, started
 //                                      finished
 //

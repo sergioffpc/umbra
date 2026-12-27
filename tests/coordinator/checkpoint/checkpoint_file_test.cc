@@ -104,6 +104,7 @@ CheckpointIdentity RunIdentity() {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = contract::metric::DeviceKind::kGpu,
       .layers =
           {
               {.identifier = "/shots/shot010.usda",
@@ -212,6 +213,7 @@ void ExpectSameIdentity(const CheckpointIdentity& read,
   EXPECT_EQ(read.build.commit, written.build.commit);
   EXPECT_EQ(read.scene, written.scene);
   EXPECT_EQ(read.settings, written.settings);
+  EXPECT_EQ(read.kind, written.kind);
   ASSERT_EQ(read.layers.size(), written.layers.size());
   for (std::size_t index = 0; index < read.layers.size(); ++index) {
     EXPECT_EQ(read.layers.at(index).identifier,
@@ -516,11 +518,13 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
 }
 
 // Writes a checkpoint of one part at `path`. The part is of the product
-// `product`. Its header gives the textures as the text `files`, and the color
-// configuration as the text `color_config`, or not at all when that is none.
+// `product`. Its header gives the textures as the text `files`. It gives the
+// color configuration as the text `color_config`, and the kind of device as the
+// text `kind`, or leaves out the one that is none.
 void WriteOnePart(const std::string& path, std::int32_t product,
                   std::string_view files,
-                  std::optional<std::string_view> color_config) {
+                  std::optional<std::string_view> color_config,
+                  std::optional<std::string_view> kind = "cpu") {
   const std::array<std::string_view, 1> channels = {"R"};
   const std::vector<float> pixels(1, 0.5F);
   const std::array<base::bridge::oiio::ExrLayer, 1> layers = {{{
@@ -542,6 +546,9 @@ void WriteOnePart(const std::string& path, std::int32_t product,
   };
   if (color_config.has_value()) {
     attributes.push_back({.name = "umbra:colorConfig", .value = *color_config});
+  }
+  if (kind.has_value()) {
+    attributes.push_back({.name = "umbra:deviceKind", .value = *kind});
   }
   const std::array<base::bridge::oiio::ExrPart, 1> parts = {{{
       .name = "depth",
@@ -620,6 +627,34 @@ TEST(CheckpointFileTest, RefusesAColorConfigurationWithoutItsDigest) {
 
   ASSERT_FALSE(stored.has_value());
   EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+}
+
+// A checkpoint whose header does not say its kind of device is of another
+// build. It still reads, without a kind.
+TEST(CheckpointFileTest, ReadsACheckpointWithoutAKindOfDevice) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", kColorConfig, std::nullopt);
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  EXPECT_FALSE(stored->identity.kind.has_value());
+}
+
+// The kind of device is "cpu" or "gpu". Any other text is refused, and the
+// error gives it.
+TEST(CheckpointFileTest, RefusesAnUnknownKindOfDevice) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", kColorConfig, "tpu");
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_FALSE(stored.has_value());
+  EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+  EXPECT_TRUE(stored.error().message().contains("'tpu'"))
+      << stored.error().message();
 }
 
 // RemoveCheckpoint removes the checkpoint and its temporary file, and keeps

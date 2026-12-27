@@ -26,7 +26,7 @@
 //
 //   synced prims ───┐
 //   (host copies)   ├──▶ Commit ──▶ change set ──┬──▶ cpu0's own copy
-//   ledger ─────────┘      │                     └──▶ gpu0's own copy
+//   ledger ─────────┘      │                     └──▶ cpu1's own copy
 //     ▲                    │
 //     └── what they hold ──┘
 //

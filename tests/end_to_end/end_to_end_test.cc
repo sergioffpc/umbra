@@ -622,6 +622,27 @@ class EndToEndTest : public testing::Test {
     return Stats(std::move(options));
   }
 
+  // Whether the machine has a GPU that umbra can use, as `umbra devices` lists
+  // it: by a name such as gpu0, at the start of a line. The line "gpu   none"
+  // stands for no GPU.
+  bool HasGpu() {
+    const std::filesystem::path output =
+        directory_ / std::format("devices-{}.txt", renders_);
+    Umbra umbra({"devices"},
+                directory_ / std::format("devices-{}.log", renders_++), output);
+    EXPECT_EQ(umbra.Wait().status, 0);
+    const std::string listed = "\n" + Contents(output);
+    constexpr std::string_view kName = "\ngpu";
+    for (std::size_t at = listed.find(kName); at != std::string::npos;
+         at = listed.find(kName, at + 1)) {
+      const char next = listed.at(at + kName.size());
+      if (next >= '0' && next <= '9') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Starts `umbra join <options>`. Its stderr goes to a file named after
   // `name`.
   std::unique_ptr<Umbra> Join(std::string_view name,
@@ -643,7 +664,7 @@ class EndToEndTest : public testing::Test {
                          std::vector<std::string> options = {}) {
     const std::string cluster = std::format("e2e-{}", getpid());
     std::vector<std::string> coordinator_node{
-        "--devices=none",
+        "--devices=none,cpu",
         std::format("--cluster={}", cluster),
         std::format("--interface={}", interface),
     };
@@ -1503,14 +1524,14 @@ TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
       << ended.errors;
 }
 
-// --devices=none without --cluster is a usage error. With it, umbra starts no
-// render node, so somebody has to join. Render nodes join a cluster.
+// --devices=none,<kind> without --cluster is a usage error. With it, umbra
+// starts no render node, so somebody has to join. Render nodes join a cluster.
 TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
-  const Ended ended = Render("run", scene, {"--devices=none"})->Wait();
+  const Ended ended = Render("run", scene, {"--devices=none,cpu"})->Wait();
   EXPECT_EQ(ended.status, 2);
   EXPECT_TRUE(ended.errors.contains(
-      "--devices=none needs --cluster: without devices of its own, the "
+      "--devices=none,cpu needs --cluster: without devices of its own, the "
       "coordinator node renders only with render nodes that join it"))
       << ended.errors;
 }
@@ -1537,6 +1558,175 @@ TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
                                 build.version, build.commit,
                                 SettingsOf("run").string()));
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+}
+
+// Every value of --devices that says no kind of device, or both kinds, is a
+// usage error, with and without --dry-run. So is a kind on its own, a name
+// beside a kind, and a name of no device. Each message says what to write
+// instead. Nothing renders: the run directory is never made.
+TEST_F(EndToEndTest, DevicesOfNoKindOrOfBothAreUsageErrors) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"none", "write --devices=none,cpu or --devices=none,gpu"},
+      {"all", "write --devices=all,cpu or --devices=all,gpu"},
+      {"gpu", "write --devices=all,gpu for every one"},
+      {"cpu", "write --devices=all,cpu for every one"},
+      {"cpu0,gpu0", "write --devices=cpu0 or --devices=gpu0"},
+      {"gpu0,cpu1,cpu0", "write --devices=cpu1,cpu0 or --devices=gpu0"},
+      {"all,gpu0", "write all or none with one kind"},
+      {"none,cpu0", "write all or none with one kind"},
+      {"cpu0,gpu", "write all or none with one kind"},
+      {"all,cpu,gpu", "write all or none with one kind"},
+      {"cpu0,", "a device name is empty"},
+      {"cpu0,cpu0", "device 'cpu0' is given twice"},
+      {"tpu0", "unknown device 'tpu0'"},
+  };
+  for (const auto& [value, message] : cases) {
+    const std::string option = std::format("--devices={}", value);
+    const Ended refused = Render("run", scene, {option})->Wait();
+    EXPECT_EQ(refused.status, 2) << value << ": " << refused.errors;
+    EXPECT_TRUE(refused.errors.contains(message)) << refused.errors;
+    const auto [dry, output] = DryRun(scene, {option});
+    EXPECT_EQ(dry.status, 2) << value << ": " << dry.errors;
+    EXPECT_TRUE(dry.errors.contains(message)) << dry.errors;
+    EXPECT_TRUE(output.empty()) << output;
+  }
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+}
+
+// `umbra join` refuses the same values as `umbra render`. It refuses none too,
+// with a kind or without, since a render node renders on devices of its own.
+TEST_F(EndToEndTest, ARenderNodeRefusesDevicesOfNoKindAndNone) {
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"all", "write --devices=all,cpu or --devices=all,gpu"},
+      {"cpu0,gpu0", "write --devices=cpu0 or --devices=gpu0"},
+      {"none", "leaves the render node nothing to render on"},
+      {"none,cpu", "leaves the render node nothing to render on"},
+      {"none,gpu", "leaves the render node nothing to render on"},
+  };
+  for (const auto& [value, message] : cases) {
+    const Ended refused =
+        Join("node", {"--cluster=e2e", std::format("--devices={}", value)})
+            ->Wait();
+    EXPECT_EQ(refused.status, 2) << value << ": " << refused.errors;
+    EXPECT_TRUE(refused.errors.contains(message)) << refused.errors;
+  }
+}
+
+// A dry run does not look at the machine. So it accepts every GPU where there
+// may be none, since the render may run on another machine.
+TEST_F(EndToEndTest, ADryRunAcceptsGpusOnAnyMachine) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  for (const std::string_view value : {"all,gpu", "gpu0,gpu3", "all,cpu"}) {
+    const auto [ended, output] =
+        DryRun(scene, {std::format("--devices={}", value)});
+    EXPECT_EQ(ended.status, 0) << value << ": " << ended.errors;
+  }
+}
+
+// Without --devices, umbra renders on the CPUs alone, also on a machine with a
+// GPU. The stats file of the frame names no GPU among the devices. When the
+// machine has a usable GPU, the run ends with the idle-gpu hint, which names
+// --devices=all,gpu. Without one, there is no hint.
+TEST_F(EndToEndTest, ARunRendersOnTheCpusByDefaultAndSaysThatAGpuWasIdle) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended ended = Render("run", scene, {})->Wait();
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  const std::string stats = Contents(RunOf("run", "1-1") / "stats.0001.json");
+  EXPECT_TRUE(stats.contains("\"kind\":\"cpu\"")) << stats;
+  EXPECT_FALSE(stats.contains("\"kind\":\"gpu\"")) << stats;
+  const bool gpu = HasGpu();
+  EXPECT_EQ(stats.contains("\"idle-gpu\""), gpu) << stats;
+  EXPECT_EQ(ended.errors.contains("--devices=all,gpu"), gpu) << ended.errors;
+}
+
+// --devices=all,gpu renders on the GPUs and on no CPU device, with no idle-gpu
+// hint. On a machine without a usable GPU, it is an error that says so, and
+// umbra does not render on the CPUs instead.
+TEST_F(EndToEndTest, EveryGpuRendersAloneOrIsAnErrorWithoutOne) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended ended = Render("run", scene, {"--devices=all,gpu"})->Wait();
+  if (!HasGpu()) {
+    EXPECT_EQ(ended.status, 2) << ended.errors;
+    EXPECT_TRUE(ended.errors.contains("--devices=all,gpu: no usable GPU"))
+        << ended.errors;
+    EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+    return;
+  }
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  const std::string stats = Contents(RunOf("run", "1-1") / "stats.0001.json");
+  EXPECT_TRUE(stats.contains("\"kind\":\"gpu\"")) << stats;
+  EXPECT_FALSE(stats.contains("\"kind\":\"cpu\"")) << stats;
+  EXPECT_FALSE(stats.contains("\"idle-gpu\"")) << stats;
+}
+
+// A run on CPUs that was suspended is refused on the GPUs. The message names
+// both kinds, and the option to resume with. The checkpoint stays, and the run
+// goes on with that option.
+TEST_F(EndToEndTest, ARunOnCpusDoesNotResumeOnGpus) {
+  if (!HasGpu()) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  const auto scene = WriteScene(StageOf(12, 24, 16, 64));
+  auto run = Render("run", scene, {"--devices=cpu0"});
+  ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
+  run->Signal(SIGTERM);
+  const Ended suspended = run->Wait();
+  ASSERT_EQ(suspended.status, 75) << suspended.errors;
+
+  const Ended refused = Render("run", scene, {"--devices=all,gpu"})->Wait();
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(refused.errors.contains(
+      "the kind of device changed: the checkpoint's run had CPU devices, this "
+      "one has GPU devices; resume it with --devices=all,cpu"))
+      << refused.errors;
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+
+  const Ended resumed = Render("run", scene, {"--devices=all,cpu"})->Wait();
+  EXPECT_EQ(resumed.status, 0) << resumed.errors;
+}
+
+// One machine offers both kinds of device to a cluster with two `umbra join`.
+// Each run is served by the render node of its kind alone. The other says why
+// it takes no part, opens no scene, and serves the next run of its kind. The
+// case is a run on CPUs, and then a run on GPUs, with the same two render
+// nodes. Neither coordinator node has devices of its own.
+TEST_F(EndToEndTest, TwoRenderNodesOfOneMachineEachServeTheRunsOfTheirKind) {
+  const auto interface = MulticastInterface();
+  if (!interface.has_value() || !HasGpu()) {
+    GTEST_SKIP() << "no interface with multicast for mDNS, or no usable GPU";
+  }
+  const std::string cluster = std::format("--cluster=e2e-kinds-{}", getpid());
+  const std::string on = std::format("--interface={}", *interface);
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  auto cpus = Join("cpus", {cluster, on, "--devices=cpu0"});
+  auto gpus = Join("gpus", {cluster, on, "--devices=all,gpu"});
+  ASSERT_TRUE(cpus->HasWritten("Looking for the coordinator node"));
+  ASSERT_TRUE(gpus->HasWritten("Looking for the coordinator node"));
+
+  const Ended first =
+      Render("first", scene, {cluster, on, "--devices=none,cpu"})->Wait();
+  ASSERT_EQ(first.status, 0) << first.errors;
+  const std::string on_cpus =
+      Contents(RunOf("first", "1-1") / "stats.0001.json");
+  EXPECT_TRUE(on_cpus.contains("\"kind\":\"cpu\"")) << on_cpus;
+  EXPECT_FALSE(on_cpus.contains("\"kind\":\"gpu\"")) << on_cpus;
+
+  const Ended second =
+      Render("second", scene, {cluster, on, "--devices=none,gpu"})->Wait();
+  ASSERT_EQ(second.status, 0) << second.errors;
+  const std::string on_gpus =
+      Contents(RunOf("second", "1-1") / "stats.0001.json");
+  EXPECT_TRUE(on_gpus.contains("\"kind\":\"gpu\"")) << on_gpus;
+  EXPECT_FALSE(on_gpus.contains("\"kind\":\"cpu\"")) << on_gpus;
+  EXPECT_FALSE(second.errors.contains("Lost render node")) << second.errors;
+
+  for (Umbra* const node : {cpus.get(), gpus.get()}) {
+    node->Signal(SIGTERM);
+    const Ended stopped = node->Wait();
+    EXPECT_EQ(stopped.status, 0) << stopped.errors;
+    EXPECT_FALSE(stopped.errors.contains("Cannot take part")) << stopped.errors;
+  }
 }
 
 // Without --frames, a dry run prints every frame of the stage's range.

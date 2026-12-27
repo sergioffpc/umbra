@@ -110,7 +110,7 @@ def render(root: str, scene: str, options: Sequence[str]) -> int:
             "-q",
             "render",
             scene,
-            "--devices=none",
+            "--devices=none,cpu",
             *network,
             f"--root={root}",
             *options,

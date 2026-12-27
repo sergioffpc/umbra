@@ -262,6 +262,7 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
     figures = Coordinate(network, {
                                       .scene = (*local)->scene().string(),
                                       .settings = {},
+                                      .idle_gpus = {},
                                       .directory = out.string(),
                                       .time_codes = {std::nullopt},
                                       .display = &display,

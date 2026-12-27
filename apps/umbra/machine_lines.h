@@ -17,7 +17,7 @@
 //     cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
 //     gpu 88% busy, 9% throttled, 15% others · vram 80%
 //     disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s, 60% blocked
-//     render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+//     render-01 gpu1   3% waiting, vram 62%, throttled: thermal
 //
 // The figures of waiting are the ones that matter. A CPU that is 94% busy does
 // its work. A network on which umbra is blocked 60% of the time holds the
@@ -177,7 +177,7 @@ inline constexpr std::size_t kMostDeviceLines = 8;
 // The lines of the render devices on the board, one each, in the window's
 // newest sample:
 //
-//   render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+//   render-01 gpu1   3% waiting, vram 62%, throttled: thermal
 //   render-02 gpu0  48% waiting, vram 29%
 //
 // The render nodes go by name in natural order, then by number. Two render

@@ -12,16 +12,16 @@
 //       it wrote;
 //    b. of each render node: its sync, commit, peak RSS and load, with the
 //       state of its machine;
-//    c. of each device: its slowdowns against the time that it rendered, and
-//       its passes against those of the fastest device of its render node. A
-//       device without room for the frame does not count;
+//    c. of each device: its slowdowns against the time that it rendered;
 //    d. of each connection: how long the devices waited while a film was sent,
 //       against the time that they rendered. The size of the connection's
 //       buffer counts as the smaller of the two that the kernels at its ends
 //       allow;
 //    e. of each render node's films: their cost, when the rule for T asked for
 //       more than the longest T;
-//    f. of the frame: its passes, against the devices with room for it.
+//    f. of the frame: its passes, against the devices with room for it;
+//    g. of the run: the GPUs of the coordinator node's machine that a run on
+//       CPUs left idle.
 // 2. The summary. It takes the largest of each figure over the render nodes
 //    that sent theirs, and names the render node.
 // 3. The object for programs. include/umbra/contract/metric/report_json.h
@@ -186,30 +186,6 @@ std::vector<contract::metric::Hint> ThrottledHintsOf(
   return hints;
 }
 
-// The passes each device of `node` that the frame fit rendered, as the
-// device-share rule reads them. `node` sent `figures`.
-contract::metric::DeviceShares SharesOf(const RenderNodeFrame& node,
-                                        const RenderNodeFigures& figures) {
-  contract::metric::DeviceShares shares{
-      .render_node = node.host,
-      .rendering = {},
-      .devices = {},
-  };
-  for (const network::protocol::DeviceFigures& device : figures.devices) {
-    if (device.fit != contract::metric::CommitFit::kFits) {
-      continue;
-    }
-    base::quantity::PassTotal passes;
-    for (const network::protocol::DeviceProductFigures& product :
-         device.products) {
-      passes += base::quantity::TotalOf(product.passes);
-    }
-    shares.devices.push_back({.device = device.name, .passes = passes});
-    shares.rendering = std::max(shares.rendering, RenderingOf(device));
-  }
-  return shares;
-}
-
 // The hints about the machine of `node`, its devices and its connection.
 // Each hint names the render node.
 std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
@@ -232,8 +208,6 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
     hints.push_back(std::move(hint));
   }
   std::ranges::move(ThrottledHintsOf(node, figures), std::back_inserter(hints));
-  std::ranges::move(contract::metric::DeviceShareHints(SharesOf(node, figures)),
-                    std::back_inserter(hints));
   for (contract::metric::Hint& hint :
        contract::metric::LinkHintsOf(LinkOf(node, figures))) {
     hints.push_back(std::move(hint));
@@ -681,6 +655,9 @@ std::vector<contract::metric::Hint> ReportHints(const FrameReport& report) {
   }
   if (auto too_few = contract::metric::TooFewPassesHint(SpreadOf(report))) {
     hints.push_back(*std::move(too_few));
+  }
+  if (auto idle = contract::metric::IdleGpuHint(report.idle_gpus)) {
+    hints.push_back(*std::move(idle));
   }
   return hints;
 }

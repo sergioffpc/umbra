@@ -48,12 +48,12 @@
 // The end of a product. Say 20 passes are left, and each device could render 40
 // in 100 ms. The first device to come back would take all 20, and every other
 // device would wait for it. So while several devices take passes, each takes at
-// most its share of those left. The share follows the devices' speeds. While a
-// CPU device of 10 ms per pass renders 1 pass, a GPU of 1 ms renders 10. So the
-// CPU's share is 1 pass of every 11, and the GPU's is 10. Of 16 passes left,
-// that is 1.45 and 14.5, rounded up to 2 and 15. With L the passes left, r the
-// passes that the device renders per second, and R those of all the others
-// together:
+// most its share of those left. The share follows the devices' speeds. Take
+// two GPUs. While gpu1, of 10 ms per pass, renders 1 pass, gpu0, of 1 ms,
+// renders 10. So gpu1's share is 1 pass of every 11, and gpu0's is 10. Of 16
+// passes left, that is 1.45 and 14.5, rounded up to 2 and 15. With L the passes
+// left, r the passes that the device renders per second, and R those of all the
+// others together:
 //
 //   share = ⌈L·r / (r + R)⌉
 //
@@ -65,19 +65,19 @@
 //
 // The tail. The tail is the time at the end of a product in which devices
 // without passes wait for the last batches. The product ends with its last
-// pass, so one slow device can make it longer. Let 5 passes be left for the CPU
-// and the GPU above. Each column is 1 ms, and a dot is a device without work:
+// pass, so one slow device can make it longer. Let 5 passes be left for the two
+// GPUs above. Each column is 1 ms, and a dot is a device without work:
 //
-//   The CPU takes one pass:            The CPU takes none:
-//     cpu0  ██████████                   cpu0  ·····
+//   gpu1 takes one pass:               gpu1 takes none:
+//     gpu1  ██████████                   gpu1  ·····
 //     gpu0  ████······                   gpu0  █████
 //
-// The CPU's one pass costs the product 5 ms. So a device takes only as many
+// gpu1's one pass costs the product 5 ms. So a device takes only as many
 // passes as it finishes before the other devices finish the rest, or at the
 // same moment
 // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
-// Of 22 passes left, the CPU takes 2. They last 20 ms, and so do the other 20
-// on the GPU. Of 5, it takes none, and steps aside
+// Of 22 passes left, gpu1 takes 2. They last 20 ms, and so do the other 20
+// on gpu0. Of 5, it takes none, and steps aside
 // (include/umbra/contract/pass/takers.h). With t the device's time per pass, b
 // the passes it takes, and E(k) the time in which the others end the batches
 // they render and then k more passes
@@ -89,7 +89,7 @@
 // such as a device alone. The other is the fastest, since no device would
 // render the passes that it leaves any sooner.
 //
-// A batch is the least of the three numbers. For the CPU above:
+// A batch is the least of the three numbers. For gpu1 above:
 //
 //   passes left   for 100 ms   its share   in time   the batch
 //          1000           10          91        90          10

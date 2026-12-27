@@ -3264,7 +3264,7 @@ RELEASE = Command(
             ),
             details=(
                 "Builds umbra with the release preset and renders the scene"
-                " into build/showcase on every device of the machine. The"
+                " into build/showcase on the CPUs of the machine. The"
                 " image is the denoised color of its product, converted from"
                 " ACEScg to sRGB through OCIO's ACES 2.0 SDR view."
             ),

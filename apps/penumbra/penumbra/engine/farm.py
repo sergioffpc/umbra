@@ -10,7 +10,7 @@ it the requests (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md,
 docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
 A host. A host is a machine of the farm whose agent runs tasks. It runs one
-task at a time, since umbra renders on every device of its machine. A host is
+task at a time, since one run of umbra may use the whole machine. A host is
 in one of three states, and only an enabled one takes tasks:
 
 - enabled, as every host is when it joins;

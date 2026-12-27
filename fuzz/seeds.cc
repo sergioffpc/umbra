@@ -357,6 +357,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
       network::protocol::RunMessage{
           .scene = "/scenes/shot.usda",
           .settings = "",
+          .kind = contract::metric::DeviceKind::kGpu,
           .time_codes = {base::quantity::TimeCode(1.0), std::nullopt},
           .current_frame = FrameIndex(1)});
   WriteRemoteSeed(
@@ -539,6 +540,7 @@ void WriteCheckpointSeed(
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = contract::metric::DeviceKind::kGpu,
       .layers = {{.identifier = "/shots/shot010.usda",
                   .sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"},
                  {.identifier = "anon:0x5634:session.usda",

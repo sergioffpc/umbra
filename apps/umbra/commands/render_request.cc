@@ -8,16 +8,19 @@
 #include "commands/render_request.h"
 
 #include <expected>
+#include <format>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "devices.h"
 #include "frames.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
@@ -76,15 +79,16 @@ std::expected<void, Error> CheckRoot(const RenderRequest& request) {
 // Checks the --devices of `request` against its --cluster. Without
 // devices of its own, the coordinator node renders only with the render nodes
 // that join it. Those render nodes need a cluster to find the coordinator node.
-// Fails when --devices=none comes without --cluster.
+// Fails when --devices=none,<kind> comes without --cluster.
 std::expected<void, Error> ParseRenderNodeOptions(
     const RenderRequest& request) {
   if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
-        "render: --devices=none needs --cluster: without devices of "
-        "its own, the coordinator node renders only with render nodes that "
-        "join it"));
+        std::format("render: --devices=none,{} needs --cluster: without "
+                    "devices of its own, the coordinator node renders only "
+                    "with render nodes that join it",
+                    contract::metric::DeviceKindName(request.devices.kind))));
   }
   return {};
 }
@@ -92,7 +96,7 @@ std::expected<void, Error> ParseRenderNodeOptions(
 }  // namespace
 
 bool HasOwnRenderNode(const RenderRequest& request) {
-  return request.devices != "none";
+  return request.devices.pick != devices::DevicePick::kNone;
 }
 
 std::expected<RenderRequest, Error> ParseRender(
@@ -109,12 +113,16 @@ std::expected<RenderRequest, Error> ParseRender(
   if (!cluster.has_value()) {
     return std::unexpected(cluster.error());
   }
+  auto devices = devices::ParseDevices(render.Value("devices"));
+  if (!devices.has_value()) {
+    return std::unexpected(devices.error());
+  }
   RenderRequest request{
       .scene = *scene,
       .settings = std::string(render.Value("render-settings")),
       .frames = std::nullopt,
       .step = base::quantity::TimeCodeInterval(1.0),
-      .devices = render.Value("devices"),
+      .devices = *std::move(devices),
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
       .cluster = *cluster,

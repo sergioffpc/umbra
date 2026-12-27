@@ -21,7 +21,7 @@
 // looks for one after every batch:
 //
 //   cpu0   ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ✓ H ▒▒▒▒▒▒▒▒▒▒▒▒▒▒
-//   gpu0   ▒▒▒▒▒▒▒▒▒▒ ✓ ▒▒▒▒▒▒▒▒▒▒▒▒ ✓ H ▒▒▒▒▒▒▒
+//   cpu1   ▒▒▒▒▒▒▒▒▒▒ ✓ ▒▒▒▒▒▒▒▒▒▒▒▒ ✓ H ▒▒▒▒▒▒▒
 //                            ▲
 //                            cpu0 raises the request
 //
@@ -35,7 +35,7 @@
 // - The film schedule says when a partial film is due. The devices themselves
 //   ask it, after each batch, before they look at the counter. So the device
 //   that finds a film due raises the request, and is the first to answer it.
-//   In the drawing, that is cpu0. gpu0 answers after the batch it is on.
+//   In the drawing, that is cpu0. cpu1 answers after the batch it is on.
 //
 // What a device gives. With a film schedule, a device hands its film over, and
 // starts it again at zero passes. It also hands its film over, unasked, before

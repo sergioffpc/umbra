@@ -51,7 +51,8 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
 - `checkpoint_file.h` owns the file's layout, and what a crash leaves on the
   disk.
   - `WriteCheckpoint` writes the file, and `RemoveCheckpoint` removes it.
-  - `CheckpointIdentity` is what the file says of its run. The digests of the
+  - `CheckpointIdentity` is what the file says of its run, its kind of device
+    included (`include/umbra/contract/metric/device_kind.h`). The digests of the
     layers and of the color configuration come from `provenance`
     (`include/umbra/contract/provenance/stage_identity.h`).
   - `CanonicalScenePath` gives every spelling of a scene's path the same path.

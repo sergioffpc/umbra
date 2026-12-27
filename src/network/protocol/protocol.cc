@@ -297,6 +297,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   WireWriter out;
   out.PutString(run.scene);
   out.PutString(run.settings);
+  out.Put(run.kind);
   out.Put<std::uint64_t>(run.time_codes.size());
   for (const std::optional<base::quantity::TimeCode>& time_code :
        run.time_codes) {
@@ -515,6 +516,7 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   RunMessage run;
   run.scene = wire.GetString();
   run.settings = wire.GetString();
+  run.kind = wire.GetEnum(contract::metric::DeviceKind::kGpu);
   const std::uint64_t frames = wire.GetCount(kTimeCodeBytes);
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));
@@ -644,7 +646,7 @@ std::expected<PassesLost, Error> ReadPassesLost(
 std::expected<NodeBye, Error> ReadBye(std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeBye bye;
-  bye.cause = wire.GetEnum(LeaveCause::kProblem);
+  bye.cause = wire.GetEnum(LeaveCause::kOtherKind);
   bye.reason = wire.GetString();
   bye.message = wire.GetString();
   const auto has_figures = wire.Get<std::uint8_t>();

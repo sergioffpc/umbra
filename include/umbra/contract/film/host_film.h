@@ -19,11 +19,11 @@
 //
 //   cpu0: device film ──▶ HostFilm ──┐
 //                                    ├── merge ──▶ partial film
-//   gpu0: device film ──▶ HostFilm ──┘
+//   cpu1: device film ──▶ HostFilm ──┘
 //
-// The merge. Say that cpu0 took 1 sample of a pixel, of value 4, and gpu0 took
+// The merge. Say that cpu0 took 1 sample of a pixel, of value 4, and cpu1 took
 // 3, of mean 0. The mean of 4 and 0 is 2, which is wrong: it counts the one
-// sample of cpu0 as much as the three of gpu0. So each mean counts as often as
+// sample of cpu0 as much as the three of cpu1. So each mean counts as often as
 // it has samples: (1·4 + 3·0) / 4 = 1. That is the mean of all 4 samples. With
 // μᵢ and nᵢ the mean and the count of the pixel in film i:
 //

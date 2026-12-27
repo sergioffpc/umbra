@@ -33,6 +33,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -264,6 +265,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = contract::metric::DeviceKind::kCpu,
       .layers = {},
       .color_config = {},
   };

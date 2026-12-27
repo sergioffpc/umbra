@@ -43,7 +43,7 @@ struct SharedFigure {
 
 // The figures that tell what a hint is about. src/contract/metric/hints.cc and
 // src/contract/metric/device_hints.cc give each rule its figures.
-constexpr std::array<SharedFigure, 14> kSharedFigures = {
+constexpr std::array<SharedFigure, 13> kSharedFigures = {
     SharedFigure{
         .rule = "memory-limit",
         .figure = "peak_rss_bytes",
@@ -105,12 +105,6 @@ constexpr std::array<SharedFigure, 14> kSharedFigures = {
         .member = "written_bytes",
     },
     SharedFigure{
-        .rule = "device-share",
-        .figure = "device_passes",
-        .part = "",
-        .member = "passes",
-    },
-    SharedFigure{
         .rule = "network-buffer",
         .figure = "film_wait_seconds",
         .part = "",
@@ -147,14 +141,12 @@ bool HasFiguresOf(const Value& hint, const Value& subject) {
          });
 }
 
-// What a hint names. A device, or a host, that the rule does not name is empty.
+// What a hint names. The host is empty when the rule names none.
 struct HintNames {
   // The rule.
   std::string_view rule;
   // The host of the render node.
   std::string_view host;
-  // The device.
-  std::string_view device;
 };
 
 // kMarked when a hint of `report` that names `names` is about `subject`.
@@ -165,8 +157,7 @@ Attention HintAmong(const Value& report, const HintNames& names,
                     std::span<const Value* const> others) {
   const auto is_about = [&](const Value& hint) {
     if (Text(hint, "rule") != names.rule ||
-        Text(hint, "render_node") != names.host ||
-        Text(hint, "device") != names.device) {
+        Text(hint, "render_node") != names.host) {
       return false;
     }
     return others.empty() ||
@@ -221,31 +212,8 @@ Attention HintOn(const Value& report, std::string_view rule) {
 
 Attention HintOnNode(const Value& report, const Value& node,
                      std::string_view rule) {
-  return HintAmong(report,
-                   {.rule = rule, .host = Text(node, "host"), .device = {}},
-                   node, OthersOnHost(report, node));
-}
-
-Attention HintOnDevice(const Value& report, const Value& node,
-                       const Value& device) {
-  const std::string_view name = Text(device, "name");
-  std::vector<const Value*> others;
-  for (const Value* const other : OthersOnHost(report, node)) {
-    const std::span<const Value> devices = Elements(*other, "devices");
-    const auto found = std::ranges::find(
-        devices, name,
-        [](const Value& candidate) { return Text(candidate, "name"); });
-    if (found != devices.end()) {
-      others.push_back(&*found);
-    }
-  }
-  return HintAmong(report,
-                   {
-                       .rule = "device-share",
-                       .host = Text(node, "host"),
-                       .device = name,
-                   },
-                   device, others);
+  return HintAmong(report, {.rule = rule, .host = Text(node, "host")}, node,
+                   OthersOnHost(report, node));
 }
 
 Attention HintOnWrite(const Value& report, const Value& product) {
@@ -255,8 +223,7 @@ Attention HintOnWrite(const Value& report, const Value& product) {
       others.push_back(&other);
     }
   }
-  return HintAmong(report, {.rule = "write-io", .host = {}, .device = {}},
-                   product, others);
+  return HintAmong(report, {.rule = "write-io", .host = {}}, product, others);
 }
 
 Attention HintOnSamples(const Value& report) {

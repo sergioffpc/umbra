@@ -22,7 +22,7 @@
 //
 //   ┌───────────────┐    a block     ┌────────────────┐  batches
 //   │ ledger        │  passes 8–47   │ feed           │ ─────────▶ cpu0
-//   │ next pass: 48 │ ─────────────▶ │ left: 20–47    │ ─────────▶ gpu0
+//   │ next pass: 48 │ ─────────────▶ │ left: 20–47    │ ─────────▶ cpu1
 //   └───────────────┘                └────────────────┘
 //
 // The ledger holds the counter of the product

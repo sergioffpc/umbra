@@ -386,7 +386,7 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.33 s
   cpu 94% busy, 12% throttled, 5% pressure · ram 68%, 3% stalled
   gpu 88% busy, 9% throttled, 15% others · vram 80%
   disk ↓150.0 ↑30.0 MB/s, 18% blocked · network ↓1.2 GB/s ↑4.0 MB/s, 60% blocked
-  render-01 cpu1   3% waiting, ram 62%, throttled: thermal
+  render-01 gpu1   3% waiting, vram 62%, throttled: thermal
   render-02 gpu0  48% waiting, vram 29%
 ```
 
@@ -505,7 +505,6 @@ run](#hints-at-the-end-of-a-run)):
 | `memory-limit` | the memory limits reached |
 | `memory-stall` | `memory stalled` |
 | `cpu-limit` | `throttled` |
-| `device-share` | the device's passes |
 | `network-buffer` | `film wait` |
 | `film-interval` | `cost`, on the render node's `films` line |
 | `too-few-passes` | `samples per pixel`, in a frame of one product, where they are the frame's passes |
@@ -873,10 +872,11 @@ that show it, and what to do. A hint is about one of these:
 
 - a machine: the coordinator node's own, or that of a render node;
 - the checkpoints that the coordinator node wrote (`checkpoint-io`);
-- one device of a render node (`device-throttled` and `device-share`);
+- one device of a render node (`device-throttled`);
 - the connection to a render node (`network-buffer`, `retransmissions` and
   `film-interval`);
-- the whole frame (`too-few-passes`).
+- the whole frame (`too-few-passes`);
+- the choice of devices (`idle-gpu`).
 
 A hint names the render node it is about, and the device.
 
@@ -911,7 +911,7 @@ phase](#the-cpu-and-memory-under-a-phase)):
 | `write-io` | Writing a product was blocked on IO half its time or more, under the same conditions as `load-io`, with umbra writing. | As `load-io`, for the file written. On a network mount: a local disk for the run, or `dd` and `ethtool`. On an other mount: a local disk for the run, or `dd`. On a disk: `w_await`. |
 | `checkpoint-io` | Writing a checkpoint was blocked on IO half its time or more, under the same conditions as `write-io`, its other mount included. A frame fires it once, for the first of its checkpoints that does. | As `write-io`: a run directory on a local disk. On a network mount, `dd` and `ethtool`. On an other mount, `dd`. On a disk, `iostat -x 1`'s `w_await`. |
 | `device-throttled` | A device's clocks were slowed down 10% of its render time or more, as its render node's heartbeats said. The hint names the device, its render node and the reason that slowed it down longest: `thermal`, too hot, or `power`, at its power cap or under a power brake. | `thermal`: the machine's cooling, `sensors` or `nvidia-smi -q -d TEMPERATURE`. `power`: the GPU's power limit, `nvidia-smi -q -d POWER`, raised with `nvidia-smi -pl` up to its maximum. |
-| `device-share` | A device rendered under 5% as many of the frame's passes as the fastest device of its render node, among the devices the frame fit. The fastest device rendered 20 passes or more, and the render node's devices rendered for a second or more. Each device takes passes as fast as it renders them, so few passes are a slow device. Its host thread, its cores and its film then cost the fastest device more than it renders. The figures are the `device_passes`, the `fastest_device_passes`, the `render_node_passes` and the `render_seconds`. The hint names the device and its render node. | The render node's other devices alone: `--devices=gpu0`, on `umbra render` or on `umbra join` of that render node. umbra never leaves a device out on its own. |
+| `idle-gpu` | The run rendered on CPUs, and left a GPU of the coordinator node's machine idle that umbra can use. The figure is the number of `idle_gpus`, and the finding names them. The rule looks at no time, and does not say which kind of device is faster. It stays quiet with `--devices=none,cpu`, which does not look at the machine. | A new run on the GPUs: `--devices=all,gpu`. A run that was suspended goes on only on the CPUs. |
 | `network-buffer` | A render node's devices waited for passes, with none at hand, 10% of their render time or more, while a partial film of theirs was still being sent. Meanwhile the render node's kernel or the coordinator node's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator node's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
 | `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
 | `film-interval` | Keeping a render node's partial films within a tenth of the coordinator node's time needed a film interval beyond a minute. The coordinator node held the interval at a minute, so the partial films took more of its time. The figures are the mean `film_seconds` of a partial film, and `fold_seconds`, its part spent folding. The rest went to receiving. The figures also give `film_interval_wanted_seconds` and the `render_nodes` the interval was chosen among. The hint says whether receiving or folding took most of a partial film's time. | For a render of several frames, a render farm: the frames split across machines or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the partial films within a tenth of the coordinator node's time. |

@@ -33,7 +33,8 @@ Public headers (`include/umbra/contract/metric/`):
   bytes that the device's memory holds, by `MemoryKind`. The figures are plain
   data, and cross the GPU module's ABI as they are.
 - `device_kind.h`: `DeviceKind`, the two kinds of device, and the name of each
-  device: `cpu<node>` or `gpu<ordinal>`. The header is apart from the `Device`
+  device: `cpu<node>` or `gpu<ordinal>`. This file owns why a run renders on one
+  kind alone. The header is apart from the `Device`
   interface of `include/umbra/device/pipeline/device.h`, so that the protocol
   and the coordinator node can include it alone. A coordinator node has no
   devices ([ADR 0035](../../../docs/adr/0035-only-the-render-node-renders.md)).
@@ -46,7 +47,6 @@ Public headers (`include/umbra/contract/metric/`):
   `apps/umbra/diagnostics.md` documents the report's fields.
 
 In `src/contract/metric/`, `hints.cc` says how each rule decides and words its
-hint. `device_hints.cc` does so for the rules of one device, and explains when a
-device pays for itself. `hint_figures.h` holds what the rules share.
+hint. `device_hints.cc` does so for the rules about devices. `hint_figures.h` holds what the rules share.
 
 The tests are in `tests/contract/metric/`.

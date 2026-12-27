@@ -1419,6 +1419,36 @@ void ExpectLeaveAsAsked(const Message& message) {
   EXPECT_FALSE(left->figures.has_value());
 }
 
+// A render node whose devices are of the other kind than the run's leaves
+// before it opens the stage. The leave names both kinds, and is for no problem.
+// The case is a run on GPUs, and a render node of one CPU device.
+TEST(RenderNodeTest, LeavesARunOfTheOtherKindBeforeItOpensTheStage) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link = LinkOf(pair);
+  std::atomic<bool> opened{false};
+  OpenedBy node(link,
+                [&opened](std::string_view scene, std::string_view settings,
+                          contract::pass::ProductPasses& passes) {
+                  opened = true;
+                  return OpenAtOnce(scene, settings, passes);
+                });
+  protocol::RunMessage run = OneFrameRun();
+  run.kind = contract::metric::DeviceKind::kGpu;
+  ASSERT_TRUE(protocol::Send(*pair.coordinator_node, run).has_value());
+
+  const Message leave = FirstOf(*pair.coordinator_node);
+  ASSERT_EQ(leave.kind, MessageKind::kBye);
+  const auto read = protocol::ReadBye(leave.payload);
+  ASSERT_TRUE(read.has_value()) << read.error().message();
+  EXPECT_EQ(read->cause, protocol::LeaveCause::kOtherKind);
+  EXPECT_EQ(read->reason,
+            "the run renders on GPU devices, and this render node has CPU "
+            "devices");
+  pair.coordinator_node->Close();
+  EXPECT_EQ(node.End(), RunEnd::kOtherKind);
+  EXPECT_FALSE(opened);
+}
+
 // A render node asked to stop while it waits for the run leaves, and says that
 // it was asked to. The coordinator node has not sent the run yet.
 TEST(RenderNodeTest, LeavesWhenAskedToStopBeforeItHasTheRun) {

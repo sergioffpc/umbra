@@ -18,8 +18,8 @@
 //
 // The problem. Several devices render one product together, and some are much
 // faster than others. Say that a product has 16 passes, that gpu0 takes 1 ms
-// per pass, and that cpu0 takes 3 ms. With 8 passes each, gpu0 is done after
-// 8 ms, and then waits for cpu0 until 24 ms. A fair split would need the speeds
+// per pass, and that gpu1 takes 3 ms. With 8 passes each, gpu0 is done after
+// 8 ms, and then waits for gpu1 until 24 ms. A fair split would need the speeds
 // beforehand, and they change with the scene.
 //
 // The solution. Nobody splits the passes beforehand. The devices share one
@@ -34,11 +34,11 @@
 //    counter cuts the last batch there, so the product gets exactly the samples
 //    it asks for.
 //
-// Here gpu0 takes 3 passes at a time, and cpu0 takes 1. Each box is a batch,
+// Here gpu0 takes 3 passes at a time, and gpu1 takes 1. Each box is a batch,
 // with the passes it holds:
 //
 //   ms    0       3       6       9       12
-//   cpu0  │ 0     │ 4     │ 8     │ 12    │
+//   gpu1  │ 0     │ 4     │ 8     │ 12    │
 //   gpu0  │ 1–3   │ 5–7   │ 9–11  │ 13–15 │
 //
 // Both are done after 12 ms. The faster device came back with 3 times the

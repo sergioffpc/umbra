@@ -73,6 +73,7 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
@@ -980,6 +981,49 @@ TEST_F(LossesTest, OnlyALeaveForAProblemBeforeTheAcceptanceIsWarnedOf) {
                   .contains("(render-02) cannot take part in the run: cannot "
                             "open the scene: no such file\n"))
       << logged.Text();
+}
+
+// A render node of the other kind of device than the run's leaves before it
+// joins. That is no problem: the coordinator node logs it at info, and counts
+// the render node neither as turned away nor as lost. The run goes on with a
+// render node of its kind.
+TEST_F(LossesTest, ARenderNodeOfTheOtherKindIsNeitherTurnedAwayNorLost) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(1, 1, Cluster::kYes);
+  FakeRenderNode other(run, 1, 0, "render-01");
+  ASSERT_TRUE(other.Connect().has_value());
+
+  other.LeaveForTheOtherKind("the run renders on CPU devices");
+  EXPECT_EQ(other.Next().kind, MessageKind::kNone);
+
+  FakeRenderNode node(run, 1, 0, "render-02");
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  RenderTheRest(node, 1, 0);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_TRUE(figures->turned_away.empty());
+  EXPECT_TRUE(logged.TextAt(LogLevel::kInfo)
+                  .contains("(render-01) takes no part in the run: the run "
+                            "renders on CPU devices\n"))
+      << logged.Text();
+  EXPECT_FALSE(logged.TextAt(LogLevel::kWarning).contains("render-01"))
+      << logged.Text();
+}
+
+// The coordinator node tells the kind of the run to each render node that
+// connects. The case is a run on GPUs.
+TEST_F(LossesTest, ARenderNodeIsToldTheKindOfTheRun) {
+  CoordinatorNodeRun run(1, 1, Cluster::kNo, [](RunRequest& request) {
+    request.kind = contract::metric::DeviceKind::kGpu;
+  });
+  FakeRenderNode node(run, 1);
+  const auto sent = node.Join();
+  ASSERT_TRUE(sent.has_value());
+  EXPECT_EQ(sent->kind, contract::metric::DeviceKind::kGpu);
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  RenderTheRest(node, 1, 0);
+  EXPECT_TRUE(run.Result().has_value());
 }
 
 // A send that stalls to one render node delays no message to another. The

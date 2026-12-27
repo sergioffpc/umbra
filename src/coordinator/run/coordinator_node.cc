@@ -254,6 +254,7 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
       .build = asked.build,
       .scene = checkpoint::CanonicalScenePath(request.scene),
       .settings = settings,
+      .kind = request.kind,
       .layers = identity.layers,
       .color_config = identity.color_config,
   };
@@ -299,6 +300,7 @@ std::expected<RunFigures, Error> Coordinate(
       {
           .scene = request.scene,
           .settings = read->settings,
+          .kind = request.kind,
           .time_codes = request.time_codes,
           .current_frame = start.frame,
       },

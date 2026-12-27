@@ -44,6 +44,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -356,6 +357,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
           {.build = {.version = "another", .commit = {}},
            .scene = "shot.usda",
            .settings = "/Render/final",
+           .kind = contract::metric::DeviceKind::kCpu,
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}},
            .color_config = {}},
           checkpoint::CheckpointFrame{

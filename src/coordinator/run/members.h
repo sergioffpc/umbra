@@ -319,7 +319,8 @@ class Members {
   [[nodiscard]] MemberEvent Joining(
       std::size_t position, const network::transport::Received& received);
   // Handles `bye`, the leave of the joining render node at `position` of
-  // members_. One that was asked to leave is forgotten, and logged at info. One
+  // members_. One that was asked to leave is forgotten, and logged at info. So
+  // is one whose devices are not of the run's kind. One
   // that has a problem is turned away with a warning, and so is one whose leave
   // does not decode.
   void LeaveJoining(std::size_t position,

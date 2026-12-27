@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render throughput cases that every kind of device runs, alone or
-// with others. benchmarks/device/pipeline/render_throughput.h says what they
-// measure.
+// The render throughput cases that every kind of device runs.
+// benchmarks/device/pipeline/render_throughput.h says what they measure.
 
 #include "device/pipeline/render_throughput.h"
 
 #include <benchmark/benchmark.h>
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <map>
 #include <span>
 #include <string>
-#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -27,12 +23,13 @@
 #include "micro.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
-#include "umbra/device/pipeline/device_threads.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -43,35 +40,20 @@ enum Argument : std::uint8_t { kWindow, kPasses, kVars };
 // The figures a configuration's first case measures once, outside its timed
 // loop. They are the same for every repetition.
 struct RenderFigures {
-  // The batches the devices took, summed.
+  // The batches the device took.
   std::uint64_t batches = 0;
   // The allocations of one render.
   std::int64_t allocations = 0;
-  // The rays the devices traced in one render, by kind, summed.
+  // The rays the device traced in one render, by kind.
   contract::pass::RayCounts rays;
 };
 
 // What the timed renders of a case measured, summed over them.
 struct RenderTally {
-  // The renders' time, from the first device's start to the last device's
-  // return.
+  // The renders' time.
   std::chrono::steady_clock::duration time{};
-  // Each device's time on its batches, in the devices' order.
-  std::vector<std::chrono::steady_clock::duration> busy;
-  // Each device's passes, in the devices' order.
-  std::vector<std::uint64_t> passes;
-
-  // Adds a render of `time`, whose devices kept `logs`.
-  void Add(std::chrono::steady_clock::duration render,
-           std::span<const contract::pass::BatchLog> logs) {
-    busy.resize(logs.size());
-    passes.resize(logs.size());
-    time += render;
-    for (std::size_t index = 0; index < logs.size(); ++index) {
-      busy.at(index) += logs[index].time();
-      passes.at(index) += logs[index].passes().Value();
-    }
-  }
+  // The device's time on its batches.
+  std::chrono::steady_clock::duration busy{};
 };
 
 // The resolution a window argument names. 512 is a 512 × 512 square, 1080 a
@@ -146,39 +128,29 @@ std::size_t PixelsOf(const contract::product::Image& image) {
          static_cast<std::size_t>(image.window.height());
 }
 
-// The devices of a case, with a film and a log for each, in the devices'
-// order.
-struct RenderTargets {
-  // The devices, which outlive the case.
-  std::span<Device* const> devices;
-  // The film each device renders into. One film serves every render, and
-  // the first render grows it, as a render pass's first copy grows its film.
-  std::span<contract::film::HostFilm> films;
-  // The log each device records its batches into.
-  std::span<contract::pass::BatchLog> logs;
+// The device of a case, with its film and its log.
+struct RenderTarget {
+  // The device, which outlives the case.
+  Device& device;
+  // The film the device renders into. One film serves every render, and the
+  // first render grows it, as a render pass's first copy grows its film.
+  contract::film::HostFilm& film;
+  // The log the device records its batches into. It keeps no record, only its
+  // counts.
+  contract::pass::BatchLog& log;
 };
 
-// Renders the product `frame` describes on the devices of `targets`, and
-// returns the time of the render alone. The devices take their passes from
-// one counter of their own. A device alone renders on the calling thread.
-// Several devices render each on a host thread of its own, as a render
-// node's do (include/umbra/device/pipeline/device_threads.h).
+// Renders the product `frame` describes on the device of `target`, on the
+// calling thread, and returns the time of the render alone. The device takes
+// its passes from a counter of its own.
 std::expected<std::chrono::steady_clock::duration, base::core::Error>
-TimeRender(const RenderTargets& targets,
+TimeRender(const RenderTarget& target,
            const contract::product::FrameParameters& frame) {
   contract::pass::PassCounter passes(frame.samples_per_pixel);
-  passes.ExpectDevices(base::quantity::DeviceCount(
-      static_cast<std::uint32_t>(targets.devices.size())));
-  const auto render = [&](Device& device) {
-    const auto index = static_cast<std::size_t>(
-        std::ranges::find(targets.devices, &device) - targets.devices.begin());
-    return device.Render(frame, passes, targets.films[index],
-                         targets.logs[index]);
-  };
+  passes.ExpectDevices(base::quantity::DeviceCount(1));
   const auto start = std::chrono::steady_clock::now();
   const std::expected<void, base::core::Error> rendered =
-      targets.devices.size() == 1 ? render(*targets.devices.front())
-                                  : OnEachDevice(targets.devices, render);
+      target.device.Render(frame, passes, target.film, target.log);
   const auto time = std::chrono::steady_clock::now() - start;
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
@@ -186,24 +158,18 @@ TimeRender(const RenderTargets& targets,
   return time;
 }
 
-// Returns a log for each of `devices` that keeps no record, only its counts.
-std::vector<contract::pass::BatchLog> CountingLogs(std::size_t devices) {
-  return std::vector<contract::pass::BatchLog>(devices);
-}
-
 // The time a configuration renders before its first timed render.
 constexpr std::chrono::seconds kWarmUp{1};
 
-// A configuration: its devices, its window, its passes and its vars. The
-// devices hold one scene for the whole process.
-using Configuration = std::tuple<std::vector<const Device*>, std::int64_t,
-                                 std::int64_t, std::int64_t>;
+// A configuration: its device, its window, its passes and its vars. The device
+// holds one scene for the whole process.
+using Configuration =
+    std::tuple<const Device*, std::int64_t, std::int64_t, std::int64_t>;
 
-// Returns the figures of the configuration `state` runs on `targets`. The
-// configuration's first run measures them and warms the devices up:
+// Returns the figures of the configuration `state` runs on `target`. The
+// configuration's first run measures them and warms the device up:
 //
-// 1. A first render grows the films, and loads what the devices render
-//    with.
+// 1. A first render grows the film, and loads what the device renders with.
 // 2. A second render counts its batches and its allocations, as a timed
 //    render makes them.
 // 3. More renders run until all of them add up to kWarmUp.
@@ -213,40 +179,36 @@ using Configuration = std::tuple<std::vector<const Device*>, std::int64_t,
 // would override the suites' --benchmark_min_time. Google Benchmark's warm-up
 // flag still adds its own warm-up.
 std::expected<RenderFigures, base::core::Error> MeasureOnce(
-    const benchmark::State& state, const RenderTargets& targets,
+    const benchmark::State& state, const RenderTarget& target,
     const contract::product::FrameParameters& frame) {
-  // Never destroyed, like the devices: the figures last the process.
+  // Never destroyed, like the device: the figures last the process.
   static auto* const figures = new std::map<Configuration, RenderFigures>();
-  const Configuration key = {std::vector<const Device*>(targets.devices.begin(),
-                                                        targets.devices.end()),
-                             state.range(kWindow), state.range(kPasses),
-                             state.range(kVars)};
+  const Configuration key = {&target.device, state.range(kWindow),
+                             state.range(kPasses), state.range(kVars)};
   if (const auto found = figures->find(key); found != figures->end()) {
     return found->second;
   }
   std::chrono::steady_clock::duration rendered{};
   RenderFigures measured;
-  if (auto time = TimeRender(targets, frame); time.has_value()) {
+  if (auto time = TimeRender(target, frame); time.has_value()) {
     rendered += *time;
   } else {
     return std::unexpected(time.error());
   }
   {
-    std::ranges::fill(targets.logs, contract::pass::BatchLog());
+    target.log = contract::pass::BatchLog();
     const bench::AllocationCount count;
-    if (auto time = TimeRender(targets, frame); time.has_value()) {
+    if (auto time = TimeRender(target, frame); time.has_value()) {
       rendered += *time;
     } else {
       return std::unexpected(time.error());
     }
     measured.allocations = count.allocations();
   }
-  for (const contract::pass::BatchLog& log : targets.logs) {
-    measured.batches += log.batches().Value();
-    measured.rays += log.rays();
-  }
+  measured.batches = target.log.batches().Value();
+  measured.rays = target.log.rays();
   while (rendered < kWarmUp) {
-    if (auto time = TimeRender(targets, frame); time.has_value()) {
+    if (auto time = TimeRender(target, frame); time.has_value()) {
       rendered += *time;
     } else {
       return std::unexpected(time.error());
@@ -288,36 +250,15 @@ void ReportFigures(benchmark::State& state,
   state.counters["shadow_rays"] = rays_per_second(figures.rays.shadow);
 }
 
-// Reports what `tally` measured of the timed renders of `devices`: their
-// occupancy and their time waiting, in seconds a render. Several devices
-// also report each device's share of the passes and its time waiting.
-void ReportDevices(benchmark::State& state, std::span<Device* const> devices,
-                   const RenderTally& tally) {
+// Reports what `tally` measured of the timed renders: the device's occupancy,
+// and its time waiting, in seconds a render.
+void ReportDevice(benchmark::State& state, const RenderTally& tally) {
   const double wall = Seconds(tally.time);
-  const auto count = static_cast<double>(devices.size());
-  double busy = 0.0;
-  std::uint64_t passes = 0;
-  for (std::size_t index = 0; index < devices.size(); ++index) {
-    busy += Seconds(tally.busy.at(index));
-    passes += tally.passes.at(index);
-  }
+  const double busy = Seconds(tally.busy);
   state.counters["occupancy"] =
-      benchmark::Counter(wall > 0.0 ? busy / (count * wall) : 0.0);
-  state.counters["waiting"] = benchmark::Counter(
-      (count * wall - busy) / count, benchmark::Counter::kAvgIterations);
-  if (devices.size() < 2) {
-    return;
-  }
-  for (std::size_t index = 0; index < devices.size(); ++index) {
-    const std::string_view name = devices[index]->name();
-    state.counters[std::format("{}_share", name)] = benchmark::Counter(
-        passes > 0 ? static_cast<double>(tally.passes.at(index)) /
-                         static_cast<double>(passes)
-                   : 0.0);
-    state.counters[std::format("{}_waiting", name)] =
-        benchmark::Counter(wall - Seconds(tally.busy.at(index)),
-                           benchmark::Counter::kAvgIterations);
-  }
+      benchmark::Counter(wall > 0.0 ? busy / wall : 0.0);
+  state.counters["waiting"] =
+      benchmark::Counter(wall - busy, benchmark::Counter::kAvgIterations);
 }
 
 }  // namespace
@@ -333,12 +274,6 @@ std::expected<void, base::core::Error> CommitScene(Device& device,
 }
 
 void RenderThroughput(benchmark::State& state, Device& device) {
-  const std::array devices = {&device};
-  RenderThroughput(state, devices);
-}
-
-void RenderThroughput(benchmark::State& state,
-                      std::span<Device* const> devices) {
   const contract::product::Image image = WindowImage(state.range(kWindow));
   RenderBuffers buffers(PixelsOf(image));
   const std::array all_vars = buffers.Vars();
@@ -351,29 +286,30 @@ void RenderThroughput(benchmark::State& state,
       .vars = std::span(all_vars).first(
           static_cast<std::size_t>(state.range(kVars))),
   };
-  std::vector<contract::film::HostFilm> films(devices.size());
-  std::vector<contract::pass::BatchLog> logs = CountingLogs(devices.size());
-  const RenderTargets targets{.devices = devices, .films = films, .logs = logs};
+  contract::film::HostFilm film;
+  contract::pass::BatchLog log;
+  const RenderTarget target{.device = device, .film = film, .log = log};
 
   const std::expected<RenderFigures, base::core::Error> figures =
-      MeasureOnce(state, targets, frame);
+      MeasureOnce(state, target, frame);
   if (!figures.has_value()) {
     state.SkipWithError(std::string(figures.error().message()));
     return;
   }
   RenderTally tally;
   for (auto _ : state) {
-    std::ranges::fill(logs, contract::pass::BatchLog());
-    const auto time = TimeRender(targets, frame);
+    log = contract::pass::BatchLog();
+    const auto time = TimeRender(target, frame);
     if (!time.has_value()) {
       state.SkipWithError(std::string(time.error().message()));
       return;
     }
     state.SetIterationTime(Seconds(*time));
-    tally.Add(*time, logs);
+    tally.time += *time;
+    tally.busy += log.time();
   }
   ReportFigures(state, frame, *figures);
-  ReportDevices(state, devices, tally);
+  ReportDevice(state, tally);
 }
 
 void RenderThroughputCases(benchmark::Benchmark* benchmark) {

@@ -46,17 +46,22 @@
 // run:
 //
 // 1. The coordinator node sends the run (kRun): the path of the scene's file,
-//    the settings to render it with, the time code of each frame, and the frame
-//    in progress.
-// 2. The render node opens the scene. An open scene is a stage, made of one or
+//    the settings to render it with, the kind of device that the run renders
+//    on, the time code of each frame, and the frame in progress.
+// 2. The render node compares that kind with its own. A render node has one
+//    kind of device, and a run renders on one kind
+//    (include/umbra/contract/metric/device_kind.h). If they differ, the render
+//    node says so and leaves (kBye). It holds little memory while it waits for
+//    the next run, since it opens no scene.
+// 3. The render node opens the scene. An open scene is a stage, made of one or
 //    more files, its layers (include/umbra/render/frontend/session/session.h).
 //    A render node that cannot open the stage, or cannot read one of its layers
 //    to identify it, leaves and says why (kBye).
-// 3. The render node says that it is ready (kReady). The message holds its
+// 4. The render node says that it is ready (kReady). The message holds its
 //    devices, the time the stage took to open, and the stage identity, which
 //    tells whether two processes opened the same scene
 //    (include/umbra/contract/provenance/stage_identity.h).
-// 4. The coordinator node compares that identity with its own. It accepts the
+// 5. The coordinator node compares that identity with its own. It accepts the
 //    render node when they are equal (kAccepted). Otherwise it refuses the
 //    render node and says what differs (kRefused), and the render node logs a
 //    warning.
@@ -167,8 +172,9 @@
 //
 // A render node also leaves when it cannot open the stage, when its products
 // differ from those announced, or when it fails to sync or commit a frame. The
-// kBye says whether the render node was asked to leave or has a problem
-// (protocol::LeaveCause). The coordinator node warns of every problem.
+// kBye says whether the render node was asked to leave, has a problem or is of
+// the other kind (protocol::LeaveCause). The coordinator node warns of every
+// problem.
 //
 // Leaving before it is accepted. A process may be asked to stop while the
 // render node still waits for the run, opens the stage, or waits to be
@@ -236,6 +242,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -346,8 +353,16 @@ using StageOpener =
 // Link holds its machine's host name, which its hello gave.
 struct RenderNode {
   // The devices its stage renders on, in their order. There is at least
-  // one.
+  // one, and all are of one kind.
   std::vector<protocol::NodeDevice> devices;
+
+  // The kind of the devices.
+  [[nodiscard]] contract::metric::DeviceKind kind() const {
+    UMBRA_ASSERT(!devices.empty(),
+                 "umbra gives a render node a device at least, and refuses "
+                 "--devices=none for one");
+    return devices.front().kind;
+  }
 };
 
 // How a render node's run ended.
@@ -368,6 +383,9 @@ enum class RunEnd : std::uint8_t {
   // The render node left the run as it was asked to (kStop, or `leave`). It has
   // sent its partial films first, if it had rendered any.
   kLeft,
+  // The run renders on the other kind of device. The render node has said so
+  // (kBye), and opened no stage.
+  kOtherKind,
 };
 
 // Serves the coordinator node of `link`, whose greetings are done, until its

@@ -10,10 +10,10 @@
 // devices share the sample passes of a product: each takes a batch of passes,
 // renders it, and comes back for more (include/umbra/device/pipeline/device.h).
 //
-// The problem. The devices do not finish a product at the same moment. Say gpu0
+// The problem. The devices do not finish a product at the same moment. Say cpu1
 // comes back for more passes and finds none, while cpu0 still has 60 ms of work
 // left in its last batch. The time in which devices wait for the last batches
-// is the product's tail (include/umbra/contract/pass/batch_size.h). If gpu0
+// is the product's tail (include/umbra/contract/pass/batch_size.h). If cpu1
 // stood still, it would lose those 60 ms, and again some time at the end of
 // every product.
 //
@@ -24,14 +24,14 @@
 //
 //   Every device waits for the last one:
 //     cpu0  0000000000000000111111111111
-//     gpu0  0000000000······111111111111
+//     cpu1  0000000000······111111111111
 //
 //   Each device goes on by itself:
 //     cpu0  0000000000000000111111111
-//     gpu0  0000000000111111111111111
+//     cpu1  0000000000111111111111111
 //
 // The work is the same, and it ends 30 ms sooner. The two products overlap in
-// time without mixing. Each device has one device film per product. So gpu0,
+// time without mixing. Each device has one device film per product. So cpu1,
 // which renders product 1, writes nothing that cpu0 reads for product 0.
 //
 // Threads. Each device has a host thread that drives it, for as long as the
@@ -47,13 +47,13 @@
 //
 //   host  A                  F        F A
 //   cpu0   CC0000000000000000111111111   CC00000000000000…
-//   gpu0   CCCC00000000111111111111111   CCCC000000001111…
+//   cpu1   CCCC00000000111111111111111   CCCC000000001111…
 //
 //   A  the calling thread adds a frame
 //   C  the device commits the frame
 //   F  the calling thread finishes a product
 //
-// So the tail of a frame's last product stays: cpu0 or gpu0 may wait there.
+// So the tail of a frame's last product stays: cpu0 or cpu1 may wait there.
 // That has a reason. Passes of a frame may come back to be rendered again, as
 // the next paragraph says. A device that had gone on to the next frame would
 // have changed its render data, and could not render them. No device ever holds

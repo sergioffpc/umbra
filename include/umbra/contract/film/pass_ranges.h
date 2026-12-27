@@ -22,7 +22,7 @@
 //   pass     0       4       8       12      16      20
 //   cpu0     ████████                ████████            0–3 and 12–15
 //   cpu1             ████████                            4–7
-//   gpu0                     ████████        ████████    8–11 and 16–19
+//   cpu2                     ████████        ████████    8–11 and 16–19
 //
 // A PassRanges does not keep every number. It keeps two for each run: its first
 // pass, and its end, which is the pass after its last. The set of cpu0 is [0,

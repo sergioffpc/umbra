@@ -11,6 +11,7 @@ umbra_add_test(
   base::core
   base::quantity
   contract::film
+  contract::metric
   contract::product
   coordinator::checkpoint
   device::pipeline)

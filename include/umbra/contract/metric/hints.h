@@ -32,14 +32,14 @@
 // In the example, the limit alone is no hint, because umbra may never have
 // reached it. The 120 periods and the limit below 32 CPUs together are one.
 // Some rules need the run's figures alone. Three of them find a choice of the
-// run itself: too many devices for the passes, a device that renders too little
-// to pay for itself, or too many render nodes for the coordinator node. The
-// fourth is retransmissions, since a healthy link sends almost nothing again.
+// run itself: too many devices for the passes, a run on CPUs beside an idle
+// GPU, or too many render nodes for the coordinator node. The fourth is
+// retransmissions, since a healthy link sends almost nothing again.
 //
 // Thresholds. Most rules have a threshold, a constant chosen to stay quiet on a
 // healthy machine. A phase shorter than a second is not worth a change of the
 // system. So every rule asks for a second or more, except memory-limit,
-// retransmissions and film-interval.
+// retransmissions, film-interval and idle-gpu.
 //
 // Words of the rules. The table below uses these:
 //
@@ -76,9 +76,8 @@
 //   checkpoint-io     the same for writing a checkpoint
 //   device-throttled  heat or a power cap slowed a device down 10% of its
 //                     render time or more
-//   device-share      a device rendered under 5% as many passes as the
-//                     fastest device of its render node, which rendered 20 or
-//                     more
+//   idle-gpu          the run rendered on CPU devices, and left a usable GPU of
+//                     the coordinator node's machine idle
 //   network-buffer    a render node's devices waited 10% of their render time
 //                     or more while a film of theirs was being sent, and a
 //                     kernel caps the connection's buffer below the size that
@@ -93,7 +92,7 @@
 // of umbra's own samples (base::machine::BlockedOn). The kinds of mount are in
 // include/umbra/base/machine/file_system.h. src/contract/metric/hints.cc says
 // how each rule decides, and why. src/contract/metric/device_hints.cc says it
-// for the two rules of one device.
+// for the two rules about devices.
 //
 // Who applies the rules. The coordinator node applies them all, as it makes the
 // report of a frame (include/umbra/coordinator/run/frame_report.h). The render
@@ -103,10 +102,11 @@
 //   cpu-limit, cpu-pressure           render node
 //   load-io                           for each render node, which loads
 //   write-io, checkpoint-io           for the coordinator node, which writes
-//   device-throttled, device-share    for each device of each render node
+//   device-throttled                  for each device of each render node
 //   network-buffer, retransmissions,  for each render node's connection
 //   film-interval
 //   too-few-passes                    for the frame
+//   idle-gpu                          for the coordinator node's machine
 //
 // The remedy. A remedy gives a value only when the value follows from what
 // umbra measured. A memory limit follows from the peak RSS
@@ -121,6 +121,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -283,33 +284,12 @@ struct PassSpread {
 // least as many passes as devices, or rendered in less than a second.
 [[nodiscard]] std::optional<Hint> TooFewPassesHint(const PassSpread& spread);
 
-// The passes one device rendered of a frame, as the device-share rule reads
-// them.
-struct DevicePasses {
-  // The device, by its name on its render node ("cpu0").
-  std::string device;
-  // The passes it rendered, summed over the frame's products.
-  base::quantity::PassTotal passes;
-};
-
-// A render node's devices and the passes each rendered of a frame, as the
-// device-share rule reads them.
-struct DeviceShares {
-  // The render node, by its host's name.
-  base::identity::HostName render_node;
-  // The longest time one of its devices spent rendering the frame, summed
-  // over the products.
-  PhaseTime rendering{};
-  // Each device the frame fit, in the render node's order of its devices.
-  std::vector<DevicePasses> devices;
-};
-
-// Returns the device-share hints of `shares`, one per device that rendered
-// under 5% as many passes as the fastest device, in the devices' order.
-// Each remedy names the --devices that leaves out every such device. None
-// for a render node of one device, one whose fastest device rendered fewer
-// than 20 passes, or one whose devices rendered for less than a second.
-[[nodiscard]] std::vector<Hint> DeviceShareHints(const DeviceShares& shares);
+// Returns the idle-gpu hint of a run on CPU devices that left the GPUs named
+// `gpus` ("gpu0") of the coordinator node's machine idle. None when `gpus` is
+// empty. The hint names no render node, since it is about the choice of
+// --devices.
+[[nodiscard]] std::optional<Hint> IdleGpuHint(
+    std::span<const std::string> gpus);
 
 // A render node's partial films against the coordinator node's budget for them,
 // as the film-interval rule reads them. See

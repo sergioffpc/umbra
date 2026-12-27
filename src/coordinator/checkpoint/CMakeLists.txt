@@ -11,5 +11,6 @@ umbra_add_module(
   base::core
   base::quantity
   contract::film
+  contract::metric
   contract::product
   contract::provenance)
