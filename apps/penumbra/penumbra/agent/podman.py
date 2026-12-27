@@ -373,6 +373,9 @@ class Podman:
             "name": QUESTION_CONTAINER,
             "image": image,
             "command": list(arguments),
+            # umbra needs no network here. But a network of the container's
+            # own needs a program that the host may lack.
+            "netns": {"nsmode": "host"},
             "user": "0:0",
             "devices": [{"path": GPUS}],
         }

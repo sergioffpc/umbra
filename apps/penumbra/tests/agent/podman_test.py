@@ -398,7 +398,7 @@ class AskTest(PodmanTestCase):
         self.assertEqual(query, {"stdout": ["true"]})
 
     def test_the_container_has_the_gpus_and_no_label(self):
-        """The container has the host's GPUs, and none of the labels.
+        """The container has the host's GPUs and network, and no label.
 
         So the agent does not take it for the container of an invocation.
         """
@@ -411,6 +411,7 @@ class AskTest(PodmanTestCase):
         self.assertEqual(spec["image"], "umbra:latest")
         self.assertEqual(spec["command"], ["devices", "--json"])
         self.assertEqual(spec["devices"], [{"path": "nvidia.com/gpu=all"}])
+        self.assertEqual(spec["netns"], {"nsmode": "host"})
         self.assertNotIn("labels", spec)
 
     def test_the_container_does_not_stay_behind(self):
