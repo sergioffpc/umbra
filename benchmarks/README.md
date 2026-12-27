@@ -138,6 +138,7 @@ executable, in `bin/` of the build tree, named by its path:
 | Executable | What its cases time |
 |---|---|
 | `umbra_network_transport_benchmarks` | messages between two machines of a cluster |
+| `umbra_network_service_benchmarks` | a render node's heartbeats while its films cross a slow link |
 | `umbra_render_frontend_session_benchmarks` | opening a scene and its first sync |
 | `umbra_device_pipeline_benchmarks` | the merge of the devices' films, and how devices share the work |
 | `umbra_device_cpu_benchmarks` | the commits and renders of a CPU device |
@@ -174,6 +175,25 @@ Some cases need a word here. Their files explain the rest:
   batches sized as a render's. The case reports the occupancy, which the tail
   lowers. Occupancy is a ratio of two times, so it stays stable on a shared CI
   runner.
+- **`BM_HeartbeatDelay`**
+  (`benchmarks/network/service/render_node_benchmark.cc`) measures how late a
+  render node's heartbeats reach its coordinator node while partial films fill
+  the connection. A heartbeat waits behind every byte that the socket's send
+  buffer holds, so the slower the link, the later it comes. The case runs the
+  real render node, `ServeRun`, against a coordinator node that it plays. The
+  render node sends films of 41 MB back to back, and heartbeats every second.
+  Both ends are in one process, linked over the loopback through a relay that
+  plays the link (`benchmarks/network/service/link_emulator.h`): 100 Mbit/s,
+  1 Gbit/s and 10 Gbit/s, each with a round trip of 0.2 ms and of 5 ms. So the
+  case needs no right to change the network. Each repetition is one session of
+  10 s of films, 20 s in the full suite. It reports, in milliseconds, the
+  median, the 99th percentile and the largest of two figures: the heartbeats'
+  delay, from the moment one is made to the moment it is read, and the gap
+  between two heartbeats read. It also reports the longest silence between
+  any two messages, which is what `kSilence` is held against, the films' rate,
+  and the largest send buffer that the machine allows a connection. The relay
+  shares the machine's CPUs, so on a busy machine the films' rate at 10 Gbit/s
+  falls below the link's, and the counter shows it.
 
 ### What the cases share
 
@@ -317,8 +337,11 @@ process, in memory and over TCP on the loopback. It times how many bytes per
 second a connection carries, and how long a message takes there and back. The
 messages have 64 B to 1 MiB, the largest that one carries. Its loopback cases
 are named and labeled `loopback`. No packet leaves the machine, so they time
-Linux's TCP code, not a network. To measure a real link, render on two
-machines with umbra itself:
+Linux's TCP code, not a network. `umbra_network_service_benchmarks` plays a
+slower link in the process, with a fixed rate and round trip
+([above](#the-micro-cases)). It shows how the connection behaves on such a
+link, but not how a real network loses and reorders packets. To measure a real
+link, render on two machines with umbra itself:
 
 1. On the coordinator node, run `umbra render scene.usda --cluster=bench
    --devices=none,cpu`. Every pass is then the render node's, and every byte
