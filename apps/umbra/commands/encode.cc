@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -180,6 +181,23 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   };
 }
 
+// Creates the directory of the movie `file`, if it is missing. A movie lies in
+// the settings' directory, in the subdirectories that its productName has:
+// `color/beauty.$F4.exr` gives `color/beauty.mp4`. Fails with kUnavailable when
+// the directory cannot be created.
+std::expected<void, Error> CreateMovieDirectory(
+    const std::filesystem::path& file) {
+  std::error_code error;
+  std::filesystem::create_directories(file.parent_path(), error);
+  if (error != std::error_code()) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("encode: cannot create the directory '{}': {}",
+                          file.parent_path().string(), error.message())));
+  }
+  return {};
+}
+
 }  // namespace
 
 int Encode(const cli::ParsedCommand& encode) {
@@ -196,7 +214,9 @@ int Encode(const cli::ParsedCommand& encode) {
   }
   for (const auto& [movie, sequence] :
        std::views::zip(plan->movies, plan->sequences)) {
-    const auto encoded = umbra::movie::Encode(sequence, movie.file.string());
+    const auto encoded = CreateMovieDirectory(movie.file).and_then([&] {
+      return umbra::movie::Encode(sequence, movie.file.string());
+    });
     if (!encoded.has_value()) {
       return Failure(encoded.error());
     }
