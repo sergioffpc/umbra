@@ -187,7 +187,8 @@ It writes and reads OpenEXR files of two kinds:
 - A render product, as a single-part file of layers. The file holds the
   camera, the chromaticities and the frame's attributes. The bridge reads
   back its header and the RGB of a layer.
-- A run's checkpoint, as a multipart file, part by part.
+- A run's checkpoint, as a multipart file, part by part. The bridge also reads
+  the header of its first part alone.
 
 A file's frame rate is a `quantity::Rational`, which the bridge converts to
 OpenEXR's own rational.

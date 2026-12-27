@@ -26,6 +26,8 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
+#include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/render/frontend/session/session.h"
@@ -109,6 +111,37 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
   return absolute.lexically_normal().string();
 }
 
+// The kind of device of each checkpoint in the run directories of `settings`, a
+// settings' directory: "cpu" or "gpu" by the run directory's name, such as
+// "1-24". The kind is null when the checkpoint cannot be read or does not say
+// it. Then the run that resumes from it says why. Empty when `settings` does
+// not exist. Fails when `settings` cannot be read.
+std::expected<base::bridge::json::Object, Error> CheckpointKinds(
+    const std::filesystem::path& settings) {
+  const auto runs = coordinator::directory::RunsIn(settings);
+  if (!runs.has_value()) {
+    return std::unexpected(runs.error());
+  }
+  base::bridge::json::Object kinds;
+  for (const coordinator::directory::FoundRun& run : *runs) {
+    if (run.progress == coordinator::directory::RunProgress::kCompleted) {
+      continue;
+    }
+    const std::filesystem::path file =
+        run.directory / coordinator::directory::kCheckpointFile;
+    const auto kind = coordinator::checkpoint::ReadCheckpointKind(file.string())
+                          .value_or(std::nullopt);
+    kinds.push_back({
+        .name = run.directory.filename().string(),
+        .value = kind.has_value()
+                     ? base::bridge::json::Value(
+                           std::string(contract::metric::DeviceKindName(*kind)))
+                     : base::bridge::json::Value(nullptr),
+    });
+  }
+  return kinds;
+}
+
 // The line that `umbra render --dry-run` prints for `run` of `request`.
 // The README documents it. penumbra reads it, from its own release alone,
 // and refuses a line of another build than its own. So the line carries no
@@ -118,9 +151,11 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
 // - the scene's name;
 // - the settings' name;
 // - the settings' directory, as an absolute path;
-// - the time codes the run would render, with null for the default time.
+// - the time codes the run would render, with null for the default time;
+// - `checkpoints`, as CheckpointKinds gives them.
 base::bridge::json::Value DryRunLine(const RenderRequest& request,
-                                     const ResolvedRun& run) {
+                                     const ResolvedRun& run,
+                                     base::bridge::json::Object checkpoints) {
   base::bridge::json::Array frames;
   for (const std::optional<base::quantity::TimeCode> time_code :
        TimeCodesOf(run.frames)) {
@@ -144,6 +179,7 @@ base::bridge::json::Value DryRunLine(const RenderRequest& request,
       {.name = "settings", .value = run.settings},
       {.name = "directory", .value = directory.lexically_normal().string()},
       {.name = "frames", .value = std::move(frames)},
+      {.name = "checkpoints", .value = std::move(checkpoints)},
   };
 }
 
@@ -194,7 +230,12 @@ int DryRun(const RenderRequest& request) {
   if (!run.has_value()) {
     return kExitUsage;
   }
-  const auto line = base::bridge::json::Serialize(DryRunLine(request, *run));
+  auto checkpoints = CheckpointKinds(run->settings_directory);
+  if (!checkpoints.has_value()) {
+    return Failure(checkpoints.error());
+  }
+  const auto line = base::bridge::json::Serialize(
+      DryRunLine(request, *run, *std::move(checkpoints)));
   if (!line.has_value()) {
     return Failure(line.error());
   }

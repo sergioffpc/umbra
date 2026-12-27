@@ -1554,7 +1554,7 @@ TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
   EXPECT_EQ(output, std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
                                 "\"scene\":\"scene\",\"settings\":\"final\","
                                 "\"directory\":\"{}\",\"frames\":[2.0,4.0,"
-                                "6.0]}}\n",
+                                "6.0],\"checkpoints\":{{}}}}\n",
                                 build.version, build.commit,
                                 SettingsOf("run").string()));
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
@@ -1622,6 +1622,29 @@ TEST_F(EndToEndTest, ADryRunAcceptsGpusOnAnyMachine) {
         DryRun(scene, {std::format("--devices={}", value)});
     EXPECT_EQ(ended.status, 0) << value << ": " << ended.errors;
   }
+}
+
+// A dry run lists the checkpoints in the run directories of its settings, each
+// with its kind of device. A suspended run on CPUs leaves the first. The second
+// is damaged: its kind is null, and the dry run still passes. A run directory
+// without a checkpoint is not listed.
+TEST_F(EndToEndTest, ADryRunGivesTheKindOfEachCheckpoint) {
+  const auto scene = WriteScene(StageOf(12, 24, 16, 64));
+  auto run = Render("run", scene, {"--devices=cpu0"});
+  ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
+  run->Signal(SIGTERM);
+  const Ended suspended = run->Wait();
+  ASSERT_EQ(suspended.status, 75) << suspended.errors;
+  std::filesystem::create_directories(RunOf("run", "13-13"));
+  std::ofstream(RunOf("run", "13-13") / "checkpoint") << "not a checkpoint";
+  std::filesystem::create_directories(RunOf("run", "14-14"));
+
+  const auto [ended, output] = DryRun(scene, {"--devices=all,gpu"});
+
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(
+      output.contains("\"checkpoints\":{\"1-12\":\"cpu\",\"13-13\":null}"))
+      << output;
 }
 
 // Without --devices, umbra renders on the CPUs alone, also on a machine with a

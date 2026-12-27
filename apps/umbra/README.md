@@ -544,7 +544,8 @@ It does not check what belongs to the machine and the moment of the render:
   checked, so `--devices=all` is an error here too;
 - the run directory. A run directory that holds the files of an earlier run
   still makes the real run stop (see
-  [Where a render writes](#where-a-render-writes));
+  [Where a render writes](#where-a-render-writes)). The dry run only lists the
+  checkpoints that it finds, and refuses none;
 - the name of a cluster, which another machine may hold.
 
 The exit status is 0 when every check passes. It is 2 when one fails, with a
@@ -553,7 +554,7 @@ which a render exits with 1. It is 1 when umbra's libraries do not start. On
 stdout, `--dry-run` prints one line of JSON with what it resolved:
 
 ```json
-{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807","scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
+{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807","scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0],"checkpoints":{"1-24":"gpu"}}
 ```
 
 - `version` and `commit` say which umbra this is. The commit names the
@@ -568,6 +569,10 @@ stdout, `--dry-run` prints one line of JSON with what it resolved:
 - `frames` are the time codes the run would render, after `--step`. Without
   `--frames`, they cover the stage's range. They are `[null]` for a stage
   that renders its default time alone.
+- `checkpoints` holds each run directory of `directory` that has a checkpoint,
+  whatever its frames, with the kind of device of its run: `"cpu"` or `"gpu"`.
+  The kind is `null` when the checkpoint is damaged or does not say it. A run
+  resumes only on that kind. It is `{}` when there is no checkpoint.
 
 ## Making a movie
 

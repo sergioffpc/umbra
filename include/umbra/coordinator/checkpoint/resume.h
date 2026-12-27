@@ -90,6 +90,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -110,6 +111,16 @@ struct StoredCheckpoint {
 // the file, when it cannot be read or is not umbra's checkpoint.
 [[nodiscard]] std::expected<StoredCheckpoint, base::core::Error> ReadCheckpoint(
     std::string_view path);
+
+// Reads the kind of device of the checkpoint at `path`: the kind that its run
+// renders on. It reads the header alone, and no pixel, so it is quick for a
+// checkpoint of any size. `umbra render --dry-run` lists the kinds of many
+// checkpoints with it. Gives none when the header does not say, as in a
+// checkpoint of another build. Fails as ReadCheckpoint does, but does not
+// notice a damaged pixel.
+[[nodiscard]] std::expected<std::optional<contract::metric::DeviceKind>,
+                            base::core::Error>
+ReadCheckpointKind(std::string_view path);
 
 // Checks that `now` is the run of `stored`, as the file description says. `now`
 // is the run as the command and the stage give it now. The function itself

@@ -131,7 +131,8 @@
 //
 //   {"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807",
 //    "scene":"shot010","settings":"final",
-//    "directory":"/mnt/renders/shot010/final","frames":[1.0,2.0,3.0]}
+//    "directory":"/mnt/renders/shot010/final","frames":[1.0,2.0,3.0],
+//    "checkpoints":{"1-24":"gpu"}}
 //
 // - `version` and `commit` are umbra's build (include/umbra/base/core/build.h),
 //   with the commit in full.
@@ -142,16 +143,23 @@
 // - `frames` holds the time codes the run would render, after --step. Without
 //   --frames, they span the stage's range. [null] stands for the default time
 //   alone.
+// - `checkpoints` holds the run directories of the settings' directory that
+// have
+//   a checkpoint, each with the kind of device of its run: "cpu" or "gpu". The
+//   kind is null when the checkpoint cannot be read or does not say it.
 //
 // A dry run writes nothing, creates no directory, forks no render node and
-// claims no cluster. It does not look at the run directory, since a render farm
-// reads those of its tasks itself
-// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). It refuses a
+// claims no cluster. It refuses no run directory, since a render farm reads
+// those of its tasks itself
+// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). The farm cannot
+// read a checkpoint, whose format is umbra's own, so the line gives the kinds
+// (docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md). It refuses a
 // malformed --devices, and leaves it to the machine that renders to have the
 // devices. It exits with 0 when the run resolves. It exits with 2 when the run
 // does not, with the error reported, also for a scene that cannot be read,
 // where a render exits with 1. It exits with 1 when the libraries fail to
-// initialize, or the line fails to serialize.
+// initialize, the settings' directory cannot be read, or the line fails to
+// serialize.
 //
 // The steps of a render:
 //
