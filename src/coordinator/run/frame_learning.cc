@@ -148,14 +148,14 @@ std::vector<base::quantity::ProductIndex> CamerasOf(
 
 FrameLearning::FrameLearning(base::quantity::FrameIndex frame,
                              std::optional<base::quantity::TimeCode> time_code,
-                             GuidingOutcome guiding,
-                             std::vector<base::quantity::ProductIndex> cameras,
+                             GuidingOutcome guiding, LearningCameras cameras,
                              const RenderNodeAwaited& awaited)
     : frame_(frame),
       name_(time_code.has_value()
                 ? std::format("Learning light for frame {}", *time_code)
                 : std::string("Learning light")),
-      cameras_(std::move(cameras)),
+      cameras_(std::move(cameras.products)),
+      images_(cameras.images),
       awaited_(&awaited) {
   report_.outcome = guiding;
   if (guiding == GuidingOutcome::kGuided && !cameras_.empty()) {
@@ -214,6 +214,26 @@ std::expected<void, Fault> FrameLearning::Samples(
     StartTraining();
   }
   return {};
+}
+
+std::expected<std::optional<network::protocol::SmallImageMessage>, Fault>
+FrameLearning::SmallImage(const Member& member,
+                          std::span<const std::byte> payload) {
+  auto chunk = network::protocol::ReadSmallImage(payload);
+  if (!chunk.has_value()) {
+    return std::unexpected(Fault(chunk.error().message()));
+  }
+  if (images_ != contract::pass::ImageUse::kDisplay ||
+      member.figures.number != own_ || chunk->frame != frame_) {
+    UMBRA_LOG_DEBUG(kCluster, "a small image of frame {} of {} dropped",
+                    chunk->frame, member.Name());
+    return std::nullopt;
+  }
+  auto image = small_image_.Add(*std::move(chunk));
+  if (!image.has_value()) {
+    return std::unexpected(Fault(image.error().message()));
+  }
+  return *std::move(image);
 }
 
 std::expected<Released, Error> FrameLearning::Advance(Members& members) {
@@ -327,6 +347,7 @@ void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
                          .frame = frame_,
                          .round = round,
                          .products = cameras_,
+                         .images = images_,
                      });
 }
 

@@ -529,8 +529,9 @@ What a frame learns is its **guiding field**. Each frame learns it in a
    that joins later. Every pass of the frame renders with it.
 
 The phase has a progress line of its own, before those of the products, and
-its time is not in the render's. The small images go nowhere: not into the
-images, the checkpoint or a file. `--to-pass` counts the passes of the image
+its time is not in the render's. With `--display`, the viewer shows the small
+images first (see [Watching a render](#watching-a-render)). They go nowhere
+else: not into the images, the checkpoint or a file. `--to-pass` counts the passes of the image
 alone.
 
 A frame renders unguided:
@@ -1267,6 +1268,17 @@ instead.
 Each render product of each frame opens as an image in tev. The image takes
 the name of the product's file and the channels of its OpenEXR file, one
 layer per render var (`color`, `albedo`, `normal`, …).
+
+The first image of a guided frame is its small image, the one that the
+learning phase rendered at 1 pixel in 16 (see [Path guiding](#path-guiding)),
+enlarged to the size of the product: each of its pixels covers 4 × 4 pixels.
+It shows the whole frame, blocky and noisy, before any pass of the frame's own
+image. Each product shows the small image of its camera, in its color vars
+alone; the other vars stay black until the frame's own pixels arrive. The
+small image is shown after each round of the learning phase, the second time
+with less noise. The frame's own pixels then replace it as they arrive, and
+none of it is left once every pixel has its samples. A frame without guiding
+has no such image, and a run without `--display` keeps no pixel of it.
 
 Each render node sends what it has rendered to the coordinator node from time
 to time, as a partial film. tev shows the image anew each time one arrives.

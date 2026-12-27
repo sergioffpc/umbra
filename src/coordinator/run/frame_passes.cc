@@ -55,7 +55,10 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
+#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -65,6 +68,30 @@
 
 namespace umbra::coordinator::run {
 namespace {
+
+// The small image of the learning phase through the camera of `product`,
+// product number `index`, of `pixels`. Fails when `pixels` does not cover
+// the small image's data window.
+std::expected<SmallImage, Fault> SmallImageOf(
+    const contract::product::RenderProduct& product,
+    base::quantity::ProductIndex index, std::vector<float> pixels) {
+  SmallImage small{
+      .image =
+          contract::pass::LearningImage(contract::product::ImageOf(product)),
+      .pixels = std::move(pixels),
+  };
+  const contract::product::PixelWindow& window = small.image.window;
+  if (small.pixels.size() !=
+      static_cast<std::size_t>(std::max(window.width(), 0)) *
+          static_cast<std::size_t>(std::max(window.height(), 0)) *
+          contract::pass::kSmallImageChannels.Value()) {
+    return std::unexpected(Fault(std::format(
+        "a small image of product {} has {} floats, not those of {} × {} "
+        "pixels",
+        index, small.pixels.size(), window.width(), window.height())));
+  }
+  return small;
+}
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
@@ -559,19 +586,71 @@ void FramePasses::Advance() {
 void FramePasses::StartShowing(const ProductFrameState& product_frame) {
   turn_ = Turn::kShowing;
   product_frame.phase->ShowLine();
-  if (display_ == nullptr) {
+  // A product frame that showed its small image during the learning phase
+  // shows on as it is: no pass of it went out meanwhile.
+  if (display_ == nullptr || shown_film_.has_value()) {
     return;
   }
+  FilmDisplay& shown = OpenDisplay(product_frame);
   // A product film not started, or with no pass folded, shows after its
-  // first fold.
+  // first fold, or its small image until then.
+  const std::span<const float> film = FoldedFilmOf(product_frame);
+  if (!film.empty() || shown.HasSmallImage()) {
+    shown.Show(film);
+  }
+}
+
+FilmDisplay& FramePasses::OpenDisplay(const ProductFrameState& product_frame) {
   FilmDisplay& shown =
       shown_film_.emplace(*display_, product_frame.product, product_frame.slots,
                           product_frame.layout);
-  if (product_frame.product_film != nullptr &&
-      product_frame.product_film->folded().passes() >
-          base::quantity::PassCount()) {
-    shown.Show(product_frame.product_film->film());
+  if (const auto small = small_images_.find(product_frame.product.camera_prim);
+      small != small_images_.end()) {
+    shown.Preview(small->second);
   }
+  return shown;
+}
+
+std::span<const float> FramePasses::FoldedFilmOf(
+    const ProductFrameState& product_frame) {
+  if (product_frame.product_film == nullptr ||
+      product_frame.product_film->folded().passes() ==
+          base::quantity::PassCount()) {
+    return {};
+  }
+  return product_frame.product_film->film();
+}
+
+std::expected<void, Fault> FramePasses::ShowSmallImage(
+    base::quantity::ProductIndex product, std::vector<float> pixels) {
+  if (display_ == nullptr) {
+    return {};
+  }
+  if (product.Position() >= product_frames_->size()) {
+    return std::unexpected(
+        Fault(std::format("a small image of product {}, of {}", product,
+                          product_frames_->size())));
+  }
+  const contract::product::RenderProduct& traced =
+      product_frames_->at(product.Position())->product;
+  auto small = SmallImageOf(traced, product, std::move(pixels));
+  if (!small.has_value()) {
+    return std::unexpected(std::move(small.error()));
+  }
+  const auto [kept, added] =
+      small_images_.insert_or_assign(traced.camera_prim, *std::move(small));
+  if (shown_.Position() >= product_frames_->size()) {
+    return {};
+  }
+  const ProductFrameState& showing = *product_frames_->at(shown_.Position());
+  if (showing.product.camera_prim != traced.camera_prim) {
+    return {};
+  }
+  FilmDisplay& shown =
+      shown_film_.has_value() ? *shown_film_ : OpenDisplay(showing);
+  shown.Preview(kept->second);
+  shown.Show(FoldedFilmOf(showing));
+  return {};
 }
 
 }  // namespace umbra::coordinator::run

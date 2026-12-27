@@ -299,6 +299,13 @@ class FrameRun {
   // ignored.
   void View(const std::vector<network::protocol::ProductView>& views);
 
+  // Handles kSmallImage: a chunk of a camera's small image, from the own
+  // render node. Shows the image on the display once it is whole
+  // (FramePasses::ShowSmallImage). Fails when the chunk does not decode, or
+  // does not fit the image.
+  [[nodiscard]] std::expected<void, Fault> ShowSmallImage(
+      const Member& member, std::span<const std::byte> payload);
+
   // Handles kFigures: keeps the figures of `member` for the report of their
   // frame. Fails when they do not decode.
   [[nodiscard]] std::expected<void, Fault> Figures(

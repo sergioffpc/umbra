@@ -2177,6 +2177,7 @@ The two exchange few things:
    a guided frame, with the own
    render node only:
    kLearn: round 0, the cameras   ────►  trace the small images
+                                  ◄────  kSmallImage … : with a display
                                   ◄────  kSamples … : light samples
    train; kField … ; kLearn: 1    ────►  trace again, guided
                                   ◄────  kSamples …
@@ -2211,8 +2212,12 @@ until the field has gone out, so every pass renders with the same field. It
 trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
 through the Open PGL bridge), and needs no scene for it. Samples and fields
 cross in chunks of 256 KiB, so a slow link sees signs of life
-(`include/umbra/network/protocol/learning_messages.h`). A render node that
-joins later gets the field after the frame's announcement. A failed learning
+(`include/umbra/network/protocol/learning_messages.h`). In a run with a
+display, the own render node also sends each camera's small image after each
+round, and the coordinator node shows it, enlarged, in the pixels that no
+partial film has reached yet (`src/coordinator/run/film_display.h`). It goes
+into no film. A render node that joins later gets the field after the frame's
+announcement. A failed learning
 phase ends the run; a suspend or a cancel stops it as it stops a frame.
 `include/umbra/network/protocol/protocol.h` owns the messages. [Level 2: a
 coordinator node and its render

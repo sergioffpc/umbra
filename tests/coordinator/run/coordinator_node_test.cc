@@ -104,6 +104,7 @@
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/image/channels.h"
+#include "umbra/coordinator/image/display.h"
 #include "umbra/coordinator/image/film_color.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -1571,12 +1572,11 @@ std::string GuidedStage() {
 }
 
 // Renders frame 1 of GuidedStage, guided, into `out`, with the own render
-// node on `own` devices and `others` more render nodes. Returns how the
-// frame was guided.
-std::optional<GuidingOutcome> RenderGuided(const StageRender& local,
-                                           const std::filesystem::path& out,
-                                           std::size_t own,
-                                           std::size_t others) {
+// node on `own` devices and `others` more render nodes, and shows it on
+// `display`, if any. Returns how the frame was guided.
+std::optional<GuidingOutcome> RenderGuided(
+    const StageRender& local, const std::filesystem::path& out, std::size_t own,
+    std::size_t others, image::Display* UMBRA_NULLABLE display = nullptr) {
   std::filesystem::create_directories(out);
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
@@ -1605,7 +1605,7 @@ std::optional<GuidingOutcome> RenderGuided(const StageRender& local,
       .idle_gpus = {},
       .directory = out.string(),
       .time_codes = {base::quantity::TimeCode(1.0)},
-      .display = nullptr,
+      .display = display,
       .writing = {},
       .frame_ended = {},
   };
@@ -1652,6 +1652,68 @@ TEST_F(CoordinatorNodeTest,
   const std::vector<float> one = BeautyIn(alone);
   ASSERT_FALSE(one.empty());
   ExpectSameImage(BeautyIn(many), one, "guided color");
+}
+
+// A display that keeps every picture of the beauty's color, one per Update.
+class BeautyDisplay final : public image::Display {
+ public:
+  void Begin(const contract::product::RenderProduct& product,
+             std::span<const contract::product::RenderedVar> vars) override {
+    vars_ = product.file.find("beauty") != std::string::npos
+                ? vars
+                : std::span<const contract::product::RenderedVar>();
+  }
+  void Update(const contract::product::PixelWindow& /*region*/) override {
+    if (!vars_.empty()) {
+      pictures.emplace_back(vars_.front().pixels.begin(),
+                            vars_.front().pixels.end());
+    }
+  }
+  void End() override { vars_ = {}; }
+
+  // The beauty's color at each Update, in order: 4 floats a pixel, row by
+  // row.
+  std::vector<std::vector<float>> pictures;
+
+ private:
+  std::span<const contract::product::RenderedVar> vars_;
+};
+
+// A guided run with a display shows the small image of the learning phase
+// first. The beauty is 24 × 16 pixels, and its small image 6 × 4: its first
+// picture holds each pixel of the small image over a block of 4 × 4 pixels,
+// with light in it. The small image reaches no file: the run writes the image
+// that a run without a display writes, up to float rounding.
+TEST_F(CoordinatorNodeTest,
+       AGuidedRunShowsTheSmallImageFirstAndWritesNoneOfIt) {
+  auto local = StageRender::Open(GuidedStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path shown = (*local)->directory() / "shown";
+  const std::filesystem::path hidden = (*local)->directory() / "hidden";
+  BeautyDisplay display;
+
+  EXPECT_EQ(RenderGuided(**local, shown, 1, 0, &display),
+            GuidingOutcome::kGuided);
+  EXPECT_EQ(RenderGuided(**local, hidden, 1, 0), GuidingOutcome::kGuided);
+
+  ASSERT_GE(display.pictures.size(), 2U);
+  const std::vector<float>& first = display.pictures.front();
+  ASSERT_EQ(first.size(), 24U * 16U * 4U);
+  for (std::size_t row = 0; row < 16; ++row) {
+    for (std::size_t column = 0; column < 24; ++column) {
+      const std::size_t pixel = (row * 24) + column;
+      const std::size_t corner = ((row / 4 * 4) * 24) + (column / 4 * 4);
+      for (std::size_t channel = 0; channel < 4; ++channel) {
+        EXPECT_EQ(first.at((pixel * 4) + channel),
+                  first.at((corner * 4) + channel))
+            << row << ", " << column;
+      }
+    }
+  }
+  EXPECT_GT(first.at(1), 0.0F);
+  const std::vector<float> written = BeautyIn(shown);
+  ASSERT_FALSE(written.empty());
+  ExpectSameImage(written, BeautyIn(hidden), "color with a display");
 }
 
 // A CPU device that asks the run to suspend in the middle of a frame. It asks

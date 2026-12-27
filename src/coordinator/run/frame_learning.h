@@ -23,6 +23,10 @@
 //   done      the block requests are answered; a render node that joins
 //             later is sent the field after the frame
 //
+// In a run with a display, the own render node sends each camera's small
+// image after each round. The phase puts its chunks back together, and the
+// frame's passes show it (FramePasses::ShowSmallImage).
+//
 // The phase fails, and the run with it, when the own render node is lost or
 // leaves before the field is trained, when none of its devices has room for
 // the frame, or when the training fails inside Open PGL. A run that suspends
@@ -57,6 +61,7 @@
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -83,6 +88,16 @@ namespace umbra::coordinator::run {
 void WarnIfNoneLearns(const RunRequest& request,
                       std::span<const contract::product::PathGuiding> guiding);
 
+// The cameras that a learning phase traces, and whether a display shows
+// their small images.
+struct LearningCameras {
+  // Of the products of each camera prim, the one traced (CamerasOf).
+  std::vector<base::quantity::ProductIndex> products;
+  // Whether the own render node sends the small images: in a run with a
+  // display.
+  contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
+};
+
 // Whether the field went out in a round, so that the block requests held
 // may be answered.
 enum class Released : std::uint8_t { kNo, kYes };
@@ -92,13 +107,13 @@ enum class Released : std::uint8_t { kNo, kYes };
 class FrameLearning {
  public:
   // The phase of `frame`, at `time_code`, which `guiding` (GuidingOf) says
-  // learns or not, through the cameras of `cameras`. `awaited` says whether
-  // the own render node may still join; it outlives the phase.
-  FrameLearning(
-      base::quantity::FrameIndex frame,
-      std::optional<base::quantity::TimeCode> time_code, GuidingOutcome guiding,
-      std::vector<base::quantity::ProductIndex> cameras,
-      const RenderNodeAwaited& awaited UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  // learns or not, through `cameras`. `awaited` says whether the own render
+  // node may still join; it outlives the phase.
+  FrameLearning(base::quantity::FrameIndex frame,
+                std::optional<base::quantity::TimeCode> time_code,
+                GuidingOutcome guiding, LearningCameras cameras,
+                const RenderNodeAwaited& awaited
+                    UMBRA_LIFETIME_CAPTURE_BY_THIS);
   FrameLearning(const FrameLearning&) = delete;
   FrameLearning& operator=(const FrameLearning&) = delete;
   FrameLearning(FrameLearning&&) = delete;
@@ -120,6 +135,15 @@ class FrameLearning {
   // training. Fails when the payload does not decode.
   [[nodiscard]] std::expected<void, Fault> Samples(
       const Member& member, std::span<const std::byte> payload);
+
+  // Takes the kSmallImage of `member` in `payload`. Returns a camera's small
+  // image once its last chunk has come, and none before. Drops a chunk of
+  // another frame or render node, and every chunk of a phase that shows no
+  // small image. Fails when the payload does not decode, or does not continue
+  // the image of the chunks before it.
+  [[nodiscard]] std::expected<
+      std::optional<network::protocol::SmallImageMessage>, Fault>
+  SmallImage(const Member& member, std::span<const std::byte> payload);
 
   // Moves the phase on: looks whether the training is done, and sends what
   // follows it. Fails when the phase has failed (see the file's
@@ -189,6 +213,7 @@ class FrameLearning {
   // What the progress calls the phase: "Learning light for frame 1001".
   std::string name_;
   std::vector<base::quantity::ProductIndex> cameras_;
+  contract::pass::ImageUse images_;
   const RenderNodeAwaited* awaited_;
   Stage stage_ = Stage::kOff;
   // The round traced or trained.
@@ -197,6 +222,8 @@ class FrameLearning {
   base::identity::RenderNodeId own_ = base::identity::kNoRenderNode;
   // Why the phase failed, once it has.
   std::optional<base::core::Error> failed_;
+  // The small image that is arriving from the own render node.
+  network::protocol::SmallImageAssembly small_image_;
   // The samples of the round traced, as the bridge takes them.
   std::vector<base::bridge::openpgl::Sample> samples_;
   // What the frame report says of the phase, as far as it has gone. Its

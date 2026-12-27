@@ -18,7 +18,7 @@ This decision revises five others:
   image tiles where they counted passes.
 
 The choice of one kind of device for each run is built, and so is the learning
-phase of path guiding on CPU devices, without the small image on the display.
+phase of path guiding on CPU devices, with its small image on the display.
 The rest is decided and not built.
 
 Two words are kept apart here. An **image tile** is a square of pixels that a

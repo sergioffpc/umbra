@@ -138,6 +138,8 @@ std::optional<network::protocol::FieldMessage> LearnBothRounds(
   }
   EXPECT_EQ(round0->round, contract::pass::RoundIndex(0));
   EXPECT_EQ(round0->products, std::vector{base::quantity::ProductIndex(0)});
+  // The run has no display, so the round sends no small image.
+  EXPECT_EQ(round0->images, contract::pass::ImageUse::kNone);
   own.SendSamples(0, 0, samples);
   const auto learning = own.AwaitField();
   EXPECT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning &&

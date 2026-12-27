@@ -38,6 +38,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -169,6 +171,16 @@ class FramePasses {
   // is not whole. Ends the line of each whole one before it.
   void Advance();
 
+  // Shows `pixels`, the small image of the learning phase through the camera
+  // of product `product`, on the display, if there is one: in every product
+  // frame of that camera, as its turn comes, until its own pixels replace it
+  // (src/coordinator/run/film_display.h). The product frame shown takes it at
+  // once, even while the frame's passes are held. Fails when `product` is
+  // not of this frame, or when `pixels` does not cover the small image's
+  // data window.
+  [[nodiscard]] std::expected<void, Fault> ShowSmallImage(
+      base::quantity::ProductIndex product, std::vector<float> pixels);
+
   // Whether the run has been asked to stop: to suspend, or to cancel.
   [[nodiscard]] bool IsStopping() const;
 
@@ -278,6 +290,15 @@ class FramePasses {
   // if there is one.
   void StartShowing(const ProductFrameState& product_frame);
 
+  // Begins the display of `product_frame`, with the small image of its
+  // camera, if one has come, and returns it. There is a display.
+  FilmDisplay& OpenDisplay(const ProductFrameState& product_frame);
+
+  // The current buffer of `product_frame`'s product film, or nothing before
+  // any pass of it has folded.
+  [[nodiscard]] static std::span<const float> FoldedFilmOf(
+      const ProductFrameState& product_frame);
+
   // A film that waits for the write of the frame before: the render node that
   // has it, and its product frame.
   struct WaitingFilm {
@@ -319,6 +340,9 @@ class FramePasses {
   // The film of that product frame on the display, while it shows. None
   // without a display.
   std::optional<FilmDisplay> shown_film_;
+  // The small image of the learning phase through each camera prim, by the
+  // prim's path, for the product frames that show later.
+  std::map<std::string, SmallImage, std::less<>> small_images_;
 };
 
 }  // namespace umbra::coordinator::run

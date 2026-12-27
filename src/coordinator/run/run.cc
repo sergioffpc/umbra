@@ -73,6 +73,7 @@
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/metric/peak_rss.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/cluster_map.h"
@@ -86,6 +87,18 @@
 
 namespace umbra::coordinator::run {
 namespace {
+
+// The cameras that a frame of `product_frames` learns through in the run of
+// `request`, and whether its display shows their small images.
+LearningCameras CamerasToLearn(
+    const RunRequest& request,
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
+  return {
+      .products = CamerasOf(product_frames),
+      .images = request.display != nullptr ? contract::pass::ImageUse::kDisplay
+                                           : contract::pass::ImageUse::kNone,
+  };
+}
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
@@ -644,7 +657,8 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
                           ? network::protocol::FrameGuiding::kGuided
                           : network::protocol::FrameGuiding::kUnguided;
   FrameLearning learning(frame, announced.time_code, guiding,
-                         CamerasOf(product_frames), request_->awaited);
+                         CamerasToLearn(*request_, product_frames),
+                         request_->awaited);
   members_->SetCurrentFrame(frame);
   Announce(announced);
   FrameRun run(announced, *members_, product_frames,

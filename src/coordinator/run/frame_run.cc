@@ -51,6 +51,7 @@
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -282,12 +283,24 @@ std::expected<void, Fault> FrameRun::Act(
       return Figures(member, received.payload);
     case MessageKind::kSamples:
       return learning_->Samples(member, received.payload);
+    case MessageKind::kSmallImage:
+      return ShowSmallImage(member, received.payload);
     default:
       UMBRA_LOG_DEBUG(kCluster, "a {} message of {} ignored",
                       network::transport::MessageKindName(received.kind),
                       member.Name());
       return {};
   }
+}
+
+std::expected<void, Fault> FrameRun::ShowSmallImage(
+    const Member& member, std::span<const std::byte> payload) {
+  auto image = learning_->SmallImage(member, payload);
+  if (!image.has_value() || !image->has_value()) {
+    return image.transform(
+        [](const std::optional<network::protocol::SmallImageMessage>&) {});
+  }
+  return passes_.ShowSmallImage((*image)->product, std::move((*image)->pixels));
 }
 
 std::expected<void, Fault> FrameRun::Committed(

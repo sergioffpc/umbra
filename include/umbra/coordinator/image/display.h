@@ -46,7 +46,10 @@ namespace umbra::coordinator::image {
 // node makes the calls one at a time, from the thread that adds up the films:
 // 1. Begin, as a product starts showing.
 // 2. Update, for the whole data window, each time the vars' pixels hold the
-//    mean of more passes. The last one comes when they hold every pass.
+//    mean of more passes. The last one comes when they hold every pass. A
+//    guided frame's first Updates may show the small image of its learning
+//    phase instead, enlarged, where no pass has come yet
+//    (src/coordinator/run/film_display.h).
 // 3. End, once the product has every pass, or once the run stops.
 //
 // The calls return nothing, so a display never makes a render fail. A display
@@ -66,7 +69,8 @@ class Display {
   virtual void Begin(const contract::product::RenderProduct& product,
                      std::span<const contract::product::RenderedVar> vars) = 0;
   // Says that the pixels of `region`, a part of the product's data window or
-  // all of it, have changed. They hold the mean of more samples than before.
+  // all of it, have changed. They hold the mean of more samples than before,
+  // or a small image of the learning phase.
   virtual void Update(const contract::product::PixelWindow& region) = 0;
   // Says that the product shows no longer, and that its pixels are about to
   // go.
