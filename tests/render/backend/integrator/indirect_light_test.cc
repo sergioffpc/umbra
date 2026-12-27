@@ -64,8 +64,10 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <vector>
 
+#include "field_lobes.h"
 #include "seeded_uniforms.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/math/direction.h"
@@ -73,9 +75,13 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/spectral_density.h"
+#include "umbra/render/backend/guiding/field_layout.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/direct_light.h"
+#include "umbra/render/backend/integrator/guided_bsdf.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/light/light_sampling.h"
 #include "umbra/render/backend/material/bsdf_sample.h"
@@ -115,6 +121,8 @@ class MixedLambert {
   }
 
   [[nodiscard]] const Normal& normal() const { return lambert_.normal(); }
+
+  [[nodiscard]] static constexpr bool HasDeltaLobe() { return false; }
 
   [[nodiscard]] Densities Density(const Direction& incoming,
                                   const Direction& outgoing) const {
@@ -468,6 +476,50 @@ TEST(IndirectLightTest, StaysUnbiasedWhereTheDensitiesDependOnTheWavelength) {
       },
       400000);
   EXPECT_GT(std::fabs(means.mean), 2.0 * kErrors * means.error);
+}
+
+// A guided bounce approaches the right answer too, whatever the field says
+// (include/umbra/render/backend/integrator/guided_bsdf.h). The BSDF is
+// MixedLambert, so the hero ratios matter as well. Each case gives every
+// vertex the same region, read in the world, and follows 100,000 paths in each
+// of the three ways:
+// - a narrow lobe, of κ 200, toward +Z. At most points of the wall it points
+//   into the wall, or far from where the wall sends light. So the field is
+//   wrong on purpose, and half its draws end the path;
+// - a mix of four lobes, from the whole sphere to κ 50, in other directions.
+TEST(IndirectLightTest, StaysUnbiasedWhenAFieldGuidesTheBounces) {
+  const auto toward = [](float x, float y, float z) {
+    return base::math::Normalized(Vector(x, y, z)).direction;
+  };
+  const std::array<std::vector<guiding::Lobe>, 2> fields = {
+      std::vector{testing::LobeOf(toward(0.0F, 0.0F, 1.0F), 200.0F, 1.0F)},
+      std::vector{
+          testing::LobeOf(toward(0.0F, 0.0F, 1.0F), 0.0F, 0.1F),
+          testing::LobeOf(toward(1.0F, 0.2F, 0.0F), 3.0F, 0.3F),
+          testing::LobeOf(toward(-0.3F, 1.0F, -0.5F), 20.0F, 0.4F),
+          testing::LobeOf(toward(0.2F, -0.4F, -1.0F), 50.0F, 0.2F),
+      },
+  };
+  for (const std::vector<guiding::Lobe>& lobes : fields) {
+    SCOPED_TRACE(lobes.size());
+    for (const Strategies strategies : kAllStrategies) {
+      SCOPED_TRACE(static_cast<int>(strategies));
+      std::mt19937 generator(11);
+      std::uniform_real_distribution<float> uniform(0.0F, 1.0F);
+      const Estimate estimate = IntegratingSphere(
+          strategies,
+          [&](const Spectrum& albedo, const Normal& normal,
+              const Lanes& shares) {
+            return GuidedBsdf<MixedLambert>(
+                MixedLambert(albedo, normal, shares),
+                guiding::ChosenRegion(lobes, Point(), Point(),
+                                      guiding::Parallax::kFixed),
+                base::quantity::Fraction(uniform(generator)));
+          },
+          100000);
+      EXPECT_NEAR(estimate.mean, 0.0, kErrors * estimate.error);
+    }
+  }
 }
 
 // A white disk inside the shining sphere looks exactly as bright as the wall: a

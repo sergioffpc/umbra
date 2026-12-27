@@ -55,6 +55,9 @@
 //   (include/umbra/render/backend/sampler/sampler.h);
 // - the spectral tables, which turn colors into spectra and back
 //   (include/umbra/render/backend/spectrum/spectral_tables.h);
+// - the frame's guiding field, if the device has one: where light comes from
+//   in each part of the scene, which the bounces of the paths follow
+//   (include/umbra/render/backend/integrator/guided_bsdf.h);
 // - the buffers of paths;
 // - what the product and the batch give: the camera, the window of pixels, and
 //   the passes.
@@ -65,6 +68,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -84,6 +88,8 @@
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -125,6 +131,9 @@ struct BatchInputs {
   // How many passes the device film holds before the batch, and how many the
   // batch has.
   contract::film::PassCounts counts;
+  // The view of the frame's guiding field, which RenderState::field holds, or
+  // none when the device has no field. Fixed while the product renders.
+  std::optional<render::backend::guiding::GuidingField> field;
 };
 
 // Everything that a CPU device's batches read. The state, and all that it
@@ -136,6 +145,10 @@ struct RenderState {
   // The device film, sampler's cache and spectral tables, kept across
   // renders.
   Film film;
+  // The guiding field of the frame, copied into the node's memory, or none.
+  // The frame pipeline hands it over after the commit, which drops the one
+  // before (CpuDevice::Guide). It stays fixed while the frame renders.
+  std::optional<render::backend::guiding::FieldArrays> field;
   // The product and the batch that the device renders.
   BatchInputs inputs;
   // One buffer of paths per thread of the arena, by the thread's index in the
@@ -166,7 +179,7 @@ struct RenderState {
 // - it makes a larger device film, when the one there is too small;
 // - it makes the threads' buffers of paths, the first time;
 // - it copies the camera, the layout, the window and the frame's number into
-//   the state's inputs.
+//   the state's inputs, with the view of the frame's guiding field.
 //
 // Logs the NUMA node of what it allocates, as the device `name`, at debug
 // level.

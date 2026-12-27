@@ -26,6 +26,12 @@ has one CPU device. It implements the `Device` interface of
    the end, the device hands its film to the host, which joins the films of
    all the devices.
 
+Between the commit and the first product of a frame, the device may take the
+frame's guiding field (`CpuDevice::Guide`). It copies the field into its node's
+memory, and each bounce then draws from the material and the field together
+(`include/umbra/render/backend/integrator/guided_bsdf.h`). The next commit
+drops the field. Without one, the device renders exactly as it does unguided.
+
 All of this runs on threads that keep to the node's cores, and reads only the
 node's memory (`arena.h`, `docs/adr/0004-render-devices.md`,
 `docs/adr/0013-devices-render-from-their-own-memory.md`).
@@ -48,7 +54,8 @@ Sources (`src/device/cpu/`):
   arena. When Embree runs out of memory in a commit
   (`RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`), the device drops all it
   holds. After each commit, it counts the bytes it holds by kind: its copies,
-  its film, its paths, and Embree's bytes as its structures.
+  its film, its paths, and Embree's bytes as its structures. It copies the
+  frame's guiding field on its arena too, and counts it with its film.
 - `arena.h`: the device's threads. They work in a oneTBB arena bound to the
   node, and bind their memory to the node as they enter it.
 - `embree_memory.h`: the bytes that Embree holds for the device. Embree's
@@ -79,7 +86,8 @@ Sources (`src/device/cpu/`):
 - `render.h`: the device's render state and its render. It owns the image tile.
   - The render state is everything that the batches read, made on the arena:
     the copies and BVHs, the film, the sampler's cache, the spectral tables,
-    the threads' buffers of paths, and the inputs of the batch. It also holds
+    the frame's guiding field, the threads' buffers of paths, and the inputs
+    of the batch. It also holds
     the device's `BatchSize`, which keeps its time per sample for the whole
     run.
   - The render takes batches of about `kBatchTarget`, and cuts each into image

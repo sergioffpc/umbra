@@ -342,7 +342,9 @@ __device__ void GoOn(std::uint32_t path, const integrator::Continuation& next) {
 // - A light adds its light to the path, which ends there.
 // - A surface writes the light of a point drawn on a light into the path's
 //   PendingLight, unless it is black. It draws the ray along which the path
-//   goes on, if it does.
+//   goes on, if it does. A GPU device holds no guiding field, so the BSDF
+//   alone draws that ray
+//   (include/umbra/render/backend/integrator/guided_bsdf.h).
 __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
   const PathArrays& paths = params.paths;
   const PathRay& ray = paths.rays[path];
@@ -361,7 +363,8 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
                   .ratios = integrator::RatiosAfter(paths.scatterings[path]),
               },
       },
-      paths.samplers[path], Emitters(), Tables(),
+      paths.samplers[path],
+      {.lights = Emitters(), .tables = &Tables(), .field = nullptr},
       integrator::BounceCount(bounces));
   Shaded shaded;
   if (!integrator::IsBlack(shading.direct.light)) {

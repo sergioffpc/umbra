@@ -126,7 +126,7 @@ inline constexpr double kSignificance = 0.01;
 // only those give false alarms. Šidák's correction shares α among them. A
 // number larger than the count only makes each test a little less strict. A
 // number smaller than the count would give more false alarms than α.
-inline constexpr int kChiSquareTests = 18;
+inline constexpr int kChiSquareTests = 19;
 
 // The fewest samples that a cell must expect to stay a cell of its own. The
 // test joins the cells that expect fewer into one.

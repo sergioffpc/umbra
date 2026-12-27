@@ -23,7 +23,8 @@
 //    b. Stage 3 shades what the rays met. A light adds its light, and the path
 //       ends. A surface draws a point on a light, and queues the shadow ray
 //       toward it. It also draws the ray along which the path goes on, if it
-//       does.
+//       does. With a guiding field, the BSDF and the field draw that ray
+//       together (include/umbra/render/backend/integrator/guided_bsdf.h).
 //    c. Stage 4 traces the shadow rays. The light of each one that nothing
 //       blocks adds to its path.
 // 5. Stage 5 adds the sample of each path to the sums of its pixel: its light,
@@ -177,6 +178,17 @@ render::backend::integrator::PixelSampling SamplingOf(const RenderState& state)
       .spectral_tables = &TablesOf(state),
       .frame = state.inputs.frame,
       .passes = state.inputs.passes,
+  };
+}
+
+// What a vertex reads of the scene of `state`: the lights, the spectral tables
+// and the frame's guiding field, if the device holds one.
+render::backend::integrator::ShadingScene SceneOf(const RenderState& state)
+    [[clang::nonblocking]] {
+  return {
+      .lights = state.held.emitters.View(),
+      .tables = &TablesOf(state),
+      .field = state.inputs.field.has_value() ? &*state.inputs.field : nullptr,
   };
 }
 
@@ -388,7 +400,7 @@ PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
                           At(paths.scatterings, path)),
                   },
           },
-          sampler, state.held.emitters.View(), TablesOf(state),
+          sampler, SceneOf(state),
           render::backend::integrator::BounceCount(bounces));
   const render::backend::integrator::DirectLight& direct = shading.direct;
   if (!render::backend::integrator::IsBlack(direct.light)) {

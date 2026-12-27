@@ -1173,6 +1173,12 @@ density per steradian for a point and a direction, and draws directions with
 that density.
 _Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
 
+**Guided bounce**:
+A guided bounce draws its direction from a guiding field or from the BSDF, one
+or the other at random, and divides by the density of the mix of the two. The
+guided share, one half, is the share that the field draws.
+_Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
+
 **Lobe**:
 A lobe is a bump of directions around one direction, its mean: dense toward
 the mean, and thinner the farther a direction turns away. A guiding field's

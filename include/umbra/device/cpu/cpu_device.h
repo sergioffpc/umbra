@@ -64,6 +64,7 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -191,6 +192,13 @@ inline constexpr base::math::Vector2i<base::math::Raster> kImageTileSize(16,
 // - the normal is that of the first thing, in world space, facing the ray, and
 //   0 where there is none.
 //
+// Guiding. Between the commit and the first product of a frame, the device may
+// get the frame's guiding field (Guide). It copies the field into the node's
+// memory, and each bounce then draws its direction from the material and the
+// field together (include/umbra/render/backend/integrator/guided_bsdf.h).
+// Without a field, the device draws the same random numbers, and renders the
+// same image, as a device that knows nothing of guiding.
+//
 // Memory. The first render makes the tables of the random numbers and of the
 // spectra, and one buffer of paths per thread (src/device/cpu/paths.h). The
 // device film, where the means are kept, holds at most kMaxFilmPlanes vars, and
@@ -236,6 +244,15 @@ class CpuDevice final : public pipeline::Device {
   // After a failure the device traces nothing until a commit succeeds.
   [[nodiscard]] std::expected<void, base::core::Error> Commit(
       const contract::prim::ChangeSet& changes) override;
+
+  // Copies `field`, the guiding field of the frame committed last, into the
+  // node's memory, or drops the field the device holds when `field` is null.
+  // The bounces of the frame's products follow it
+  // (include/umbra/render/backend/integrator/guided_bsdf.h). The next commit
+  // drops it. The last commit's figures count its bytes from then on, under
+  // the films, with the tables that the samples are drawn with.
+  void Guide(const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+                 field) override;
 
   // Returns the last commit's figures. The bytes held are counted after a
   // failed commit too.

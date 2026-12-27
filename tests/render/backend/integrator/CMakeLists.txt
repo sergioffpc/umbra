@@ -31,6 +31,7 @@ umbra_add_test(
   chi_square_test.cc
   device_agreement_test.cc
   direct_light_test.cc
+  guided_bsdf_test.cc
   indirect_light_test.cc
   path_throughput_test.cc
   pixel_sums_test.cc
@@ -45,6 +46,7 @@ umbra_add_test(
   contract::prim
   render::backend::camera
   render::backend::density
+  render::backend::guiding
   render::backend::integrator
   render::backend::light
   render::backend::material

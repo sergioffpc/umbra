@@ -37,7 +37,7 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           base/machine base/math base/quantity contract/film contract/metric
           contract/pass contract/prim contract/product device/gpu device/memory
           device/pipeline render/backend/camera render/backend/density
-          render/backend/integrator render/backend/light
+          render/backend/guiding render/backend/integrator render/backend/light
           render/backend/material render/backend/pixel render/backend/sampler
           render/backend/spectrum
   LINK umbra::base::bridge::cuda umbra::base::bridge::optix Imath::Imath

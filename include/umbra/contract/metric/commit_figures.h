@@ -113,8 +113,8 @@ enum class MemoryKind : std::uint8_t {
   // which calls a BLAS a GAS, and the TLAS an IAS.
   kStructures,
   // The device film, the image that the device computes, and the tables that
-  // the samples are drawn and weighed with: the sampler's cache and the
-  // spectral tables.
+  // the samples are drawn and weighed with: the sampler's cache, the spectral
+  // tables and the guiding field.
   kFilms,
   // The paths of light that the device is following, their queues, and what
   // launches them.

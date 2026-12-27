@@ -23,7 +23,10 @@ surface, toward the lights. Each sample of a pixel is one path:
 4. **Bounce.** The surface's BSDF draws a direction for the path to go on. The
    path goes back to step 2 with the new ray (`indirect_light.h`). A path that
    carries little light may end here instead, by Russian roulette
-   (`path_throughput.h`).
+   (`path_throughput.h`). Where the device holds a guiding field, the field
+   draws half of the directions, and the BSDF the other half. The light of
+   step 3 and the direction are then weighed by the density of that mix
+   (`guided_bsdf.h`).
 5. **Color.** When the path has ended, the light that it found at its four
    wavelengths becomes a color. The pixel's value is the mean over all of its
    paths (`pixel_sums.h`).
@@ -42,7 +45,7 @@ through these steps, in its own way
 The module is header-only and single-source. Clang compiles it into the CPU
 devices, and nvcc into the GPU devices' kernels. It is the one rendering module
 that depends on the others: `sampler`, `density`, `spectrum`, `camera`,
-`pixel`, `light` and `material`. It also depends on `film`, `product`,
+`pixel`, `light`, `material` and `guiding`. It also depends on `film`, `product`,
 `colorimetry`, `math`, `quantity` and `core`. The device backends depend on it.
 They supply the trace of a ray: Embree on a CPU, and OptiX on a GPU. See
 `docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
@@ -69,7 +72,18 @@ Public headers (`include/umbra/render/backend/integrator/`):
   bounce's numbers. `ContinuePath` draws the direction, carries the path
   through the vertex, plays Russian roulette, and moves the new ray's origin
   off the surface. `NextVertex` gives the sampler of the next vertex.
-  `ShadeVertex` does all that a path does at a surface.
+  `ShadeVertex` does all that a path does at a surface, with what it reads of
+  the scene in a `ShadingScene`: the lights, the spectral tables, and the
+  frame's guiding field when the device holds one.
+- `guided_bsdf.h`: a bounce that a guiding field guides. This file owns the
+  mix of the BSDF and the field, and the share of bounces that the field
+  draws, `kGuidedShare`, one half. `DrawGuidingUniforms` draws the numbers
+  that choose the field's region and the way of drawing. `GuidedBsdf` is the
+  BSDF of one bounce mixed with the region that it chose: it draws from one
+  or the other, never follows a direction under the surface, and gives the
+  density of the mix. It is the BSDF alone where the field has nothing to say
+  and for a BSDF with a delta lobe. `Guide` chooses the region once per
+  bounce.
 - `path_throughput.h`: what a path carries from vertex to vertex. This file
   owns the path throughput and Russian roulette, and says how the two ways of
   finding a light share it. `PathWeight` holds the path throughput and the hero

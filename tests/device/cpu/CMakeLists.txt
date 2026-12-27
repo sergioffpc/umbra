@@ -3,7 +3,12 @@
 #
 # The change sets with faults come from the validation's tests,
 # tests/device/validation/faulty_change_sets.h. The noise of a color seen at
-# four wavelengths comes from the integrator's test support.
+# four wavelengths comes from the integrator's test support. The guiding fields
+# that the path tracer's tests hand the device are trained by Open PGL, through
+# its bridge, on samples of their own or on those of the guiding field's test
+# support.
+
+find_package(openpgl 0.7.1 CONFIG REQUIRED)
 
 umbra_add_test(
   umbra_device_cpu_tests
@@ -15,6 +20,7 @@ umbra_add_test(
   id_fault_test.cc
   DEPENDS
   base::bridge::embree
+  base::bridge::openpgl
   base::colorimetry
   base::core
   base::identity
@@ -26,7 +32,9 @@ umbra_add_test(
   contract::prim
   contract::product
   device::cpu
+  render::backend::guiding
   render::backend::material
   render::backend::spectrum)
 target_link_libraries(umbra_device_cpu_tests PRIVATE
+                      umbra_render_backend_guiding_test_support
                       umbra_render_backend_integrator_test_support)

@@ -18,7 +18,8 @@
 //    c. It makes one buffer of paths per thread of the arena, at the first
 //       render. So a batch allocates nothing.
 //    d. It copies the product's camera model, film layout, window and frame
-//       number into the inputs that the image tiles read.
+//       number into the inputs that the image tiles read, with the view of the
+//       frame's guiding field.
 //    It logs on which node each thing that it allocates lies.
 // 3. RenderBatches takes batches from the counter. Each should last about
 //    contract::pass::kBatchTarget (include/umbra/contract/pass/batch_size.h).
@@ -48,6 +49,7 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -69,6 +71,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
@@ -259,6 +262,11 @@ void StartProduct(RenderState& state,
   state.inputs.layout = layout;
   state.inputs.window = frame.image.window;
   state.inputs.frame = frame.number;
+  state.inputs.field =
+      state.field.has_value()
+          ? std::optional<render::backend::guiding::GuidingField>(
+                state.field->View())
+          : std::nullopt;
 }
 
 std::expected<void, base::core::Error> RenderBatches(

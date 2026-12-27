@@ -21,7 +21,10 @@
 // 4. When the device's own copies run out of memory, the process ends. The
 //    device is built without exceptions, so a failed `new` cannot be reported
 //    as an error.
-// 5. Render renders a product (src/device/cpu/render.h).
+// 5. Guide copies the frame's guiding field on the arena, or drops it, and
+//    counts it in the commit's figures, beside the film. The next commit drops
+//    it.
+// 6. Render renders a product (src/device/cpu/render.h).
 //    a. It makes the camera model from the camera that the device holds.
 //    b. It plans the layout of the film: which plane holds which render var.
 //    c. On the arena, it readies the film, the tables and the paths, and copies
@@ -71,6 +74,8 @@
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu {
@@ -81,8 +86,21 @@ using ::umbra::device::cpu::internal::Status;
 
 namespace {
 
+// Returns the bytes of the arrays of `field`, or none for no field.
+base::quantity::Bytes FieldBytes(
+    const std::optional<render::backend::guiding::FieldArrays>& field) {
+  if (!field.has_value()) {
+    return {};
+  }
+  const render::backend::guiding::GuidingField view = field->View();
+  return base::quantity::BytesOf<std::byte>(
+      view.nodes.size_bytes() + view.regions.size_bytes() +
+      view.neighbours.size_bytes() + view.lobes.size_bytes());
+}
+
 // Returns the bytes `render` holds besides what its commits gave it, by
-// kind: its film and the tables it samples with, then its threads' paths.
+// kind: its film and the tables it samples with, its guiding field among
+// them, then its threads' paths.
 contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
   using enum contract::metric::MemoryKind;
@@ -91,7 +109,8 @@ contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   kinds.at(kFilms) = BytesOf<std::byte>(film.sampler_cache.capacity()) +
                      BytesOf<render::backend::spectrum::SpectralTables>(
                          film.spectral_tables == nullptr ? 0 : 1) +
-                     BytesOf<float>(film.planes.capacity());
+                     BytesOf<float>(film.planes.capacity()) +
+                     FieldBytes(render.field);
   kinds.at(kPaths) = BytesOf<internal::PathBuffer>(render.paths.size());
   return kinds;
 }
@@ -168,6 +187,9 @@ std::expected<void, Error> CpuDevice::Commit(
   Status status;
   // NOLINTNEXTLINE(misc-misplaced-const): the const handle, captured.
   state.arena.Execute([&state, &render, &changes, device, &status] {
+    // The guiding field belongs to the frame before. Guide hands over the
+    // field of this one.
+    render.field.reset();
     status = internal::Commit(render.held, changes, device, state.name,
                               state.last_commit);
     if (status.has_value()) {
@@ -189,6 +211,23 @@ std::expected<void, Error> CpuDevice::Commit(
       CountDevice(render, state.embree_memory.bytes());
   state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
   return status;
+}
+
+void CpuDevice::Guide(
+    const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field) {
+  State& state = *state_;
+  internal::RenderState& render = *state.render;
+  // The arena copies the field, so its arrays lie in the node's memory.
+  state.arena.Execute([&render, field] {
+    if (field == nullptr) {
+      render.field.reset();
+    } else {
+      render.field = *field;
+    }
+  });
+  state.last_commit.held_by_kind =
+      CountDevice(render, state.embree_memory.bytes());
+  state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
 }
 
 contract::metric::CommitFigures CpuDevice::last_commit() const {

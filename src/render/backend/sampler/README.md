@@ -30,4 +30,5 @@ Public headers (`include/umbra/render/backend/sampler/`):
   - `kSamplerCacheSize` and `InitializeSamplerCache`: the tables each
     device fills once, in its own memory.
   - `SampleDomain`: the choices a path makes. Each draws in a domain of its
-    own, so its numbers are unrelated to those of the others.
+    own, so its numbers are unrelated to those of the others. `kGuiding`
+    comes last, and only a device that holds a guiding field draws it.

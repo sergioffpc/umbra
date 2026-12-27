@@ -62,6 +62,12 @@
 //    which quantities to write
 //    (include/umbra/contract/product/frame_parameters.h).
 //
+// Between the two, a device may get the frame's guiding field: where light
+// comes from in each part of the scene, which the bounces of its paths follow
+// (include/umbra/render/backend/integrator/guided_bsdf.h). The field is a part
+// of what the device holds for the frame. It copies it into its own memory, and
+// it stays fixed while the frame renders.
+//
 // How devices share a product. A pixel's color is the mean of many samples. A
 // sample pass is one sample of every pixel. The devices split the passes, not
 // the image. Each device takes a few passes, a batch, from a counter that they
@@ -107,6 +113,7 @@
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -153,6 +160,17 @@ class Device {
   // Fails with the cause on any other failure, and the render then stops.
   [[nodiscard]] virtual std::expected<void, base::core::Error> Commit(
       const contract::prim::ChangeSet& changes) = 0;
+
+  // Holds `field`, the guiding field of the frame that the device committed
+  // last, for every product of the frame, or no field when `field` is null.
+  // The device copies the field into its own memory, and reads `field` only
+  // during the call. The field stays fixed until the next commit, which drops
+  // it. The frame pipeline calls Guide after Commit and before the frame's
+  // first Render (ProductEvents::Guide, in
+  // include/umbra/device/pipeline/frame_render.h). By default the device
+  // ignores the field, and renders as without one. A GPU device does so.
+  virtual void Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field);
 
   // What the device's last commit did, as the device counted it while it
   // committed (see include/umbra/contract/metric/commit_figures.h). The caller

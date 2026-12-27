@@ -83,6 +83,7 @@
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -176,13 +177,20 @@ class PassDevice final : public Device {
 
   [[nodiscard]] std::expected<void, Error> Commit(
       const contract::prim::ChangeSet& /*changes*/) override {
+    calls_.emplace_back("commit");
     return {};
+  }
+
+  void Guide(const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+             /*field*/) override {
+    calls_.emplace_back("guide");
   }
 
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& frame,
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
+    calls_.emplace_back("render");
     if (before_ != nullptr) {
       before_(frame, {});
     }
@@ -233,6 +241,10 @@ class PassDevice final : public Device {
     });
   }
 
+  // The device's calls of Commit, Guide and Render, in order. Only the
+  // device's thread makes them, so the test reads them once the frame is
+  // finished.
+  [[nodiscard]] const std::vector<std::string>& calls() const { return calls_; }
   // Calls `hook` as each render starts, with an empty batch.
   void BeforeEachRender(BatchHook hook) { before_ = std::move(hook); }
   // Calls `hook` after each batch the device renders.
@@ -262,6 +274,7 @@ class PassDevice final : public Device {
   BatchHook before_;
   BatchHook after_;
   const contract::product::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
+  std::vector<std::string> calls_;
 };
 
 // One product of the frame and everything its devices render into.
@@ -350,6 +363,13 @@ class RecordedEvents final : public ProductEvents {
     }
     return {};
   }
+  // Hands `device` no field, once the guide held for it is released.
+  void Guide(Device& device) override {
+    if (guide_held_ != nullptr && device.name() == guide_holds_) {
+      static_cast<void>(guide_held_->IsRaisedInTime());
+    }
+    device.Guide(nullptr);
+  }
   void SitsOut(Device& device) override {
     const std::scoped_lock lock(mutex_);
     sat_out_.emplace_back(device.name());
@@ -400,6 +420,12 @@ class RecordedEvents final : public ProductEvents {
     holds_ = std::move(name);
     held_ = &release;
   }
+  // Holds the guiding field of the device named `name` until `release` is
+  // raised. `release` outlives the events.
+  void HoldGuideOf(std::string name, Signal& release) {
+    guide_holds_ = std::move(name);
+    guide_held_ = &release;
+  }
   [[nodiscard]] const std::vector<std::size_t>& oldest() const {
     return oldest_;
   }
@@ -420,6 +446,8 @@ class RecordedEvents final : public ProductEvents {
   std::string sits_out_;
   std::string holds_;
   Signal* held_ = nullptr;
+  std::string guide_holds_;
+  Signal* guide_held_ = nullptr;
   std::vector<std::size_t> started_;
   std::vector<std::size_t> oldest_;
   std::vector<std::size_t> finished_;
@@ -1111,6 +1139,29 @@ TEST(FramePipelineTest, AwaitsTheCommitOfTheFrameOnEveryDevice) {
   EXPECT_EQ(frames.events.at(0).committed(),
             (std::vector<std::string>{"gpu0", "cpu0"}));
   EXPECT_TRUE(pipeline.Finish().has_value());
+}
+
+// A device takes the frame's guiding field after its commit, and before it
+// starts any product. The host does not wait for the field: AwaitCommitted
+// returns while cpu0 still waits for its field, and no product has started
+// then.
+TEST(FramePipelineTest, HandsTheGuidingFieldAfterTheCommitBeforeAnyProduct) {
+  PassDevice cpu0("cpu0", 1);
+  const std::array<Device*, 1> devices{&cpu0};
+  Frames frames({{4}}, devices.size());
+  Signal released;
+  frames.events.at(0).HoldGuideOf("cpu0", released);
+  FramePipeline pipeline(devices);
+  frames.Add(pipeline, 0);
+
+  pipeline.AwaitCommitted();
+  const std::vector<std::size_t> started_before = frames.events.at(0).started();
+  released.Raise();
+
+  EXPECT_TRUE(pipeline.Finish().has_value());
+  EXPECT_TRUE(started_before.empty());
+  EXPECT_EQ(cpu0.calls(),
+            (std::vector<std::string>{"commit", "guide", "render"}));
 }
 
 // A device that the frame does not fit sits the frame out, and halts

@@ -345,7 +345,8 @@ inline void InitializeSamplerCache(std::span<std::byte> cache) {
 // the enumerator, so each choice draws numbers unrelated to the others':
 //
 //   camera ray      kPixelFilter, kLens, kTime, kWavelength
-//   first vertex    kLightChoice, kLightPoint, kBsdfDirection, kRoulette
+//   first vertex    kLightChoice, kLightPoint, kBsdfDirection, kRoulette,
+//                   and kGuiding where a guiding field guides the bounce
 //       │ kNextVertex
 //       ▼
 //   second vertex   kLightChoice, kLightPoint, kBsdfDirection, kRoulette
@@ -382,6 +383,13 @@ enum class SampleDomain : std::uint8_t {
   // vertex does not repeat the numbers of the first: a vertex's numbers depend
   // on its pixel, its frame, its pass and its bounce.
   kNextVertex,
+  // Two dimensions, drawn only by a device that holds a guiding field: the
+  // region of the field that the bounce reads, and whether the field or the
+  // BSDF draws the direction
+  // (include/umbra/render/backend/integrator/guided_bsdf.h). It comes last, so
+  // that the enumerators before it, and the numbers they draw, stay as they
+  // are.
+  kGuiding,
 };
 
 }  // namespace umbra::render::backend::sampler
