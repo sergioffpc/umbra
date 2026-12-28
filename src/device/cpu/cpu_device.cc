@@ -54,6 +54,7 @@
 #include "copies.h"
 #include "embree_memory.h"
 #include "held.h"
+#include "learning.h"
 #include "paths.h"
 #include "render.h"
 #include "umbra/base/bridge/embree/owners.h"
@@ -102,8 +103,8 @@ base::quantity::Bytes FieldBytes(
 }
 
 // Returns the bytes `render` holds besides what its commits gave it, by
-// kind: its film and the tables it samples with, its threads' paths, and its
-// guiding field.
+// kind: its film and the tables it samples with, its threads' paths with
+// what a learning render keeps of them, and its guiding field.
 contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
   using enum contract::metric::MemoryKind;
@@ -113,7 +114,10 @@ contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
                      BytesOf<render::backend::spectrum::SpectralTables>(
                          film.spectral_tables == nullptr ? 0 : 1) +
                      BytesOf<float>(film.planes.capacity());
-  kinds.at(kPaths) = BytesOf<internal::PathBuffer>(render.paths.size());
+  kinds.at(kPaths) =
+      BytesOf<internal::PathBuffer>(render.paths.size()) +
+      BytesOf<internal::BounceRecords>(render.records.size()) +
+      BytesOf<contract::pass::LightSample>(render.learned.capacity());
   kinds.at(kGuiding) = FieldBytes(render.field);
   return kinds;
 }

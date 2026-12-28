@@ -74,6 +74,7 @@
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
@@ -253,6 +254,18 @@ void PrepareRecords(RenderState& state, std::string_view name) {
   LogNode(name, "bounce records", state.records.front().get());
 }
 
+// Makes the light samples of `state` hold at least `room` samples, the first
+// time and when a learning render needs more than the one before. So a round
+// of a learning phase allocates the buffer once, and its units none.
+void PrepareLearned(RenderState& state, std::size_t room,
+                    std::string_view name) {
+  if (state.learned.size() >= room) {
+    return;
+  }
+  state.learned = std::vector<contract::pass::LightSample>(room);
+  LogNode(name, "light samples", state.learned.data());
+}
+
 // Whether the paths of a render keep records of their bounces.
 enum class Records : std::uint8_t {
   // The render of an image: they keep none.
@@ -351,12 +364,15 @@ std::vector<contract::pass::LightSample> TraceToLearn(
     std::string_view name) {
   PrepareRecords(state, name);
   const contract::product::PixelWindow& window = state.inputs.window;
-  const std::size_t room =
-      static_cast<std::size_t>(std::max(window.width(), 0)) *
-      static_cast<std::size_t>(std::max(window.height(), 0)) *
-      passes.size().Value() * contract::pass::kMostSampledBounces;
-  std::vector<contract::pass::LightSample> samples(room);
-  LearningOutput output{.samples = samples};
+  const auto room = static_cast<std::size_t>(
+      render::backend::integrator::LightSampleRoom(
+          base::quantity::SampleTotal(
+              static_cast<std::uint64_t>(std::max(window.width(), 0)) *
+              static_cast<std::uint64_t>(std::max(window.height(), 0)) *
+              passes.size().Value()))
+          .Value());
+  PrepareLearned(state, room, name);
+  LearningOutput output{.samples = std::span(state.learned).first(room)};
   state.inputs.learning = &output;
   LinkRecords(state, Records::kWith);
   state.inputs.passes = passes;
@@ -375,8 +391,9 @@ std::vector<contract::pass::LightSample> TraceToLearn(
   state.inputs.learning = nullptr;
   std::ignore = TakeDropped(state);
   std::ignore = TakeRays(state);
-  samples.resize(output.taken.load());
-  return samples;
+  const std::span<const contract::pass::LightSample> kept =
+      std::span(state.learned).first(output.taken.load());
+  return {kept.begin(), kept.end()};
 }
 
 }  // namespace umbra::device::cpu::internal

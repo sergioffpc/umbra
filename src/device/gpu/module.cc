@@ -39,9 +39,9 @@
 // 5. Guide has the module copy the frame's guiding field into the GPU's
 //    memory, or drop it, and hand back the figures that count it.
 // 6. Learn has the module prepare the small image of a learning phase, trace
-//    its passes, and copy their light samples into a vector that the loader
-//    makes with room for all of them. It copies the GPU's film when the small
-//    image has vars.
+//    its passes, and copy their light samples into an array that the loader
+//    keeps from one learning render to the next, with room for all of them. It
+//    copies the GPU's film when the small image has vars.
 
 #include "umbra/device/gpu/module.h"
 
@@ -51,6 +51,7 @@
 #include <array>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -86,6 +87,7 @@
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/render/backend/integrator/light_samples.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -253,8 +255,10 @@ class ModuleBackedDevice final : public pipeline::Device {
   }
 
   // Has the module prepare the small image that `frame` describes, and trace
-  // `passes` of it, into a vector with room for every sample the passes may
-  // keep. Then it copies the GPU's film into `film`, when `frame` has vars.
+  // `passes` of it, into the device's array of light samples, which it makes
+  // larger when it has less room than the passes may keep. Then it copies the
+  // GPU's film into `film`, when `frame` has vars. Returns a copy of the
+  // samples kept.
   [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>, Error>
   Learn(const contract::product::FrameParameters& frame,
         const contract::film::PassBatch& passes,
@@ -264,24 +268,32 @@ class ModuleBackedDevice final : public pipeline::Device {
       return std::unexpected(prepared.error());
     }
     const contract::product::PixelWindow& window = frame.image.window;
-    const std::size_t room =
-        static_cast<std::size_t>(std::max(window.width(), 0)) *
-        static_cast<std::size_t>(std::max(window.height(), 0)) *
-        passes.size().Value() * contract::pass::kMostSampledBounces;
-    std::vector<contract::pass::LightSample> samples(room);
+    const auto room = static_cast<std::size_t>(
+        render::backend::integrator::LightSampleRoom(
+            base::quantity::SampleTotal(
+                static_cast<std::uint64_t>(std::max(window.width(), 0)) *
+                static_cast<std::uint64_t>(std::max(window.height(), 0)) *
+                passes.size().Value()))
+            .Value());
+    if (learned_.size() < room) {
+      learned_ = std::vector<contract::pass::LightSample>(room);
+    }
     LearnedBatch learned;
-    if (auto traced = ResultOf(api_->learn(held_, passes, samples, &learned));
+    if (auto traced = ResultOf(api_->learn(
+            held_, passes, std::span(learned_).first(room), &learned));
         !traced.has_value()) {
       return std::unexpected(traced.error());
     }
-    samples.resize(static_cast<std::size_t>(learned.kept.Value()));
     if (!frame.vars.empty()) {
       if (auto copied = ResultOf(api_->copy_film(held_, film));
           !copied.has_value()) {
         return std::unexpected(copied.error());
       }
     }
-    return samples;
+    const std::span<const contract::pass::LightSample> kept =
+        std::span(learned_).first(
+            static_cast<std::size_t>(learned.kept.Value()));
+    return std::vector(kept.begin(), kept.end());
   }
 
   // A GPU that fails as it renders sits out the rest of the run. CUDA or
@@ -360,6 +372,10 @@ class ModuleBackedDevice final : public pipeline::Device {
   // The size of the GPU's batches. It keeps the GPU's time per sample from
   // one product to the next, for the whole run.
   contract::pass::BatchSize batch_size_;
+  // The light samples that a learning render copies out of the GPU, with room
+  // for every sample of the largest one so far. Learn makes it, and makes it
+  // again only for a larger render.
+  std::vector<contract::pass::LightSample> learned_;
 };
 
 }  // namespace

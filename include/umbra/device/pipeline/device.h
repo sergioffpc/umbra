@@ -188,8 +188,9 @@ class Device {
   // lays them out for `frame`. `film` holds at least that many floats then,
   // and is empty for a frame with no vars. Nothing goes into a host film. The
   // frame pipeline's caller calls Learn on the device's thread, after Commit
-  // and before the frame's first Render. It is off the hot path, so it may
-  // allocate the samples' array, once, before it traces. Fails with
+  // and before the frame's first Render. The device traces into an array of
+  // samples that it keeps from one call to the next, and makes again only for
+  // a larger call, and returns a copy of the samples kept. Fails with
   // kFailedPrecondition by default, for a device that keeps no light sample.
   [[nodiscard]] virtual std::expected<std::vector<contract::pass::LightSample>,
                                       base::core::Error>

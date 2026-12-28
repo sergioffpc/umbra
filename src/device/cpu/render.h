@@ -164,6 +164,10 @@ struct RenderState {
   // index, for a learning render. They are made as the first learning render
   // starts.
   std::vector<std::unique_ptr<BounceRecords>> records;
+  // The light samples of a learning render, with room for every sample that
+  // it may keep (render::backend::integrator::LightSampleRoom). It is made as
+  // the first learning render starts, and again only for a larger one.
+  std::vector<contract::pass::LightSample> learned;
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> image_tile_size = kImageTileSize;
@@ -225,9 +229,11 @@ struct BatchSource {
 // RenderBatches would render them into the device film, and returns a light
 // sample of each of the first contract::pass::kMostSampledBounces bounces of
 // each path (src/device/cpu/learning.h). It runs on the device's arena, after
-// StartProduct has readied `state` for `frame`. Before the render, it
-// allocates the samples' array, with room for every sample that the render
-// may keep, and the bounce records of each thread at the first call.
+// StartProduct has readied `state` for `frame`. Before the render, it makes
+// the bounce records of each thread at the first call, and the state's array
+// of light samples when it has less room than the render may keep
+// (RenderState::learned). So the units of a learning phase reuse one array.
+// It returns a copy of the samples that the render kept.
 [[nodiscard]] std::vector<contract::pass::LightSample> TraceToLearn(
     RenderState& state, const contract::film::PassBatch& passes,
     std::string_view name);
