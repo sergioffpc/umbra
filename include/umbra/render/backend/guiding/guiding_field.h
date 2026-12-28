@@ -94,6 +94,10 @@
 // nearest regions alike, and the borders blur. The field says which of the two
 // ways it is read.
 //
+// The cost of a density. A region keeps its lobes' means turned toward the
+// point once a bounce chooses it, and sums its lobes eight at a time
+// (include/umbra/render/backend/guiding/chosen_region.h).
+//
 // One choice per bounce. A bounce chooses one region with Choose, and keeps
 // it. It draws its direction from that region, and asks that region for every
 // density it needs. Multiple importance sampling compares the field's density
@@ -164,186 +168,20 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/density/density.h"
+#include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/field_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::guiding {
 
-// A lobe of a region: a bump of directions around its mean (see the file's
-// description).
-struct Lobe {
-  // Toward the middle of the lobe, seen from the region's pivot.
-  base::math::Directionf<base::math::World> mean;
-  // Its share of the region's bounces.
-  density::Probability weight;
-  // κ, its width: 0 for the whole sphere, larger for narrower. It has no unit.
-  float kappa = 0;
-  // c, its density toward its mean: κ / (2π (1 − e^(−2κ))), or 1/(4π) when κ
-  // is 0.
-  density::SolidAngleDensity<base::math::World> peak;
-  // 1 − e^(−2κ), which drawing a direction needs. It is kept whole, since
-  // e^(−2κ) is close to 1 for a wide lobe, and 1 minus it would lose most of
-  // its digits.
-  float spread = 0;
-  // From the pivot to where the light comes from. The mean turns toward the
-  // point only when the distance is above 0 and finite.
-  base::quantity::Meters<float> distance;
-};
-
-// A direction drawn from a region, and its density there.
-struct FieldSample {
-  // The direction drawn.
-  base::math::Directionf<base::math::World> direction;
-  // Its density, which Density gives for it.
-  density::SolidAngleDensity<base::math::World> density;
-};
-
 namespace guiding_internal {
-
-// The shortest length that Open PGL turns by: a point this close to the pivot
-// is the pivot, and a turned mean this short keeps its direction.
-inline constexpr float kShortest = std::numeric_limits<float>::epsilon();
 
 // The low bits of a neighbour's key, which hold its position in the list: up
 // to kMostNeighbours, 8, in 3 bits.
 inline constexpr std::uint32_t kPositionMask = 7;
 
-// Whether a region's lobes turn toward the point it is read at.
-enum class Turn : std::uint8_t {
-  // They stay: the field does not turn, or the point is the pivot.
-  kNone,
-  // They turn, by their distances.
-  kByDistance,
-};
-
 }  // namespace guiding_internal
-
-// The region a bounce chose, read at its point. A bounce keeps it for its
-// direction and for every density it needs (see the file's description).
-class ChosenRegion {
- public:
-  // The region of `lobes`, of pivot `pivot`, read at `point`, in a field
-  // whose lobes turn as `parallax` says. `lobes` is not empty, and outlives
-  // the choice.
-  UMBRA_HOST_DEVICE ChosenRegion(
-      std::span<const Lobe> lobes,
-      const base::math::Pointf<base::math::World>& pivot,
-      const base::math::Pointf<base::math::World>& point,
-      Parallax parallax) UMBRA_NONBLOCKING
-      : lobes_(lobes),
-        to_pivot_(pivot - point),
-        turn_(parallax == Parallax::kTurned && base::math::Length(to_pivot_) >=
-                                                   guiding_internal::kShortest
-                  ? guiding_internal::Turn::kByDistance
-                  : guiding_internal::Turn::kNone) {
-    UMBRA_EXPECTS(!lobes.empty(), "a region without lobes is never chosen");
-  }
-
-  // The density per steradian with which Sample draws `direction`: the sum
-  // over the lobes of weight × c × e^(κ (cos θ − 1)).
-  UMBRA_HOST_DEVICE [[nodiscard]] density::SolidAngleDensity<base::math::World>
-  Density(const base::math::Directionf<base::math::World>& direction) const
-      UMBRA_NONBLOCKING {
-    density::SolidAngleDensity<base::math::World> sum;
-    for (const Lobe& lobe : lobes_) {
-      const base::math::Vectorf<base::math::World> gap =
-          direction.AsVector() - MeanOf(lobe).AsVector();
-      // cos θ − 1 = −d²/2, as the file's description says.
-      const float exponent = -0.5F * lobe.kappa * base::math::Dot(gap, gap);
-      sum = sum + (lobe.weight * density::SolidAngleDensity<base::math::World>(
-                                     lobe.peak.Value() * std::exp(exponent)));
-    }
-    return sum;
-  }
-
-  // Draws a direction with `uniform`, as the file's description says, and
-  // gives its density.
-  UMBRA_HOST_DEVICE [[nodiscard]] FieldSample Sample(
-      const base::math::Point2f<base::math::UnitSquare>& uniform) const
-      UMBRA_NONBLOCKING {
-    UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
-                  "the sampler draws its numbers from the unit square");
-    float rest = uniform.y();
-    const Lobe& lobe = ChooseLobe(rest);
-    const float cosine = CosineOf(lobe, uniform.x());
-    const float sine = std::sqrt(std::fmax(0.0F, 1.0F - (cosine * cosine)));
-    const base::quantity::Radians<float> around(
-        2.0F * std::numbers::pi_v<float> * rest);
-    const base::math::Directionf<base::math::World> direction =
-        base::math::AboutAxis(MeanOf(lobe).AsVector(),
-                              base::math::Vectorf<base::math::World>(
-                                  sine * base::math::Cos(around),
-                                  sine * base::math::Sin(around), cosine));
-    return {.direction = direction, .density = Density(direction)};
-  }
-
-  // The lobes of the region, for a caller that looks at them.
-  UMBRA_HOST_DEVICE [[nodiscard]] std::span<const Lobe> lobes() const
-      UMBRA_NONBLOCKING {
-    return lobes_;
-  }
-
- private:
-  // The mean of `lobe`, seen from the point (see the file's description).
-  UMBRA_HOST_DEVICE [[nodiscard]] base::math::Directionf<base::math::World>
-  MeanOf(const Lobe& lobe) const UMBRA_NONBLOCKING {
-    if (turn_ == guiding_internal::Turn::kNone ||
-        !(lobe.distance.Value() > 0.0F) ||
-        !base::math::IsFinite(lobe.distance.Value())) {
-      return lobe.mean;
-    }
-    const base::math::Normalization<base::math::World, float> turned =
-        base::math::Normalized((lobe.distance * lobe.mean) + to_pivot_);
-    return turned.length > guiding_internal::kShortest ? turned.direction
-                                                       : lobe.mean;
-  }
-
-  // The lobe that `rest` falls in, the weights laid end to end. The last lobe
-  // takes what rounding leaves past the others. `rest` becomes its part inside
-  // that lobe, stretched back to [0, 1).
-  UMBRA_HOST_DEVICE [[nodiscard]] const Lobe& ChooseLobe(float& rest) const
-      UMBRA_NONBLOCKING {
-    const Lobe* chosen = &lobes_.back();
-    float before = 0.0F;
-    for (const Lobe& lobe : lobes_.first(lobes_.size() - 1)) {
-      const float after = before + lobe.weight.Value();
-      if (after > rest) {
-        chosen = &lobe;
-        break;
-      }
-      before = after;
-    }
-    // A uniform may round up to 1, which belongs to no lobe. It then counts
-    // as the largest float below 1.
-    constexpr float kLargestBelowOne = 0x1.fffffep-1F;
-    const float weight = chosen->weight.Value();
-    rest = weight > 0.0F ? std::fmin(std::fmax((rest - before) / weight, 0.0F),
-                                     kLargestBelowOne)
-                         : 0.0F;
-    return *chosen;
-  }
-
-  // cos θ of a direction drawn from `lobe` with `uniform`, by inversion (see
-  // the file's description). ln(1 + x) is taken by log1p, which keeps its
-  // precision for the small x of a wide lobe.
-  UMBRA_HOST_DEVICE [[nodiscard]] static float CosineOf(
-      const Lobe& lobe, float uniform) UMBRA_NONBLOCKING {
-    if (lobe.kappa == 0.0F) {
-      return 1.0F - (2.0F * uniform);
-    }
-    const float cosine =
-        1.0F + (std::log1p(-lobe.spread * uniform) / lobe.kappa);
-    return std::fmin(std::fmax(cosine, -1.0F), 1.0F);
-  }
-
-  // The region's lobes.
-  std::span<const Lobe> lobes_;
-  // From the point to the region's pivot.
-  base::math::Vectorf<base::math::World> to_pivot_;
-  // Whether the means turn toward the point.
-  guiding_internal::Turn turn_;
-};
 
 // A guiding field, as a device reads it: a view of the checked arrays that
 // FieldArrays holds, or of copies of them in a device's memory.

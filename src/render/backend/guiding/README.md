@@ -38,11 +38,15 @@ A newcomer starts with `guiding_field.h`. Public headers
   - `GuidingField`: the view of a field's arrays. `Choose` gives the region
     that answers at a point, or none outside the field's box and where the
     region has no lobes.
+  - `FieldSample`: a direction drawn, with its density.
+- `chosen_region.h` explains how a chosen region computes its densities fast.
   - `ChosenRegion`: the region a bounce chose, read at its point. `Density`
     gives the density of a direction, and `Sample` draws one. A bounce keeps
-    the one choice for its direction and for every density it needs.
-  - `Lobe` and `FieldSample`: a lobe of a region, and a direction drawn with
-    its density.
+    the one choice for its direction and for every density it needs. The
+    region turns its lobes toward the point once, when it is chosen, and a
+    density sums its lobes eight at a time, with the reader's own exponential
+    (`FastExp`).
+  - `Lobe`: a lobe of a region.
 - `field_layout.h` holds the elements of the arrays, laid out as Open PGL's:
   `Node`, `Region` and `Neighbour`, their indices and counts, and how a field
   chooses its region (`Lookup`) and turns its lobes (`Parallax`).

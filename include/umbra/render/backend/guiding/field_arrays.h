@@ -57,6 +57,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/field_layout.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 

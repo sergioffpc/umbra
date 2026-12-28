@@ -106,6 +106,7 @@
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
+#include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/material/bsdf_sample.h"
 #include "umbra/render/backend/sampler/sampler.h"

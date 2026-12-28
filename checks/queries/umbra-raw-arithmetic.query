@@ -67,8 +67,10 @@ let erased allOf(isExpansionInFileMatching("/umbra/device/memory/(id_table|held_
 # spread that κ gives, which have no unit, and a node's split, a coordinate on
 # the axis it cuts as a point's x is, beside its packed bits. Also the uniform
 # numbers that choose a region and a lobe, each a fraction of an interval, and
-# the largest κ that a field's reader accepts.
-let guiding allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|field_layout|field_arrays)[.]h$"), hasAnyName("kappa", "max_kappa", "spread", "split", "split_", "bits", "bits_", "uniform", "rest"))
+# the largest κ that a field's reader accepts. Also the exponent that the
+# reader's exponential takes, and the lobes' numbers laid out one array per
+# number, with the sums that a density adds them into.
+let guiding allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|chosen_region|field_layout|field_arrays)[.]h$"), hasAnyName("kappa", "max_kappa", "spread", "split", "split_", "bits", "bits_", "uniform", "rest", "exponent", "slots", "sums"))
 # A light sample of a learning phase, as Open PGL takes one: its light, a
 # radiance averaged over the path's wavelengths, and the density per
 # steradian of its direction. contract/ sees neither the radiance's nor the

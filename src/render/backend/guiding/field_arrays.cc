@@ -38,6 +38,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/density/density.h"
+#include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/field_layout.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 
