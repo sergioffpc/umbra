@@ -357,7 +357,7 @@ Run::ProductFramesOfFrame(base::quantity::FrameIndex frame) {
   }
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames) {
-    HandOut(*product_frame, request_->to_pass);
+    HandOut(*product_frame, request_->to_pass, request_->kind);
   }
   return product_frames;
 }

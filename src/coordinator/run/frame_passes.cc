@@ -55,8 +55,8 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
@@ -311,6 +311,11 @@ void FramePasses::AnswerWaitingRequests() {
 
 base::quantity::PassCount FramePasses::BlockSize(
     const Member& member, const ProductFrameState& product_frame) const {
+  constexpr auto kMost =
+      static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+  if (product_frame.blocks == ProductFrameState::Blocks::kWholeZones) {
+    return base::quantity::PassCount(std::numeric_limits<std::uint32_t>::max());
+  }
   const auto rate =
       pace_->rates.find({member.figures.number, product_frame.figures.product});
   if (rate == pace_->rates.end()) {
@@ -321,8 +326,6 @@ base::quantity::PassCount FramePasses::BlockSize(
   }
   const double passes =
       std::floor(rate->second * member.film_interval.interval.count());
-  constexpr auto kMost =
-      static_cast<double>(std::numeric_limits<std::uint32_t>::max());
   return base::quantity::PassCount(
       static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost)));
 }
@@ -486,7 +489,6 @@ std::expected<void, Fault> FramePasses::Take(
     return std::unexpected(
         std::format("a chunk of {} that was not let go", into.product.file));
   }
-  const base::quantity::PassCount before = into.FoldedPasses();
   const auto start = (*pace_->clock)();
   const auto whole =
       into.product_film->Fold(member.figures.number, chunk->bytes);
@@ -497,25 +499,26 @@ std::expected<void, Fault> FramePasses::Take(
                                        whole.error().message()));
   }
   if (*whole) {
-    Folded(member, into, chunk->product, before);
+    Folded(member, into, chunk->product);
   }
   return {};
 }
 
 void FramePasses::Folded(Member& member, ProductFrameState& into,
-                         network::protocol::ProductFrame product,
-                         base::quantity::PassCount before) {
+                         network::protocol::ProductFrame product) {
   const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.FoldedPasses(), into.wanted,
                   into.product_film->films(), member.Name());
+  const base::quantity::ImageTilePassTotal folded =
+      contract::film::ImageTilePasses(into.arriving);
   into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
   measures.passes += into.RoundedPassesOf(into.arriving);
   measures.films += contract::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);
-  into.progress.Folded(number, into.FoldedPasses() - before);
+  into.progress.Folded(number, folded);
   if (product.product == shown_ && shown_film_.has_value()) {
     shown_film_.value().Show(into.product_film->film());
   }
@@ -559,10 +562,11 @@ void FramePasses::BeginProgress() {
         std::format("Rendering {}", product_frame->product.file), "spp",
         product_frame->wanted.Value(), base::diagnostic::ProgressRate::kShown,
         base::diagnostic::ProgressLine::kLater);
-    product_frame->progress = ProductProgress(product_frame->phase.get());
+    product_frame->progress =
+        ProductProgress(product_frame->zone.size(), product_frame->phase.get());
     if (product_frame->resumed != nullptr) {
       product_frame->progress.Resumed(
-          checkpoint::LeastPassesOf(*product_frame->resumed));
+          contract::film::ImageTilePasses(product_frame->resumed->ranges));
     }
   }
 }

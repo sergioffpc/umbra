@@ -10,7 +10,7 @@
 //
 // 1. RenderImageTile cuts the image tile into blocks of at most kPixelsPerBlock
 //    pixels. An image tile of kImageTileSize is one block.
-// 2. RenderBlock sets the block's sums to zero. Then it renders the batch's
+// 2. RenderBlock sets the block's sums to zero. Then it renders the step's
 //    passes in waves. A wave takes as many passes as the buffer has room for.
 // 3. Stage 1 starts the wave's paths at the camera. The paths of the first pass
 //    come first, one per pixel, then those of the second. So in a block of 256
@@ -100,6 +100,11 @@ struct Block {
   std::uint32_t first = 0;
   // How many pixels there are, at most kPixelsPerBlock.
   std::uint32_t pixels = 0;
+  // The passes the pixels render.
+  contract::film::PassBatch passes{};
+  // The samples each pixel holds in the device film before the passes, and
+  // the samples of the passes.
+  contract::film::PassCounts counts;
 };
 
 // The passes one wave renders, over the pixels of a block.
@@ -175,15 +180,16 @@ const render::backend::spectrum::SpectralTables& TablesOf(
   return *tables;
 }
 
-// What the batch's pixels are sampled with.
-render::backend::integrator::PixelSampling SamplingOf(const RenderState& state)
+// What the pixels of `passes` are sampled with.
+render::backend::integrator::PixelSampling SamplingOf(
+    const RenderState& state, const contract::film::PassBatch& passes)
     [[clang::nonblocking]] {
   return {
       .camera = &state.inputs.camera,
       .sampler_cache = state.film.sampler_cache.data(),
       .spectral_tables = &TablesOf(state),
       .frame = state.inputs.frame,
-      .passes = state.inputs.passes,
+      .passes = passes,
   };
 }
 
@@ -203,7 +209,8 @@ render::backend::integrator::ShadingScene SceneOf(const RenderState& state)
 // has bounced nowhere. Queues every path for the first bounce.
 void StartPaths(const RenderState& state, const Wave& wave, PathBuffer& paths)
     [[clang::nonblocking]] {
-  const render::backend::integrator::PixelSampling sampling = SamplingOf(state);
+  const render::backend::integrator::PixelSampling sampling =
+      SamplingOf(state, wave.block.passes);
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
     const Pixel pixel = PixelOf(wave.block, path % wave.block.pixels);
     const base::quantity::PassIndex pass =
@@ -569,7 +576,7 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
     render::backend::pixel::AccumulatePixel(
         render::backend::pixel::Exposed(sums.Mean(),
                                         inputs.camera.exposure_scale),
-        {.before = inputs.counts.before, .batch = sums.samples()},
+        {.before = block.counts.before, .batch = sums.samples()},
         contract::film::PixelIndexOf(
             inputs.window,
             base::math::Point2i<base::math::Raster>(pixel.column, pixel.row)),
@@ -583,16 +590,16 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
 void RenderBlock(const RenderState& state, PathBuffer& paths,
                  const Block& block, std::span<float> film)
     [[clang::nonblocking]] {
-  const BatchInputs& inputs = state.inputs;
+  const contract::film::PassBatch& batch = block.passes;
   std::ranges::fill(std::span(paths.sums).first(block.pixels),
                     render::backend::integrator::PixelSums());
   const base::quantity::PassCount passes(kPathsPerWave / block.pixels);
-  for (base::quantity::PassIndex pass = inputs.passes.first;
-       pass < inputs.passes.end; pass += passes) {
+  for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
+       pass += passes) {
     const Wave wave{
         .block = block,
         .first_pass = pass,
-        .passes = std::min(passes, inputs.passes.end - pass),
+        .passes = std::min(passes, batch.end - pass),
     };
     StartPaths(state, wave, paths);
     if (paths.records != nullptr) {
@@ -612,8 +619,9 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
 }  // namespace
 
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
-                     const contract::product::PixelWindow& image_tile,
-                     std::span<float> film) [[clang::nonblocking]] {
+                     const ImageTileStep& step, std::span<float> film)
+    [[clang::nonblocking]] {
+  const contract::product::PixelWindow& image_tile = step.image_tile;
   const std::uint32_t pixels = static_cast<std::uint32_t>(image_tile.width()) *
                                static_cast<std::uint32_t>(image_tile.height());
   for (std::uint32_t first = 0; first < pixels; first += kPixelsPerBlock) {
@@ -622,6 +630,8 @@ void RenderImageTile(const RenderState& state, PathBuffer& paths,
                     .image_tile = image_tile,
                     .first = first,
                     .pixels = std::min(kPixelsPerBlock, pixels - first),
+                    .passes = step.passes,
+                    .counts = step.counts,
                 },
                 film);
   }

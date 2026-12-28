@@ -49,6 +49,11 @@
 // included. A product frame that goes on from a checkpoint starts with the
 // passes of the checkpoint in it.
 //
+// The counts are of passes of image tiles: a pass of a zone of 64 image tiles
+// counts 64 (include/umbra/contract/film/zone_passes.h). The line shows the
+// whole passes of the image they make: the count over the image's image tiles,
+// rounded down.
+//
 // The progress is for the user alone. The sizes of the blocks come from the
 // films. A heartbeat says that a pass is finished, and not that it arrived.
 
@@ -72,55 +77,58 @@ namespace umbra::coordinator::run {
 // node's receiving thread calls it.
 class ProductProgress {
  public:
-  // A product frame with no pass rendered. The progress counts into
-  // `phase`, if there is one, and `phase` outlives the progress.
-  explicit ProductProgress(base::diagnostic::ProgressPhase* UMBRA_NULLABLE phase
+  // A product frame of an image of `image_tiles`, with no pass rendered.
+  // The progress counts into `phase`, if there is one, and `phase` outlives
+  // the progress.
+  explicit ProductProgress(base::quantity::ImageTileCount image_tiles =
+                               base::quantity::ImageTileCount(1),
+                           base::diagnostic::ProgressPhase* UMBRA_NULLABLE phase
                                UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr)
-      : phase_(phase) {}
+      : image_tiles_(image_tiles), phase_(phase) {}
 
   // Records a heartbeat: `render_node` has finished `finished` passes of
-  // the product frame so far. A heartbeat of a lost render node counts
-  // nothing.
+  // image tiles of the product frame so far. A heartbeat of a lost render
+  // node counts nothing.
   void Heard(base::identity::RenderNodeId render_node,
-             base::quantity::PassCount finished);
+             base::quantity::ImageTilePassTotal finished);
 
-  // Records that a partial film of `passes` passes from `render_node` is
-  // folded.
+  // Records that a partial film of `passes` passes of image tiles from
+  // `render_node` is folded.
   void Folded(base::identity::RenderNodeId render_node,
-              base::quantity::PassCount passes);
+              base::quantity::ImageTilePassTotal passes);
 
   // Records that a device of `render_node` failed, and that `passes` finished
-  // passes are gone with its film. They no longer count, though the render
-  // node's heartbeats still count them.
+  // passes of image tiles are gone with its film. They no longer count,
+  // though the render node's heartbeats still count them.
   void Dropped(base::identity::RenderNodeId render_node,
-               base::quantity::PassCount passes);
+               base::quantity::ImageTilePassTotal passes);
 
   // Records that `render_node` is lost. Its finished passes that are in no film
   // folded no longer count, and neither do its later heartbeats.
   void Lost(base::identity::RenderNodeId render_node);
 
   // Records that the product frame resumes from a checkpoint whose film holds
-  // `passes` passes. They count as folded, by no render node. The phase counts
-  // them as an earlier run's work, so its rate leaves them out. Call it before
-  // the phase shows its line.
-  void Resumed(base::quantity::PassCount passes);
+  // `passes` passes of image tiles. They count as folded, by no render node.
+  // The phase counts them as an earlier run's work, so its rate leaves them
+  // out. Call it before the phase shows its line.
+  void Resumed(base::quantity::ImageTilePassTotal passes);
 
  private:
   // What one render node has finished and has had folded.
   struct Sender {
     // The passes the render node has finished, from its latest heartbeat.
-    base::quantity::PassCount finished;
+    base::quantity::ImageTilePassTotal finished;
     // The passes of the render node's folded films.
-    base::quantity::PassCount folded;
+    base::quantity::ImageTilePassTotal folded;
     // The finished passes that the render node's failed devices lost.
-    base::quantity::PassCount dropped;
+    base::quantity::ImageTilePassTotal dropped;
     // Whether the render node is lost. A lost render node counts no unsent
     // pass.
     enum class State : std::uint8_t { kRendering, kLost };
     State state = State::kRendering;
 
     // The render node's finished passes that no folded film holds.
-    [[nodiscard]] base::quantity::PassCount Unsent() const {
+    [[nodiscard]] base::quantity::ImageTilePassTotal Unsent() const {
       if (state == State::kLost || finished <= folded ||
           finished - folded <= dropped) {
         return {};
@@ -134,12 +142,18 @@ class ProductProgress {
   template <typename Change>
   void Update(base::identity::RenderNodeId render_node, const Change& change);
 
+  // The whole passes of the image that `passes` passes of image tiles make.
+  [[nodiscard]] base::quantity::PassTotal WholePasses(
+      base::quantity::ImageTilePassTotal passes) const;
+
+  // The image tiles of the image, at least 1.
+  base::quantity::ImageTileCount image_tiles_;
   // The phase the progress counts into, or null for none.
   base::diagnostic::ProgressPhase* UMBRA_NULLABLE phase_;
   // Each render node's sender, by the render node's id.
   std::map<base::identity::RenderNodeId, Sender> senders_;
   // The passes of every folded film, and of the checkpoint resumed from.
-  base::quantity::PassCount folded_;
+  base::quantity::ImageTilePassTotal folded_;
 };
 
 }  // namespace umbra::coordinator::run

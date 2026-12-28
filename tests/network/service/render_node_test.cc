@@ -59,6 +59,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/film_hand_off.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
@@ -329,12 +330,15 @@ class FakeStage final : public NodeStage {
     }
     ProductRender& render = *committed_.render;
     contract::product::FrameParameters frame;
+    // A window of one image tile, the image of kZone.
+    frame.image.window = {.first = {0, 0}, .end = {1, 1}};
     frame.samples_per_pixel = base::quantity::SampleCount(rendering_.samples);
     frame.copies = &render.requests;
     frame.partial_films = committed_.schedule;
     gate_->Wait();
     contract::pass::PassCounter counter(
         base::quantity::SampleCount(rendering_.samples), *committed_.feed);
+    counter.SetImage(kZone);
     auto rendered = RenderOn(counter, frame, render, watch_->fails_after);
     if (!rendered.has_value() && watch_->fails_after.has_value()) {
       // The failed device sits out, and another renders on.
@@ -425,7 +429,7 @@ class FakeStage final : public NodeStage {
   // each partial film are those handed over when it was due.
   static void AwaitSent(const contract::pass::PartialFilms& partial) {
     const auto start = std::chrono::steady_clock::now();
-    while (partial.HandedOver() > base::quantity::PassCount() &&
+    while (partial.HandedOver() > base::quantity::ImageTilePassTotal() &&
            std::chrono::steady_clock::now() - start < kPatience) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -1173,7 +1177,8 @@ TEST(RenderNodeTest, SendsThePassesOfAFailedDeviceBackAndRendersOn) {
   const contract::film::PassRanges lost_ranges = lost.ranges.In(kZone);
   ASSERT_FALSE(lost_ranges.ranges().empty());
   EXPECT_EQ(lost_ranges.ranges().back().end, base::quantity::PassIndex(5));
-  EXPECT_EQ(lost.finished + base::quantity::PassCount(1), lost_ranges.passes());
+  EXPECT_EQ(lost.finished + base::quantity::ImageTilePassTotal(1),
+            contract::film::ImageTilePasses(lost.ranges));
   contract::film::PassRanges all;
   base::quantity::PassCount passes;
   for (const Film& film : films) {

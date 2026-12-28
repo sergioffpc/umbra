@@ -345,8 +345,9 @@ struct NodeHeartbeat {
   // The frame of the render node's feeds.
   base::quantity::FrameIndex frame;
   // For each product of the frame, by its index, the passes the devices
-  // have finished so far, sent in a film or not. Each count only grows.
-  std::vector<base::quantity::PassCount> finished;
+  // have finished so far, sent in a film or not, as passes of image tiles:
+  // a pass of a zone of 64 image tiles counts 64. Each count only grows.
+  std::vector<base::quantity::ImageTilePassTotal> finished;
   // Each device's live figures, in the order of the render node's devices
   // (kReady), as the live progress shows them
   // (include/umbra/base/machine/live_devices.h). Each figure may be absent. The
@@ -391,9 +392,10 @@ struct PassesLost {
   ProductFrame product;
   // The passes lost, in each zone.
   contract::film::ZonePasses ranges;
-  // How many of the lost passes the GPU had finished. The heartbeats counted
-  // them, so the coordinator node takes them off the progress.
-  base::quantity::PassCount finished;
+  // How many of the lost passes the device had finished, as passes of image
+  // tiles. The heartbeats counted them, so the coordinator node takes them off
+  // the progress.
+  base::quantity::ImageTilePassTotal finished;
 };
 
 // Why a render node leaves its run.

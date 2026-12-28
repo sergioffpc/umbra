@@ -128,6 +128,10 @@ class TakingStage final : public NodeStage {
     }
     contract::pass::PassCounter counter(base::quantity::SampleCount(kPasses),
                                         *feed_);
+    // The image is one image tile, so that a pass of it is one pass of an
+    // image tile.
+    counter.SetImage({.first = base::quantity::ImageTileIndex(0),
+                      .end = base::quantity::ImageTileIndex(1)});
     contract::pass::BatchLog unrecorded;
     return counter.ForEachBatch(
         contract::pass::BatchSize::Fixed(base::quantity::PassCount(1)),
@@ -265,7 +269,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   // frame. At the first block request, the coordinator node sends every pass of
   // the product in one block. Then it sends the empty block that ends the
   // feed.
-  std::vector<std::uint32_t> heard;
+  std::vector<std::uint64_t> heard;
   bool joined = false;
   bool handed = false;
   while (heard.empty() || heard.back() < kPasses) {

@@ -14,11 +14,16 @@ are other processes. A pass goes this way:
 
 1. The coordinator node's ledger gives a render node a block: a zone of the
    image and a range of passes, and writes down who holds them
-   (`PassLedger`). Every zone of a run is the whole image.
+   (`PassLedger`). In a run on CPU devices, a zone is 64 image tiles, and its
+   block holds every pass left of it. In a run on GPUs, the one zone is the
+   whole image, and a block holds the passes of a film interval.
 2. The render node's feed holds the block (`BlockFeed`).
-3. A device takes a batch of passes from the feed, and renders it
+3. A GPU takes a batch of passes from the feed, and renders it
    (`PassCounter::ForEachBatch`). The device chooses the batch's size
-   (`BatchSize`).
+   (`BatchSize`). A CPU device takes the block whole
+   (`PassCounter::TakeBlock`), and its threads render each image tile of the
+   zone through the block's passes. It counts the passes of image tiles it
+   renders (`PassCounter::Rendered`).
 4. The render node merges what its devices rendered into a partial film, and
    sends it (`PartialFilms`).
 5. The coordinator node folds the partial film into the image. The ledger
@@ -26,7 +31,7 @@ are other processes. A pass goes this way:
    that, its passes go to another.
 
 Tests and benchmarks render without a coordinator node. Their devices take the
-batches straight from a `PassCounter`.
+batches, or zones of the image, straight from a `PassCounter`.
 
 A pass computes the same values on any device. So none of this changes the
 image, only who renders what.
@@ -42,9 +47,13 @@ Public headers (`include/umbra/contract/pass/`):
 
 - `pass_counter.h`: `PassCounter`, the counter that every device takes a
   product's passes from. This file owns what a sample pass is.
-  - `ForEachBatch` is the loop that every device renders with. It takes a
-    batch, has it rendered and times it, and sizes the next one from that time.
+  - `ForEachBatch` is the loop that a GPU renders with. It takes a batch, has
+    it rendered and times it, and sizes the next one from that time.
+  - `TakeBlock` and `TryTakeBlock` give a CPU device its next block. Without a
+    feed, the counter cuts the image into zones itself.
   - `Stop` ends the product early, for instance when a device fails.
+    `IsStopping` also says when the feed stopped, so that a CPU thread gives
+    its image tile back at the end of its step.
   - A counter made from a checkpoint hands out only the passes that the
     checkpoint lacks.
   - `Lose` says which passes a failed device lost. A feed that can take them
@@ -64,10 +73,11 @@ Public headers (`include/umbra/contract/pass/`):
   times: how fast they are together, and whether they finish some passes before
   a given time.
 - `pass_feed.h`: `PassFeed`, where a render node's devices take their passes,
-  and `FeedIdle`, what a device does before it waits for some.
+  and `FeedIdle`, what a device does before it waits for some. It owns
+  `Block`, a zone and a range of passes.
 - `idle_call.h`: `IdleCall`, the `FeedIdle` of the loop. It hands the device's
   film over, and times the wait.
-- `blocks.h`: `Block`, a zone and a range of passes; `BlockFeed`, the feed
+- `blocks.h`: `BlockFeed`, the feed
   that holds a render node's blocks of passes; and `FeedBoard`, which tells a
   device that finds its feed empty whether another feed of the frame holds
   passes. This file owns what a block is.

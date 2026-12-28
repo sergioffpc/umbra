@@ -78,10 +78,12 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
@@ -155,6 +157,13 @@ contract::film::FilmLayout OnePixel() {
   return layout;
 }
 
+// The zone of the films' passes: the one image tile of OnePixel. So a pass of
+// it is one pass of an image tile.
+constexpr contract::product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
+
 // A device that renders each pass s as the value s, into a film of one value.
 // It renders in batches of a fixed size. It can call a hook as each render
 // starts, and after each batch. It can fail in two ways:
@@ -224,9 +233,12 @@ class PassDevice final : public Device {
           return {};
         });
     if (!rendered.has_value()) {
-      contract::film::LostPasses lost{.ranges = held,
-                                      .finished = held.passes()};
-      lost.ranges.Add(failing);
+      contract::film::PassRanges taken = held;
+      taken.Add(failing);
+      contract::film::LostPasses lost{
+          .ranges = contract::film::ZonePasses(kZone, taken),
+          .finished = base::quantity::ImageTilePassTotal(held.passes().Value()),
+      };
       passes.Lose(lost);
       return rendered;
     }
@@ -236,11 +248,12 @@ class PassDevice final : public Device {
     const auto mean =
         static_cast<float>(sum / static_cast<double>(held.passes().Value()));
     const auto count = static_cast<float>(held.passes().Value());
-    return film.Write(OnePixel(), held, [count, mean](std::span<float> into) {
-      into.front() = count;
-      into.back() = mean;
-      return std::expected<void, Error>();
-    });
+    return film.Write(OnePixel(), contract::film::ZonePasses(kZone, held),
+                      [count, mean](std::span<float> into) {
+                        into.front() = count;
+                        into.back() = mean;
+                        return std::expected<void, Error>();
+                      });
   }
 
   // The device's calls of Commit, Guide and Render, in order. Only the
@@ -492,7 +505,7 @@ Merged Take(Product& product) {
   Merged merged;
   for (const contract::film::HostFilm& film : product.films) {
     film.Read([&merged](const contract::film::FilmView& view) {
-      merged.passes += base::quantity::TotalOf(view.passes);
+      merged.passes += base::quantity::PassTotal(view.passes.Value());
     });
   }
   float count = 0.0F;
@@ -503,9 +516,11 @@ Merged Take(Product& product) {
           .channels = base::quantity::ChannelCount(1),
       },
   };
+  contract::film::ZonePasses taken;
   contract::film::TakeFilms(product.films, OnePixel(),
                             {.counts = std::span(&count, 1), .vars = vars},
-                            &merged.ranges);
+                            &taken);
+  merged.ranges = taken.In(kZone);
   return merged;
 }
 
@@ -664,7 +679,8 @@ class ScriptedFeeds {
     {
       const std::scoped_lock lock(mutex_);
       lost_.push_back(lost);
-      for (const contract::film::PassBatch& range : lost.ranges.ranges()) {
+      for (const contract::film::PassBatch& range :
+           lost.ranges.In(kZone).ranges()) {
         held_.at(index).push_back(range);
       }
     }
@@ -888,7 +904,7 @@ struct Frames {
 PassCount PassesOf(const contract::film::HostFilm& film) {
   PassCount passes;
   film.Read([&passes](const contract::film::FilmView& view) {
-    passes = view.passes;
+    passes = PassCount(static_cast<std::uint32_t>(view.passes.Value()));
   });
   return passes;
 }
@@ -934,8 +950,9 @@ TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsPassesGoBack) {
   ASSERT_TRUE(second_finished.has_value()) << second_finished.error().message();
   const std::vector<contract::film::LostPasses> lost = feeds.at(0).lost();
   ASSERT_EQ(lost.size(), 1U);
-  EXPECT_EQ(lost.front().ranges, (contract::film::PassRanges{Passes(0, 8)}));
-  EXPECT_EQ(lost.front().finished, PassCount(4));
+  EXPECT_EQ(lost.front().ranges.In(kZone),
+            (contract::film::PassRanges{Passes(0, 8)}));
+  EXPECT_EQ(lost.front().finished, base::quantity::ImageTilePassTotal(4));
   EXPECT_EQ(first_events.end(0), ProductEnd::kRendered);
   EXPECT_EQ(PassesOf(first.products.at(0).films.at(1)), PassCount(0));
   ExpectEveryPassOnce(first.products.at(0), 32);
@@ -973,7 +990,7 @@ TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   EXPECT_EQ(finished.error().message(),
             "device cpu0: an illegal memory access");
   EXPECT_EQ(events.end(0), ProductEnd::kFailed);
-  EXPECT_EQ(feeds.lost().front().ranges,
+  EXPECT_EQ(feeds.lost().front().ranges.In(kZone),
             (contract::film::PassRanges{Passes(0, 4)}));
 }
 
@@ -1004,7 +1021,7 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   EXPECT_EQ(finished.error().code(), ErrorCode::kResourceExhausted);
   EXPECT_EQ(finished.error().message(), "device gpu0: out of memory");
   EXPECT_EQ(events.end(0), ProductEnd::kFailed);
-  EXPECT_EQ(feeds.lost().front().ranges,
+  EXPECT_EQ(feeds.lost().front().ranges.In(kZone),
             (contract::film::PassRanges{Passes(0, 8)}));
 }
 
@@ -1241,12 +1258,12 @@ TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
   ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
-  PassCount sat_out;
+  base::quantity::ImageTilePassTotal sat_out;
   frames.products.at(0).at(0).films.at(1).Read(
       [&sat_out](const contract::film::FilmView& view) {
         sat_out = view.passes;
       });
-  EXPECT_EQ(sat_out, PassCount(0));
+  EXPECT_EQ(sat_out, base::quantity::ImageTilePassTotal(0));
   ExpectEveryPassOnce(frames.products.at(1).at(0), 16);
 }
 

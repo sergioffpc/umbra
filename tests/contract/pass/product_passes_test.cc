@@ -33,23 +33,32 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
 namespace {
 
-using base::quantity::PassCount;
+using PassCount = base::quantity::ImageTilePassTotal;
 
 // The pixels of the films.
 constexpr std::size_t kPixels = 2;
 
-// The passes [first, end).
-film::PassRanges Passes(std::uint32_t first, std::uint32_t end) {
-  return film::PassRanges{film::PassBatch{
-      .first = base::quantity::PassIndex(first),
-      .end = base::quantity::PassIndex(end),
-  }};
+// The zone of the films' passes: one image tile, so that a pass of it is one
+// pass of an image tile.
+constexpr product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
+
+// The passes [first, end) of kZone.
+film::ZonePasses Passes(std::uint32_t first, std::uint32_t end) {
+  return film::ZonePasses(kZone, film::PassRanges{film::PassBatch{
+                                     .first = base::quantity::PassIndex(first),
+                                     .end = base::quantity::PassIndex(end),
+                                 }});
 }
 
 // The layout of a film of kPixels pixels that holds its count plane alone.
@@ -84,9 +93,11 @@ TEST_F(PartialFilmsTest, HandedOverCountsEveryFilmUntilTheTake) {
   EXPECT_EQ(partial_.HandedOver(), PassCount(5));
 
   PassCount sent;
-  const PassCount taken = partial_.Take(
-      [&sent](const film::FilmBuffers& /*film*/,
-              const film::PassRanges& ranges) { sent = ranges.passes(); });
+  const PassCount taken =
+      partial_.Take([&sent](const film::FilmBuffers& /*film*/,
+                            const film::ZonePasses& ranges) {
+        sent = film::ImageTilePasses(ranges);
+      });
   EXPECT_EQ(taken, PassCount(5));
   EXPECT_EQ(sent, PassCount(5));
   EXPECT_EQ(partial_.HandedOver(), PassCount());

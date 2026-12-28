@@ -41,15 +41,19 @@ namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::base::identity::RenderNodeId;
-using ::umbra::base::quantity::PassCount;
+// The counts of the progress: passes of image tiles.
+using PassCount = ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassIndex;
 
 // Two render nodes of a run, by their ids.
 constexpr RenderNodeId kNode1{1};
 constexpr RenderNodeId kNode2{2};
 
+// An image of one image tile, whose passes of image tiles are whole passes.
+constexpr base::quantity::ImageTileCount kOneImageTile(1);
+
 // A count of `passes` passes.
-constexpr PassCount Passes(std::uint32_t passes) { return PassCount(passes); }
+constexpr PassCount Passes(std::uint64_t passes) { return PassCount(passes); }
 
 // Whether ProductProgress::Heard takes a `Node` and a `Passes`, in that order.
 template <typename Node, typename Passes>
@@ -72,12 +76,29 @@ static_assert(std::is_invocable_v<decltype(&ProductProgress::Resumed),
 static_assert(!std::is_invocable_v<decltype(&ProductProgress::Resumed),
                                    ProductProgress&, RenderNodeId, PassCount>);
 
+// The line shows the whole passes of the image. Over an image of 4 image
+// tiles, 6 passes of image tiles finished make 1 pass, and 8 make 2. A film of
+// a zone of 2 image tiles through 3 passes folds 6 of them.
+TEST(ProductProgressTest, ShowsTheWholePassesOfTheImage) {
+  base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
+  ProductProgress progress(base::quantity::ImageTileCount(4), &phase);
+  progress.Heard(kNode1, Passes(6));
+  EXPECT_EQ(phase.Work(), 1U);
+  progress.Heard(kNode1, Passes(8));
+  EXPECT_EQ(phase.Work(), 2U);
+  progress.Folded(kNode1, Passes(6));
+  EXPECT_EQ(phase.Work(), 2U);
+  progress.Heard(kNode1, Passes(12));
+  EXPECT_EQ(phase.Work(), 3U);
+  static_cast<void>(phase.Finish());
+}
+
 // The progress advances with each heartbeat between two partial films. A
 // heartbeat of 2 finished passes counts 2 before any partial film folds. When a
 // partial film then brings passes already counted, the progress stays.
 TEST(ProductProgressTest, AdvancesWithHeartbeatsBetweenFilms) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
-  ProductProgress progress(&phase);
+  ProductProgress progress(kOneImageTile, &phase);
   EXPECT_EQ(phase.Work(), 0U);
   progress.Heard(kNode1, Passes(2));
   EXPECT_EQ(phase.Work(), 2U);
@@ -99,7 +120,7 @@ TEST(ProductProgressTest, AdvancesWithHeartbeatsBetweenFilms) {
 // heartbeat.
 TEST(ProductProgressTest, CountsAPassOnceWhicheverComesFirst) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
-  ProductProgress progress(&phase);
+  ProductProgress progress(kOneImageTile, &phase);
   // The partial film arrives before the heartbeat that reports its passes.
   progress.Folded(kNode1, Passes(3));
   EXPECT_EQ(phase.Work(), 3U);
@@ -120,7 +141,7 @@ TEST(ProductProgressTest, CountsAPassOnceWhicheverComesFirst) {
 // again, and they count again.
 TEST(ProductProgressTest, TakesTheFinishedPassesADeviceLostOff) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
-  ProductProgress progress(&phase);
+  ProductProgress progress(kOneImageTile, &phase);
   progress.Heard(kNode1, Passes(6));
   progress.Folded(kNode1, Passes(2));
   EXPECT_EQ(phase.Work(), 6U);
@@ -141,7 +162,7 @@ TEST(ProductProgressTest, TakesTheFinishedPassesADeviceLostOff) {
 // passes stay.
 TEST(ProductProgressTest, TakesALostRenderNodesUnsentPassesOff) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
-  ProductProgress progress(&phase);
+  ProductProgress progress(kOneImageTile, &phase);
   progress.Heard(kNode1, Passes(4));
   progress.Folded(kNode1, Passes(2));
   progress.Heard(kNode2, Passes(1));
@@ -165,7 +186,7 @@ TEST(ProductProgressTest, TakesALostRenderNodesUnsentPassesOff) {
 // knows them as an earlier run's work, which its rate leaves out.
 TEST(ProductProgressTest, CountsACheckpointsPassesAsNoRenderNodes) {
   base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
-  ProductProgress progress(&phase);
+  ProductProgress progress(kOneImageTile, &phase);
   progress.Resumed(Passes(5));
   EXPECT_EQ(phase.Work(), 5U);
   EXPECT_EQ(phase.DoneSinceStart(), 0U);

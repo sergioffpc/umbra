@@ -405,7 +405,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   WireWriter out;
   PutProduct(out, lost.product);
   PutZonePasses(out, lost.ranges);
-  out.PutPasses(lost.finished);
+  out.Put<std::uint64_t>(lost.finished.Value());
   return SendWritten(connection, MessageKind::kPassesLost, out);
 }
 
@@ -434,8 +434,8 @@ std::expected<void, Error> Send(transport::Connection& connection,
   WireWriter out;
   out.Put(heartbeat.frame);
   out.Put<std::uint64_t>(heartbeat.finished.size());
-  for (const base::quantity::PassCount finished : heartbeat.finished) {
-    out.PutPasses(finished);
+  for (const base::quantity::ImageTilePassTotal finished : heartbeat.finished) {
+    out.Put<std::uint64_t>(finished.Value());
   }
   out.Put<std::uint64_t>(heartbeat.devices.size());
   for (const base::machine::LiveFigures& device : heartbeat.devices) {
@@ -586,12 +586,8 @@ std::expected<PassesLost, Error> ReadPassesLost(
   PassesLost lost;
   lost.product = GetProduct(wire);
   lost.ranges = GetZonePasses(wire);
-  lost.finished = wire.GetPasses();
-  if (std::ranges::none_of(lost.ranges.zones(),
-                           [&lost](const contract::film::ZoneRanges& zone) {
-                             return lost.finished <= zone.ranges.passes();
-                           }) &&
-      lost.finished > base::quantity::PassCount()) {
+  lost.finished = base::quantity::ImageTilePassTotal(wire.Get<std::uint64_t>());
+  if (lost.finished > contract::film::ImageTilePasses(lost.ranges)) {
     wire.Fail();
   }
   return Whole(wire, std::move(lost), MessageKind::kPassesLost);
@@ -627,7 +623,7 @@ std::expected<NodeHeartbeat, Error> ReadHeartbeat(
   const std::uint64_t products = wire.GetCount(kCountBytes);
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
        ++index) {
-    heartbeat.finished.push_back(wire.GetPasses());
+    heartbeat.finished.emplace_back(wire.Get<std::uint64_t>());
   }
   const std::uint64_t devices = wire.GetCount(kLiveFiguresBytes);
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {

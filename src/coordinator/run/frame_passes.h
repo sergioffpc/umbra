@@ -235,8 +235,10 @@ class FramePasses {
   // product on the render node.
   void SendEnd(Member& member, const ProductFrameState& product_frame);
 
-  // How many passes a block of `product_frame`'s product holds for `member`: as
-  // many as it renders in one film interval T at its rate r.
+  // How many passes a block of `product_frame`'s product holds for `member`.
+  // In a run on CPU devices, it is every pass left of the zone
+  // (ProductFrameState::Blocks). In one on GPUs, it is as many as the render
+  // node renders in one film interval T at its rate r:
   //
   //   passes = max(1, ⌊r · T⌋)
   //
@@ -284,8 +286,7 @@ class FramePasses {
   // 4. The next film that waits is granted.
   // 5. The product ends when every pass of it is folded.
   void Folded(Member& member, ProductFrameState& into,
-              network::protocol::ProductFrame product,
-              base::quantity::PassCount before);
+              network::protocol::ProductFrame product);
 
   // Shows the progress line of `product_frame`, and its image on the display,
   // if there is one.

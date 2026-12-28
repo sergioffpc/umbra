@@ -77,11 +77,13 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/idle_call.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/takers.h"
+#include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -237,14 +239,44 @@ class PassCounter {
   // if any, is told (PassFeed::Lost). Called from the device's thread, as
   // its render fails.
   void Lose(const film::LostPasses& lost) {
-    if (feed_ != nullptr && !lost.ranges.ranges().empty()) {
+    if (feed_ != nullptr && !lost.ranges.IsEmpty()) {
       feed_->Lost(lost);
     }
   }
 
+  // Sets `image`, the zone of the product's whole image, of which each batch
+  // of ForEachBatch is. Called once, before any device takes a pass.
+  void SetImage(product::Zone image) { image_ = image; }
+
+  // The next block for a device that renders each image tile through all
+  // its passes, as a CPU device does
+  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+  // `image` is the zone of the product's whole image.
+  // - With a feed, the feed's next block (PassFeed::TakeBlock). It calls
+  //   `idle` before it waits.
+  // - Without one, the next zone of `image` (product::ZonesOf), with every
+  //   pass the counter hands out. A resumed counter with gaps gives each zone
+  //   once per missing range.
+  // An empty block once none is left, or once the counter is stopped.
+  [[nodiscard]] Block TakeBlock(product::Zone image, FeedIdle& idle);
+  // The next block, as TakeBlock gives it, when one is at hand. Never waits.
+  [[nodiscard]] Block TryTakeBlock(product::Zone image);
+
+  // Says that a device rendered the passes of `step`, some passes of some
+  // image tiles of a block, of an image of `image_tiles`. Counts them into
+  // the progress, as passes of the whole image, and tells the feed, if any
+  // (PassFeed::Rendered). Callable from any thread. It takes no lock.
+  void Rendered(const Block& step, base::quantity::ImageTileCount image_tiles);
+
   // Whether Stop was called.
   [[nodiscard]] bool IsStopped() const [[clang::nonblocking]] {
     return stopped_.load(std::memory_order_relaxed);
+  }
+
+  // Whether the counter or its feed stopped (PassFeed::IsStopping): a device
+  // then gives each image tile back at its next step.
+  [[nodiscard]] bool IsStopping() const {
+    return IsStopped() || (feed_ != nullptr && feed_->IsStopping());
   }
 
   // The loop every device renders a product with. It runs on the thread
@@ -300,7 +332,10 @@ class PassCounter {
       if (!waiting.result().has_value()) {
         // The device failed to hand its film over, and renders no batch
         // since. So the batch taken after goes back, none of it finished.
-        Lose({.ranges = film::PassRanges{batch}, .finished = {}});
+        Lose({
+            .ranges = film::ZonePasses(image_, film::PassRanges{batch}),
+            .finished = {},
+        });
         return waiting.result();
       }
       const auto start = std::chrono::steady_clock::now();
@@ -316,7 +351,7 @@ class PassCounter {
         progress_->Add(batch.size().Value());
       }
       if (feed_ != nullptr) {
-        feed_->Rendered(batch);
+        feed_->Rendered({.zone = image_, .passes = batch});
       }
     }
     return waiting.result();
@@ -421,6 +456,13 @@ class PassCounter {
   // sharing). So next_ has a line of its own.
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint32_t> next_{0};
+  // The next block TakeBlock hands out without a feed, as its raw number:
+  // the zone's index times the missing ranges, plus the range's. The devices
+  // write it as they write next_, so it shares next_'s line.
+  std::atomic<std::uint32_t> next_block_{0};
+  // The passes of image tiles that Rendered counted, written after each step
+  // of an image tile, on next_'s line too.
+  std::atomic<std::uint64_t> rendered_{0};
   // The passes of the product. This field, progress_ and feed_ are only
   // read once the counter is made. So their cache line stays in every
   // device's cache.
@@ -439,6 +481,10 @@ class PassCounter {
   // disjoint. Empty for every other counter, which takes its passes with
   // one add. Read-only once the counter is made.
   std::vector<film::PassBatch> missing_;
+  // The first pass the counter hands out. Read-only once the counter is made.
+  base::quantity::PassIndex first_;
+  // The zone of the product's whole image (SetImage), for ForEachBatch.
+  product::Zone image_;
   // See Stop. Written once, when the run stops. So its line stays in every
   // device's cache until then.
   std::atomic<bool> stopped_{false};

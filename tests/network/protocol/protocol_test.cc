@@ -68,6 +68,7 @@ namespace umbra::network::protocol {
 namespace {
 
 using ::umbra::base::quantity::FrameIndex;
+using ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::PassIndex;
 using ::umbra::base::quantity::ProductIndex;
@@ -92,9 +93,10 @@ static_assert(!NamesAProductFrame<PassIndex, ProductIndex>);
 static_assert(!std::is_constructible_v<ProductFrame, ProductIndex, FrameIndex>);
 static_assert(
     !std::is_constructible_v<ProductFrame, std::uint32_t, std::uint32_t>);
-// A heartbeat counts passes, and a block names them by their indices.
-static_assert(
-    std::is_same_v<decltype(NodeHeartbeat::finished), std::vector<PassCount>>);
+// A heartbeat counts passes of image tiles, and a block names passes by their
+// indices.
+static_assert(std::is_same_v<decltype(NodeHeartbeat::finished),
+                             std::vector<ImageTilePassTotal>>);
 static_assert(
     std::is_same_v<decltype(contract::film::PassBatch::first), PassIndex>);
 
@@ -153,7 +155,7 @@ TEST(ProtocolTest, LostPassesReadBackAsSent) {
   const PassesLost sent{
       .product = At(3, 1),
       .ranges = ranges,
-      .finished = PassCount(4),
+      .finished = ImageTilePassTotal(4),
   };
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
 
@@ -162,7 +164,7 @@ TEST(ProtocolTest, LostPassesReadBackAsSent) {
   ASSERT_TRUE(lost.has_value()) << lost.error().message();
   EXPECT_EQ(lost->product, sent.product);
   EXPECT_EQ(lost->ranges, sent.ranges);
-  EXPECT_EQ(lost->finished, PassCount(4));
+  EXPECT_EQ(lost->finished, ImageTilePassTotal(4));
 
   // The product frame, one zone [0, 1) of one range [5, 5), and no pass
   // finished.
@@ -668,8 +670,8 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
 // The counts 12, 0 and 5 of frame 3 read back in order.
 TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  const std::vector<PassCount> finished{PassCount(12), PassCount(0),
-                                        PassCount(5)};
+  const std::vector<ImageTilePassTotal> finished{
+      ImageTilePassTotal(12), ImageTilePassTotal(0), ImageTilePassTotal(5)};
   ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(3),
                                                     .finished = finished,
                                                     .devices = {},
@@ -697,12 +699,13 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
       .others = base::quantity::Fraction(0.15F),
   };
   const base::machine::LiveFigures none{};
-  ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(1),
-                                                    .finished = {PassCount(4)},
-                                                    .devices = {every, none},
-                                                    .sampled_disk = {},
-                                                    .sampled_network = {}})
-                  .has_value());
+  ASSERT_TRUE(
+      Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(1),
+                                            .finished = {ImageTilePassTotal(4)},
+                                            .devices = {every, none},
+                                            .sampled_disk = {},
+                                            .sampled_network = {}})
+          .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
@@ -721,7 +724,8 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   EXPECT_EQ(beat->devices.at(1).busy, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).throttled, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).others, std::nullopt);
-  EXPECT_EQ(beat->finished, (std::vector<PassCount>{PassCount(4)}));
+  EXPECT_EQ(beat->finished,
+            (std::vector<ImageTilePassTotal>{ImageTilePassTotal(4)}));
 }
 
 // A heartbeat carries the render node's sampled waits on the disk and on
@@ -738,7 +742,7 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   };
   const NodeHeartbeat absent{
       .frame = FrameIndex(2),
-      .finished = {PassCount(3)},
+      .finished = {ImageTilePassTotal(3)},
       .devices = {base::machine::LiveFigures{}},
       .sampled_disk = std::nullopt,
       .sampled_network = std::nullopt,
@@ -758,7 +762,8 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   ASSERT_TRUE(second.has_value()) << second.error().message();
   EXPECT_EQ(second->sampled_disk, std::nullopt);
   EXPECT_EQ(second->sampled_network, std::nullopt);
-  EXPECT_EQ(second->finished, (std::vector<PassCount>{PassCount(3)}));
+  EXPECT_EQ(second->finished,
+            (std::vector<ImageTilePassTotal>{ImageTilePassTotal(3)}));
   EXPECT_EQ(second->devices.size(), 1U);
 }
 
@@ -1418,8 +1423,8 @@ TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
 
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then
 // two arrays. Each array is a 64-bit count, then its elements. The passes
-// finished of each product are 64-bit counts, though a product's passes fit
-// 32 bits. The sampled waits on the disk and on the network mounts follow:
+// finished of each product are 64-bit counts of passes of image tiles. The
+// sampled waits on the disk and on the network mounts follow:
 // each a byte, 1 when present, then its nanoseconds in 64 bits. This
 // heartbeat has two products, no device, and a sampled wait on the disk
 // alone.
@@ -1434,11 +1439,12 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
       0x09, 0x0a, 0x0b, 0x0c, 0x00, 0x00, 0x00, 0x00,  // 0x0c0b0a09 ns.
       0x00,                                            // None on the network.
   });
-  const NodeHeartbeat sent{.frame = FrameIndex(0x04030201),
-                           .finished = {PassCount(0x08070605), PassCount(12)},
-                           .devices = {},
-                           .sampled_disk = std::chrono::nanoseconds(0x0c0b0a09),
-                           .sampled_network = std::nullopt};
+  const NodeHeartbeat sent{
+      .frame = FrameIndex(0x04030201),
+      .finished = {ImageTilePassTotal(0x08070605), ImageTilePassTotal(12)},
+      .devices = {},
+      .sampled_disk = std::chrono::nanoseconds(0x0c0b0a09),
+      .sampled_network = std::nullopt};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
   EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kHeartbeat), bytes);
@@ -1452,9 +1458,9 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
   EXPECT_EQ(beat->sampled_network, std::nullopt);
 }
 
-// A product has no more passes than 32 bits hold. A heartbeat whose count
-// of passes finished has a higher bit set is malformed.
-TEST(ProtocolTest, AHeartbeatWithMorePassesThan32BitsHoldIsMalformed) {
+// A heartbeat counts the passes of image tiles finished in 64 bits: an image of
+// many image tiles takes past 32 bits at a few passes. 2³² + 12 read back.
+TEST(ProtocolTest, AHeartbeatCountsPassesOfImageTilesIn64Bits) {
   const std::vector<std::byte> bytes = BytesOf({
       0x01, 0x00, 0x00, 0x00,                          // The frame.
       0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // One product.
@@ -1463,8 +1469,9 @@ TEST(ProtocolTest, AHeartbeatWithMorePassesThan32BitsHoldIsMalformed) {
       0x00, 0x00,                                      // No sampled wait.
   });
   const auto beat = ReadHeartbeat(bytes);
-  ASSERT_FALSE(beat.has_value());
-  EXPECT_EQ(beat.error().code(), base::core::ErrorCode::kInvalidArgument);
+  ASSERT_TRUE(beat.has_value()) << beat.error().message();
+  EXPECT_EQ(beat->finished, (std::vector<ImageTilePassTotal>{
+                                ImageTilePassTotal((1ULL << 32U) + 12)}));
 }
 
 // The payload of a leave whose cause is the byte `cause`, for the reason "no",

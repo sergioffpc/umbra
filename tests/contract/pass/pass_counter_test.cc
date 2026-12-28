@@ -39,6 +39,7 @@
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
 namespace {
@@ -52,6 +53,16 @@ using film::PassBatch;
 PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
+
+// The zone of the blocks: one image tile, so that a pass of a block is one
+// pass of an image tile.
+constexpr product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
+
+// `passes` as a block of kZone.
+Block BlockOf(PassBatch passes) { return {.zone = kZone, .passes = passes}; }
 
 // A feed that takes lost passes back, as a render node's does. Its one
 // block comes while its device hands its film over before a wait.
@@ -87,6 +98,7 @@ class TakingBackFeed final : public PassFeed {
 TEST(PassCounterTest, ABatchTakenAfterAFailedHandOverGoesBack) {
   TakingBackFeed feed;
   PassCounter passes(SampleCount(16), feed);
+  passes.SetImage(kZone);
   BatchLog log;
   std::vector<PassBatch> rendered;
 
@@ -104,8 +116,9 @@ TEST(PassCounterTest, ABatchTakenAfterAFailedHandOverGoesBack) {
   ASSERT_FALSE(result.has_value());
   EXPECT_TRUE(rendered.empty());
   ASSERT_EQ(feed.lost().size(), 1U);
-  EXPECT_EQ(feed.lost().front().ranges, film::PassRanges{Passes(0, 4)});
-  EXPECT_EQ(feed.lost().front().finished, PassCount());
+  EXPECT_EQ(feed.lost().front().ranges,
+            film::ZonePasses(kZone, film::PassRanges{Passes(0, 4)}));
+  EXPECT_EQ(feed.lost().front().finished, base::quantity::ImageTilePassTotal());
 }
 
 // What a batch renders into: success, or a failure.
@@ -192,7 +205,7 @@ TEST(PassCounterTest, ASlowerDeviceLeavesTheTailToTheFasterOne) {
 // device renders, and leaves once the feed ends.
 TEST(PassCounterTest, ARefusedBatchOnAFeedCountsAsNoneAtHand) {
   BlockFeed feed;
-  feed.Give(Passes(0, 16));
+  feed.Give(BlockOf(Passes(0, 16)));
   PassCounter passes(SampleCount(16), feed);
   FastDevice fast(passes, FastDevice::Fails::kNo);
   std::atomic<int> idles{0};
@@ -224,7 +237,7 @@ TEST(PassCounterTest, ARefusedBatchOnAFeedCountsAsNoneAtHand) {
 // takes the other 15.
 TEST(PassCounterTest, ADeviceThatRefusedTakesOnceTheFasterLeaves) {
   BlockFeed feed;
-  feed.Give(Passes(0, 16));
+  feed.Give(BlockOf(Passes(0, 16)));
   PassCounter passes(SampleCount(16), feed);
   FastDevice fast(passes, FastDevice::Fails::kFirstBatch);
   std::latch idled(1);

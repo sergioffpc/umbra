@@ -1296,6 +1296,9 @@ TEST_F(CoordinatorNodeTest,
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
+                             // A run on GPUs, whose blocks hold one pass
+                             // each until the coordinator node has a rate.
+                             .kind = contract::metric::DeviceKind::kGpu,
                              .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {std::nullopt},
@@ -1318,7 +1321,7 @@ TEST_F(CoordinatorNodeTest,
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = contract::metric::DeviceKind::kGpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -1741,9 +1744,10 @@ TEST_F(CoordinatorNodeTest,
 //
 // The device chooses the moment, so the moment is the same on a fast machine
 // and on a slow one. By then, the render node has rendered every pass of the
-// first product. It has not rendered all of the second, since a run asked to
-// suspend hands out no more passes. So the checkpoint holds a part of the
-// frame.
+// first product. It renders the second only once the render node stops, which
+// a run asked to suspend makes it do: the second product's block holds every
+// pass of it, and a device that rendered it at once could end the frame before
+// the suspend comes. So the checkpoint holds a part of the frame.
 //
 // The coordinator node's side could not choose it as well. A partial film of
 // the second frame folds only once the first frame is written. On a machine
@@ -1784,10 +1788,17 @@ class SuspendingDevice final : public device::pipeline::Device {
       const contract::product::FrameParameters& frame,
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
-    // The second product, aux, is the one of 3 samples per pixel.
+    // The second product, aux, is the one of 3 samples per pixel. The device
+    // renders it once the render node stops, so the suspend comes before its
+    // last pass, however fast the device is.
     if (commits_.load() == 2 &&
         frame.samples_per_pixel == base::quantity::SampleCount(3)) {
       control_->Request(checkpoint::RunStop::kSuspend);
+      const auto until =
+          std::chrono::steady_clock::now() + std::chrono::seconds(10);
+      while (!passes.IsStopping() && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
     }
     return inner_.Render(frame, passes, film, batches);
   }

@@ -157,6 +157,19 @@ struct Zone {
 // kImageTileSize, from 0.
 [[nodiscard]] Zone WholeImageOf(const PixelWindow& window);
 
+// How many image tiles a zone of a CPU run holds, the last zone of an image
+// excepted. A device renders a zone with all its threads, one image tile each,
+// and takes the next zone as the last image tile of this one begins. So a zone
+// needs no more image tiles than a device has threads, and the zones of an
+// image are many: a window of 1920 × 1080 pixels has 8160 image tiles, and 128
+// zones, which spread over the render nodes. A zone of 64 image tiles of 16 ×
+// 16 is a square of 128 × 128 pixels along the Hilbert path.
+inline constexpr base::quantity::ImageTileCount kZoneImageTiles(64);
+
+// The zones of `image` in order, each of kZoneImageTiles image tiles but the
+// last, which holds those left.
+[[nodiscard]] std::vector<Zone> ZonesOf(Zone image);
+
 }  // namespace umbra::contract::product
 
 UMBRA_ASSUME_NONNULL_END

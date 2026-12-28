@@ -124,7 +124,7 @@ class ProductFilm {
   [[nodiscard]] base::quantity::Bytes reserved_bytes() const;
 
   // Starts a product frame whose film is laid out as `layout`. No pass is
-  // folded, every pixel's count is 0, no film is arriving, and no render node
+  // folded, every count and mean is 0, no film is arriving, and no render node
   // waits. Fails with kInvalidArgument when the layout needs more floats than
   // are reserved.
   [[nodiscard]] std::expected<void, base::core::Error> Start(

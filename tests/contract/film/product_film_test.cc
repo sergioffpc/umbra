@@ -291,6 +291,18 @@ TEST(ProductFilmTest, StartsEveryPixelAtNoSample) {
   EXPECT_TRUE(std::ranges::equal(fold.film(), next.floats));
 }
 
+// A started product film holds nothing of the frame before: its means are 0
+// too. So the pixels that no film of the frame reaches, as those of a frame
+// suspended before its last image tiles began, are empty in its image.
+TEST(ProductFilmTest, StartsEveryMeanAtZero) {
+  ProductFilm fold = Started();
+  ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
+  SendWhole(fold, RenderNode(1), FilmOf({Passes(0, 3)}, 1.0F));
+  ASSERT_TRUE(fold.Start(TwoPixels()).has_value());
+  EXPECT_TRUE(std::ranges::all_of(fold.film(),
+                                  [](float value) { return value == 0.0F; }));
+}
+
 // A partial film cut short leaves the product film as it was, and returns
 // its passes. Render node 2 drops after 5 of 8 floats. Render node 1 renders
 // those passes again, and they fold once.

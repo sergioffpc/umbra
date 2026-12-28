@@ -117,6 +117,19 @@ class ZonePasses {
   std::vector<ZoneRanges> zones_;
 };
 
+// The passes that a device lost as it failed: it took them, and no film of them
+// reaches the host
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+struct LostPasses {
+  // The passes lost, in each zone.
+  ZonePasses ranges;
+  // The passes of `ranges` that the device rendered before it failed, as
+  // passes of image tiles. Its feed heard of each of them
+  // (include/umbra/contract/pass/pass_feed.h), and a render node's heartbeats
+  // counted them as finished.
+  base::quantity::ImageTilePassTotal finished;
+};
+
 // The passes of `from` that `removed` does not hold, image tile by image tile.
 [[nodiscard]] ZonePasses Without(const ZonePasses& from,
                                  const ZonePasses& removed);

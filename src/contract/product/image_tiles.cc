@@ -457,6 +457,18 @@ base::quantity::ImageTileCount ImageTilesIn(const PixelWindow& window) {
       static_cast<std::int64_t>(columns) * static_cast<std::int64_t>(rows)));
 }
 
+std::vector<Zone> ZonesOf(Zone image) {
+  std::vector<Zone> zones;
+  for (base::quantity::ImageTileIndex first = image.first; first < image.end;
+       first += kZoneImageTiles) {
+    zones.push_back({
+        .first = first,
+        .end = std::min(first + kZoneImageTiles, image.end),
+    });
+  }
+  return zones;
+}
+
 Zone WholeImageOf(const PixelWindow& window) {
   return {
       .first = base::quantity::ImageTileIndex(0),

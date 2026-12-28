@@ -46,9 +46,10 @@ concepts in full:
   - `HostFilm` is the copy. A lock guards it, and its count of passes is read
     without the lock.
   - `FilmHandOff` decides when a device gives its film to its `HostFilm`: after
-    a batch, when a `CopyRequest` asks
+    a batch or a step, when a `CopyRequest` asks
     (`include/umbra/contract/product/film_schedule.h`), before it waits for
-    passes, and after its last batch.
+    passes, and after its last batch. It knows the passes the film holds in
+    each image tile, which a CPU device's threads render apart.
   - On a render node, the device then starts again from zero passes, which is
     called swap and zero. `HostFilm::Add` adds each film to what the host
     holds. So each pass goes into one partial film only.

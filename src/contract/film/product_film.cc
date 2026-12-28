@@ -146,8 +146,10 @@ std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {
                     layout.floats, buffers_.front().size())));
   }
   layout_ = layout;
+  // The means too: a pixel that no film of the frame reaches is empty in
+  // its image, not the frame before's.
   std::ranges::fill(std::span(BufferOf(current_))
-                        .first(static_cast<std::size_t>(layout.pixels.Value())),
+                        .first(static_cast<std::size_t>(layout.floats.Value())),
                     0.0F);
   folded_ = {};
   films_ = PartialFilmCount();

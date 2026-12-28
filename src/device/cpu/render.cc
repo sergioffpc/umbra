@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders the sample passes of a product, one batch after
-// another. src/device/cpu/render.h explains batches and image tiles.
+// How a CPU device readies the render of a product, and renders the passes of a
+// learning render. src/device/cpu/render.h explains image tiles.
 // src/device/cpu/stages.h says what a thread does within an image tile.
 //
 // How the device renders:
 //
-// 1. MakeRenderState allocates the state that every batch reads. It runs on the
+// 1. MakeRenderState allocates the state that every render reads. It runs on
+// the
 //    device's arena, so the state lies on the device's NUMA node
 //    (src/device/cpu/arena.h).
 // 2. StartProduct readies a product, on the arena too:
@@ -16,7 +17,7 @@
 //    b. It allocates a new device film, when the product needs more floats than
 //       the one there.
 //    c. It makes one buffer of paths per thread of the arena, at the first
-//       render. So a batch allocates nothing.
+//       render. So an image tile allocates nothing.
 //    d. It copies the product's camera model, film layout, window and frame
 //       number into the inputs that the image tiles read, with the view of the
 //       frame's guiding field.
@@ -24,20 +25,14 @@
 //       (include/umbra/contract/product/image_tiles.h). The calling thread
 //       writes them, so they lie on the device's node.
 //    It logs on which node each thing that it allocates lies.
-// 3. RenderBatches takes batches from the counter. Each should last about
-//    contract::pass::kBatchTarget (include/umbra/contract/pass/batch_size.h).
-//    It writes the passes of the batch into the inputs.
-// 4. oneTBB hands the image tiles of the window out to the threads of the
-//    arena, in runs of consecutive numbers. A thread that has none left takes
-//    some of another's, which is called stealing.
-// 5. Each thread renders its image tiles in its own buffer of paths, which it
-//    finds by its index in the arena.
-// 6. Between batches, contract::film::FilmHandOff decides whether the device
-//    film goes to the host's film, with the ranges of the passes that it holds.
-//    It does at these times:
-//    a. after the batch that follows a copy request;
-//    b. on a render node, before the device waits for passes;
-//    c. once after the last batch, when no copy holds the film yet.
+// 3. RenderZones renders the product's blocks, each image tile through all
+//    the passes of its block (src/device/cpu/zone_render.h).
+// 4. TraceToLearn renders the passes of a learning render over the whole
+//    image. oneTBB hands the image tiles of the window out to the threads of
+//    the arena, in runs of consecutive numbers. A thread that has none left
+//    takes some of another's, which is called stealing. Each thread renders
+//    its image tiles in its own buffer of paths, which it finds by its index
+//    in the arena.
 
 #include "render.h"
 
@@ -68,8 +63,6 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -96,27 +89,14 @@ void RenderImageTiles(
     std::span<const contract::product::PixelWindow> image_tiles)
     [[clang::nonblocking]] {
   for (const contract::product::PixelWindow& image_tile : image_tiles) {
-    RenderImageTile(state, paths, image_tile, film);
+    RenderImageTile(state, paths,
+                    {
+                        .image_tile = image_tile,
+                        .passes = state.inputs.passes,
+                        .counts = state.inputs.counts,
+                    },
+                    film);
   }
-}
-
-// The path buffer of the calling thread, among those of `state`. The
-// thread is one of the device's arena. A thread keeps its index while it
-// runs a task. No other thread of the arena has the same index.
-PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
-  const auto index =
-      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
-  return *state.paths.at(index);
-}
-
-// Copies the device film of `state` into the span it is given. The span is
-// no larger than the film.
-auto CopyOf(const RenderState& state) {
-  return [&state](std::span<float> into) {
-    std::ranges::copy(std::span(state.film.planes).first(into.size()),
-                      into.begin());
-    return std::expected<void, base::core::Error>();
-  };
 }
 
 // Logs the NUMA node of `what`, at debug level. `device` allocated and
@@ -174,28 +154,6 @@ void PreparePaths(RenderState& state, std::string_view name) {
     state.paths.push_back(std::make_unique<PathBuffer>());
   }
   LogNode(name, "paths", state.paths.front().get());
-}
-
-// The samples that the threads of `state` dropped since the last call. Each
-// thread's count starts again from 0. Runs between two batches, when no
-// thread renders.
-std::uint64_t TakeDropped(const RenderState& state) {
-  std::uint64_t dropped = 0;
-  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
-    dropped += std::exchange(paths->dropped, 0);
-  }
-  return dropped;
-}
-
-// The rays that the threads of `state` traced since the last call, by
-// kind. Each thread's counts start again from 0. Runs between two batches,
-// when no thread renders.
-contract::pass::RayCounts TakeRays(const RenderState& state) {
-  contract::pass::RayCounts rays;
-  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
-    rays += std::exchange(paths->traced, contract::pass::RayCounts());
-  }
-  return rays;
 }
 
 // Makes one buffer of bounce records per thread of the calling thread's
@@ -264,6 +222,28 @@ void RenderBatch(RenderState& state) {
 
 }  // namespace
 
+PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
+  const auto index =
+      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
+  return *state.paths.at(index);
+}
+
+std::uint64_t TakeDropped(const RenderState& state) {
+  std::uint64_t dropped = 0;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    dropped += std::exchange(paths->dropped, 0);
+  }
+  return dropped;
+}
+
+contract::pass::RayCounts TakeRays(const RenderState& state) {
+  contract::pass::RayCounts rays;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    rays += std::exchange(paths->traced, contract::pass::RayCounts());
+  }
+  return rays;
+}
+
 std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name,
     base::math::Vector2i<base::math::Raster> image_tile_size) {
@@ -295,39 +275,6 @@ void StartProduct(RenderState& state,
           : std::nullopt;
   state.inputs.image_tiles = contract::product::NumberImageTiles(
       frame.image.window, state.image_tile_size, frame.image_tile_order);
-}
-
-std::expected<void, base::core::Error> RenderBatches(
-    RenderState& state, const contract::product::FrameParameters& frame,
-    const BatchSource& passes, contract::film::HostFilm& host) {
-  contract::film::FilmHandOff hand_off(frame, state.inputs.layout, host);
-  const auto copy = CopyOf(state);
-  state.batch_size.ForProduct(state.inputs.layout.pixels);
-  auto result = passes.counter->ForEachBatch(
-      state.batch_size, *passes.log,
-      [&](const contract::film::PassBatch& batch)
-          -> std::expected<void, base::core::Error> {
-        // Between two batches. The image tiles read the batch's passes and
-        // counts from the device's render state, not from this thread's stack.
-        hand_off.Rendering(batch);
-        state.inputs.passes = batch;
-        state.inputs.counts = {
-            .before = base::quantity::SamplesIn(hand_off.passes()),
-            .batch = base::quantity::SamplesIn(batch.size()),
-        };
-        RenderBatch(state);
-        passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
-        passes.log->Traced(TakeRays(state));
-        return hand_off.AfterBatch(batch, copy);
-      },
-      [&] { return hand_off.BeforeWait(copy); });
-  if (result.has_value()) {
-    result = hand_off.AtTheEnd(copy);
-  }
-  if (!result.has_value()) {
-    passes.counter->Lose(hand_off.Lost());
-  }
-  return result;
 }
 
 std::vector<contract::pass::LightSample> TraceToLearn(

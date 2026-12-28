@@ -144,14 +144,19 @@ void BM_TakeFilms(benchmark::State& state) {
     return;
   }
   std::vector<contract::film::HostFilm> films(count);
-  std::vector<contract::film::PassRanges> held(count);
+  std::vector<contract::film::ZonePasses> held(count);
   for (std::uint32_t index = 0; index < count; ++index) {
     const float value = 0.25F * static_cast<float>(index + 1);
     const contract::film::PassRanges passes = PassesOf(index, count);
-    held[index] = passes;
+    // The films' zone is of one image tile: the merge copies the films
+    // whatever their zones.
+    held[index] =
+        contract::film::ZonePasses({.first = base::quantity::ImageTileIndex(0),
+                                    .end = base::quantity::ImageTileIndex(1)},
+                                   passes);
     const auto samples = static_cast<float>(passes.passes().Value());
     const std::expected<void, base::core::Error> written =
-        films[index].Write(layout, passes, [&](std::span<float> into) {
+        films[index].Write(layout, held[index], [&](std::span<float> into) {
           std::ranges::fill(into.first(layout.pixels.Value()), samples);
           std::ranges::fill(into.subspan(layout.pixels.Value()), value);
           return std::expected<void, base::core::Error>();
@@ -183,8 +188,8 @@ void BM_TakeFilms(benchmark::State& state) {
     }
     state.ResumeTiming();
     const auto start = std::chrono::steady_clock::now();
-    contract::film::PassRanges ranges;
-    base::quantity::PassCount merged = contract::film::TakeFilms(
+    contract::film::ZonePasses ranges;
+    base::quantity::ImageTilePassTotal merged = contract::film::TakeFilms(
         films, layout, into, with_ranges ? &ranges : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();

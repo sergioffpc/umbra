@@ -144,23 +144,35 @@ product's samples per pixel are taken
 _Owner:_ `include/umbra/contract/pass/pass_counter.h`
 
 **Batch**:
-A batch is the consecutive sample passes that a device takes at once. The
-device renders them over the whole data window before it takes more. A batch
-holds as many passes as the device renders in about 100 ms. Between two
-batches, off the hot path, the device may copy its device film or stop
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+A batch is the consecutive sample passes that a GPU takes at once. The GPU
+renders them over the whole data window before it takes more. A batch holds as
+many passes as the GPU renders in about 100 ms. Between two batches, off the
+hot path, the GPU may copy its device film or stop
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). A CPU
+device takes no batches: its threads render image tiles in steps.
 _Owner:_ `include/umbra/contract/pass/batch_size.h`
-_Avoid:_ image tile, which is the part of a batch one CPU thread renders
+_Avoid:_ image tile; step, which is the passes a CPU thread renders of one
+image tile at a time
 
 **Image tile**:
 An image tile is a square of pixels of a product's data window. One thread of a
-CPU device renders an image tile through every pass of the batch, then takes
-another. The image tiles of a window are numbered along the image tile order.
-Devices share passes, never image tiles, and a GPU has no image tiles
-(docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+CPU device renders an image tile through every pass of its block, in steps,
+then takes another. The image tiles of a window are numbered along the image
+tile order. In a run on CPU devices, the devices share the image tiles of a
+product, a zone each at a time; a GPU has no image tiles
+(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ tile alone, which may be a texture tile or a UDIM tile; bucket; image
 tile for a batch
+
+**Step**:
+A step is the sample passes that a thread of a CPU device renders of one image
+tile at a time: 16, or fewer when the image tile's last pass comes first. A
+step ends at a multiple of 16. Between two steps the thread may pause while the
+device hands its film over, or give its image tile back when the run stops
+(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+_Owner:_ `src/device/cpu/zone_render.h`
+_Avoid:_ batch, which is what a GPU takes
 
 **Image tile order**:
 The image tile order is the path along which the image tiles of a data window
@@ -177,7 +189,9 @@ _Avoid:_ tile order, bucket order, scan order
 A zone is a run of a product's image tiles with consecutive numbers in its
 image tile order, so a patch of the image. The coordinator node hands out the
 work of a product as zones, each with a range of passes, and a film says which
-passes it holds in each zone. In a run, every zone is still the whole image
+passes it holds in each zone. In a run on CPU devices, a zone holds 64 image
+tiles, and its block holds every pass left of it. In a run on GPUs, the one
+zone is the whole image
 (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ region, which is a region of a guiding field; bucket
@@ -522,12 +536,15 @@ docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Owner:_ `include/umbra/contract/provenance/stage_identity.h`
 
 **Block of passes**:
-A block of passes is a range of sample passes of one product frame. The
-coordinator node hands it to one render node at once. A block holds as many
-passes as the render node renders in its film interval. The coordinator node
-measures that rate from the render node's partial films. The render node's
-devices take their batches from its blocks. The render node asks for the next
-block before they run out (docs/adr/0035-only-the-render-node-renders.md).
+A block of passes is a range of sample passes of one zone of a product frame.
+The coordinator node hands it to one render node at once. In a run on GPUs, a
+block holds as many passes as the render node renders in its film interval,
+and the coordinator node measures that rate from the render node's partial
+films. In a run on CPU devices, a block holds every pass left of its zone. The
+render node's devices take their batches, or their image tiles, from its
+blocks. The render node asks for the next block before they run out
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/pass/blocks.h`
 
 **Film interval**:

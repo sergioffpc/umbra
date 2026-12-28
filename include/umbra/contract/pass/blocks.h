@@ -74,6 +74,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -93,20 +94,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// A block: the passes of a zone that the coordinator node hands one render
-// node. See the file's description.
-struct Block {
-  // The image tiles of the block.
-  product::Zone zone;
-  // Its passes, [first, end).
-  film::PassBatch passes{};
-
-  // Whether the block holds no pass of any image tile.
-  [[nodiscard]] bool IsEmpty() const {
-    return zone.IsEmpty() || passes.IsEmpty();
-  }
-};
-
 // How many passes each feed of one frame of a render node holds and still hands
 // out, by the feed's product. A device whose feed holds nothing asks the board
 // whether another feed has passes to render instead. A feed takes the board's
@@ -114,7 +101,7 @@ struct Block {
 class FeedBoard {
  public:
   // The feed of `product` holds `held` passes.
-  void Set(base::quantity::ProductIndex product, base::quantity::PassCount held)
+  void Set(base::quantity::ProductIndex product, base::quantity::PassTotal held)
       UMBRA_EXCLUDES(mutex_);
 
   // Whether a feed other than that of `product` holds passes.
@@ -125,7 +112,7 @@ class FeedBoard {
   mutable std::mutex mutex_;
   // The passes each feed holds, by its product's position; 0 for a feed
   // never set.
-  std::vector<base::quantity::PassCount> held_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<base::quantity::PassTotal> held_ UMBRA_GUARDED_BY(mutex_);
 };
 
 // Is the tag of a feed's changes: a block that arrives, or a change of the
@@ -151,7 +138,7 @@ class BlockFeed final : public PassFeed {
   // Takes `block`, the next block of the product from the coordinator node. Its
   // passes go after those the feed holds. An empty block ends the feed once
   // the passes held are taken.
-  void Give(film::PassBatch block) UMBRA_EXCLUDES(mutex_);
+  void Give(const Block& block) UMBRA_EXCLUDES(mutex_);
 
   // Ends the feed at once and drops what it holds, as when the coordinator node
   // is gone. Every Take, waiting ones included, gives nothing more.
@@ -172,8 +159,15 @@ class BlockFeed final : public PassFeed {
   // Leave ends it, and it holds nothing it hands out.
   [[nodiscard]] bool IsOver() const override UMBRA_EXCLUDES(mutex_);
 
-  // See PassFeed. The passes the feed holds and hands out; none
-  // after Stop or Leave.
+  // See PassFeed. True once Stop or Leave ends the feed. It takes no lock, so
+  // a device may ask after each step.
+  [[nodiscard]] bool IsStopping() const override {
+    return stopping_.load(std::memory_order_relaxed);
+  }
+
+  // See PassFeed. The passes the feed holds and hands out, the passes of
+  // each block added up; none after Stop or Leave. A count past 32 bits
+  // reads as the largest.
   [[nodiscard]] base::quantity::PassCount AtHand() const override
       UMBRA_EXCLUDES(mutex_);
 
@@ -187,6 +181,13 @@ class BlockFeed final : public PassFeed {
                                            FeedIdle& idle) override
       UMBRA_EXCLUDES(mutex_);
 
+  // See PassFeed. Takes the first block held whole, with its own zone, and
+  // gives, waits or moves on as TakeOrIdle does.
+  [[nodiscard]] Block TakeBlock(product::Zone image, FeedIdle& idle) override
+      UMBRA_EXCLUDES(mutex_);
+  // See PassFeed. The first block held whole, or none.
+  [[nodiscard]] Block TryTakeBlock() override UMBRA_EXCLUDES(mutex_);
+
   // See PassFeed. Waits until a block arrives, the passes at hand run out, the
   // devices that take change, or the feed ends. The device waits here even when
   // another feed of the board holds passes. The passes that it left are few,
@@ -198,8 +199,9 @@ class BlockFeed final : public PassFeed {
   // See PassFeed. Wakes the devices that wait in AwaitChange.
   void OnTakersChanged() override UMBRA_EXCLUDES(mutex_);
 
-  // The passes the devices have taken so far.
-  [[nodiscard]] base::quantity::PassCount taken() const UMBRA_EXCLUDES(mutex_);
+  // The passes the devices have taken so far, the passes of each block
+  // added up.
+  [[nodiscard]] base::quantity::PassTotal taken() const UMBRA_EXCLUDES(mutex_);
 
  private:
   // Whether the feed still hands out passes.
@@ -230,25 +232,28 @@ class BlockFeed final : public PassFeed {
   struct Step {
     // See Then.
     Then then = Then::kWait;
-    // The batch to return under kReturn: empty once the feed has none.
-    film::PassBatch batch{};
+    // The passes to return under kReturn, with their zone: empty once the
+    // feed has none.
+    Block batch{};
   };
 
-  // Take, which calls `idle`, if any, before its first wait.
-  [[nodiscard]] film::PassBatch Taken(base::quantity::PassCount size,
-                                      FeedIdle* UMBRA_NULLABLE idle)
+  // Take, which calls `idle`, if any, before its first wait. A `size` of the
+  // largest count takes the first block whole.
+  [[nodiscard]] Block Taken(base::quantity::PassCount size,
+                            FeedIdle* UMBRA_NULLABLE idle)
       UMBRA_EXCLUDES(mutex_);
   // Looks at the blocks for a batch of `size` passes. Cuts the batch from
   // the first block when there is one. Otherwise says whether to wait.
   [[nodiscard]] Step Next(base::quantity::PassCount size)
       UMBRA_REQUIRES(mutex_);
-  // Takes a batch of `size` passes from the first block, which must exist.
-  // The batch holds at least one pass, and no more than the block holds.
-  [[nodiscard]] film::PassBatch TakeFromFront(base::quantity::PassCount size)
+  // Takes a batch of `size` passes from the first block, which must exist,
+  // with the block's zone. The batch holds at least one pass, and no more
+  // than the block holds.
+  [[nodiscard]] Block TakeFromFront(base::quantity::PassCount size)
       UMBRA_REQUIRES(mutex_);
 
   // The passes it holds and still hands out.
-  [[nodiscard]] base::quantity::PassCount HandedOut() const
+  [[nodiscard]] base::quantity::PassTotal HandedOut() const
       UMBRA_REQUIRES(mutex_);
 
   // Tells the board, if any, the passes the feed now hands out.
@@ -263,13 +268,15 @@ class BlockFeed final : public PassFeed {
   // Woken when a block arrives or the feed ends.
   std::condition_variable_any arrived_;
   // The blocks it holds, the first one partly taken.
-  std::deque<film::PassBatch> blocks_ UMBRA_GUARDED_BY(mutex_);
+  std::deque<Block> blocks_ UMBRA_GUARDED_BY(mutex_);
   // The passes of blocks_.
-  base::quantity::PassCount held_ UMBRA_GUARDED_BY(mutex_);
+  base::quantity::PassTotal held_ UMBRA_GUARDED_BY(mutex_);
   // See State.
   State state_ UMBRA_GUARDED_BY(mutex_) = State::kOpen;
+  // Whether state_ is kLeaving or kStopped, read without the lock.
+  std::atomic<bool> stopping_{false};
   // The passes handed to the devices.
-  base::quantity::PassCount taken_ UMBRA_GUARDED_BY(mutex_);
+  base::quantity::PassTotal taken_ UMBRA_GUARDED_BY(mutex_);
   // How many times a block arrived or the devices that take changed. A device
   // in AwaitChange waits until the number is another than before. The number
   // wraps around, so a device would miss exactly 2⁶⁴ changes in one wait, which

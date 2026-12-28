@@ -64,8 +64,10 @@
 // Zones. The ledger cuts a product into zones, given as it is made, and keeps
 // the passes of each apart. A block holds passes of one zone. The ledger hands
 // out the zones in their order: all the passes of the first zone, then those of
-// the next. In a run, the ledger has one zone, the whole image, and the passes
-// go as the example above shows.
+// the next. In a run on GPUs, the ledger has one zone, the whole image, and the
+// passes go as the example above shows. In a run on CPU devices, the zones are
+// those of contract::product::ZonesOf, and a block holds every pass left of
+// its zone.
 
 #pragma once
 

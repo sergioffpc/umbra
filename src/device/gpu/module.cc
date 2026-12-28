@@ -73,6 +73,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/film_hand_off.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"

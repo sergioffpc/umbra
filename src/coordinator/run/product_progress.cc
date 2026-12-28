@@ -26,13 +26,9 @@ template <typename Change>
 void ProductProgress::Update(base::identity::RenderNodeId render_node,
                              const Change& change) {
   Sender& sender = senders_[render_node];
-  // The sum is in 64 bits. A heartbeat may report any 32-bit count, and the
-  // folded passes add to it.
-  const std::uint64_t before =
-      std::uint64_t{folded_.Value()} + sender.Unsent().Value();
+  const std::uint64_t before = WholePasses(folded_ + sender.Unsent()).Value();
   change(sender);
-  const std::uint64_t after =
-      std::uint64_t{folded_.Value()} + sender.Unsent().Value();
+  const std::uint64_t after = WholePasses(folded_ + sender.Unsent()).Value();
   if (phase_ == nullptr) {
     return;
   }
@@ -44,7 +40,7 @@ void ProductProgress::Update(base::identity::RenderNodeId render_node,
 }
 
 void ProductProgress::Heard(base::identity::RenderNodeId render_node,
-                            base::quantity::PassCount finished) {
+                            base::quantity::ImageTilePassTotal finished) {
   Update(render_node, [finished](Sender& sender) {
     // The count only grows. An older heartbeat that arrives late takes
     // nothing back.
@@ -53,7 +49,7 @@ void ProductProgress::Heard(base::identity::RenderNodeId render_node,
 }
 
 void ProductProgress::Folded(base::identity::RenderNodeId render_node,
-                             base::quantity::PassCount passes) {
+                             base::quantity::ImageTilePassTotal passes) {
   Update(render_node, [this, passes](Sender& sender) {
     sender.folded += passes;
     folded_ += passes;
@@ -61,7 +57,7 @@ void ProductProgress::Folded(base::identity::RenderNodeId render_node,
 }
 
 void ProductProgress::Dropped(base::identity::RenderNodeId render_node,
-                              base::quantity::PassCount passes) {
+                              base::quantity::ImageTilePassTotal passes) {
   Update(render_node, [passes](Sender& sender) { sender.dropped += passes; });
 }
 
@@ -70,11 +66,18 @@ void ProductProgress::Lost(base::identity::RenderNodeId render_node) {
          [](Sender& sender) { sender.state = Sender::State::kLost; });
 }
 
-void ProductProgress::Resumed(base::quantity::PassCount passes) {
+void ProductProgress::Resumed(base::quantity::ImageTilePassTotal passes) {
+  const std::uint64_t before = WholePasses(folded_).Value();
   folded_ += passes;
   if (phase_ != nullptr) {
-    phase_->AddEarlier(passes.Value());
+    phase_->AddEarlier(WholePasses(folded_).Value() - before);
   }
+}
+
+base::quantity::PassTotal ProductProgress::WholePasses(
+    base::quantity::ImageTilePassTotal passes) const {
+  return base::quantity::PassTotal(
+      passes.Value() / std::max<std::uint64_t>(image_tiles_.Value(), 1));
 }
 
 }  // namespace umbra::coordinator::run

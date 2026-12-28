@@ -98,6 +98,7 @@
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
@@ -624,7 +625,9 @@ Buffers Render(pipeline::Device& device, const Product& product,
   EXPECT_EQ(contract::film::TakeFilms(
                 films, layout.value_or(contract::film::FilmLayout()),
                 {.counts = counts, .vars = vars}),
-            passes.count());
+            base::quantity::ImageTilePassTotal(
+                std::uint64_t{passes.count().Value()} *
+                contract::product::ImageTilesIn(frame.image.window).Value()));
   return buffers;
 }
 

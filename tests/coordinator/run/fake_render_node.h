@@ -315,7 +315,7 @@ class FakeRenderNode {
                                       .origin = origin_};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back({.name = CpuName(index),
-                              .kind = contract::metric::DeviceKind::kCpu,
+                              .kind = kind_,
                               .memory_bytes = base::quantity::Bytes()});
     }
     EXPECT_TRUE(network::protocol::Send(*control(), join).has_value());
@@ -634,7 +634,7 @@ class FakeRenderNode {
                *control(),
                network::protocol::NodeHeartbeat{
                    .frame = base::quantity::FrameIndex(frame),
-                   .finished = {base::quantity::PassCount(0)},
+                   .finished = {base::quantity::ImageTilePassTotal(0)},
                    .devices = std::move(devices),
                    .sampled_disk = std::nullopt,
                    .sampled_network = std::nullopt,
@@ -682,7 +682,8 @@ class FakeRenderNode {
   }
 
   // Says that a device failed, and lost the passes `ranges` of frame `frame`'s
-  // first product (kPassesLost). The device had finished `finished` of them.
+  // first product (kPassesLost), of the render node's zone. The device had
+  // finished `finished` passes of them, of each image tile of the zone.
   void Lose(std::uint32_t frame, const contract::film::PassRanges& ranges,
             std::uint32_t finished) {
     EXPECT_TRUE(network::protocol::Send(
@@ -690,7 +691,8 @@ class FakeRenderNode {
                     network::protocol::PassesLost{
                         .product = ProductFrameOf(frame, 0),
                         .ranges = contract::film::ZonePasses(zone_, ranges),
-                        .finished = base::quantity::PassCount(finished),
+                        .finished = base::quantity::ImageTilePassTotal(
+                            std::uint64_t{finished} * zone_.size().Value()),
                     })
                     .has_value());
   }
@@ -816,6 +818,8 @@ class FakeRenderNode {
   // The stage identity the render node joins with.
   std::expected<contract::provenance::StageIdentity, base::core::Error>
       identity_;
+  // The kind of its devices: the run's.
+  contract::metric::DeviceKind kind_;
   // The number of devices the render node reports.
   std::uint32_t devices_;
   // How many of the last devices sit out every frame.
@@ -900,6 +904,10 @@ class CoordinatorNodeRun {
   [[nodiscard]] std::filesystem::path directory() const {
     return request_.directory;
   }
+  // The kind of the devices of the run, and of its render nodes.
+  [[nodiscard]] contract::metric::DeviceKind kind() const {
+    return request_.kind;
+  }
 
  private:
   // Starts the run of `stage`, as the constructors describe.
@@ -921,6 +929,10 @@ class CoordinatorNodeRun {
         .frame_ended = {},
         .cluster = cluster,
     };
+    // A run on GPUs: the coordinator node hands out blocks sized by each
+    // render node's rate, which the tests count. A run on CPU devices hands
+    // out each zone with all its passes.
+    request_.kind = contract::metric::DeviceKind::kGpu;
     for (std::size_t frame = 0; frame < frames; ++frame) {
       request_.time_codes.at(frame) =
           base::quantity::TimeCode(static_cast<double>(frame + 1));
@@ -955,6 +967,7 @@ inline FakeRenderNode::FakeRenderNode(CoordinatorNodeRun& run,
                                       std::string host)
     : network_(&run.network()),
       identity_(run.identity()),
+      kind_(run.kind()),
       devices_(devices),
       sitting_out_(sitting_out),
       host_(std::move(host)) {}

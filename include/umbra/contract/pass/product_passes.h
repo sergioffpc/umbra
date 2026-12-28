@@ -68,7 +68,7 @@ namespace umbra::contract::pass {
 // samples, and one plane per render var in the layout's order. A plane holds
 // each pixel's mean over the passes of the ranges.
 using FilmSink = std::function<void(const film::FilmBuffers& film,
-                                    const film::PassRanges& ranges)>;
+                                    const film::ZonePasses& ranges)>;
 
 // The partial films of one render product on a render node, made from one
 // HostFilm per device:
@@ -102,14 +102,15 @@ class PartialFilms {
   // buffers. Returns the passes the partial film holds: 0 when no device has
   // handed a pass over since the last take. The first take allocates the
   // counts, off the hot path.
-  base::quantity::PassCount Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
+  base::quantity::ImageTilePassTotal Take(const FilmSink& send)
+      UMBRA_EXCLUDES(mutex_);
 
   // The passes that the devices have handed over since the last take. The next
   // take sends these, and any handed over meanwhile. It takes no lock, so it
   // never waits for a hand-over or a take. A hand-over or a take that has ended
   // counts. For one still in progress on another thread, it gives that film's
   // passes from before.
-  [[nodiscard]] base::quantity::PassCount HandedOver() const;
+  [[nodiscard]] base::quantity::ImageTilePassTotal HandedOver() const;
 
  private:
   // The device films, one per device. See the constructor.

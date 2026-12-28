@@ -17,6 +17,10 @@
 //   that it holds. Each kind that the scene uses is counted under its own name.
 // - The guiding field that the device holds for a frame counts with its films,
 //   until the next commit drops it.
+// - A device that waits for its next block has handed over every pass it
+//   rendered, once its threads have no image tile left.
+// - A device whose feed stops gives its image tiles back at the end of their
+//   step: it renders no pass more, and its film holds whole steps.
 //
 // tests/render/frontend/session/session_test.cc tests, through a whole render,
 // the base color of what a ray meets.
@@ -28,10 +32,16 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <mutex>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -52,8 +62,10 @@
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
+#include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -170,12 +182,123 @@ DepthFilm RenderDepthOn(CpuDevice& device) {
   contract::pass::BatchLog unrecorded;
   const auto rendered = device.Render(frame, passes, films.front(), unrecorded);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
-  EXPECT_EQ(contract::film::TakeFilms(films,
+  // The film holds every pass of each of the device's image tiles, as each
+  // pixel's count says.
+  EXPECT_GT(contract::film::TakeFilms(films,
                                       contract::film::PlanFilm(frame).value_or(
                                           contract::film::FilmLayout()),
                                       {.counts = film.counts, .vars = vars}),
-            base::quantity::PassCount(kSamples));
+            base::quantity::ImageTilePassTotal());
+  EXPECT_THAT(film.counts,
+              testing::Each(testing::Eq(static_cast<float>(kSamples))));
   return film;
+}
+
+// A feed of one block: the whole image, through `passes`. Its next block
+// makes the device wait, as a render node does while it asks for passes,
+// until Release. Then it has none.
+class OneBlockThenWait final : public contract::pass::PassFeed {
+ public:
+  explicit OneBlockThenWait(contract::film::PassBatch passes)
+      : passes_(passes) {}
+
+  contract::film::PassBatch Take(base::quantity::PassCount /*size*/) override {
+    return {};
+  }
+
+  contract::pass::Block TakeBlock(contract::product::Zone image,
+                                  contract::pass::FeedIdle& idle) override {
+    std::unique_lock lock(mutex_);
+    if (state_ == State::kGiving) {
+      state_ = State::kGiven;
+      return {.zone = image, .passes = passes_};
+    }
+    lock.unlock();
+    idle.BeforeWait();
+    lock.lock();
+    state_ = State::kWaiting;
+    changed_.notify_all();
+    changed_.wait(lock, [this] { return state_ == State::kReleased; });
+    return {};
+  }
+
+  // Waits, at most 60 s, until the device waits for its second block.
+  // Returns whether it does.
+  bool AwaitWaiting() {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, std::chrono::seconds(60),
+                             [this] { return state_ == State::kWaiting; });
+  }
+
+  // Ends the wait of the device: it has no block more.
+  void Release() {
+    const std::scoped_lock lock(mutex_);
+    state_ = State::kReleased;
+    changed_.notify_all();
+  }
+
+ private:
+  enum class State : std::uint8_t { kGiving, kGiven, kWaiting, kReleased };
+  contract::film::PassBatch passes_;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  State state_ = State::kGiving;
+};
+
+// A feed of one block: the whole image, through `passes`. It stops once the
+// device has rendered its first step of an image tile, as a render node's feed
+// does when the run suspends.
+class StopsAfterAStep final : public contract::pass::PassFeed {
+ public:
+  explicit StopsAfterAStep(contract::film::PassBatch passes)
+      : passes_(passes) {}
+
+  contract::film::PassBatch Take(base::quantity::PassCount /*size*/) override {
+    return {};
+  }
+
+  contract::pass::Block TakeBlock(contract::product::Zone image,
+                                  contract::pass::FeedIdle& /*idle*/) override {
+    const std::scoped_lock lock(mutex_);
+    if (given_ == Given::kYes || IsStopping()) {
+      return {};
+    }
+    given_ = Given::kYes;
+    return {.zone = image, .passes = passes_};
+  }
+
+  void Rendered(const contract::pass::Block& /*block*/) override {
+    stopping_.store(true, std::memory_order_relaxed);
+  }
+
+  [[nodiscard]] bool IsStopping() const override {
+    return stopping_.load(std::memory_order_relaxed);
+  }
+
+ private:
+  enum class Given : std::uint8_t { kNo, kYes };
+  contract::film::PassBatch passes_;
+  std::mutex mutex_;
+  Given given_ = Given::kNo;
+  std::atomic<bool> stopping_{false};
+};
+
+// A film schedule that never asks for a copy: films go only as the device
+// hands them over.
+class HandOversOnly final : public contract::product::FilmSchedule {
+ public:
+  void AfterBatch() override {}
+  void AfterHandOver() override {}
+};
+
+// The passes of image tiles that `film` holds.
+base::quantity::ImageTilePassTotal PassesIn(
+    const contract::film::HostFilm& film) {
+  base::quantity::ImageTilePassTotal passes;
+  film.Read([&passes](const contract::film::FilmView& view) {
+    passes = view.passes;
+  });
+  return passes;
 }
 
 // Returns the depth of the triangle, rendered alone by a device with image
@@ -212,6 +335,110 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheImageTileSize) {
     EXPECT_THAT(rendered.depth,
                 testing::Pointwise(testing::FloatNear(1e-5F), whole.depth));
   }
+}
+
+// A device renders its one block, of 4 image tiles through 48 passes, three
+// steps each. A thread finds no block left as the others still render, and
+// waits for the next one. Once every image tile has its 48 passes, the host
+// holds them all, while the device still waits: none waits in the device film
+// for a block that may come late.
+TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  const LeaningTriangle scene;
+  CpuDevice device(base::identity::NumaNode{0},
+                   contract::product::kImageTileSize);
+  ASSERT_TRUE(device.Commit(scene.changes()).has_value());
+  constexpr std::uint32_t kPasses = 48;
+  const contract::product::PixelWindow window{.first = {0, 0}, .end = {32, 32}};
+  std::vector<float> depth(static_cast<std::size_t>(32 * 32));
+  const std::array vars = {
+      contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
+                                 .pixels = depth,
+                                 .channels = base::quantity::ChannelCount(1)}};
+  HandOversOnly schedule;
+  const contract::product::FrameParameters frame{
+      .shutter = {},
+      .camera = contract::prim::CameraId{0},
+      .image = {.resolution = {32, 32}, .window = window},
+      .samples_per_pixel = base::quantity::SampleCount(kPasses),
+      .vars = vars,
+      .partial_films = &schedule,
+  };
+  OneBlockThenWait feed({.first = base::quantity::PassIndex(0),
+                         .end = base::quantity::PassIndex(kPasses)});
+  contract::pass::PassCounter passes(frame.samples_per_pixel, feed);
+  contract::film::HostFilm host;
+  contract::pass::BatchLog unrecorded;
+  std::expected<void, base::core::Error> rendered;
+  std::thread render(
+      [&] { rendered = device.Render(frame, passes, host, unrecorded); });
+
+  const base::quantity::ImageTilePassTotal every(
+      std::uint64_t{kPasses} * contract::product::ImageTilesIn(window).Value());
+  const bool waits = feed.AwaitWaiting();
+  // The threads that still render finish their image tiles meanwhile.
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (waits && PassesIn(host) < every &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  const base::quantity::ImageTilePassTotal held = PassesIn(host);
+  feed.Release();
+  render.join();
+
+  EXPECT_TRUE(waits);
+  EXPECT_EQ(held, every);
+  EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
+}
+
+// A device takes one block of 4 image tiles through 4,096 passes. Its feed
+// stops as the first step of an image tile ends. Each thread gives its image
+// tile back at the end of its step, so the device renders a few steps, far
+// fewer than the block's passes, and its film holds whole steps of 16 passes.
+TEST(CpuDeviceRenderTest,
+     GivesItsImageTilesBackAtTheEndOfTheirStepOnceStopped) {
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  const LeaningTriangle scene;
+  CpuDevice device(base::identity::NumaNode{0},
+                   contract::product::kImageTileSize);
+  ASSERT_TRUE(device.Commit(scene.changes()).has_value());
+  constexpr std::uint32_t kPasses = 4096;
+  const contract::product::PixelWindow window{.first = {0, 0}, .end = {32, 32}};
+  std::vector<float> depth(static_cast<std::size_t>(32 * 32));
+  std::vector<float> counts(depth.size());
+  const std::array vars = {
+      contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
+                                 .pixels = depth,
+                                 .channels = base::quantity::ChannelCount(1)}};
+  const contract::product::FrameParameters frame{
+      .shutter = {},
+      .camera = contract::prim::CameraId{0},
+      .image = {.resolution = {32, 32}, .window = window},
+      .samples_per_pixel = base::quantity::SampleCount(kPasses),
+      .vars = vars,
+  };
+  StopsAfterAStep feed({.first = base::quantity::PassIndex(0),
+                        .end = base::quantity::PassIndex(kPasses)});
+  contract::pass::PassCounter passes(frame.samples_per_pixel, feed);
+  std::array<contract::film::HostFilm, 1> host;
+  contract::pass::BatchLog unrecorded;
+
+  const auto rendered = device.Render(frame, passes, host.front(), unrecorded);
+
+  ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
+  const auto layout = contract::film::PlanFilm(frame);
+  ASSERT_TRUE(layout.has_value());
+  const base::quantity::ImageTilePassTotal held = contract::film::TakeFilms(
+      host, *layout, {.counts = counts, .vars = vars});
+  EXPECT_GT(held, base::quantity::ImageTilePassTotal());
+  // Each of the 4 image tiles stops within a step of each thread's.
+  EXPECT_LT(held, base::quantity::ImageTilePassTotal(4 * kPasses / 2));
+  EXPECT_THAT(counts, testing::Each(testing::Truly([](float count) {
+                return std::fmod(count, 16.0F) == 0.0F;
+              })));
 }
 
 // A device's kinds sum to its held bytes, so no byte it holds goes

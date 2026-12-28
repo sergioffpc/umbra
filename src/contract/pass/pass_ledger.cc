@@ -37,7 +37,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

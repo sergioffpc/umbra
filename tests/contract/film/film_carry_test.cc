@@ -30,12 +30,21 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
 namespace {
 
 using ::umbra::base::quantity::ProductCount;
 using ::umbra::base::quantity::ProductIndex;
+
+// The zone of the films' passes: one image tile, so that a pass of it is one
+// pass of an image tile.
+constexpr product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
 
 // The pixels of the films, and the channels of their one var.
 constexpr std::size_t kPixels = 2;
@@ -62,8 +71,8 @@ void HandOverEach(std::span<HostFilm> films) {
   for (HostFilm& film : films) {
     const auto added = film.Add(
         TwoPixels(),
-        PassRanges{{.first = base::quantity::PassIndex(0),
-                    .end = base::quantity::PassIndex(1)}},
+        ZonePasses(kZone, PassRanges{{.first = base::quantity::PassIndex(0),
+                                      .end = base::quantity::PassIndex(1)}}),
         [](std::span<float> into) -> std::expected<void, base::core::Error> {
           std::ranges::fill(into, 1.0F);
           return {};
@@ -79,7 +88,7 @@ bool EachHoldsMemoryAndNoPass(std::span<const HostFilm> films) {
     bool held = false;
     film.Read([&held](const FilmView& view) {
       held = view.means.size() == kFloats &&
-             view.passes == base::quantity::PassCount();
+             view.passes == base::quantity::ImageTilePassTotal();
     });
     return held;
   });

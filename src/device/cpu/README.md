@@ -13,11 +13,12 @@ has one CPU device. It implements the `Device` interface of
    cameras, materials and textures. It copies them into its node's memory
    (`copies.h`). Over each mesh it builds a tree of boxes, with which it finds
    quickly what a ray meets (`bvh.h`).
-2. **Batch.** To render an image, the device takes a few sample passes at a
-   time. A sample pass is one sample of every pixel. It cuts the image into
-   small squares, the image tiles, numbered along the path that the stage
-   chooses, and each of its threads renders one image tile after another
-   (`render.h`).
+2. **Zone.** The device cuts the image into small squares, the image tiles,
+   numbered along the path that the stage chooses. It takes blocks: a zone, a
+   run of consecutive image tiles, with the sample passes to render of it. A
+   sample pass is one sample of every pixel. Each of its threads takes an image
+   tile and renders all its passes, in steps of 16, then takes the next one
+   (`zone_render.h`).
 3. **Image tile.** A thread follows about a thousand paths of light at once. It
    takes all of them through one step before the next: start at the camera, find
    what each ray meets, shade it, test the shadow rays (`paths.h`, `stages.h`).
@@ -86,19 +87,19 @@ Sources (`src/device/cpu/`):
   size of a thread's buffer.
 - `stages.h`: the render of one image tile through the wavefront stages, on the
   hot path.
-- `render.h`: the device's render state and its render.
-  - The render state is everything that the batches read, made on the arena:
-    the copies and BVHs, the film, the sampler's cache, the spectral tables,
-    the frame's guiding field, the threads' buffers of paths, and the inputs
-    of the batch. It also holds
-    the device's `BatchSize`, which keeps its time per sample for the whole
-    run.
-  - The render takes batches of about `kBatchTarget`. As a product starts, it
-    cuts the data window into image tiles of `kImageTileSize` pixels a side,
-    and numbers them in the product's image tile order
-    (`include/umbra/contract/product/image_tiles.h`). oneTBB hands runs of
-    consecutive numbers out to the threads. The code within an image tile is
-    `[[clang::nonblocking]]`.
-  - The render copies its film into the host's once at the end. It also copies
-    it after a batch when a `CopyRequest` asks, and on a render node before it
-    waits for passes.
+- `render.h`: the device's render state, and the render of the learning
+  phase. The render state is everything that a render reads, made on the
+  arena: the copies and BVHs, the film, the sampler's cache, the spectral
+  tables, the frame's guiding field, the threads' buffers of paths, and the
+  inputs of the product. As a product starts, it cuts the data window into
+  image tiles of `kImageTileSize` pixels a side, and numbers them in the
+  product's image tile order (`include/umbra/contract/product/image_tiles.h`).
+- `zone_render.h`: the render of a product's blocks. The device's own thread
+  takes the blocks from the counter, and starts a worker, a task of the arena,
+  for each image tile of them. A worker renders its image tile through the
+  passes of its block in steps of `kStepPasses`, then takes the next image
+  tile. No thread of the arena waits for a block. Between two steps, a worker
+  pauses while the film goes to the host, when a `CopyRequest` asks, or gives
+  its image tile back when the run stops. The film also goes at the end, and
+  on a render node before the device waits for a block. The code within an
+  image tile is `[[clang::nonblocking]]`.

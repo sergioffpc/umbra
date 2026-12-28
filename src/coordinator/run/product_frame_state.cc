@@ -45,6 +45,7 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/film_value.h"
@@ -223,19 +224,21 @@ checkpoint::CheckpointProduct CheckpointProductOf(
   return out;
 }
 
-// Whether `ranges`, a checkpoint's passes, hold one zone, the whole image of
-// `product`, and no pass past the product's last. The run hands out that one
-// zone, so it goes on only from a checkpoint of it.
+// Whether `ranges`, a checkpoint's passes, lie in the image of `product`, with
+// no pass past the product's last. Its image tiles may hold different passes:
+// some every pass, some a few, some none.
 bool IsOfTheImage(const contract::film::ZonePasses& ranges,
                   const contract::product::RenderProduct& product) {
-  if (ranges.zones().size() != 1) {
-    return false;
-  }
-  const contract::film::ZoneRanges& held = ranges.zones().front();
-  return held.zone == contract::product::WholeImageOf(product.window) &&
-         held.ranges.ranges().back().end <=
-             base::quantity::PassIndex() +
-                 base::quantity::PassesOf(product.samples_per_pixel);
+  const contract::product::Zone image =
+      contract::product::WholeImageOf(product.window);
+  const base::quantity::PassIndex end =
+      base::quantity::PassIndex() +
+      base::quantity::PassesOf(product.samples_per_pixel);
+  return std::ranges::all_of(
+      ranges.zones(), [image, end](const contract::film::ZoneRanges& held) {
+        return image.first <= held.zone.first && held.zone.end <= image.end &&
+               held.ranges.ranges().back().end <= end;
+      });
 }
 
 // The film that `product_frame` starts from when it is resumed: the
@@ -354,7 +357,8 @@ base::quantity::PassCount PassesAsked(
 }
 
 void HandOut(ProductFrameState& product_frame,
-             std::optional<base::quantity::PassCount> to_pass) {
+             std::optional<base::quantity::PassCount> to_pass,
+             contract::metric::DeviceKind kind) {
   const base::quantity::PassCount end =
       PassesAsked(product_frame.product.samples_per_pixel, to_pass);
   const contract::film::PassBatch until_end{
@@ -363,24 +367,22 @@ void HandOut(ProductFrameState& product_frame,
   };
   product_frame.zone =
       contract::product::WholeImageOf(product_frame.product.window);
-  const std::array zones{product_frame.zone};
-  const contract::film::PassRanges asked({until_end});
-  const contract::film::PassRanges held =
-      product_frame.resumed != nullptr
-          ? product_frame.resumed->ranges.In(product_frame.zone)
-          : contract::film::PassRanges();
-  if (held.passes() >= end) {
-    product_frame.wanted = held.passes();
-    product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-        base::quantity::SamplesIn(end), zones,
-        contract::film::ZonePasses(product_frame.zone, asked));
-    return;
-  }
+  const bool on_cpus = kind == contract::metric::DeviceKind::kCpu;
+  product_frame.zones = on_cpus ? contract::product::ZonesOf(product_frame.zone)
+                                : std::vector{product_frame.zone};
+  product_frame.blocks = on_cpus ? ProductFrameState::Blocks::kWholeZones
+                                 : ProductFrameState::Blocks::kByRate;
+  const contract::film::ZonePasses held = product_frame.resumed != nullptr
+                                              ? product_frame.resumed->ranges
+                                              : contract::film::ZonePasses();
+  // Each image tile ends with the passes it holds and those asked.
+  contract::film::ZonePasses ends_with(product_frame.zone,
+                                       contract::film::PassRanges{until_end});
+  ends_with.Add(contract::film::Without(held, ends_with));
   product_frame.wanted =
-      held.passes() + contract::film::Without(asked, held).passes();
+      contract::film::LeastPasses(ends_with, product_frame.zone);
   product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-      base::quantity::SamplesIn(end), zones,
-      contract::film::ZonePasses(product_frame.zone, held));
+      base::quantity::SamplesIn(end), product_frame.zones, held);
 }
 
 std::expected<void, Error> StartFilm(

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <span>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
@@ -30,6 +31,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
 
@@ -78,6 +80,7 @@ PassCounter::PassCounter(
       (missing_.size() == 1 && missing_.front().end == end)) {
     next_.store((missing_.empty() ? end : missing_.front().first).Value(),
                 std::memory_order_relaxed);
+    first_ = base::quantity::PassIndex(next_.load(std::memory_order_relaxed));
     missing_.clear();
   }
   if (progress_ != nullptr) {
@@ -119,6 +122,67 @@ film::PassBatch PassCounter::TakeMissing(base::quantity::PassCount size) {
           .end = base::quantity::PassIndex(end),
       };
     }
+  }
+}
+
+Block PassCounter::TakeBlock(product::Zone image, FeedIdle& idle) {
+  if (IsStopped()) {
+    return {};
+  }
+  if (feed_ != nullptr) {
+    return feed_->TakeBlock(image, idle);
+  }
+  return TryTakeBlock(image);
+}
+
+Block PassCounter::TryTakeBlock(product::Zone image) {
+  if (IsStopped()) {
+    return {};
+  }
+  if (feed_ != nullptr) {
+    return feed_->TryTakeBlock();
+  }
+  const film::PassBatch all{
+      .first = first_,
+      .end = base::quantity::PassIndex() + count_,
+  };
+  const std::span<const film::PassBatch> ranges =
+      missing_.empty() ? std::span(&all, 1) : std::span(missing_);
+  const std::uint32_t block =
+      next_block_.fetch_add(1, std::memory_order_relaxed);
+  const std::uint64_t zone = block / ranges.size();
+  const std::uint64_t first =
+      image.first.Value() + (zone * product::kZoneImageTiles.Value());
+  if (first >= image.end.Value()) {
+    // Every block is handed out: every pass is taken.
+    next_.store(count_.Value(), std::memory_order_relaxed);
+    return {};
+  }
+  return {
+      .zone =
+          {
+              .first = base::quantity::ImageTileIndex(
+                  static_cast<std::uint32_t>(first)),
+              .end = std::min(base::quantity::ImageTileIndex(
+                                  static_cast<std::uint32_t>(first)) +
+                                  product::kZoneImageTiles,
+                              image.end),
+          },
+      .passes = ranges.subspan(block % ranges.size()).front(),
+  };
+}
+
+void PassCounter::Rendered(const Block& step,
+                           base::quantity::ImageTileCount image_tiles) {
+  const std::uint64_t passes = step.ImageTilePasses().Value();
+  const std::uint64_t tiles = image_tiles.Value();
+  const std::uint64_t before =
+      rendered_.fetch_add(passes, std::memory_order_relaxed);
+  if (progress_ != nullptr && tiles > 0) {
+    progress_->Add(((before + passes) / tiles) - (before / tiles));
+  }
+  if (feed_ != nullptr) {
+    feed_->Rendered(step);
   }
 }
 

@@ -59,6 +59,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -163,8 +164,8 @@ class NoPartialFilms final : public contract::product::FilmSchedule {
 struct ProductPlanes {
   // The pixels of each var, row by row, by the var's source.
   std::map<contract::product::VarSource, std::vector<float>> planes;
-  // The passes that the planes hold.
-  contract::film::PassRanges ranges;
+  // The passes that the planes hold, in each zone.
+  contract::film::ZonePasses ranges;
 };
 
 class WholePasses final : public contract::pass::ProductPasses {
@@ -197,7 +198,7 @@ class WholePasses final : public contract::pass::ProductPasses {
     ProductPlanes kept;
     static_cast<void>(
         films->Take([&kept](const contract::film::FilmBuffers& film,
-                            const contract::film::PassRanges& ranges) {
+                            const contract::film::ZonePasses& ranges) {
           for (const contract::product::FilmVar& plane : film.vars) {
             kept.planes[plane.source].assign(plane.pixels.begin(),
                                              plane.pixels.end());

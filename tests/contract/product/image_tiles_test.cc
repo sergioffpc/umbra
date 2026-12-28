@@ -201,6 +201,20 @@ TEST(ZoneTest, TheWholeImageHoldsEveryImageTile) {
   EXPECT_TRUE(WholeImageOf(WindowOf(0, 1080)).IsEmpty());
 }
 
+// The zones of an image follow one another from its first image tile to its
+// last, each of 64 image tiles but the last: 8160 image tiles make 127 zones of
+// 64 and one of 32. An empty image has no zone.
+TEST(ZoneTest, CutsAnImageIntoZonesOfAFewImageTiles) {
+  const std::vector<Zone> zones = ZonesOf(WholeImageOf(WindowOf(1920, 1080)));
+  ASSERT_EQ(zones.size(), 128U);
+  EXPECT_EQ(zones.front().first, base::quantity::ImageTileIndex(0));
+  EXPECT_EQ(zones.front().end, base::quantity::ImageTileIndex(64));
+  EXPECT_EQ(zones.at(1).first, base::quantity::ImageTileIndex(64));
+  EXPECT_EQ(zones.back().first, base::quantity::ImageTileIndex(8128));
+  EXPECT_EQ(zones.back().end, base::quantity::ImageTileIndex(8160));
+  EXPECT_TRUE(ZonesOf(WholeImageOf(WindowOf(0, 1080))).empty());
+}
+
 // Two zones overlap when they share an image tile. Zones that touch, an empty
 // zone, and zones far apart do not.
 TEST(ZoneTest, IsOverlappingWhenAnImageTileIsShared) {

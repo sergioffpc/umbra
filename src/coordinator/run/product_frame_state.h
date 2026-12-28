@@ -49,6 +49,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -75,10 +76,21 @@ struct ProductFrameState {
   // Where each pass of the product is: not handed out yet, held by a
   // render node, returned, or folded. HandOut makes it.
   std::unique_ptr<contract::pass::PassLedger> ledger;
-  // The zone of the whole image of the product's window, the one zone that
-  // its ledger hands out (include/umbra/contract/product/image_tiles.h).
-  // HandOut sets it.
+  // The zone of the whole image of the product's window
+  // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
   contract::product::Zone zone;
+  // The zones that its ledger hands out, in their order: those of
+  // contract::product::ZonesOf in a run on CPU devices, whose threads each
+  // render an image tile through its passes, and the whole image in a run on
+  // GPUs, which render every pixel at once. HandOut sets them.
+  std::vector<contract::product::Zone> zones;
+  // How many passes a block of a zone holds (FramePasses::BlockSize):
+  // - kWholeZones: every pass of the zone that is left, in a run on CPU
+  //   devices. A thread renders an image tile through all its passes in one
+  //   go, and a zone has one holder at a time.
+  // - kByRate: as many as the render node renders in T, in a run on GPUs.
+  enum class Blocks : std::uint8_t { kWholeZones, kByRate };
+  Blocks blocks = Blocks::kByRate;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
   contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;
@@ -196,18 +208,26 @@ std::expected<void, base::core::Error> Resume(
     base::quantity::SampleCount samples_per_pixel,
     std::optional<base::quantity::PassCount> to_pass);
 
-// Decides which passes the run renders of `product_frame`, and makes the ledger
-// that hands them out. Call it after Resume. The run renders the passes that
-// the checkpoint lacks. With `to_pass`, it renders none from that pass on, and
-// none at all when the checkpoint holds that many already. For example, a
-// product has 1024 passes, and its checkpoint holds [0, 64):
+// Decides which passes the run renders of `product_frame`, in which zones, and
+// makes the ledger that hands them out. Call it after Resume. The zones are
+// those of a run on devices of `kind` (ProductFrameState::zones). The run
+// renders the passes that the checkpoint lacks, image tile by image tile. With
+// `to_pass`, it renders none from that pass on, and none at all in an image
+// tile that holds that many already. For example, a product has 1024 passes,
+// and its checkpoint holds [0, 64) of each image tile:
 //
 //   to_pass    renders       holds in the end
 //   none       [64, 1024)    1024 passes
 //   256        [64, 256)     256 passes
 //   32         nothing       64 passes
+//
+// A checkpoint of a run suspended mid-frame may hold [0, 1024) of its first
+// image tiles, [0, 48) of the next, and nothing of the rest. Without
+// `to_pass`, the run renders [48, 1024) of the second ones, and every pass of
+// the others.
 void HandOut(ProductFrameState& product_frame,
-             std::optional<base::quantity::PassCount> to_pass);
+             std::optional<base::quantity::PassCount> to_pass,
+             contract::metric::DeviceKind kind);
 
 // Starts the product film of `product_frame`: the one of its product among
 // `product_films`, which nothing else reads. It holds the passes of the

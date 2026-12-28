@@ -115,6 +115,7 @@ class NodeFeed final : public contract::pass::PassFeed,
 
   // See BlockFeed.
   [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
+  [[nodiscard]] bool IsStopping() const override;
   [[nodiscard]] base::quantity::PassCount AtHand() const override {
     return blocks_.AtHand();
   }
@@ -127,10 +128,14 @@ class NodeFeed final : public contract::pass::PassFeed,
   // since the devices were asked.
   void AfterHandOver() override;
 
-  // Counts the passes of `batch` as finished.
-  void Rendered(contract::film::PassBatch batch) override {
-    finished_.fetch_add(batch.size().Value(), std::memory_order_relaxed);
-  }
+  // Take the next block whole, as BlockFeed does, and ask for passes as
+  // TakeOrIdle does. TryTakeBlock takes none unless one is at hand.
+  [[nodiscard]] contract::pass::Block TakeBlock(
+      contract::product::Zone image, contract::pass::FeedIdle& idle) override;
+  [[nodiscard]] contract::pass::Block TryTakeBlock() override;
+
+  // Counts the passes of `block` as finished, as passes of image tiles.
+  void Rendered(const contract::pass::Block& block) override;
 
   // The feed takes the passes a device loses back: it sends them to the
   // coordinator node, which hands them out again.
@@ -144,10 +149,9 @@ class NodeFeed final : public contract::pass::PassFeed,
     return blocks_;
   }
 
-  // The passes the feed's devices have finished so far.
-  [[nodiscard]] base::quantity::PassCount finished() const {
-    return base::quantity::PassCount(finished_.load(std::memory_order_relaxed));
-  }
+  // The passes the feed's devices have finished so far, as passes of image
+  // tiles.
+  [[nodiscard]] base::quantity::ImageTilePassTotal finished() const;
 
  private:
   FrameFeeds* owner_;
@@ -158,7 +162,7 @@ class NodeFeed final : public contract::pass::PassFeed,
   contract::pass::BlockFeed blocks_;
   // See finished(), as the raw number an atomic adds to. The order is
   // relaxed: the count serves the heartbeat, which publishes nothing else.
-  std::atomic<std::uint32_t> finished_{0};
+  std::atomic<std::uint64_t> finished_{0};
 };
 
 // The feeds of the frame the render node renders, one per product frame.
@@ -401,7 +405,6 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): made whole
   struct Granted {
     protocol::ProductFrame product;
-    contract::product::Zone zone;
     contract::pass::PartialFilms* films;
   };
 
@@ -468,10 +471,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // are at hand.
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The passes received for each product of the frame, in their order.
-  std::vector<base::quantity::PassCount> given_ UMBRA_GUARDED_BY(mutex_);
-  // The zone of each product's blocks, from the first; others are dropped.
-  std::vector<std::optional<contract::product::Zone>> zones_
-      UMBRA_GUARDED_BY(mutex_);
+  std::vector<base::quantity::PassTotal> given_ UMBRA_GUARDED_BY(mutex_);
   // See Asking.
   Asking asking_ UMBRA_GUARDED_BY(mutex_) = Asking::kNo;
   // Whether the frame is committed. The feeds ask for nothing before.

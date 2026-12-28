@@ -423,12 +423,16 @@ class Stage {
     std::array<contract::film::HostFilm, 1> films;
     const auto rendered = device.Render(frame, passes, films.front(), log);
     EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
-    EXPECT_EQ(
+    // The film holds every pass of each of the device's image tiles, as each
+    // pixel's count says.
+    EXPECT_GT(
         contract::film::TakeFilms(films,
                                   contract::film::PlanFilm(frame).value_or(
                                       contract::film::FilmLayout()),
                                   {.counts = counts, .vars = vars}),
-        base::quantity::PassCount(samples));
+        base::quantity::ImageTilePassTotal());
+    EXPECT_THAT(counts,
+                testing::Each(testing::Eq(static_cast<float>(samples))));
     return color;
   }
 

@@ -89,8 +89,9 @@ using CopyRequestCount = base::quantity::Count<RaisedCopy>;
 
 // The copy request of one product: a counter that the host raises, and that
 // each device reads after every batch. A device answers a request with its film
-// (film::FilmHandOff in include/umbra/contract/film/host_film.h). The file's
-// description says how. Any thread may raise it while the devices read it.
+// (film::FilmHandOff in include/umbra/contract/film/film_hand_off.h). The
+// file's description says how. Any thread may raise it while the devices read
+// it.
 class CopyRequest {
  public:
   // Asks every device for its film.

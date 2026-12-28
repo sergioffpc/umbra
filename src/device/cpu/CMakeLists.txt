@@ -14,6 +14,7 @@ umbra_add_module(
   render.cc
   stages.cc
   trace.cc
+  zone_render.cc
   DEPENDS
   base::bridge::embree
   base::colorimetry

@@ -101,13 +101,15 @@ std::vector<LightSample> FloorSamples(float light, float height = 0.0F) {
   return samples;
 }
 
-// Makes a run's frames learn on the own render node, and stop through
-// `control`, if any.
+// Makes a run on CPU devices, whose frames learn on the own render node, and
+// stop through `control`, if any.
 scripted::Configure Learning(
     checkpoint::RunControl* UMBRA_NULLABLE control = nullptr) {
   return [control](RunRequest& request) {
     request.own = OwnRenderNode::kForked;
     request.control = control;
+    // A run on GPUs learns nothing.
+    request.kind = contract::metric::DeviceKind::kCpu;
   };
 }
 
@@ -504,6 +506,7 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   CoordinatorNodeRun run(4, 1, Cluster::kYes, [](RunRequest& request) {
     request.own = OwnRenderNode::kForked;
     request.to_pass = base::quantity::PassCount(2);
+    request.kind = contract::metric::DeviceKind::kCpu;
   });
   FakeRenderNode own(run, 1);
   own.BeOwn();
@@ -521,9 +524,12 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 2U);
 }
 
-// A run without a render node of its own announces its frames unguided.
+// A run on CPU devices without a render node of its own announces its frames
+// unguided.
 TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes);
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, [](RunRequest& request) {
+    request.kind = contract::metric::DeviceKind::kCpu;
+  });
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);

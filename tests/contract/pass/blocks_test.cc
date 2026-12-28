@@ -30,6 +30,7 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
 namespace {
@@ -64,6 +65,16 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
 PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
+
+// The zone of the blocks: one image tile, so that a pass of a block is one
+// pass of an image tile.
+constexpr product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
+
+// `passes` as a block of kZone.
+Block BlockOf(PassBatch passes) { return {.zone = kZone, .passes = passes}; }
 
 // The size of the blocks that the coordinator node hands out. It is neither 1
 // nor a multiple of the batch size.
@@ -104,7 +115,7 @@ class RenderNode {
         continue;
       }
       const PassBatch block = coordinator_node_->Take(kBlockSize);
-      feed_.Give(block);
+      feed_.Give(BlockOf(block));
       more = !block.IsEmpty();
     }
   }
@@ -183,8 +194,8 @@ Range RangeOf(PassBatch batch) {
 // 5. The end of the second block cuts the last batch to 2 passes.
 TEST(BlockFeedTest, TheEndOfABlockCutsABatchSizedByItsTime) {
   BlockFeed feed;
-  feed.Give(Passes(0, 14));
-  feed.Give(Passes(20, 32));
+  feed.Give(BlockOf(Passes(0, 14)));
+  feed.Give(BlockOf(Passes(20, 32)));
   EXPECT_EQ(feed.AtHand(), PassCount(26));
   BatchSize size;
   std::vector<Range> batches;
@@ -216,14 +227,14 @@ TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   FeedBoard board;
   BlockFeed first(&board, ProductIndex(0));
   BlockFeed second(&board, ProductIndex(1));
-  first.Give(Passes(0, 1));
+  first.Give(BlockOf(Passes(0, 1)));
   EXPECT_EQ(RangeOf(first.Take(PassCount(4))), (Range{0, 1}));
   EXPECT_FALSE(first.HasAtHand());
 
   PassBatch left = Passes(9, 9);
   {
     const std::jthread device([&] { left = first.Take(PassCount(4)); });
-    second.Give(Passes(0, 2));
+    second.Give(BlockOf(Passes(0, 2)));
     first.Nudge();
   }
   EXPECT_TRUE(left.IsEmpty());
@@ -231,10 +242,10 @@ TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   EXPECT_TRUE(second.HasAtHand());
   EXPECT_EQ(RangeOf(second.Take(PassCount(4))), (Range{0, 2}));
 
-  first.Give(Passes(1, 2));
+  first.Give(BlockOf(Passes(1, 2)));
   EXPECT_TRUE(first.HasAtHand());
   EXPECT_EQ(RangeOf(first.Take(PassCount(4))), (Range{1, 2}));
-  first.Give(Passes(0, 0));
+  first.Give(BlockOf(Passes(0, 0)));
   EXPECT_TRUE(first.Take(PassCount(4)).IsEmpty());
   EXPECT_TRUE(first.IsOver());
 }

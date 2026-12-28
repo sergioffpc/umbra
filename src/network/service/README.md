@@ -18,8 +18,7 @@ This module is the render node's side of their talk.
    next frame.
 4. Every film interval, it merges what the devices rendered into a partial film
    per product, and sends it once the coordinator node grants it. The film names
-   its passes in the zone of the product's blocks, the whole image: the devices
-   render the whole image, so a block of another zone is dropped.
+   its passes in each zone of the image that its devices rendered.
 5. Once a frame is over, it sends its figures of the frame.
 
 A guided frame starts with a learning phase. Its devices take no pass until

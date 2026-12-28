@@ -27,9 +27,18 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
 namespace {
+
+// The zone of the films' passes: one image tile, so that a pass of it is one
+// pass of an image tile.
+constexpr product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
 
 // The pixels of the films, and the channels of their one var.
 constexpr std::size_t kPixels = 2;
@@ -69,7 +78,7 @@ std::vector<float> FilmOf(float samples, float mean) {
 void HandOver(HostFilm& host, const PassRanges& ranges,
               const std::vector<float>& film) {
   const auto added = host.Add(
-      TwoPixels(), ranges,
+      TwoPixels(), ZonePasses(kZone, ranges),
       [&film](std::span<float> into) -> std::expected<void, base::core::Error> {
         std::ranges::copy(film, into.begin());
         return {};
@@ -90,7 +99,7 @@ Held HeldBy(const HostFilm& host) {
   Held held;
   host.Read([&held](const FilmView& view) {
     if (view.ranges != nullptr) {
-      held.ranges = *view.ranges;
+      held.ranges = view.ranges->In(kZone);
     }
     held.floats.assign(view.means.begin(), view.means.end());
   });

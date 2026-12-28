@@ -81,6 +81,7 @@
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "zone_render.h"
 
 namespace umbra::device::cpu {
 
@@ -321,8 +322,8 @@ std::expected<void, Error> CpuDevice::Render(
   // layout, window and frame number.
   state.arena.Execute([&] {
     internal::StartProduct(render, *camera, *layout, frame, state.name);
-    status = internal::RenderBatches(
-        render, frame, {.counter = &passes, .log = &batches}, film);
+    status = internal::RenderZones(render, frame,
+                                   {.counter = &passes, .log = &batches}, film);
   });
   return status;
 }

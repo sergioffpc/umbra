@@ -28,7 +28,10 @@
 #include "umbra/contract/pass/blocks.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <mutex>
 #include <vector>
 
@@ -37,11 +40,19 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
+namespace {
+
+// The size of a batch that takes a block whole.
+constexpr base::quantity::PassCount kWhole(
+    std::numeric_limits<std::uint32_t>::max());
+
+}  // namespace
 
 void FeedBoard::Set(base::quantity::ProductIndex product,
-                    base::quantity::PassCount held) {
+                    base::quantity::PassTotal held) {
   const std::scoped_lock lock(mutex_);
   if (held_.size() <= product.Position()) {
     held_.resize(product.Position() + 1);
@@ -53,7 +64,7 @@ bool FeedBoard::HasPassesBesides(base::quantity::ProductIndex product) const {
   const std::scoped_lock lock(mutex_);
   for (std::size_t other = 0; other < held_.size(); ++other) {
     if (other != product.Position() &&
-        held_.at(other) > base::quantity::PassCount()) {
+        held_.at(other) > base::quantity::PassTotal()) {
       return true;
     }
   }
@@ -85,23 +96,25 @@ bool BlockFeed::IsOver() const {
 
 base::quantity::PassCount BlockFeed::AtHand() const {
   const std::scoped_lock lock(mutex_);
-  return HandedOut();
+  return base::quantity::PassCount(
+      static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          HandedOut().Value(), std::numeric_limits<std::uint32_t>::max())));
 }
 
-base::quantity::PassCount BlockFeed::HandedOut() const {
+base::quantity::PassTotal BlockFeed::HandedOut() const {
   return state_ == State::kOpen || state_ == State::kLast
              ? held_
-             : base::quantity::PassCount();
+             : base::quantity::PassTotal();
 }
 
-void BlockFeed::Give(film::PassBatch block) {
+void BlockFeed::Give(const Block& block) {
   {
     const std::scoped_lock lock(mutex_);
     if (state_ == State::kOpen && block.IsEmpty()) {
       state_ = State::kLast;
     } else if (state_ == State::kOpen) {
       blocks_.push_back(block);
-      held_ += block.size();
+      held_ += base::quantity::TotalOf(block.passes.size());
     }
     changes_ += base::quantity::Count<FeedChangeTag>(1);
     Post();
@@ -115,6 +128,7 @@ void BlockFeed::Leave() {
     if (state_ != State::kStopped) {
       state_ = State::kLeaving;
     }
+    stopping_.store(true, std::memory_order_relaxed);
     Post();
   }
   arrived_.notify_all();
@@ -124,8 +138,9 @@ void BlockFeed::Stop() {
   {
     const std::scoped_lock lock(mutex_);
     state_ = State::kStopped;
+    stopping_.store(true, std::memory_order_relaxed);
     blocks_.clear();
-    held_ = base::quantity::PassCount();
+    held_ = base::quantity::PassTotal();
     Post();
   }
   arrived_.notify_all();
@@ -147,7 +162,7 @@ AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
   mutex_.unlock();
   idle.BeforeWait();
   mutex_.lock();
-  while (changes_ == seen && HandedOut() > base::quantity::PassCount()) {
+  while (changes_ == seen && HandedOut() > base::quantity::PassTotal()) {
     arrived_.wait(mutex_);
   }
   mutex_.unlock();
@@ -155,16 +170,28 @@ AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
 }
 
 film::PassBatch BlockFeed::Take(base::quantity::PassCount size) {
-  return Taken(size, nullptr);
+  return Taken(size, nullptr).passes;
 }
 
 film::PassBatch BlockFeed::TakeOrIdle(base::quantity::PassCount size,
                                       FeedIdle& idle) {
-  return Taken(size, &idle);
+  return Taken(size, &idle).passes;
 }
 
-film::PassBatch BlockFeed::Taken(base::quantity::PassCount size,
-                                 FeedIdle* UMBRA_NULLABLE idle) {
+Block BlockFeed::TakeBlock(product::Zone /*image*/, FeedIdle& idle) {
+  return Taken(kWhole, &idle);
+}
+
+Block BlockFeed::TryTakeBlock() {
+  const std::scoped_lock lock(mutex_);
+  if (state_ != State::kOpen && state_ != State::kLast) {
+    return {};
+  }
+  return blocks_.empty() ? Block{} : TakeFromFront(kWhole);
+}
+
+Block BlockFeed::Taken(base::quantity::PassCount size,
+                       FeedIdle* UMBRA_NULLABLE idle) {
   // Taken locks and unlocks the mutex by hand, around the wait and the idle
   // call. So the analysis of the lock can follow it. The condition variable
   // waits on the mutex itself.
@@ -207,28 +234,32 @@ BlockFeed::Step BlockFeed::Next(base::quantity::PassCount size) {
   return {.then = Then::kWait, .batch = {}};
 }
 
-base::quantity::PassCount BlockFeed::taken() const {
+base::quantity::PassTotal BlockFeed::taken() const {
   const std::scoped_lock lock(mutex_);
   return taken_;
 }
 
-film::PassBatch BlockFeed::TakeFromFront(base::quantity::PassCount size) {
-  film::PassBatch& front = blocks_.front();
-  const base::quantity::PassCount passes =
-      std::min(std::max(size, base::quantity::PassCount(1)), front.size());
-  const film::PassBatch batch{
-      .first = front.first,
-      .end = front.first + passes,
+Block BlockFeed::TakeFromFront(base::quantity::PassCount size) {
+  Block& front = blocks_.front();
+  const base::quantity::PassCount passes = std::min(
+      std::max(size, base::quantity::PassCount(1)), front.passes.size());
+  const Block batch{
+      .zone = front.zone,
+      .passes =
+          {
+              .first = front.passes.first,
+              .end = front.passes.first + passes,
+          },
   };
-  front.first += passes;
-  if (front.IsEmpty()) {
+  front.passes.first += passes;
+  if (front.passes.IsEmpty()) {
     blocks_.pop_front();
   }
-  held_ -= passes;
-  taken_ += passes;
+  held_ -= base::quantity::TotalOf(passes);
+  taken_ += base::quantity::TotalOf(passes);
   Post();
   // A device that refused the passes held looks again once none is left.
-  if (held_ == base::quantity::PassCount()) {
+  if (held_ == base::quantity::PassTotal()) {
     arrived_.notify_all();
   }
   return batch;

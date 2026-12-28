@@ -39,15 +39,40 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
+
+// A block: the passes of a zone that the coordinator node hands one render
+// node (include/umbra/contract/pass/blocks.h owns it).
+struct Block {
+  // The image tiles of the block.
+  product::Zone zone;
+  // Its passes, [first, end).
+  film::PassBatch passes{};
+
+  // Whether the block holds no pass of any image tile.
+  [[nodiscard]] bool IsEmpty() const {
+    return zone.IsEmpty() || passes.IsEmpty();
+  }
+
+  // The passes of every image tile of the block, added up.
+  [[nodiscard]] base::quantity::ImageTilePassTotal ImageTilePasses() const {
+    return IsEmpty() ? base::quantity::ImageTilePassTotal()
+                     : base::quantity::ImageTilePassTotal(
+                           static_cast<std::uint64_t>(zone.size().Value()) *
+                           passes.size().Value());
+  }
+};
 
 // What a device does just before its feed makes it wait for passes. See
 // PassFeed::TakeOrIdle.
@@ -104,12 +129,37 @@ class PassFeed {
     return Take(size);
   }
 
+  // Takes the next block whole: a zone, and every pass of it that the feed
+  // holds in one range. A device of image tiles takes its work so, and
+  // renders each image tile of the zone through all the passes
+  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). It
+  // gives an empty block, and waits, as TakeOrIdle does. A feed that holds no
+  // zones gives its passes as passes of `image`, the whole image.
+  [[nodiscard]] virtual Block TakeBlock(product::Zone image, FeedIdle& idle) {
+    return {
+        .zone = image,
+        .passes = TakeOrIdle(base::quantity::PassCount(
+                                 std::numeric_limits<std::uint32_t>::max()),
+                             idle),
+    };
+  }
+
+  // Takes the next block whole, as TakeBlock does, when the feed holds one at
+  // hand. Never waits, and gives an empty block otherwise. A feed that does
+  // not say gives none.
+  [[nodiscard]] virtual Block TryTakeBlock() { return {}; }
+
   // Whether no pass will ever come from the feed again, once a Take gave none.
   // A render node's feed may give none for now, and give passes later
   // (include/umbra/contract/pass/blocks.h). Its device renders another product
   // meanwhile. The default suits a feed whose first empty Take is also its
   // last.
   [[nodiscard]] virtual bool IsOver() const { return true; }
+
+  // Whether the feed stopped, or its render node leaves: the device gives
+  // back the image tiles it renders as soon as it can, and takes nothing more.
+  // A feed that does not say never stops.
+  [[nodiscard]] virtual bool IsStopping() const { return false; }
 
   // The passes the feed holds, which Takes would give at once. 0 for a feed
   // that does not say.
@@ -143,11 +193,12 @@ class PassFeed {
   // waits ignores it.
   virtual void OnCounterStopped() {}
 
-  // Says that a device rendered `batch`, taken from this feed, into its
-  // film. On a render node, the heartbeats count these passes as finished
-  // (include/umbra/network/protocol/protocol.h). Called from the device's
-  // thread, between two batches. A feed that counts nothing ignores it.
-  virtual void Rendered(film::PassBatch /*batch*/) {}
+  // Says that a device rendered the passes of `block`, taken from this feed,
+  // into its film. On a render node, the heartbeats count these passes as
+  // finished (include/umbra/network/protocol/protocol.h). Called from a
+  // device's thread, between two batches or two steps of an image tile. A feed
+  // that counts nothing ignores it.
+  virtual void Rendered(const Block& /*block*/) {}
 
   // Whether the feed takes back the passes that a device loses (Lost), so that
   // they are handed out again. A render node's feed does: it sends them back to
