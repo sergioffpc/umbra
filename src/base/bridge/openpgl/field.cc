@@ -4,9 +4,9 @@
 // How a guiding field calls Open PGL's C API.
 //
 // 1. Create sets the field's limit on κ to kKappaLimit, makes an Open PGL
-//    device eight lanes wide, makes the field on it, and releases the device at
-//    once. The field needs no device once it exists. A device limits the
-//    threads of the whole process while it lives: it installs a
+//    device of eight lanes (kDeviceType), makes the field on it, and releases
+//    the device at once. The field needs no device once it exists. A device
+//    limits the threads of the whole process while it lives: it installs a
 //    tbb::global_control, by a pointer that Open PGL keeps in one global. So
 //    only one Create at a time makes a device, and the training then runs on
 //    the process's threads, in the caller's arena.
@@ -50,6 +50,7 @@
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::openpgl {
 namespace {
@@ -58,7 +59,10 @@ using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
 // The width of Open PGL's training, in lanes. The field that Open PGL trains
-// depends on it, and every CPU that umbra runs on has eight lanes.
+// depends on it, so every machine trains eight lanes wide. Open PGL is built
+// with eight-lane kernels for both architectures
+// (third_party/config/openpgl.cmake): AVX2 registers on amd64, and pairs of
+// 128-bit NEON registers on arm64, whose own registers hold four lanes.
 constexpr PGL_DEVICE_TYPE kDeviceType = PGL_DEVICE_TYPE_CPU_8;
 
 // The distance that Open PGL is given for light from infinitely far: 1e6 m,
@@ -67,7 +71,7 @@ constexpr PGL_DEVICE_TYPE kDeviceType = PGL_DEVICE_TYPE_CPU_8;
 // not finite, and one far larger, such as 1e20 m, rounds the weights of its
 // lobes' distances to 0 and trains no lobe. At 1e6 m, the light's direction
 // barely turns as the point moves within its region.
-constexpr float kFarDistance = 1e6F;
+constexpr quantity::Meters<float> kFarDistance(1e6F);
 
 static_assert(kKappaLimit == PGL_VMM_MAX_KAPPA,
               "the bridge's limit on kappa is Open PGL's default");
@@ -137,7 +141,8 @@ PGLSampleData SampleDataOf(const Sample& sample) {
   };
   data.weight = sample.light / sample.density;
   data.pdf = sample.density;
-  data.distance = std::isinf(sample.distance.Value()) ? kFarDistance
+  // Open PGL takes the distance as a plain float, in the scene's meters.
+  data.distance = std::isinf(sample.distance.Value()) ? kFarDistance.Value()
                                                       : sample.distance.Value();
   data.flags = 0;
   return data;

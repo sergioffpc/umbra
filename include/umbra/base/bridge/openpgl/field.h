@@ -39,8 +39,9 @@
 // the tree's nodes, the regions, each region's neighbours and the lobes. Their
 // order may differ from one training to the next, so two fields are compared by
 // their answers, and not by their bytes. Open PGL's training also depends on
-// the width of the processor's vector instructions. So the bridge always trains
-// eight lanes wide, which every CPU that umbra runs on has. The render backend
+// the width of its vector instructions. So the bridge always trains eight
+// lanes wide: AVX2 on amd64, and pairs of NEON registers on arm64, whose own
+// registers are four lanes wide. The render backend
 // reads and checks the bytes
 // (include/umbra/render/backend/guiding/field_arrays.h).
 
