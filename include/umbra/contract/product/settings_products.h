@@ -246,7 +246,8 @@ struct SettingsProducts {
     const SettingsDescription& settings, const ProductNaming& naming);
 
 // Whether a frame is guided, as the RenderSettings prim at `path` authors
-// umbra:pathGuiding, `authored`: on unless it authors false. Fails with
+// umbra:pathGuiding, `authored`: on or off as it authors, and kByDevice when
+// it authors nothing. Fails with
 // kInvalidArgument, naming the prim, when the value is not a bool.
 [[nodiscard]] std::expected<PathGuiding, base::core::Error> PathGuidingOf(
     const AuthoredGuiding& authored, std::string_view path);

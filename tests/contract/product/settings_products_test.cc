@@ -131,10 +131,11 @@ TEST(SettingsProductsTest, RefusesSamplesThatAreNotAnIntAboveZero) {
             "/Render/settings: umbra:samplesPerPixel must be an int above 0");
 }
 
-// Path guiding is on unless the settings author umbra:pathGuiding false. A
-// value of another type is an error that names the prim.
-TEST(PathGuidingOfTest, IsOnUnlessAuthoredFalse) {
-  EXPECT_EQ(PathGuidingOf({}, "/Render/settings"), PathGuiding::kOn);
+// Path guiding is as the settings author umbra:pathGuiding, and left to the
+// run's kind of device when they author nothing. A value of another type is
+// an error that names the prim.
+TEST(PathGuidingOfTest, IsAsAuthoredOrLeftToTheDevices) {
+  EXPECT_EQ(PathGuidingOf({}, "/Render/settings"), PathGuiding::kByDevice);
   EXPECT_EQ(PathGuidingOf({.authored = GuidingAuthored::kBool,
                            .value = PathGuiding::kOff},
                           "/Render/settings"),

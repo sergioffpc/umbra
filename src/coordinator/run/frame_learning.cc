@@ -140,8 +140,12 @@ std::expected<std::vector<std::byte>, Error> TrainField(
 
 GuidingOutcome GuidingOf(const RunRequest& request,
                          contract::product::PathGuiding guiding) {
-  if (guiding != contract::product::PathGuiding::kOn) {
+  if (guiding == contract::product::PathGuiding::kOff) {
     return GuidingOutcome::kOffInScene;
+  }
+  if (guiding == contract::product::PathGuiding::kByDevice &&
+      request.kind == contract::metric::DeviceKind::kGpu) {
+    return GuidingOutcome::kOffOnGpus;
   }
   return request.own == OwnRenderNode::kForked
              ? GuidingOutcome::kGuided
@@ -150,9 +154,10 @@ GuidingOutcome GuidingOf(const RunRequest& request,
 
 void WarnIfNoneLearns(const RunRequest& request,
                       std::span<const contract::product::PathGuiding> guiding) {
-  if (request.own != OwnRenderNode::kNone ||
-      std::ranges::find(guiding, contract::product::PathGuiding::kOn) ==
-          guiding.end()) {
+  if (std::ranges::none_of(guiding, [&request](
+                                        contract::product::PathGuiding frame) {
+        return GuidingOf(request, frame) == GuidingOutcome::kNoOwnRenderNode;
+      })) {
     return;
   }
   UMBRA_LOG_WARNING(kCluster,

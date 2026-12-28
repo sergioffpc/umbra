@@ -54,6 +54,9 @@ std::string_view OffReasonOf(GuidingOutcome outcome) {
       return {};
     case GuidingOutcome::kOffInScene:
       return "umbra:pathGuiding is false";
+    case GuidingOutcome::kOffOnGpus:
+      return "umbra:pathGuiding is not authored, and a run on GPU devices is "
+             "unguided by default";
     case GuidingOutcome::kNoOwnRenderNode:
       return "the coordinator node has no render node of its own";
     case GuidingOutcome::kNoLight:

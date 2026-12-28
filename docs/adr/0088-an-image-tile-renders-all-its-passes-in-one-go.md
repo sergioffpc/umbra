@@ -150,8 +150,16 @@ scene through the same camera, and keeps the samples of its bounces:
   image for each. One field learns from all of them, since it describes the scene.
   Otherwise a second camera that looks elsewhere would have more noise.
 - **A stage can turn guiding off**, with `umbra:pathGuiding` on its render settings.
-  Guiding is on when that is not authored. A scene of direct light gains little
-  from it, and pays for it at each bounce.
+  Guiding is on when that is not authored, in a run on CPU devices. A scene of
+  direct light gains little from it, and pays for it at each bounce.
+- **A run on GPU devices is unguided when the stage does not author
+  `umbra:pathGuiding`**, until #1465 makes a guided pass cheap on GPUs. A guided
+  pass costs 5.06 times an unguided one there, so a guided render has more noise
+  at equal time (see the measures below). The run does not warn: the frame's
+  report and its stats give the reason, as for the other reasons a frame is
+  unguided. A stage that authors `umbra:pathGuiding = true` is guided on GPUs
+  too, so #1465 can measure it. When #1465 is fixed, an unauthored stage is
+  guided on GPU devices again, as on CPU devices.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
 - **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
@@ -487,7 +495,8 @@ tiles on demand.
   learning phase traces its 19.8 million samples on the GPU in 1.9 s, and the
   CPU trains on them in 1.8 s. The guided image has the mean of the unguided
   one and of the CPU's. ALab and the island scene do not fit in the memory of
-  that GPU, guided or not, and are not measured on it.
+  that GPU, guided or not, and are not measured on it. So a run on GPU devices
+  is unguided unless its stage authors `umbra:pathGuiding = true`, until #1465.
 - **A larger learning phase lowers the noise of a pass a little.** In the room at
   4K, the phase of 4 rounds of 4 passes of 1 pixel in 16 traces 19 million
   samples in 4 s, half of it training. 16 times the samples lower the noise of a

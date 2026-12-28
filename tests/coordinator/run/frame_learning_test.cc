@@ -562,6 +562,45 @@ TEST(FrameGuidingTest, ARunWithItsOwnRenderNodeIsGuidedOnEitherKind) {
             GuidingOutcome::kNoOwnRenderNode);
 }
 
+// A frame whose stage authors no umbra:pathGuiding is guided on CPUs, and
+// unguided on GPUs, where a guided pass costs more than it gains. A stage that
+// authors true is guided on GPUs too.
+TEST(FrameGuidingTest, AnUnauthoredFrameIsGuidedOnCpusAlone) {
+  RunRequest cpu;
+  cpu.own = OwnRenderNode::kForked;
+  RunRequest gpu = cpu;
+  gpu.kind = contract::metric::DeviceKind::kGpu;
+  RunRequest none_gpu = gpu;
+  none_gpu.own = OwnRenderNode::kNone;
+
+  EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kByDevice),
+            GuidingOutcome::kGuided);
+  EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kByDevice),
+            GuidingOutcome::kOffOnGpus);
+  EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOn),
+            GuidingOutcome::kGuided);
+  EXPECT_EQ(GuidingOf(none_gpu, contract::product::PathGuiding::kByDevice),
+            GuidingOutcome::kOffOnGpus);
+}
+
+// A run on GPUs with no render node of its own warns of nothing when its
+// frames author no umbra:pathGuiding: they are unguided on GPUs anyway. On
+// CPUs, they ask for guiding, and the run warns.
+TEST(FrameGuidingTest, ARunWithNoRenderNodeOfItsOwnWarnsOfUnauthoredOnCpus) {
+  const std::array guiding = {contract::product::PathGuiding::kByDevice};
+  for (const auto kind : {contract::metric::DeviceKind::kCpu,
+                          contract::metric::DeviceKind::kGpu}) {
+    const base::diagnostic::testing::LogCapture capture;
+    RunRequest none;
+    none.own = OwnRenderNode::kNone;
+    none.kind = kind;
+    WarnIfNoneLearns(none, guiding);
+    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning),
+              kind == contract::metric::DeviceKind::kCpu ? 1U : 0U)
+        << capture.Text();
+  }
+}
+
 // A run with no render node of its own warns once that its frames render
 // unguided, whichever kind of device it renders on, and names that kind.
 TEST(FrameGuidingTest, ARunWithNoRenderNodeOfItsOwnWarnsOnEitherKind) {

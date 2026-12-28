@@ -89,7 +89,8 @@ std::expected<std::string, Error> RunSettingsPath(
 // guided.
 struct FrameSettings {
   std::vector<contract::product::RenderProduct> products;
-  contract::product::PathGuiding guiding = contract::product::PathGuiding::kOn;
+  contract::product::PathGuiding guiding =
+      contract::product::PathGuiding::kByDevice;
 };
 
 // The products of frame `frame` of `request`, at that frame's time code, and

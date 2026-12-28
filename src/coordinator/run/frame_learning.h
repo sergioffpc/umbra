@@ -80,16 +80,18 @@ namespace umbra::coordinator::run {
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
 // Whether a frame whose umbra:pathGuiding is `guiding` is guided in the run
-// of `request`, or why not: it is guided when it has the coordinator node's
-// own render node to learn on, whichever kind of device the run uses.
+// of `request`, or why not: it is guided when it asks for guiding and has the
+// coordinator node's own render node to learn on. A frame that leaves it to
+// the devices (PathGuiding::kByDevice) asks for it on CPU devices alone.
 // kGuided says that it learns; whether it is guided in the end depends on its
 // learning phase.
 [[nodiscard]] GuidingOutcome GuidingOf(const RunRequest& request,
                                        contract::product::PathGuiding guiding);
 
-// Warns once when some frame of `guiding` asks for path guiding, and the run
-// of `request` has no render node of its own to learn on, as with
-// --devices=none,cpu or --devices=none,gpu: its frames render unguided.
+// Warns once when some frame of `guiding` asks for path guiding in the run of
+// `request` (GuidingOf), and the run has no render node of its own to learn
+// on, as with --devices=none,cpu or --devices=none,gpu: its frames render
+// unguided.
 void WarnIfNoneLearns(const RunRequest& request,
                       std::span<const contract::product::PathGuiding> guiding);
 
