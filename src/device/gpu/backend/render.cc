@@ -57,6 +57,7 @@
 #include "umbra/base/bridge/cuda/conversions.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
@@ -442,14 +443,15 @@ Result<LearnedBatch> Renderer::Learn(
 Result<std::uint64_t> Renderer::CopySamples(
     const QueuedBatch& queued, std::span<contract::pass::LightSample> samples,
     cudaStream_t stream) {
-  // The samples that stage 7 kept, once the batch is traced. It keeps no more
-  // than the room it has.
+  // The samples that stage 7 kept, once the batch is traced. It asserts that
+  // they fit in the room it has.
   std::uint64_t kept = 0;
   return base::bridge::cuda::Synchronize(
              stream, "cannot trace the passes of a learning phase")
       .and_then([&] {
-        kept =
-            std::min(queued.tally.front().light_samples, launch_.learning.room);
+        kept = queued.tally.front().light_samples;
+        UMBRA_ASSERT(kept <= launch_.learning.room,
+                     "stage 7 keeps no sample past the room of the batch");
         return samples_.Read(std::as_writable_bytes(
                                  samples.first(static_cast<std::size_t>(kept))),
                              {}, stream);

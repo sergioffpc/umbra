@@ -25,11 +25,10 @@ namespace umbra::device::cpu::internal {
 // `image_tile`, a part of the product's data window. Takes the mean of each
 // pixel's samples into `film`, the planes of `state`'s device film. `paths` is
 // the calling thread's own path buffer. What it held before does not matter.
-// In a learning render, `records` is the thread's own buffer of bounce
-// records, and each path's light samples go to the render's output
-// (src/device/cpu/learning.h). It is null otherwise.
+// In a learning render, the buffer points at the thread's own bounce records
+// (PathBuffer::records), and each path's light samples go to the render's
+// output (src/device/cpu/learning.h).
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
-                     BounceRecords* UMBRA_NULLABLE records,
                      const contract::product::PixelWindow& image_tile,
                      std::span<float> film) [[clang::nonblocking]];
 

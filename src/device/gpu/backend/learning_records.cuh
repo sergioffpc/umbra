@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 #include "learning.h"
 #include "umbra/base/core/safety.h"
@@ -37,12 +38,15 @@ __device__ inline bool IsLearning(const LearningArrays& learning) {
   return learning.records != nullptr;
 }
 
-// The record of bounce `bounce` of `path`.
-__device__ inline render::backend::integrator::BounceRecord& RecordAt(
-    const LearningArrays& learning, std::uint32_t path, std::uint32_t bounce) {
-  return learning.records[(static_cast<std::uint64_t>(path) *
-                           contract::pass::kMostSampledBounces) +
-                          bounce];
+// The kMostSampledBounces records of `path`.
+__device__ inline std::span<render::backend::integrator::BounceRecord,
+                            contract::pass::kMostSampledBounces>
+RecordsOf(const LearningArrays& learning, std::uint32_t path) {
+  return std::span<render::backend::integrator::BounceRecord,
+                   contract::pass::kMostSampledBounces>(
+      learning.records + (static_cast<std::uint64_t>(path) *
+                          contract::pass::kMostSampledBounces),
+      contract::pass::kMostSampledBounces);
 }
 
 // Starts `path` with no record, as its camera ray is made.
@@ -53,32 +57,21 @@ __device__ inline void StartRecords(const LearningArrays& learning,
   }
 }
 
-// Keeps in the record of the bounce before the ray of `path`, traced after
-// `bounces` bounces, `light`, the light that the path has before that ray:
-// its light once the shadow ray of that bounce is traced. Only the path's
-// last record waits for it, and a camera ray, of no bounce, has none.
-__device__ inline void KeepLight(
+// Ends the last record of `path` as its ray, traced after `bounces` bounces,
+// goes `distance` (render::backend::integrator::LightDistance): the record of
+// the bounce before the ray keeps `light`, the path's light before the ray,
+// and the distance (render::backend::integrator::EndRecord).
+__device__ inline void EndRecord(
     const LearningArrays& learning, std::uint32_t path, std::uint32_t bounces,
-    const render::backend::spectrum::SampledSpectrum& light) {
-  if (!IsLearning(learning) || bounces == 0 ||
-      learning.recorded[path] != bounces) {
+    const render::backend::spectrum::SampledSpectrum& light,
+    base::quantity::Meters<float> distance) {
+  if (!IsLearning(learning)) {
     return;
   }
-  RecordAt(learning, path, bounces - 1).light = light;
-}
-
-// Gives the record of the bounce before the ray of `path`, traced after
-// `bounces` bounces, its distance: `distance`, how far the ray went to what
-// it met, or infinity when it met nothing.
-__device__ inline void KeepDistance(const LearningArrays& learning,
-                                    std::uint32_t path, std::uint32_t bounces,
-                                    float distance) {
-  if (!IsLearning(learning) || bounces == 0 ||
-      learning.recorded[path] != bounces) {
-    return;
-  }
-  RecordAt(learning, path, bounces - 1).distance =
-      base::quantity::Meters<float>(distance);
+  render::backend::integrator::EndRecord(
+      RecordsOf(learning, path),
+      render::backend::integrator::BounceCount(learning.recorded[path]),
+      render::backend::integrator::BounceCount(bounces), light, distance);
 }
 
 // Keeps a record of the bounce of `path` after `bounces` bounces, which drew
@@ -86,10 +79,12 @@ __device__ inline void KeepDistance(const LearningArrays& learning,
 __device__ inline void KeepBounce(
     const LearningArrays& learning, std::uint32_t path, std::uint32_t bounces,
     const render::backend::integrator::Continuation& next) {
-  if (!IsLearning(learning) || bounces >= contract::pass::kMostSampledBounces) {
+  if (!IsLearning(learning) ||
+      !render::backend::integrator::IsRecordedBounce(
+          render::backend::integrator::BounceCount(bounces))) {
     return;
   }
-  RecordAt(learning, path, bounces) = render::backend::integrator::RecordOf(
+  RecordsOf(learning, path)[bounces] = render::backend::integrator::RecordOf(
       next.origin, next.direction.AsVector(), next.bounce.scattering,
       next.bounce.path.throughput);
   learning.recorded[path] = bounces + 1;
@@ -109,26 +104,21 @@ __device__ inline void KeepSamples(
   }
   std::array<contract::pass::LightSample, contract::pass::kMostSampledBounces>
       kept;
-  std::uint32_t count = 0;
-  const std::uint32_t recorded = learning.recorded[path];
-  for (std::uint32_t bounce = 0; bounce < recorded; ++bounce) {
-    const std::optional<contract::pass::LightSample> sample =
-        render::backend::integrator::LightSampleOf(
-            RecordAt(learning, path, bounce), light);
-    if (sample.has_value()) {
-      kept[count] = *sample;
-      ++count;
-    }
-  }
+  const std::uint32_t count = render::backend::integrator::KeepLightSamples(
+      std::span<const render::backend::integrator::BounceRecord>(
+          RecordsOf(learning, path))
+          .first(learning.recorded[path]),
+      light, kept);
   if (count == 0) {
     return;
   }
   const auto first = static_cast<std::uint64_t>(
       atomicAdd(reinterpret_cast<unsigned long long*>(&taken),
                 static_cast<unsigned long long>(count)));
-  // The host makes room for every record of every path: none is past it.
-  for (std::uint32_t sample = 0;
-       sample < count && first + sample < learning.room; ++sample) {
+  UMBRA_ASSERT(first + count <= learning.room,
+               "a learning render has the room of LightSampleRoom for its "
+               "paths, and a path keeps at most kMostSampledBounces samples");
+  for (std::uint32_t sample = 0; sample < count; ++sample) {
     learning.samples[first + sample] = kept[sample];
   }
 }

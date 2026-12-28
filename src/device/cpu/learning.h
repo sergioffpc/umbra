@@ -11,7 +11,11 @@
 // (include/umbra/render/backend/integrator/light_samples.h explains how).
 //
 // The records of a thread's paths lie in a buffer of the thread's own, which
-// the device allocates before the render. A path keeps no record past
+// the device allocates before the render, and which the thread's path buffer
+// points at during a learning render (PathBuffer::records). The stages keep
+// them as they go: stage 3 starts the record of a bounce after which the path
+// goes on, stage 2 ends it as it traces the next ray, and stage 5 turns the
+// records into light samples. A path keeps no record past
 // kMostSampledBounces. So the samples of a path do not depend on the thread
 // that traced it, or on the number of threads, and nothing is dropped by the
 // order in which the threads finish.

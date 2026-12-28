@@ -13,22 +13,18 @@
 //
 //   stage        what it keeps
 //   2 camera     no record yet
-//   3 intersect  before the ray: the path's light, into the record of the
-//                bounce before; after it: how far the ray went
+//   3 intersect  the end of the record of the bounce before the ray: the
+//                path's light before the ray, and how far the ray went
 //   4 shade      the record of a bounce after which the path goes on
 //   6 finish     both, bounce after bounce, as stages 3 and 4
 //   7 gather     each path's samples, from its records and its light
 //
-// The light of a path changes between the shade of bounce k and the trace of
-// bounce k + 1 only by the light that its shadow ray adds. So the light that
-// stage 3 finds before the ray of bounce k + 1 is the path's light once the
-// shadow rays of bounce k are traced, as the record wants.
-//
 // The records lie in the GPU's memory, kMostSampledBounces per path of a wave,
 // by the path's place in the wave. A thread of stage 7 keeps the samples of
 // its pixel's paths, takes a run of places in the output with one atomic add
-// per path, and writes them there. So the samples of a path depend on the path
-// alone, as on a CPU device; only their order in the output does not.
+// per path, and writes them there. The output has room for every sample, and
+// stage 7 asserts it, as a CPU device does. So the samples of a path depend on
+// the path alone, as on a CPU device; only their order in the output does not.
 //
 // The host allocates the records and the output before the learning render,
 // with room for every sample that the batch may keep. A render of an image
@@ -41,6 +37,7 @@
 #include "paths.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/integrator/light_samples.h"
 
@@ -70,10 +67,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t LearningPaths(
 }
 
 // The most light samples that a batch of `total` samples keeps: one per
-// bounce that a path records.
+// bounce that a path records
+// (render::backend::integrator::LightSampleRoom).
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t LearningRoom(
     std::uint64_t total) UMBRA_NONBLOCKING {
-  return total * contract::pass::kMostSampledBounces;
+  return render::backend::integrator::LightSampleRoom(
+             base::quantity::SampleTotal(total))
+      .Value();
 }
 
 }  // namespace umbra::device::gpu::backend

@@ -277,11 +277,16 @@ __device__ RayFate TraceRay(std::uint32_t path, std::uint32_t bounces) {
 // tells where it ended. In a learning render, the record of the bounce
 // before the ray keeps the path's light before it, and how far the ray went.
 __device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
-  KeepLight(params.learning, path, bounces, params.paths.light[path]);
+  // The ray of a path that meets nothing adds the light it sees, so the
+  // record keeps the light from before the trace.
+  const spectrum::SampledSpectrum before = params.paths.light[path];
   const RayFate fate = TraceRay(path, bounces);
-  KeepDistance(params.learning, path, bounces,
-               fate == RayFate::kMet ? params.paths.hits[path].parameter.Value()
-                                     : std::numeric_limits<float>::infinity());
+  EndRecord(params.learning, path, bounces, before,
+            integrator::LightDistance(
+                params.paths.rays[path].direction,
+                fate == RayFate::kMet
+                    ? std::optional(params.paths.hits[path].parameter)
+                    : std::nullopt));
   return fate;
 }
 

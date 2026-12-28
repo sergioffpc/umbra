@@ -36,8 +36,8 @@
 //
 // The thread also counts the rays that it traces, by kind, and the samples that
 // it drops. In a learning render, each path also keeps a record of its first
-// bounces, and stage 5 turns them into light samples
-// (src/device/cpu/learning.h).
+// bounces: stage 3 starts one, stage 2 ends it as it traces the next ray, and
+// stage 5 turns them into light samples (src/device/cpu/learning.h).
 //
 // The order of the samples. A pixel adds its samples in the order of their
 // passes, whatever the image tiles and the waves. Floats round, and a sum
@@ -50,7 +50,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <variant>
@@ -66,7 +65,6 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/learning.h"
@@ -298,28 +296,35 @@ void RecordMet(const RenderState& state, PathBuffer& paths, std::uint32_t path,
                   TablesOf(state));
 }
 
-// Gives the record of the bounce before the ray of `path`, traced after
-// `bounces` bounces, its distance: how far the ray went to `hit`, or
-// infinity when it met nothing. Only the path's last record waits for it.
-void KeepDistance(BounceRecords* UMBRA_NULLABLE records, std::uint32_t path,
-                  std::uint32_t bounces, const std::optional<Hit>& hit)
-    [[clang::nonblocking]] {
-  if (records == nullptr || At(records->recorded, path) != bounces) {
+// Ends the last record of `path` as its ray, traced after `bounces` bounces,
+// met `hit`, or nothing: the record of the bounce before the ray keeps the
+// path's light before the ray, and how far the ray went
+// (render::backend::integrator::EndRecord). Does nothing in the render of an
+// image.
+void EndRecordOf(PathBuffer& paths, std::uint32_t path, std::uint32_t bounces,
+                 const std::optional<Hit>& hit) [[clang::nonblocking]] {
+  BounceRecords* const UMBRA_NULLABLE records = paths.records;
+  if (records == nullptr) {
     return;
   }
-  At(At(records->bounces, path), bounces - 1).distance =
-      base::quantity::Meters<float>(
-          hit.has_value() ? hit->parameter.Value()
-                          : std::numeric_limits<float>::infinity());
+  render::backend::integrator::EndRecord(
+      At(records->bounces, path),
+      render::backend::integrator::BounceCount(At(records->recorded, path)),
+      render::backend::integrator::BounceCount(bounces), At(paths.light, path),
+      render::backend::integrator::LightDistance(
+          DirectionOf(At(paths.rays, path)),
+          hit.has_value() ? std::optional(hit->parameter) : std::nullopt));
 }
 
 // Keeps a record of the bounce of `path` after `bounces` bounces, which drew
 // the ray that the path now holds, unless the path has its most records. Does
-// nothing outside a learning render, where `records` is null.
-void KeepBounce(BounceRecords* UMBRA_NULLABLE records, const PathBuffer& paths,
-                std::uint32_t path, std::uint32_t bounces)
+// nothing in the render of an image.
+void KeepBounce(PathBuffer& paths, std::uint32_t path, std::uint32_t bounces)
     [[clang::nonblocking]] {
-  if (records == nullptr || bounces >= contract::pass::kMostSampledBounces) {
+  BounceRecords* const UMBRA_NULLABLE records = paths.records;
+  if (records == nullptr ||
+      !render::backend::integrator::IsRecordedBounce(
+          render::backend::integrator::BounceCount(bounces))) {
     return;
   }
   const Ray& ray = At(paths.rays, path);
@@ -330,64 +335,32 @@ void KeepBounce(BounceRecords* UMBRA_NULLABLE records, const PathBuffer& paths,
   At(records->recorded, path) = static_cast<std::uint8_t>(bounces + 1);
 }
 
-// Keeps in the record of the bounce after `bounces` bounces of each path
-// that goes on the light that the path has so far, once the shadow rays of
-// that bounce are traced. Does nothing where `records` is null.
-void KeepLight(BounceRecords* UMBRA_NULLABLE records, const PathBuffer& paths,
-               std::uint32_t bounces) [[clang::nonblocking]] {
-  if (records == nullptr) {
-    return;
-  }
-  for (std::uint32_t entry = 0; entry < paths.hits.size; ++entry) {
-    const std::uint32_t path = At(paths.hits.paths, entry);
-    if (At(records->recorded, path) == bounces + 1) {
-      At(At(records->bounces, path), bounces).light = At(paths.light, path);
-    }
-  }
-}
-
-// Turns the records of `path`, whose light ended as `light`, into light
-// samples, after the `kept` samples of the wave. A record whose numbers break
-// the rules of a light sample gives none. Returns the samples of the wave
-// kept so far.
-std::size_t KeepSamplesOf(
-    BounceRecords& records, std::uint32_t path,
-    const render::backend::spectrum::SampledSpectrum& light, std::size_t kept)
-    [[clang::nonblocking]] {
-  const std::span<const render::backend::integrator::BounceRecord> bounces =
-      std::span<const render::backend::integrator::BounceRecord>(
-          At(records.bounces, path))
-          .first(At(records.recorded, path));
-  for (const render::backend::integrator::BounceRecord& record : bounces) {
-    const std::optional<contract::pass::LightSample> sample =
-        render::backend::integrator::LightSampleOf(record, light);
-    if (sample.has_value()) {
-      At(records.samples, kept) = *sample;
-      ++kept;
-    }
-  }
-  return kept;
-}
-
 // Stage 5 of a learning render: turns the records of each path of `wave`
 // into light samples, and puts them into the render's output, with one atomic
-// add for the wave. Does nothing outside a learning render, where `records`
-// is null.
-void KeepSamples(const RenderState& state, const Wave& wave,
-                 const PathBuffer& paths, BounceRecords* UMBRA_NULLABLE records)
+// add for the wave. Does nothing in the render of an image.
+void KeepSamples(const RenderState& state, const Wave& wave, PathBuffer& paths)
     [[clang::nonblocking]] {
+  BounceRecords* const UMBRA_NULLABLE records = paths.records;
   if (records == nullptr) {
     return;
   }
   std::size_t kept = 0;
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
-    kept = KeepSamplesOf(*records, path, At(paths.light, path), kept);
+    const auto bounces =
+        std::span<const render::backend::integrator::BounceRecord>(
+            At(records->bounces, path))
+            .first(At(records->recorded, path));
+    kept += render::backend::integrator::KeepLightSamples(
+        bounces, At(paths.light, path),
+        std::span(records->samples)
+            .subspan(kept)
+            .first<contract::pass::kMostSampledBounces>());
   }
   LearningOutput& output = *state.inputs.learning;
   const std::size_t first = output.taken.fetch_add(kept);
   UMBRA_ASSERT(first + kept <= output.samples.size(),
-               "TraceToLearn makes room for kMostSampledBounces samples of "
-               "every path");
+               "a learning render has the room of LightSampleRoom for its "
+               "paths, and a path keeps at most kMostSampledBounces samples");
   std::ranges::copy(std::span(records->samples).first(kept),
                     output.samples.subspan(first, kept).begin());
 }
@@ -426,7 +399,6 @@ void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
 // that goes on, one by one, and records what each met. The hits take the
 // place of the paths that go on. Counts the rays.
 void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
-                         BounceRecords* UMBRA_NULLABLE records,
                          std::uint32_t bounces) [[clang::nonblocking]] {
   const std::uint32_t going = paths.hits.size;
   paths.hits.size = 0;
@@ -434,7 +406,7 @@ void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
     const std::uint32_t path = At(paths.hits.paths, entry);
     const std::optional<Hit> hit = Intersect(
         state.held.top.get(), state.held.placements, At(paths.rays, path));
-    KeepDistance(records, path, bounces, hit);
+    EndRecordOf(paths, path, bounces, hit);
     RecordMet(state, paths, path, bounces, hit);
   }
   paths.traced.bounce += contract::pass::RayCount(going);
@@ -443,12 +415,11 @@ void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
 // Stage 2: traces the ray of each path that goes on, after `bounces`
 // bounces. The rays are camera rays at no bounce, and bounce rays after.
 void IntersectPaths(const RenderState& state, PathBuffer& paths,
-                    BounceRecords* UMBRA_NULLABLE records,
                     std::uint32_t bounces) [[clang::nonblocking]] {
   if (bounces == 0) {
     IntersectCameraRays(state, paths);
   } else {
-    IntersectBounceRays(state, paths, records, bounces);
+    IntersectBounceRays(state, paths, bounces);
   }
 }
 
@@ -537,8 +508,7 @@ PathFate ShadeSurface(const RenderState& state, PathBuffer& paths,
 //   that light once it traces the shadow ray. When the path goes on, the
 //   surface queues it in the hits' list of paths.
 void ShadeHits(const RenderState& state, PathBuffer& paths,
-               BounceRecords* UMBRA_NULLABLE records, std::uint32_t bounces)
-    [[clang::nonblocking]] {
+               std::uint32_t bounces) [[clang::nonblocking]] {
   paths.pending.size = 0;
   std::uint32_t going = 0;
   for (std::uint32_t entry = 0; entry < paths.hits.size; ++entry) {
@@ -551,7 +521,7 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
                PathFate::kGoesOn) {
       At(paths.hits.paths, going) = static_cast<PathNumber>(path);
       ++going;
-      KeepBounce(records, paths, path, bounces);
+      KeepBounce(paths, path, bounces);
     }
   }
   paths.hits.size = going;
@@ -611,8 +581,8 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
 // Takes the mean of each pixel into `film`, and counts the samples
 // dropped.
 void RenderBlock(const RenderState& state, PathBuffer& paths,
-                 BounceRecords* UMBRA_NULLABLE records, const Block& block,
-                 std::span<float> film) [[clang::nonblocking]] {
+                 const Block& block, std::span<float> film)
+    [[clang::nonblocking]] {
   const BatchInputs& inputs = state.inputs;
   std::ranges::fill(std::span(paths.sums).first(block.pixels),
                     render::backend::integrator::PixelSums());
@@ -625,17 +595,16 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
         .passes = std::min(passes, inputs.passes.end - pass),
     };
     StartPaths(state, wave, paths);
-    if (records != nullptr) {
-      std::ranges::fill(records->recorded, std::uint8_t{0});
+    if (paths.records != nullptr) {
+      std::ranges::fill(paths.records->recorded, std::uint8_t{0});
     }
     for (std::uint32_t bounces = 0; paths.hits.size > 0; ++bounces) {
-      IntersectPaths(state, paths, records, bounces);
-      ShadeHits(state, paths, records, bounces);
+      IntersectPaths(state, paths, bounces);
+      ShadeHits(state, paths, bounces);
       TraceShadowRays(state, paths);
-      KeepLight(records, paths, bounces);
     }
     GatherSamples(state, wave, paths);
-    KeepSamples(state, wave, paths, records);
+    KeepSamples(state, wave, paths);
   }
   AccumulateBlock(state, paths, block, film);
 }
@@ -643,13 +612,12 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
 }  // namespace
 
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
-                     BounceRecords* UMBRA_NULLABLE records,
                      const contract::product::PixelWindow& image_tile,
                      std::span<float> film) [[clang::nonblocking]] {
   const std::uint32_t pixels = static_cast<std::uint32_t>(image_tile.width()) *
                                static_cast<std::uint32_t>(image_tile.height());
   for (std::uint32_t first = 0; first < pixels; first += kPixelsPerBlock) {
-    RenderBlock(state, paths, records,
+    RenderBlock(state, paths,
                 {
                     .image_tile = image_tile,
                     .first = first,

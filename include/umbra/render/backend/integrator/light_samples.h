@@ -25,7 +25,7 @@
 //    light so far, Lₖ. That light reached the camera by bounce k and before,
 //    and none of it came along the new direction.
 // 3. The next ray's hit gives the record its distance: how far the light came
-//    from. A ray that meets nothing gives infinity.
+//    from. A ray that meets nothing gives infinity (LightDistance).
 // 4. When the path has ended, its light is L. All that it gained after
 //    record k, L − Lₖ, came back along the direction of bounce k, weighed by
 //    βₖ₊₁. So the light that came back along it is, at each wavelength,
@@ -35,23 +35,37 @@
 //    The sample holds the mean of the four wavelengths whose β is above 0
 //    (LightSampleOf).
 //
-// Each device keeps the records where its paths lie, and does steps 2 and 3
-// as its stages trace the rays (src/device/cpu/learning.h,
-// src/device/gpu/backend/learning.h). The math of steps 1 and 4 is here, so
-// that every device keeps the same samples of the same paths. The file is
-// single-source (include/umbra/base/core/single_source.h), and never
-// allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// The light of a path changes between bounce k and the ray of bounce k + 1
+// only by the light that the shadow ray of bounce k adds. So a device does
+// steps 2 and 3 together, as it traces the ray after a bounce: the light
+// before that ray is Lₖ, and the ray's hit gives the distance (EndRecord).
+//
+// Each device keeps the records where its paths lie (src/device/cpu/learning.h,
+// src/device/gpu/backend/learning.h). Which records a path keeps, and the
+// math of every step, are here, so that every device keeps the same samples
+// of the same paths. A path keeps at most kMostSampledBounces samples, one
+// per record: so an output with room for kMostSampledBounces samples of each
+// path of a batch never overflows, and each device asserts it where it writes
+// (LightSampleRoom). The file is single-source
+// (include/umbra/base/core/single_source.h), and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
+#include <span>
 #include <utility>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/math/direction.h"
+#include "umbra/base/math/ray.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/density/density.h"
@@ -156,6 +170,74 @@ UMBRA_HOST_DEVICE
     return std::nullopt;
   }
   return sample;
+}
+
+// Whether the bounce of a path after `bounces` bounces keeps a record (step
+// 1): a path keeps one of each of its first kMostSampledBounces bounces.
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsRecordedBounce(
+    BounceCount bounces) UMBRA_NONBLOCKING {
+  return bounces.Value() < contract::pass::kMostSampledBounces;
+}
+
+// How far the light came from, along a ray of `direction` that met something
+// at `parameter`, or from infinitely far when it met nothing (step 3).
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::Meters<float>
+LightDistance(const base::math::Directionf<base::math::World>& direction,
+              const std::optional<base::math::RayParameter<float>>& parameter)
+    UMBRA_NONBLOCKING {
+  return parameter.has_value()
+             ? base::math::DistanceAlong(direction, *parameter)
+             : base::quantity::Meters<float>(
+                   std::numeric_limits<float>::infinity());
+}
+
+// Ends the last record of a path, which holds `recorded` records in
+// `records`, as the ray after its `bounces` bounces is traced: the record of
+// the bounce before the ray keeps `light`, the path's light before the ray
+// (step 2), and `distance`, how far the ray went (step 3, LightDistance).
+// Does nothing for a camera ray, after no bounce, or for the ray of a bounce
+// that kept no record.
+UMBRA_HOST_DEVICE inline void EndRecord(
+    std::span<BounceRecord> records, BounceCount recorded, BounceCount bounces,
+    const spectrum::SampledSpectrum& light,
+    base::quantity::Meters<float> distance) UMBRA_NONBLOCKING {
+  if (bounces == BounceCount() || recorded != bounces) {
+    return;
+  }
+  BounceRecord& record = records.subspan(bounces.Value() - 1, 1).front();
+  record.light = light;
+  record.distance = distance;
+}
+
+// The most light samples that a batch of `paths` paths, one per sample,
+// keeps: one per record of each path. Every device makes this room for a
+// learning render.
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr contract::pass::LightSampleCount
+LightSampleRoom(base::quantity::SampleTotal paths) UMBRA_NONBLOCKING {
+  return contract::pass::LightSampleCount(paths.Value() *
+                                          contract::pass::kMostSampledBounces);
+}
+
+// Writes into `into` the light samples of `records`, the records of a path
+// whose light ended as `light` (step 4), and returns how many: one for each
+// record whose numbers keep the rules of a light sample (LightSampleOf).
+UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t KeepLightSamples(
+    std::span<const BounceRecord> records,
+    const spectrum::SampledSpectrum& light,
+    std::span<contract::pass::LightSample, contract::pass::kMostSampledBounces>
+        into) UMBRA_NONBLOCKING {
+  UMBRA_DEBUG_ASSERT(records.size() <= into.size(),
+                     "a path keeps at most kMostSampledBounces records");
+  std::uint32_t kept = 0;
+  for (const BounceRecord& record : records) {
+    const std::optional<contract::pass::LightSample> sample =
+        LightSampleOf(record, light);
+    if (sample.has_value()) {
+      into.subspan(kept, 1).front() = *sample;
+      ++kept;
+    }
+  }
+  return kept;
 }
 
 }  // namespace umbra::render::backend::integrator

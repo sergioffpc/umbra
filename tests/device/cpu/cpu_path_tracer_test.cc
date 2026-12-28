@@ -1080,6 +1080,40 @@ TEST_F(CpuPathTracerTest, KeepsTheLightOfEachBounceAndWhereItCameFrom) {
   EXPECT_GT(escaped, 0U);
 }
 
+// A path keeps a light sample of each of its first kMostSampledBounces
+// bounces, and none of the later ones. So a learning render keeps at most
+// that many samples of each path: the room that every device makes for them
+// (render::backend::integrator::LightSampleRoom). The case is a closed box of
+// white walls, which send back all of the light, around a small disk light:
+// most paths bounce far more often than that before they meet the light.
+TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
+  Stage stage;
+  for (const InWorld& turn : {
+           InWorld(),
+           Turn(kPi, 0.0),
+           Turn(kPi / 2.0, 0.0),
+           Turn(-kPi / 2.0, 0.0),
+           Turn(0.0, kPi / 2.0),
+           Turn(0.0, -kPi / 2.0),
+       }) {
+    stage.AddSquare(InWorld::Translation(0.0, 0.0, 1.0) * turn, 0.0F,
+                    Look::kWhite);
+  }
+  stage.AddLight(contract::prim::Light::Disk{.radius = Meters(0.05)},
+                 InWorld::Translation(0.0, 0.0, -0.5));
+  constexpr std::int32_t kSide = 16;
+  constexpr std::uint32_t kPasses = 4;
+  constexpr std::size_t kRoom = std::size_t{kSide} * kSide * kPasses *
+                                contract::pass::kMostSampledBounces;
+
+  const std::vector<contract::pass::LightSample> samples =
+      stage.Learn(UnderTheCeiling(), kSide, kPasses);
+
+  EXPECT_LE(samples.size(), kRoom);
+  // Most paths fill their records.
+  EXPECT_GT(samples.size(), kRoom * 3 / 4);
+}
+
 // The samples of a learning phase are the same whatever the image tiles, so
 // whatever the threads that trace them: no sample depends on which thread
 // traced its path, or on the order in which the threads finished. The case is

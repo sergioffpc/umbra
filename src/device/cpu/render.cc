@@ -126,7 +126,6 @@ contract::product::PixelWindow ImageTileAt(
 // another. It renders into `film`, the planes of `state`'s device film. `paths`
 // is the calling thread's path buffer.
 void RenderImageTiles(const RenderState& state, PathBuffer& paths,
-                      BounceRecords* UMBRA_NULLABLE records,
                       std::span<float> film, const ImageTileRange& image_tiles)
     [[clang::nonblocking]] {
   for (std::int32_t row = image_tiles.rows().begin();
@@ -134,7 +133,7 @@ void RenderImageTiles(const RenderState& state, PathBuffer& paths,
     for (std::int32_t column = image_tiles.cols().begin();
          column < image_tiles.cols().end(); ++column) {
       RenderImageTile(
-          state, paths, records,
+          state, paths,
           ImageTileAt(state.inputs.window, state.image_tile_size, row, column),
           film);
     }
@@ -148,17 +147,6 @@ PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
   const auto index =
       static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
   return *state.paths.at(index);
-}
-
-// The bounce records of the calling thread, among those of `state`, in a
-// learning render. Null in the render of an image.
-BounceRecords* UMBRA_NULLABLE RecordsOfThisThread(const RenderState& state) {
-  if (state.inputs.learning == nullptr) {
-    return nullptr;
-  }
-  const auto index =
-      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
-  return state.records.at(index).get();
 }
 
 // Copies the device film of `state` into the span it is given. The span is
@@ -265,6 +253,23 @@ void PrepareRecords(RenderState& state, std::string_view name) {
   LogNode(name, "bounce records", state.records.front().get());
 }
 
+// Whether the paths of a render keep records of their bounces.
+enum class Records : std::uint8_t {
+  // The render of an image: they keep none.
+  kWithout,
+  // A learning render: they keep them in their thread's records.
+  kWith,
+};
+
+// Points the path buffer of each thread of `state` at the thread's bounce
+// records, or at none, as `records` says.
+void LinkRecords(RenderState& state, Records records) {
+  for (std::size_t thread = 0; thread < state.paths.size(); ++thread) {
+    state.paths.at(thread)->records =
+        records == Records::kWith ? state.records.at(thread).get() : nullptr;
+  }
+}
+
 }  // namespace
 
 std::unique_ptr<RenderState> MakeRenderState(
@@ -323,10 +328,10 @@ std::expected<void, base::core::Error> RenderBatches(
         // The threads ask oneTBB for their index here, outside the code marked
         // nonblocking, since oneTBB's functions have no such mark.
         // RenderImageTiles is nonblocking, and all the rendering is in it.
-        tbb::parallel_for(image_tiles, [&read,
-                                        film](const ImageTileRange& range) {
-          RenderImageTiles(read, PathsOfThisThread(read), nullptr, film, range);
-        });
+        tbb::parallel_for(
+            image_tiles, [&read, film](const ImageTileRange& range) {
+              RenderImageTiles(read, PathsOfThisThread(read), film, range);
+            });
         passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
         passes.log->Traced(TakeRays(state));
         return hand_off.AfterBatch(batch, copy);
@@ -353,6 +358,7 @@ std::vector<contract::pass::LightSample> TraceToLearn(
   std::vector<contract::pass::LightSample> samples(room);
   LearningOutput output{.samples = samples};
   state.inputs.learning = &output;
+  LinkRecords(state, Records::kWith);
   state.inputs.passes = passes;
   state.inputs.counts = {
       .before = base::quantity::SampleCount(0),
@@ -362,9 +368,10 @@ std::vector<contract::pass::LightSample> TraceToLearn(
   const std::span<float> film(state.film.planes);
   tbb::parallel_for(ImageTilesOf(window, state.image_tile_size),
                     [&read, film](const ImageTileRange& range) {
-                      RenderImageTiles(read, PathsOfThisThread(read),
-                                       RecordsOfThisThread(read), film, range);
+                      RenderImageTiles(read, PathsOfThisThread(read), film,
+                                       range);
                     });
+  LinkRecords(state, Records::kWithout);
   state.inputs.learning = nullptr;
   std::ignore = TakeDropped(state);
   std::ignore = TakeRays(state);
