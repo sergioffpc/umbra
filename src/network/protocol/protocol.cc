@@ -12,7 +12,8 @@
 //    b. The number of a pass takes 32 bits, and a count of passes 64.
 //    c. Pass ranges are an array of ranges, each its first pass and its end.
 //       They go sorted and apart, as a PassRanges holds them.
-//    d. The figures of a frame go as src/network/protocol/figures_wire.cc
+//    d. A zone is two numbers of 32 bits, its first image tile and its end.
+//    e. The figures of a frame go as src/network/protocol/figures_wire.cc
 //       writes them. In a kBye they come last, as an optional.
 // 2. Reading. Each reader takes the fields in the same order. It checks what
 //    the type does not, such as an enum past its last value. A field that does
@@ -346,6 +347,8 @@ std::expected<void, Error> Send(transport::Connection& connection,
                                 const PassBlock& block) {
   WireWriter out;
   PutProduct(out, block.product);
+  out.Put(block.zone.first);
+  out.Put(block.zone.end);
   out.Put(block.passes.first);
   out.Put(block.passes.end);
   PutDuration(out, block.film_interval);
@@ -517,12 +520,15 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   WireReader wire(payload);
   PassBlock block;
   block.product = GetProduct(wire);
+  block.zone.first = wire.Get<base::quantity::ImageTileIndex>();
+  block.zone.end = wire.Get<base::quantity::ImageTileIndex>();
   block.passes.first = wire.Get<base::quantity::PassIndex>();
   block.passes.end = wire.Get<base::quantity::PassIndex>();
   block.film_interval = GetDuration(wire);
   // T must be above 0. Otherwise the render node would send a film after
   // every batch.
-  if (block.passes.end < block.passes.first ||
+  if (block.zone.end < block.zone.first ||
+      block.passes.end < block.passes.first ||
       block.film_interval <= std::chrono::nanoseconds::zero()) {
     wire.Fail();
   }

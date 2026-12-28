@@ -59,8 +59,9 @@
 //   node that was asked to leave first sends the films of what it rendered.
 //
 // Blocks. A product frame is one image file, or render product, of one frame.
-// Its work is cut into sample passes, and a block is a range of them
-// (include/umbra/contract/pass/blocks.h). An empty block says that every pass
+// Its work is cut into zones of the image and sample passes, and a block is a
+// zone and a range of passes (include/umbra/contract/pass/blocks.h). Every
+// zone of a run is the whole image. An empty block says that every pass
 // of the product frame is in the image, so nothing is left to render. Each
 // block also brings T, the film interval: about how often the render node sends
 // a film (include/umbra/coordinator/run/film_interval.h). The T of the last
@@ -305,6 +306,9 @@ struct PassRequest {
 struct PassBlock {
   // The product frame.
   ProductFrame product;
+  // The image tiles of the block
+  // (include/umbra/contract/product/image_tiles.h); empty for none left.
+  contract::product::Zone zone{};
   // The block's passes, [first, end); empty for none left.
   contract::film::PassBatch passes{};
   // T, the render node's film interval, above 0. From now on, the render node

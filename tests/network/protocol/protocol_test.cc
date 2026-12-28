@@ -1266,22 +1266,28 @@ TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   }
 }
 
-// A block's payload is 24 bytes: its frame, its product, its first pass and
-// the pass after its last, each a little-endian 32-bit number. Then comes
-// its film interval as nanoseconds, a little-endian signed 64-bit count.
-// Every byte of the four numbers differs, so a field out of place or of
-// another width shows. 12.5 s is 12 500 000 000 ns, 0x00000002e90edd00.
-TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
+// A block's payload is 32 bytes: its frame, its product, its zone's first
+// image tile and the image tile after its last, its first pass and the pass
+// after its last, each a little-endian 32-bit number. Then comes its film
+// interval as nanoseconds, a little-endian signed 64-bit count. Every byte of
+// the six numbers differs, so a field out of place or of another width shows.
+// 12.5 s is 12 500 000 000 ns, 0x00000002e90edd00.
+TEST(ProtocolTest, ABlockCrossesAsSixNumbersAndItsFilmInterval) {
   const std::vector<std::byte> bytes = BytesOf({
       0x01, 0x02, 0x03, 0x04,  // The frame, 0x04030201.
       0x05, 0x06, 0x07, 0x08,  // The product, 0x08070605.
+      0x11, 0x12, 0x13, 0x14,  // The first image tile, 0x14131211.
+      0x15, 0x16, 0x17, 0x18,  // The image tile after the last, 0x18171615.
       0x09, 0x0a, 0x0b, 0x0c,  // The first pass, 0x0c0b0a09.
       0x0d, 0x0e, 0x0f, 0x10,  // The pass after the last, 0x100f0e0d.
       0x00, 0xdd, 0x0e, 0xe9, 0x02, 0x00, 0x00, 0x00,  // 12.5 s.
   });
-  const PassBlock sent{.product = At(0x04030201, 0x08070605),
-                       .passes = Passes(0x0c0b0a09, 0x100f0e0d),
-                       .film_interval = std::chrono::milliseconds(12500)};
+  const PassBlock sent{
+      .product = At(0x04030201, 0x08070605),
+      .zone = {.first = base::quantity::ImageTileIndex(0x14131211),
+               .end = base::quantity::ImageTileIndex(0x18171615)},
+      .passes = Passes(0x0c0b0a09, 0x100f0e0d),
+      .film_interval = std::chrono::milliseconds(12500)};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
   EXPECT_EQ(Next(*pair.render_node, MessageKind::kBlock), bytes);
@@ -1289,9 +1295,27 @@ TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
   const auto block = ReadBlock(bytes);
   ASSERT_TRUE(block.has_value()) << block.error().message();
   EXPECT_EQ(block->product, sent.product);
+  EXPECT_EQ(block->zone, sent.zone);
   EXPECT_EQ(block->passes.first, sent.passes.first);
   EXPECT_EQ(block->passes.end, sent.passes.end);
   EXPECT_EQ(block->film_interval, sent.film_interval);
+}
+
+// A block's zone ends at or after its first image tile. A zone that ends
+// before it does not read.
+TEST(ProtocolTest, ABlockWhoseZoneEndsBeforeItStartsDoesNotRead) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node,
+           PassBlock{.product = At(0, 0),
+                     .zone = {.first = base::quantity::ImageTileIndex(8),
+                              .end = base::quantity::ImageTileIndex(4)},
+                     .passes = Passes(0, 1),
+                     .film_interval = std::chrono::seconds(1)})
+          .has_value());
+  const auto refused = ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
 }
 
 // A block keeps its T to the nanosecond, however long. A T of 2⁶³ − 17 ns
@@ -1301,6 +1325,8 @@ TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
   const std::vector<std::byte> bytes = BytesOf({
       0x07, 0x00, 0x00, 0x00,                          // Frame 7.
       0x00, 0x00, 0x00, 0x00,                          // Product 0.
+      0x00, 0x00, 0x00, 0x00,                          // No image tile,
+      0x00, 0x00, 0x00, 0x00,                          // from 0 to 0.
       0x00, 0x00, 0x00, 0x00,                          // No pass, from 0
       0x00, 0x00, 0x00, 0x00,                          // to 0.
       0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.

@@ -63,6 +63,7 @@
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -469,6 +470,9 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The passes received for each product of the frame, in their order.
   std::vector<base::quantity::PassCount> given_ UMBRA_GUARDED_BY(mutex_);
+  // The zone of each product's blocks, from the first; others are dropped.
+  std::vector<std::optional<contract::product::Zone>> zones_
+      UMBRA_GUARDED_BY(mutex_);
   // See Asking.
   Asking asking_ UMBRA_GUARDED_BY(mutex_) = Asking::kNo;
   // Whether the frame is committed. The feeds ask for nothing before.

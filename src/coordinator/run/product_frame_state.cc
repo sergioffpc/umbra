@@ -44,10 +44,12 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -350,6 +352,9 @@ void HandOut(ProductFrameState& product_frame,
       .first = base::quantity::PassIndex(),
       .end = base::quantity::PassIndex() + end,
   };
+  product_frame.zone =
+      contract::product::WholeImageOf(product_frame.product.window);
+  const std::array zones{product_frame.zone};
   const contract::film::PassRanges asked({until_end});
   const contract::film::PassRanges held = product_frame.resumed != nullptr
                                               ? product_frame.resumed->ranges
@@ -357,13 +362,15 @@ void HandOut(ProductFrameState& product_frame,
   if (held.passes() >= end) {
     product_frame.wanted = held.passes();
     product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-        base::quantity::SamplesIn(end), asked);
+        base::quantity::SamplesIn(end), zones,
+        contract::film::ZonePasses(product_frame.zone, asked));
     return;
   }
   product_frame.wanted =
       held.passes() + contract::film::Without(asked, held).passes();
   product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-      base::quantity::SamplesIn(end), held);
+      base::quantity::SamplesIn(end), zones,
+      contract::film::ZonePasses(product_frame.zone, held));
 }
 
 std::expected<void, Error> StartFilm(

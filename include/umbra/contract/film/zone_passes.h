@@ -113,6 +113,10 @@ class ZonePasses {
 // Whether `whole` holds every pass of every zone of `part`, in the same zone.
 [[nodiscard]] bool Contains(const ZonePasses& whole, const ZonePasses& part);
 
+// The passes of every zone of `set`, added up: a pass that two zones hold
+// counts twice. For a set of one zone, its passes.
+[[nodiscard]] base::quantity::PassTotal TotalPasses(const ZonePasses& set);
+
 // The fewest passes that an image tile of `image` holds in `set`: 0 when one of
 // them is in no zone of `set`.
 [[nodiscard]] base::quantity::PassCount LeastPasses(const ZonePasses& set,

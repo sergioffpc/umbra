@@ -15,8 +15,10 @@
 //
 // The solution. The render node asks for many passes at once, before its
 // devices need them. The coordinator node, the process that directs the render,
-// answers with a block: a range of consecutive passes. The devices then take
-// their batches from the block, which lies in the render node's own memory:
+// answers with a block: a zone of the image and a range of consecutive passes
+// (include/umbra/contract/product/image_tiles.h). Every zone of a run is the
+// whole image. The devices then take their batches from the block, which lies
+// in the render node's own memory:
 //
 //   coordinator node                      render node
 //
@@ -85,10 +87,25 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
+
+// A block: the passes of a zone that the coordinator node hands one render
+// node. See the file's description.
+struct Block {
+  // The image tiles of the block.
+  product::Zone zone;
+  // Its passes, [first, end).
+  film::PassBatch passes{};
+
+  // Whether the block holds no pass of any image tile.
+  [[nodiscard]] bool IsEmpty() const {
+    return zone.IsEmpty() || passes.IsEmpty();
+  }
+};
 
 // How many passes each feed of one frame of a render node holds and still hands
 // out, by the feed's product. A device whose feed holds nothing asks the board

@@ -50,6 +50,7 @@
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -73,6 +74,10 @@ struct ProductFrameState {
   // Where each pass of the product is: not handed out yet, held by a
   // render node, returned, or folded. HandOut makes it.
   std::unique_ptr<contract::pass::PassLedger> ledger;
+  // The zone of the whole image of the product's window, the one zone that
+  // its ledger hands out (include/umbra/contract/product/image_tiles.h).
+  // HandOut sets it.
+  contract::product::Zone zone;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
   contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;

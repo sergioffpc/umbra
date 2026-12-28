@@ -55,6 +55,8 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
@@ -171,12 +173,13 @@ base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
   base::quantity::PassTotal passes;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
-    const contract::film::PassRanges returned =
+    const contract::film::ZonePasses returned =
         product_frame->ledger->Return(number);
-    passes += base::quantity::TotalOf(returned.passes());
-    if (returned.passes() > base::quantity::PassCount()) {
+    passes += contract::film::TotalPasses(returned);
+    if (!returned.IsEmpty()) {
       UMBRA_LOG_DEBUG(kCluster, "returned: {}, {} passes of {}", member.Name(),
-                      returned.passes(), product_frame->product.file);
+                      contract::film::TotalPasses(returned),
+                      product_frame->product.file);
     }
     product_frame->progress.Lost(number);
     if (product_frame->product_film != nullptr) {
@@ -216,13 +219,17 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
         std::format("passes lost of {} that its film arriving holds",
                     (*product_frame)->product.file));
   }
-  const contract::film::PassRanges returned =
-      (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
+  const contract::film::ZonePasses returned =
+      (*product_frame)
+          ->ledger->Return(
+              member.figures.number,
+              contract::film::ZonePasses((*product_frame)->zone, lost->ranges));
   (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
   UMBRA_LOG_DEBUG(kCluster, "lost: {}, {} passes of {} returned", member.Name(),
-                  returned.passes(), (*product_frame)->product.file);
+                  contract::film::TotalPasses(returned),
+                  (*product_frame)->product.file);
   AnswerWaitingRequests();
-  return base::quantity::TotalOf(returned.passes());
+  return contract::film::TotalPasses(returned);
 }
 
 std::expected<void, Fault> FramePasses::Answer(
@@ -272,10 +279,10 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::film::PassBatch passes = product_frame->ledger->Take(
+    const contract::pass::Block block = product_frame->ledger->Take(
         member.figures.number, BlockSize(member, *product_frame));
-    if (!passes.IsEmpty()) {
-      Hand(member, *product_frame, passes);
+    if (!block.IsEmpty()) {
+      Hand(member, *product_frame, block);
       return product_frame.get();
     }
   }
@@ -326,7 +333,7 @@ base::quantity::PassCount FramePasses::BlockSize(
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
-                       contract::film::PassBatch passes) {
+                       const contract::pass::Block& block) {
   const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
@@ -334,10 +341,10 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
   const FilmInterval& interval = member.film_interval;
   UMBRA_LOG_DEBUG(
       kCluster,
-      "assign: {}, frame {}, product {}, passes {} to {}, {}, T {:.3g} s; "
-      "{} left",
-      member.Name(), frame_, product_frame.figures.product, passes.first,
-      passes.end,
+      "assign: {}, frame {}, product {}, image tiles {} to {}, passes {} to "
+      "{}, {}, T {:.3g} s; {} left",
+      member.Name(), frame_, product_frame.figures.product, block.zone.first,
+      block.zone.end, block.passes.first, block.passes.end,
       rate == pace_->rates.end()
           ? std::string("no rate yet")
           : std::format("at {:.3g} passes/s", rate->second),
@@ -349,7 +356,8 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
                                      .frame = frame_,
                                      .product = product_frame.figures.product,
                                  },
-                             .passes = passes,
+                             .zone = block.zone,
+                             .passes = block.passes,
                              .film_interval = BlockIntervalOf(interval),
                          });
 }
@@ -453,7 +461,9 @@ std::expected<void, Fault> FramePasses::Begin(
   // The render node holds only passes the ledger handed it, and that no
   // film has folded. A film of any other pass would fold a pass another
   // render node holds, or one folded already.
-  auto begun = into.ledger->IsHolding(member.figures.number, head->ranges)
+  auto begun = into.ledger->IsHolding(
+                   member.figures.number,
+                   contract::film::ZonePasses(into.zone, head->ranges))
                    ? into.product_film->Begin(member.figures.number,
                                               head->ranges, head->floats)
                    : std::expected<void, Error>(std::unexpected(
@@ -506,7 +516,8 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.product_film->folded().passes(),
                   into.wanted, into.product_film->films(), member.Name());
-  into.ledger->Folded(number, into.arriving);
+  into.ledger->Folded(number,
+                      contract::film::ZonePasses(into.zone, into.arriving));
   NodeMeasures& measures = measures_->TakingOf(member).measures;
   measures.passes += base::quantity::TotalOf(into.arriving.passes());
   measures.films += contract::film::PartialFilmCount(1);

@@ -12,8 +12,9 @@ The passes of a product are counted on the coordinator node, the process that
 directs the render. The devices that render them are on the render nodes, which
 are other processes. A pass goes this way:
 
-1. The coordinator node's ledger gives a render node a block of passes, and
-   writes down who holds them (`PassLedger`).
+1. The coordinator node's ledger gives a render node a block: a zone of the
+   image and a range of passes, and writes down who holds them
+   (`PassLedger`). Every zone of a run is the whole image.
 2. The render node's feed holds the block (`BlockFeed`).
 3. A device takes a batch of passes from the feed, and renders it
    (`PassCounter::ForEachBatch`). The device chooses the batch's size
@@ -66,12 +67,12 @@ Public headers (`include/umbra/contract/pass/`):
   and `FeedIdle`, what a device does before it waits for some.
 - `idle_call.h`: `IdleCall`, the `FeedIdle` of the loop. It hands the device's
   film over, and times the wait.
-- `blocks.h`: `BlockFeed`, the feed that holds a render node's blocks of
-  passes, and `FeedBoard`, which tells a device that finds its feed empty
-  whether another feed of the frame holds passes. This file owns what a block
-  is.
-- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is: not
-  handed out, held by a render node, returned, or folded.
+- `blocks.h`: `Block`, a zone and a range of passes; `BlockFeed`, the feed
+  that holds a render node's blocks of passes; and `FeedBoard`, which tells a
+  device that finds its feed empty whether another feed of the frame holds
+  passes. This file owns what a block is.
+- `pass_ledger.h`: `PassLedger`, where each pass of each zone of a product
+  frame is: not handed out, held by a render node, returned, or folded.
 - `product_passes.h`: `PartialFilms`, which merges the devices' films into the
   partial films that a render node sends, and `ProductPasses`, through which a
   render gets its feeds and sends its films. This file owns what a partial film

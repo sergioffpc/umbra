@@ -83,6 +83,14 @@ bool Contains(const ZonePasses& whole, const ZonePasses& part) {
   });
 }
 
+base::quantity::PassTotal TotalPasses(const ZonePasses& set) {
+  base::quantity::PassTotal total;
+  for (const ZoneRanges& held : set.zones()) {
+    total += base::quantity::TotalOf(held.ranges.passes());
+  }
+  return total;
+}
+
 base::quantity::PassCount LeastPasses(const ZonePasses& set,
                                       product::Zone image) {
   // The zones are sorted and apart, so they cover `image` when each starts

@@ -76,6 +76,7 @@
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/film_schedule.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
@@ -125,6 +126,7 @@ void FrameFeeds::Begin(base::quantity::FrameIndex frame,
   }
   film_feeds_.resize(feeds_.size());
   given_.assign(feeds_.size(), base::quantity::PassCount());
+  zones_.assign(feeds_.size(), std::nullopt);
   asking_ = Asking::kNo;
   commit_ = Commit::kPending;
   fit_ = 0;
@@ -149,6 +151,19 @@ void FrameFeeds::StartFilmClocks() {
   }
 }
 
+namespace {
+
+// Whether `block` may join the blocks of its product, whose zone is `zone`,
+// none before the first block. An empty block ends the product, whatever its
+// zone. Another block has to be of the zone of the first, since the devices
+// render the whole image.
+bool IsOfZone(const std::optional<contract::product::Zone>& zone,
+              const protocol::PassBlock& block) {
+  return block.passes.IsEmpty() || !zone.has_value() || *zone == block.zone;
+}
+
+}  // namespace
+
 void FrameFeeds::Give(const protocol::PassBlock& block) {
   {
     const std::scoped_lock lock(mutex_);
@@ -159,7 +174,8 @@ void FrameFeeds::Give(const protocol::PassBlock& block) {
         block.product.product.Position() >= feeds_.size() ||
         block.passes.size().Value() >
             std::numeric_limits<std::uint32_t>::max() -
-                given_.at(block.product.product.Position()).Value()) {
+                given_.at(block.product.product.Position()).Value() ||
+        !IsOfZone(zones_.at(block.product.product.Position()), block)) {
       UMBRA_LOG_DEBUG(kCluster, "a block of frame {}, product {} dropped",
                       block.product.frame, block.product.product);
       return;
@@ -176,6 +192,7 @@ void FrameFeeds::Give(const protocol::PassBlock& block) {
       StartFilmClocks();
     }
     given_.at(block.product.product.Position()) += block.passes.size();
+    zones_.at(block.product.product.Position()) = block.zone;
     asking_ = Asking::kNo;
     feeds_.at(block.product.product.Position())->blocks().Give(block.passes);
     NudgeBesides(block.product.product);

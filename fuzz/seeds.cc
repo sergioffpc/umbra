@@ -446,6 +446,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "block", MessageKind::kBlock,
                   network::protocol::PassBlock{
                       .product = product,
+                      .zone = {.first = base::quantity::ImageTileIndex(0),
+                               .end = base::quantity::ImageTileIndex(510)},
                       .passes = Passes(4, 8),
                       .film_interval = network::protocol::kFirstFilmInterval});
   WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,

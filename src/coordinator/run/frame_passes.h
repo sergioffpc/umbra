@@ -59,6 +59,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/pass/blocks.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/network/protocol/protocol.h"
@@ -246,10 +247,10 @@ class FramePasses {
   [[nodiscard]] base::quantity::PassCount BlockSize(
       const Member& member, const ProductFrameState& product_frame) const;
 
-  // Sends `member` the block `passes` of `product_frame`'s product, with the
+  // Sends `member` the block `block` of `product_frame`'s product, with the
   // render node's T. The rate of the first film counts from the first block.
   void Hand(Member& member, ProductFrameState& product_frame,
-            contract::film::PassBatch passes);
+            const contract::pass::Block& block);
 
   // Ends `product_frame`'s product, of which every pass is folded. Sends every
   // render node an empty block of it, and answers the requests that wait. A
