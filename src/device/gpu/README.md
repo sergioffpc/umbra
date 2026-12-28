@@ -75,13 +75,17 @@ Public headers (`include/umbra/device/gpu/`):
     module's messages then show as the `gpu` component's.
   - Through the table, the module describes every GPU, usable or not. It
     creates and destroys a device on a GPU, and commits a change set to it. It
-    prepares the render of a product, renders a batch of its passes, and copies
-    its film to the host. It gives the figures of a device's last commit, and
-    the GPU's live figures.
+    hands the device a frame's guiding field. It prepares the render of a
+    product, renders a batch of its passes, traces a batch of a learning phase,
+    and copies its film to the host. It gives the figures of a device's last
+    commit, and the GPU's live figures.
   - The change set crosses as the view of plain data that
     `umbra/contract/prim/change_set.h` describes. The module reads it only
-    during the call. The figures cross as the plain `CommitFigures` of
-    `umbra/contract/metric/commit_figures.h`, into the loader's memory.
+    during the call. So does the guiding field, as the view of
+    `umbra/render/backend/guiding/guiding_field.h`. The figures cross as the
+    plain `CommitFigures` of `umbra/contract/metric/commit_figures.h`, into the
+    loader's memory. The light samples of a learning phase cross into a span of
+    the loader's memory, which the loader sizes for every sample of the batch.
   - A call's status is a message and an outcome. The outcome tells out of
     memory (`kOutOfMemory`, as the CUDA and OptiX bridges word it) from other
     failures. The loader turns out of memory into `kResourceExhausted`.
@@ -111,7 +115,11 @@ first renders. The module describes the GPUs, and which of them are usable:
 | `pipeline.h` | The OptiX pipeline and its shader binding table |
 | `paths.h` | The paths, their queues and the stages |
 | `launch.h` | The parameters that every launch of a batch reads |
+| `field.h` | The device's copy of the guiding field |
+| `learning.h` | The records that the paths of a learning phase keep |
 | `wavefront.cu` | The programs that run on the GPU |
+| `optix_values.cuh` | How the programs carry points, vectors and transforms into OptiX and back |
+| `learning_records.cuh` | What the stages of a learning render do to keep their light samples |
 | `render.h` | The render of a product: the launches of a batch, and the device film |
 | `nvml.h` | The GPU's live figures: its memory, its load and its slowdown |
 | `accounts.h` | What the bytes of the GPU's memory are for |
@@ -224,6 +232,25 @@ that the device holds (`AppendEmitters`). The scene's bounding sphere, which a
 distant light and the dome need, comes from the IAS's bounds, which its build
 emits. Each record of a light's instance in the IAS names the emitter of that
 instance, so a path that meets a light's shape finds its emitter.
+
+### Path guiding
+
+A device that holds a guiding field draws its bounces as a CPU device does
+(`umbra/render/backend/integrator/guided_bsdf.h`):
+
+- `Device::Guide` copies the field's arrays into the GPU's memory, and then a
+  `GuidingField` whose views point at those copies (`backend/field.h`). Every
+  launch's parameters hold its address, and the shading reads it with the
+  single-source reader of `src/render/backend/guiding`. The field counts with
+  the films, and the next commit drops it.
+- `Device::Learn` traces the passes of a learning phase's small image
+  (`backend/learning.h`). Each path keeps a record of each of its first
+  `kMostSampledBounces` bounces, in the GPU's memory. The gathering turns the
+  records into light samples with the math that the CPU devices share
+  (`umbra/render/backend/integrator/light_samples.h`), and the host copies
+  them out once the batch is done. The CPU trains the field from them.
+- A device that cannot copy the field fails its `Guide`, and the render stops,
+  as for a learning phase that fails.
 
 A GPU device writes the color, depth, normal and albedo that the CPU devices
 write. A CPU device and a GPU device draw the same samples and call the same

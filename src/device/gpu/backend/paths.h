@@ -281,6 +281,9 @@ struct BatchTally {
   std::uint64_t bounce_rays = 0;
   // The shadow rays the batch traced.
   std::uint64_t shadow_rays = 0;
+  // The light samples that a learning render kept (learning.h). Stage 7's
+  // threads add them atomically.
+  std::uint64_t light_samples = 0;
 };
 
 // The counts that the stages share in the GPU's memory: how long each queue is,

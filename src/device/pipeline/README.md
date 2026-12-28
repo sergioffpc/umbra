@@ -71,8 +71,8 @@ Public headers (`include/umbra/device/pipeline/`):
   whether the device may sit out when it fails as it renders: a GPU may, and a
   CPU device may not. `Device::last_commit` gives the figures that the device
   counted of its last commit, and `Device::live` what it says of itself now.
-  `Device::Guide` hands the device the frame's guiding field, which a GPU
-  device ignores.
+  `Device::Guide` hands the device the frame's guiding field, and
+  `Device::Learn` traces a pass of a learning phase's small image.
 - `device_threads.h`: `OnEachDevice`, which runs one piece of work on every
   device at the same time, each on a host thread of its own. Once every device
   is done, it reports the first failure in the devices' order.

@@ -269,7 +269,7 @@ TEST(CpuDeviceMemoryTest, CountsTheGuidingFieldWithTheFilmsUntilTheNextCommit) {
   const base::quantity::Bytes unguided =
       device.last_commit().held_by_kind.at(kFilms);
 
-  device.Guide(&*arrays);
+  ASSERT_TRUE(device.Guide(&*arrays).has_value());
   const contract::metric::CommitFigures guided = device.last_commit();
   ASSERT_TRUE(device.Commit(unchanged).has_value());
 

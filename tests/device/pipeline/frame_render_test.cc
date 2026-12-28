@@ -181,9 +181,11 @@ class PassDevice final : public Device {
     return {};
   }
 
-  void Guide(const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
-             /*field*/) override {
+  [[nodiscard]] std::expected<void, Error> Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE /*field*/)
+      override {
     calls_.emplace_back("guide");
+    return {};
   }
 
   [[nodiscard]] std::expected<void, Error> Render(
@@ -376,8 +378,7 @@ class RecordedEvents final : public ProductEvents {
       return std::unexpected(
           Error(ErrorCode::kUnavailable, "the learning phase failed"));
     }
-    device.Guide(nullptr);
-    return {};
+    return device.Guide(nullptr);
   }
   void SitsOut(Device& device) override {
     const std::scoped_lock lock(mutex_);

@@ -24,6 +24,10 @@
 //       Then wait, once.
 // 4. Copy the device film. Copy each plane's rows into host memory, at the same
 //    offsets, then wait for the copies.
+// 5. Trace a batch of a learning phase (learning.h): grow the records of the
+//    paths and the output of their samples when they are too small, render
+//    the batch as in 3, with the records' addresses in the parameters, then
+//    copy the samples that the batch kept into host memory, and wait, once.
 
 #include "render.h"
 
@@ -46,6 +50,7 @@
 
 #include "accounts.h"
 #include "launch.h"
+#include "learning.h"
 #include "paths.h"
 #include "pipeline.h"
 #include "support.h"
@@ -56,10 +61,12 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/integrator/pixel_sums.h"
 #include "umbra/render/backend/sampler/sampler.h"
@@ -281,6 +288,7 @@ LaunchParams Renderer::ParamsOf(
       .base_color_count = scene.base_color_count,
       .instance_emitters = scene.instance_emitters,
       .emitters = scene.emitters,
+      .field = scene.field,
       .film = film_.address(),
       .layout = layout,
       .window = frame.image.window,
@@ -288,6 +296,7 @@ LaunchParams Renderer::ParamsOf(
       .passes = {},
       .rendered = {},
       .paths = LayOutPaths(paths_, control_),
+      .learning = {},
   };
 }
 
@@ -311,6 +320,35 @@ Result<void> Renderer::LaunchWave(std::uint32_t samples, std::uint64_t pixels,
       .and_then([&] { return launch(Stage::kGather, leads); });
 }
 
+Result<void> Renderer::QueueBatch(const contract::film::PassBatch& batch,
+                                  base::quantity::PassCount rendered,
+                                  QueuedBatch& queued_batch,
+                                  cudaStream_t stream) {
+  const contract::product::PixelWindow& window = launch_.window;
+  launch_.passes = batch;
+  launch_.rendered = rendered;
+  queued_batch.params = {launch_};
+  const auto pixels = static_cast<std::uint64_t>(window.width()) *
+                      static_cast<std::uint64_t>(window.height());
+  const std::uint64_t total = pixels * batch.size().Value();
+  // Everything below only joins the stream's queue, which runs it in order.
+  // The copies read the parameters and write the tally of `queued_batch`
+  // when their turn comes. So it lives until the caller's wait.
+  Result<void> queued =
+      params_.Write(std::as_bytes(std::span(queued_batch.params)), {}, stream)
+          .and_then([&] { return control_.Zero(stream); });
+  for (std::uint64_t first = 0; queued.has_value() && first < total;) {
+    const std::uint32_t samples = WaveSamples(first, pixels, total);
+    queued = LaunchWave(samples, pixels, stream);
+    first += samples;
+  }
+  return queued.and_then([&] {
+    return control_.Read(std::as_writable_bytes(std::span(queued_batch.tally)),
+                         base::quantity::Bytes(offsetof(WaveControl, tally)),
+                         stream);
+  });
+}
+
 Result<RenderedBatch> Renderer::RenderPasses(
     const contract::film::PassBatch& batch, base::quantity::PassCount rendered,
     cudaStream_t stream) {
@@ -318,40 +356,109 @@ Result<RenderedBatch> Renderer::RenderPasses(
     return std::unexpected(
         std::string("cannot render passes: no product is prepared"));
   }
-  const contract::product::PixelWindow& window = launch_.window;
-  if (batch.IsEmpty() || window.IsEmpty()) {
+  if (batch.IsEmpty() || launch_.window.IsEmpty()) {
     return RenderedBatch();
   }
-  launch_.passes = batch;
-  launch_.rendered = rendered;
-  const std::array params = {launch_};
-  const auto pixels = static_cast<std::uint64_t>(window.width()) *
-                      static_cast<std::uint64_t>(window.height());
-  const std::uint64_t total = pixels * batch.size().Value();
-  // Everything below only joins the stream's queue, which runs it in order. The
-  // copies read `params` and write `tally` when their turn comes. So both must
-  // live until the wait at the end.
-  std::array<BatchTally, 1> tally{};
-  Result<void> queued =
-      params_.Write(std::as_bytes(std::span(params)), {}, stream).and_then([&] {
-        return control_.Zero(stream);
-      });
-  for (std::uint64_t first = 0; queued.has_value() && first < total;) {
-    const std::uint32_t samples = WaveSamples(first, pixels, total);
-    queued = LaunchWave(samples, pixels, stream);
-    first += samples;
-  }
-  return queued
-      .and_then([&] {
-        return control_.Read(
-            std::as_writable_bytes(std::span(tally)),
-            base::quantity::Bytes(offsetof(WaveControl, tally)), stream);
-      })
+  // A render of an image keeps no light sample.
+  launch_.learning = {};
+  QueuedBatch queued;
+  return QueueBatch(batch, rendered, queued, stream)
       .and_then([&] {
         return base::bridge::cuda::Synchronize(stream,
                                                "cannot render the passes");
       })
-      .transform([&] { return TypedCounts(tally.front()); });
+      .transform([&] { return TypedCounts(queued.tally.front()); });
+}
+
+Result<void> Renderer::PrepareLearning(std::uint64_t total) {
+  using render::backend::integrator::BounceRecord;
+  const std::uint64_t paths = LearningPaths(total);
+  const std::uint64_t room = LearningRoom(total);
+  const base::bridge::cuda::BufferAccount account =
+      AccountOf(contract::metric::MemoryKind::kPaths);
+  return Reserve(records_,
+                 base::quantity::BytesOf<BounceRecord>(
+                     paths * contract::pass::kMostSampledBounces),
+                 account)
+      .and_then([&] {
+        return Reserve(recorded_, base::quantity::BytesOf<std::uint32_t>(paths),
+                       account);
+      })
+      .and_then([&] {
+        return Reserve(
+            samples_,
+            base::quantity::BytesOf<contract::pass::LightSample>(room),
+            account);
+      })
+      .transform([&] {
+        launch_.learning = {
+            .records = static_cast<BounceRecord*>(
+                base::bridge::cuda::PointerOf(records_.address())),
+            .recorded = static_cast<std::uint32_t*>(
+                base::bridge::cuda::PointerOf(recorded_.address())),
+            .samples = static_cast<contract::pass::LightSample*>(
+                base::bridge::cuda::PointerOf(samples_.address())),
+            .room = room,
+        };
+      });
+}
+
+Result<LearnedBatch> Renderer::Learn(
+    const contract::film::PassBatch& batch,
+    std::span<contract::pass::LightSample> samples, cudaStream_t stream) {
+  if (!pipeline_.has_value()) {
+    return std::unexpected(std::string("cannot learn: no product is prepared"));
+  }
+  const contract::product::PixelWindow& window = launch_.window;
+  if (batch.IsEmpty() || window.IsEmpty()) {
+    return LearnedBatch();
+  }
+  const std::uint64_t total = static_cast<std::uint64_t>(window.width()) *
+                              static_cast<std::uint64_t>(window.height()) *
+                              batch.size().Value();
+  if (samples.size() < LearningRoom(total)) {
+    return std::unexpected(
+        std::format("cannot keep {} light samples in room for {}",
+                    LearningRoom(total), samples.size()));
+  }
+  QueuedBatch queued;
+  Result<std::uint64_t> kept =
+      PrepareLearning(total)
+          .and_then([&] {
+            return QueueBatch(batch, base::quantity::PassCount(), queued,
+                              stream);
+          })
+          .and_then([&] { return CopySamples(queued, samples, stream); });
+  // The products rendered next keep no light sample.
+  launch_.learning = {};
+  return kept.transform([&](std::uint64_t count) {
+    return LearnedBatch{
+        .rendered = TypedCounts(queued.tally.front()),
+        .kept = contract::pass::LightSampleCount(count),
+    };
+  });
+}
+
+Result<std::uint64_t> Renderer::CopySamples(
+    const QueuedBatch& queued, std::span<contract::pass::LightSample> samples,
+    cudaStream_t stream) {
+  // The samples that stage 7 kept, once the batch is traced. It keeps no more
+  // than the room it has.
+  std::uint64_t kept = 0;
+  return base::bridge::cuda::Synchronize(
+             stream, "cannot trace the passes of a learning phase")
+      .and_then([&] {
+        kept =
+            std::min(queued.tally.front().light_samples, launch_.learning.room);
+        return samples_.Read(std::as_writable_bytes(
+                                 samples.first(static_cast<std::size_t>(kept))),
+                             {}, stream);
+      })
+      .and_then([&] {
+        return base::bridge::cuda::Synchronize(
+            stream, "cannot copy the light samples into host memory");
+      })
+      .transform([&] { return kept; });
 }
 
 Result<void> Renderer::CopyFilm(std::span<float> film,

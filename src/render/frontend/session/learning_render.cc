@@ -89,8 +89,7 @@ std::expected<void, Error> LearningRender::Guide(
     const GuidanceStep step = guidance_->Await(done);
     done = step.number;
     if (step.kind == GuidanceStep::Kind::kStop) {
-      device.Guide(nullptr);
-      return {};
+      return device.Guide(nullptr);
     }
     if (auto handed = HandIfOther(device, step.field, held);
         !handed.has_value() || step.kind == GuidanceStep::Kind::kRender) {
@@ -292,8 +291,9 @@ std::expected<void, Error> LearningRender::HandField(
         field.error().code(), std::format("the guiding field does not read: {}",
                                           field.error().message())));
   }
-  device.Guide(*field);
-  return {};
+  // A device that cannot copy the field halts the render, which stops the
+  // phase (ProductEvents::Guide).
+  return device.Guide(*field);
 }
 
 }  // namespace umbra::render::frontend::session

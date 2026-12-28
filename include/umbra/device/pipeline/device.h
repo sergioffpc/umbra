@@ -171,8 +171,11 @@ class Device {
   // it. The frame pipeline calls Guide after Commit and before the frame's
   // first Render (ProductEvents::Guide, in
   // include/umbra/device/pipeline/frame_render.h). By default the device
-  // ignores the field, and renders as without one. A GPU device does so.
-  virtual void Guide(
+  // ignores the field, and renders as without one. Fails with the cause when
+  // the device cannot copy the field, as a GPU without the memory for it. The
+  // device then holds no field, and the render stops, as for a learning phase
+  // that fails (ProductEvents::Guide).
+  [[nodiscard]] virtual std::expected<void, base::core::Error> Guide(
       const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field);
 
   // Traces the passes `passes` of the small image of a learning phase, which
@@ -187,8 +190,7 @@ class Device {
   // frame pipeline's caller calls Learn on the device's thread, after Commit
   // and before the frame's first Render. It is off the hot path, so it may
   // allocate the samples' array, once, before it traces. Fails with
-  // kFailedPrecondition by default, for a device that keeps no light sample:
-  // a GPU device does so.
+  // kFailedPrecondition by default, for a device that keeps no light sample.
   [[nodiscard]] virtual std::expected<std::vector<contract::pass::LightSample>,
                                       base::core::Error>
   Learn(const contract::product::FrameParameters& frame,

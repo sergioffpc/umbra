@@ -766,9 +766,9 @@ image that it computes there too, in its **device film**:
   batch of the product (`include/umbra/contract/film/host_film.h`).
 - Between its commit and its first product, a device may take the frame's
   **guiding field**, which says from which directions light reaches each part of
-  the scene (`Device::Guide`). A CPU device copies it into its node's memory,
-  counts it with its film, and keeps it fixed until the next commit drops it. A
-  GPU device ignores it. The frame pipeline asks for the field after the commit
+  the scene (`Device::Guide`). A CPU device copies it into its node's memory, and
+  a GPU device into the GPU's. Each counts it with its film, and keeps it fixed
+  until the next commit drops it. The frame pipeline asks for the field after the commit
   is counted, so a device may wait for it while the host syncs the next frame
   (`ProductEvents::Guide`). The render frontend's learning render
   (`src/render/frontend/session/learning_render.h`) answers it: it traces the
@@ -820,7 +820,7 @@ one step, a **wavefront stage**, before the next:
    the path. Where a ray meets a surface, choose a point on a light, and
    compute how much of its light the surface sends on. Then draw the direction
    in which the path goes on, unless Russian roulette ends it, a random draw
-   that stops paths of little light. On a CPU device that holds a guiding
+   that stops paths of little light. On a device that holds a guiding
    field, half of these directions come from the field, times the cosine with
    the surface's normal, and half from the material. Both the light and the
    direction are weighed by the density of that mix, and roulette judges the

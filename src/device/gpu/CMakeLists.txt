@@ -20,6 +20,7 @@ umbra_add_module(
   contract::prim
   contract::product
   device::pipeline
+  render::backend::guiding
   LINK
   ${CMAKE_DL_LIBS})
 # Reported with the GPU module, apart from the rest (UmbraCoverage.cmake).

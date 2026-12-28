@@ -1747,9 +1747,10 @@ class SuspendingDevice final : public device::pipeline::Device {
     return inner_.last_commit();
   }
 
-  void Guide(const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
-                 field) override {
-    inner_.Guide(field);
+  std::expected<void, base::core::Error> Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+          field) override {
+    return inner_.Guide(field);
   }
 
   std::expected<std::vector<contract::pass::LightSample>, base::core::Error>

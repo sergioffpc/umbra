@@ -36,6 +36,12 @@
 //    e. When a launch or a copy fails, it tells the counter the passes lost
 //       with its film, so that other devices render them. The GPU then sits out
 //       the rest of the run (include/umbra/device/pipeline/frame_render.h).
+// 5. Guide has the module copy the frame's guiding field into the GPU's
+//    memory, or drop it, and hand back the figures that count it.
+// 6. Learn has the module prepare the small image of a learning phase, trace
+//    its passes, and copy their light samples into a vector that the loader
+//    makes with room for all of them. It copies the GPU's film when the small
+//    image has vars.
 
 #include "umbra/device/gpu/module.h"
 
@@ -56,6 +62,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -70,11 +77,15 @@
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -224,6 +235,53 @@ class ModuleBackedDevice final : public pipeline::Device {
 
   [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
     return last_commit_;
+  }
+
+  // Has the module copy the field's arrays into the GPU's memory, or drop
+  // the field the GPU holds. Then it has the module hand back the last
+  // commit's figures again, which count the field among the films. Fails
+  // when the module cannot copy the field, and the GPU then holds none.
+  [[nodiscard]] std::expected<void, Error> Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+          field) override {
+    const std::optional<render::backend::guiding::GuidingField> view =
+        field == nullptr ? std::nullopt : std::optional(field->View());
+    auto guided =
+        ResultOf(api_->guide(held_, view.has_value() ? &*view : nullptr));
+    api_->commit_figures(held_, &last_commit_);
+    return guided;
+  }
+
+  // Has the module prepare the small image that `frame` describes, and trace
+  // `passes` of it, into a vector with room for every sample the passes may
+  // keep. Then it copies the GPU's film into `film`, when `frame` has vars.
+  [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>, Error>
+  Learn(const contract::product::FrameParameters& frame,
+        const contract::film::PassBatch& passes,
+        std::span<float> film) override {
+    if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
+        !prepared.has_value()) {
+      return std::unexpected(prepared.error());
+    }
+    const contract::product::PixelWindow& window = frame.image.window;
+    const std::size_t room =
+        static_cast<std::size_t>(std::max(window.width(), 0)) *
+        static_cast<std::size_t>(std::max(window.height(), 0)) *
+        passes.size().Value() * contract::pass::kMostSampledBounces;
+    std::vector<contract::pass::LightSample> samples(room);
+    LearnedBatch learned;
+    if (auto traced = ResultOf(api_->learn(held_, passes, samples, &learned));
+        !traced.has_value()) {
+      return std::unexpected(traced.error());
+    }
+    samples.resize(static_cast<std::size_t>(learned.kept.Value()));
+    if (!frame.vars.empty()) {
+      if (auto copied = ResultOf(api_->copy_film(held_, film));
+          !copied.has_value()) {
+        return std::unexpected(copied.error());
+      }
+    }
+    return samples;
   }
 
   // A GPU that fails as it renders sits out the rest of the run. CUDA or

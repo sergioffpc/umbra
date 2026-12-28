@@ -260,10 +260,10 @@ const MadeDevice& GuidedDevice(pipeline::RenderedScene scene) {
   MadeDevice device = MakeCommitted(scene, kImageTileSize.x());
   if (device.has_value()) {
     auto field = TrainedField();
-    if (field.has_value()) {
-      (*device)->Guide(&*field);
-    } else {
+    if (!field.has_value()) {
       device = std::unexpected(field.error());
+    } else if (auto guided = (*device)->Guide(&*field); !guided.has_value()) {
+      device = std::unexpected(guided.error());
     }
   }
   return devices->emplace(scene, std::move(device)).first->second;

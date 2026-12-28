@@ -216,7 +216,7 @@ std::expected<void, Error> CpuDevice::Commit(
   return status;
 }
 
-void CpuDevice::Guide(
+std::expected<void, Error> CpuDevice::Guide(
     const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
@@ -231,6 +231,7 @@ void CpuDevice::Guide(
   state.last_commit.held_by_kind =
       CountDevice(render, state.embree_memory.bytes());
   state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
+  return {};
 }
 
 contract::metric::CommitFigures CpuDevice::last_commit() const {

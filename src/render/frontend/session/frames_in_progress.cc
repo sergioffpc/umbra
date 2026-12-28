@@ -295,8 +295,7 @@ void FrameInProgress::Hold(device::pipeline::FramePipeline& pipeline,
 std::expected<void, base::core::Error> FrameInProgress::Guide(
     device::pipeline::Device& device) {
   if (learning_ == nullptr) {
-    device.Guide(nullptr);
-    return {};
+    return device.Guide(nullptr);
   }
   return learning_->Guide(device);
 }

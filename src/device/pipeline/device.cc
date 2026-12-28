@@ -26,8 +26,10 @@ namespace umbra::device::pipeline {
 
 Device::~Device() = default;
 
-void Device::Guide(
-    const render::backend::guiding::FieldArrays* UMBRA_NULLABLE /*field*/) {}
+std::expected<void, base::core::Error> Device::Guide(
+    const render::backend::guiding::FieldArrays* UMBRA_NULLABLE /*field*/) {
+  return {};
+}
 
 std::expected<std::vector<contract::pass::LightSample>, base::core::Error>
 Device::Learn(const contract::product::FrameParameters& /*frame*/,

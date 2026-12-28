@@ -47,6 +47,17 @@
 //
 // Two more tests look at the GPU's memory: a second render allocates nothing,
 // and the bytes held by kind sum to all the bytes held.
+//
+// The guided renders (include/umbra/render/backend/integrator/guided_bsdf.h)
+// take a guiding field that Open PGL trains, through its bridge, on the light
+// samples that a CPU device keeps of the scene in a learning phase:
+//
+// 6. A GPU keeps the light samples of a learning phase that a CPU keeps, and
+//    leaves the colors of its small image in the film it is given.
+// 7. Guided by the same field, the GPU renders the light of the CPU, and an
+//    image whose mean is that of its unguided image.
+// 8. The GPU counts the field's bytes among its films, until the next commit
+//    drops it.
 
 #include "umbra/device/gpu/module.h"
 
@@ -57,9 +68,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <iterator>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -67,6 +80,7 @@
 
 #include "device_agreement.h"
 #include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
@@ -79,6 +93,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -86,6 +101,7 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -889,6 +905,317 @@ TEST(GpuRenderTest, CountsTheRaysOfTheCpuDevice) {
   // The paths bounce, and sample lights.
   EXPECT_GT(expected.bounce, contract::pass::RayCount(0));
   EXPECT_GT(expected.shadow, contract::pass::RayCount(0));
+}
+
+// The frame of a small image of `side` × `side` pixels, through the scene's
+// camera, as a learning phase traces it, with the vars `vars`.
+contract::product::FrameParameters SmallImage(
+    std::int32_t side, std::span<const contract::product::FilmVar> vars) {
+  return {
+      .number = base::quantity::FrameIndex(0),
+      .shutter = {},
+      .camera = contract::prim::CameraId{0},
+      .image = {.resolution = {side, side},
+                .window = {.first = {0, 0}, .end = {side, side}}},
+      .samples_per_pixel = base::quantity::SampleCount(kSamples),
+      .vars = vars,
+  };
+}
+
+// The side of the small images that the learning tests trace.
+constexpr std::int32_t kSmallSide = 64;
+
+// The passes of a learning phase that the learning tests trace.
+constexpr contract::film::PassBatch kLearningPasses{
+    .first = contract::pass::kLearningFirstPass,
+    .end = contract::pass::kLearningFirstPass +
+           base::quantity::PassCount(kSamples),
+};
+
+// The light samples that `device`, which holds the scene, keeps of
+// kLearningPasses of the small image, and the colors that it leaves in
+// `film` when `vars` asks for them.
+std::vector<contract::pass::LightSample> LearnOn(
+    pipeline::Device& device, std::span<const contract::product::FilmVar> vars,
+    std::span<float> film) {
+  auto samples =
+      device.Learn(SmallImage(kSmallSide, vars), kLearningPasses, film);
+  EXPECT_TRUE(samples.has_value()) << samples.error().message();
+  return samples.value_or(std::vector<contract::pass::LightSample>());
+}
+
+// The sum of the light of `samples`.
+double LightOf(std::span<const contract::pass::LightSample> samples) {
+  double sum = 0.0;
+  for (const contract::pass::LightSample& sample : samples) {
+    sum += static_cast<double>(sample.light);
+  }
+  return sum;
+}
+
+namespace openpgl = base::bridge::openpgl;
+
+// The field that Open PGL trains on `samples`, inside the box of the scene.
+render::backend::guiding::FieldArrays TrainedOn(
+    std::span<const contract::pass::LightSample> samples) {
+  std::vector<openpgl::Sample> training;
+  training.reserve(samples.size());
+  for (const contract::pass::LightSample& sample : samples) {
+    training.push_back({
+        .position = sample.position,
+        .direction = base::math::Normalized(sample.direction).direction,
+        .light = sample.light,
+        .density = sample.density,
+        .distance = sample.distance,
+    });
+  }
+  auto field = openpgl::Field::Create(
+      {base::math::Pointf<base::math::World>(-11.0F, -1.0F, -11.0F),
+       base::math::Pointf<base::math::World>(11.0F, 5.0F, 11.0F)});
+  EXPECT_TRUE(field.has_value()) << field.error().message();
+  const auto trained = field->Train(training);
+  EXPECT_TRUE(trained.has_value()) << trained.error().message();
+  const auto bytes = field->Export();
+  EXPECT_TRUE(bytes.has_value()) << bytes.error().message();
+  auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, openpgl::kLargestKappa);
+  EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
+  return std::move(*arrays);
+}
+
+// A CPU device that holds `changes`, on node 0.
+std::unique_ptr<cpu::CpuDevice> CommittedCpu(
+    const contract::prim::ChangeSet& changes) {
+  const auto embree = base::bridge::embree::Initialize();
+  EXPECT_TRUE(embree.has_value()) << embree.error().message();
+  auto cpu = std::make_unique<cpu::CpuDevice>(base::identity::NumaNode{0});
+  const auto committed = cpu->Commit(changes);
+  EXPECT_TRUE(committed.has_value()) << committed.error().message();
+  return cpu;
+}
+
+// The field of the scene that `cpu` holds, trained on the light samples of
+// its learning phase.
+render::backend::guiding::FieldArrays FieldOf(pipeline::Device& cpu) {
+  const std::vector<contract::pass::LightSample> samples = LearnOn(cpu, {}, {});
+  EXPECT_FALSE(samples.empty());
+  return TrainedOn(samples);
+}
+
+// The share by which the devices' counts of light samples may differ. A path
+// whose ray grazes an edge, or leaves a surface so close to it that one
+// device meets that surface again, keeps a different number of records.
+constexpr base::quantity::Fraction kSampleAgreement(0.01F);
+
+// The share by which the light of the devices' light samples may differ. A
+// few samples of paths that go elsewhere on one device carry much light.
+constexpr double kSampleLightAgreement = 0.05;
+
+// The GPU keeps the light samples that the CPU keeps of a learning phase:
+// both trace the same paths, but for a few. So their counts agree within
+// kSampleAgreement, and the light they carry within kSampleLightAgreement.
+// Each sample keeps the rules of a light sample.
+TEST(GpuGuidingTest, KeepsTheLightSamplesOfTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+
+  const std::vector<contract::pass::LightSample> expected =
+      LearnOn(*cpu, {}, {});
+  const std::vector<contract::pass::LightSample> actual = LearnOn(*gpu, {}, {});
+
+  ASSERT_FALSE(expected.empty());
+  EXPECT_LE(actual.size(), static_cast<std::size_t>(kSmallSide) * kSmallSide *
+                               kSamples * contract::pass::kMostSampledBounces);
+  const auto counted = [](std::size_t count) {
+    return static_cast<double>(count);
+  };
+  EXPECT_NEAR(
+      counted(actual.size()), counted(expected.size()),
+      static_cast<double>(kSampleAgreement.Value()) * counted(expected.size()));
+  EXPECT_GT(LightOf(expected), 0.0);
+  EXPECT_NEAR(LightOf(actual), LightOf(expected),
+              kSampleLightAgreement * LightOf(expected));
+  EXPECT_TRUE(std::ranges::all_of(actual, contract::pass::IsLightSample));
+}
+
+// A learning trace on the GPU leaves the colors of its small image in the
+// film it is given, as one on the CPU does. Their colors agree as the light
+// of two renders does.
+TEST(GpuGuidingTest, LeavesTheColorsOfTheSmallImageAsTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+  constexpr std::size_t kSmallPixels =
+      static_cast<std::size_t>(kSmallSide) * kSmallSide;
+  const std::array vars = {
+      contract::product::FilmVar{
+          .source = contract::product::VarSource::kColor,
+          .pixels = {},
+          .channels = base::quantity::ChannelCount(3),
+      },
+  };
+  // The films: the count plane, then the color plane.
+  std::vector<float> expected(4 * kSmallPixels, -1.0F);
+  std::vector<float> actual(4 * kSmallPixels, -1.0F);
+
+  std::ignore = LearnOn(*cpu, vars, expected);
+  std::ignore = LearnOn(*gpu, vars, actual);
+
+  EXPECT_TRUE(std::ranges::equal(std::span(actual).first(kSmallPixels),
+                                 std::span(expected).first(kSmallPixels)));
+  const std::vector<float> expected_color(
+      expected.begin() + static_cast<std::ptrdiff_t>(kSmallPixels),
+      expected.end());
+  const std::vector<float> actual_color(
+      actual.begin() + static_cast<std::ptrdiff_t>(kSmallPixels), actual.end());
+  EXPECT_TRUE(render::backend::integrator::testing::LightAgrees(
+      expected_color, actual_color, 3,
+      render::backend::integrator::testing::PathAgreement(kSmallPixels)));
+  EXPECT_GT(std::ranges::max(actual_color), 0.0F);
+}
+
+// Guided by the same field, the GPU's paths are the CPU's, but for the rays
+// that graze an edge. So its light matches the CPU's within kLightAgreement.
+// The field changes the image: the guided image is not the unguided one.
+TEST(GpuGuidingTest, RendersTheGuidedLightOfTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+  const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
+  const Buffers unguided = Render(*gpu);
+
+  ASSERT_TRUE(cpu->Guide(&field).has_value());
+  ASSERT_TRUE(gpu->Guide(&field).has_value());
+  const Buffers expected = Render(*cpu);
+  const Buffers actual = Render(*gpu);
+
+  EXPECT_TRUE(render::backend::integrator::testing::LightAgrees(
+      expected.color, actual.color, 3, kLightAgreement));
+  EXPECT_NE(actual.color, unguided.color);
+}
+
+// The frames over which a guided image's mean is compared with an unguided
+// one's.
+constexpr std::uint32_t kMeanFrames = 16;
+
+// How many standard errors the mean difference may lie from 0. With 16
+// frames, Student's t distribution says that a correct device lies farther
+// by chance in about one run of 6,000.
+constexpr double kMeanErrors = 5.0;
+
+// The mean of the light of `color`: of each pixel's three channels.
+double MeanLightOf(std::span<const float> color) {
+  double sum = 0.0;
+  for (const float channel : color) {
+    sum += static_cast<double>(channel);
+  }
+  return color.empty() ? 0.0 : sum / static_cast<double>(color.size());
+}
+
+// A guided image on the GPU has the mean of an unguided one. Each of
+// kMeanFrames frames draws other random numbers, so the difference between
+// the means of its two images is one estimate of the bias, independent of the
+// others, and the standard error of their mean comes from their spread. The
+// guided and unguided means are recorded, for the pull request.
+TEST(GpuGuidingTest, KeepsTheMeanOfTheUnguidedImage) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+  std::vector<double> differences;
+  double unguided_mean = 0.0;
+  double guided_mean = 0.0;
+  for (std::uint32_t frame = 0; frame < kMeanFrames; ++frame) {
+    const Product product{
+        .resolution = {64, 48}, .samples = 16, .number = frame};
+    // A commit of no change drops the field.
+    std::ignore = HeldBytes(*gpu, changes);
+    const double unguided = MeanLightOf(Render(*gpu, product).color);
+    ASSERT_TRUE(gpu->Guide(&field).has_value());
+    const double guided = MeanLightOf(Render(*gpu, product).color);
+    unguided_mean += unguided / kMeanFrames;
+    guided_mean += guided / kMeanFrames;
+    differences.push_back(guided - unguided);
+  }
+  double difference = 0.0;
+  for (const double each : differences) {
+    difference += each / kMeanFrames;
+  }
+  double squares = 0.0;
+  for (const double each : differences) {
+    squares += (each - difference) * (each - difference);
+  }
+  const double error = std::sqrt(squares / (kMeanFrames - 1.0) / kMeanFrames);
+  ::testing::Test::RecordProperty("unguided_mean",
+                                  std::format("{:.4e}", unguided_mean));
+  ::testing::Test::RecordProperty("guided_mean",
+                                  std::format("{:.4e}", guided_mean));
+  ::testing::Test::RecordProperty("standard_error",
+                                  std::format("{:.4e}", error));
+  EXPECT_GT(unguided_mean, 0.0);
+  EXPECT_NEAR(difference, 0.0, kMeanErrors * error);
+}
+
+// The GPU counts the field's bytes among its films, from Guide until the
+// next commit, which drops the field. Its kinds still sum to its bytes.
+TEST(GpuGuidingTest, CountsItsFieldWithItsFilms) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+  Render(*gpu);
+  using enum contract::metric::MemoryKind;
+  std::ignore = HeldBytes(*gpu, changes);
+  const base::quantity::Bytes unguided =
+      gpu->last_commit().held_by_kind.at(kFilms);
+
+  ASSERT_TRUE(gpu->Guide(&field).has_value());
+  const contract::metric::CommitFigures guided = gpu->last_commit();
+  std::ignore = HeldBytes(*gpu, changes);
+
+  const render::backend::guiding::GuidingField view = field.View();
+  EXPECT_GE(guided.held_by_kind.at(kFilms) - unguided,
+            base::quantity::BytesOf<std::byte>(
+                view.nodes.size_bytes() + view.regions.size_bytes() +
+                view.neighbours.size_bytes() + view.lobes.size_bytes()));
+  EXPECT_EQ(guided.held_by_kind.total(), guided.held_bytes);
+  EXPECT_EQ(gpu->last_commit().held_by_kind.at(kFilms), unguided);
 }
 
 }  // namespace

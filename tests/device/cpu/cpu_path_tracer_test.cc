@@ -356,7 +356,7 @@ class Stage {
     const auto committed = device.Commit(ChangesOf(view));
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     if (image.field != nullptr) {
-      device.Guide(image.field);
+      EXPECT_TRUE(device.Guide(image.field).has_value());
     }
     return RenderFilm(device, image, log);
   }
