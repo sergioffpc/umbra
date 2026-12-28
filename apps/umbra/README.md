@@ -650,7 +650,8 @@ For each frame that has more passes than that, the run writes two things:
 1. its checkpoint, from which the frame goes on (see
    [Suspending and cancelling a render](#suspending-and-cancelling-a-render));
 2. its images, with the names of the final ones, denoised as those are. The
-   header of each image says how many passes it holds, in `umbra:passes`.
+   header of each image says how many passes it holds, in `umbra:passes`: the
+   fewest passes that any of its pixels holds.
 
 The pass is counted from the first pass of the frame. So `--to-pass=256` after
 `--to-pass=64` renders 192 more. A frame that is far enough already renders
@@ -1415,9 +1416,11 @@ holds:
   the product, its file, and the var;
 - `umbra:resolution`: the size of the product's image;
 - `umbra:samplesPerPixel`: the samples per pixel that the product asks for;
-- `umbra:passes`: the number of passes rendered;
-- `umbra:passRanges`: which passes. `[0,36) [40,52)` means the passes 0 to 35
-  and 40 to 51, which are 48 passes;
+- `umbra:passes`: the fewest passes that a pixel holds;
+- `umbra:passRanges`: which passes, one line for each zone, a run of image tiles
+  numbered as the image tile order numbers them. `0 510: [0,36) [40,52)` means
+  the passes 0 to 35 and 40 to 51 of the image tiles 0 to 509, which are 48
+  passes;
 - `umbra:value`, on a part that holds light, such as `color`'s. It says
   `CIE XYZ`: the part's R, G and B channels then hold the three numbers of
   CIE XYZ, a standard way to write a color, and not red, green and blue.

@@ -14,7 +14,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -30,7 +30,7 @@ class FilmSender {
  public:
   // The film of `product`, of the passes of `ranges`, whose count plane is
   // `counts` and whose vars' planes are `vars` (contract::film::FilmBuffers).
-  FilmSender(ProductFrame product, contract::film::PassRanges ranges,
+  FilmSender(ProductFrame product, contract::film::ZonePasses ranges,
              std::span<const float> counts UMBRA_LIFETIME_CAPTURE_BY_THIS,
              std::span<const contract::product::FilmVar> vars
                  UMBRA_LIFETIME_CAPTURE_BY_THIS);
@@ -61,7 +61,7 @@ class FilmSender {
 
   // What the header says of the film.
   ProductFrame product_;
-  contract::film::PassRanges ranges_;
+  contract::film::ZonePasses ranges_;
   // Each plane, in order. next_ is the first plane with bytes not yet sent.
   std::vector<PlaneBytes> rest_;
   std::size_t next_ = 0;

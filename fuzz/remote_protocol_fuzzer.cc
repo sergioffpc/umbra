@@ -143,6 +143,8 @@ constexpr std::array kDecoders = {
     Decoder{
         MessageKind::kFilmSend,
         Check<network::protocol::FilmGrant, network::protocol::ReadFilmGrant>},
+    Decoder{MessageKind::kPassesLost, Check<network::protocol::PassesLost,
+                                            network::protocol::ReadPassesLost>},
     Decoder{MessageKind::kBye,
             Check<network::protocol::NodeBye, network::protocol::ReadBye>},
     Decoder{MessageKind::kHeartbeat, Check<network::protocol::NodeHeartbeat,

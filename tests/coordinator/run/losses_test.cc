@@ -172,7 +172,7 @@ std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
 // each pass folded exactly once.
 void ExpectFoldedOnce(const RunFigures& figures, std::uint32_t samples) {
   ASSERT_EQ(figures.products.size(), 1U);
-  EXPECT_EQ(figures.products.front().folded,
+  EXPECT_EQ(scripted::OneZone(figures.products.front().folded),
             contract::film::PassRanges({BatchOf(0, samples)}));
   EXPECT_EQ(figures.products.front().passes_folded.Value(), samples);
 }

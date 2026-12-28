@@ -17,8 +17,8 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -36,10 +36,10 @@ struct ProductFrameFigures {
   // RenderSettings' order.
   base::quantity::FrameIndex frame;
   base::quantity::ProductIndex product;
-  // The passes folded. They are every pass of the product, unless the run
-  // stopped the frame at an earlier one.
-  contract::film::PassRanges folded;
-  // The number of passes in `folded`.
+  // The passes folded, in each zone. They are every pass of the product,
+  // unless the run stopped the frame at an earlier one.
+  contract::film::ZonePasses folded;
+  // The fewest passes that a pixel holds in `folded`.
   base::quantity::PassCount passes_folded;
   contract::film::PartialFilmCount films;  // The partial films folded.
 };

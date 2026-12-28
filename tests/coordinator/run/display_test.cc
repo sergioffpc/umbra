@@ -50,9 +50,11 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/learning_messages.h"
@@ -140,6 +142,12 @@ def Scope "Render"
 constexpr std::uint64_t kPixels = 4 * 2;
 constexpr std::uint64_t kBeautyFloats = kPixels * 4;
 constexpr std::uint64_t kAuxFloats = kPixels;
+// The zone of every product: its whole image, the one image tile that it fits
+// in.
+constexpr contract::product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
 
 // A display that records each call. At each Update, it also records the first
 // float of the first render var, as the display shows it.
@@ -244,9 +252,11 @@ void SendFilm(network::transport::Connection& connection,
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(1)}};
-  ASSERT_TRUE(network::protocol::SendFilm(connection, product, ranges,
-                                          {.counts = counts, .vars = planes})
-                  .has_value());
+  ASSERT_TRUE(
+      network::protocol::SendFilm(connection, product,
+                                  contract::film::ZonePasses(kZone, ranges),
+                                  {.counts = counts, .vars = planes})
+          .has_value());
 }
 
 // The tests of the display. The suite initializes StageRender once, before its
@@ -372,9 +382,11 @@ void SendWideFilm(network::transport::Connection& connection,
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(channels)}};
-  ASSERT_TRUE(network::protocol::SendFilm(connection, product, ranges,
-                                          {.counts = counts, .vars = planes})
-                  .has_value());
+  ASSERT_TRUE(
+      network::protocol::SendFilm(connection, product,
+                                  contract::film::ZonePasses(kZone, ranges),
+                                  {.counts = counts, .vars = planes})
+          .has_value());
 }
 
 // A guided frame shows the small image of its learning phase, enlarged, as

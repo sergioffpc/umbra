@@ -27,7 +27,9 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -169,7 +171,10 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
        .pixels = color,
        .channels = base::quantity::ChannelCount(4)},
   };
-  const contract::film::PassRanges ranges{BatchOf(0, 1)};
+  const contract::film::ZonePasses ranges(
+      {.first = base::quantity::ImageTileIndex(0),
+       .end = base::quantity::ImageTileIndex(1)},
+      contract::film::PassRanges{BatchOf(0, 1)});
   Outbox outbox(*pair.render_node);
   outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), ranges, {}, planes));
 
@@ -214,8 +219,13 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   };
   Outbox outbox(*pair.render_node);
   ASSERT_TRUE(outbox
-                  .SendFilm(protocol::FilmSender(ProductFrameOf(1, 0),
-                                                 {BatchOf(0, 2)}, {}, planes))
+                  .SendFilm(protocol::FilmSender(
+                      ProductFrameOf(1, 0),
+                      contract::film::ZonePasses(
+                          {.first = base::quantity::ImageTileIndex(0),
+                           .end = base::quantity::ImageTileIndex(1)},
+                          contract::film::PassRanges{BatchOf(0, 2)}),
+                      {}, planes))
                   .has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kFilmHeader,

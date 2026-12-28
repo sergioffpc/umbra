@@ -36,6 +36,7 @@
 #include "umbra/coordinator/checkpoint/resume.h"
 
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/zone_passes.h"
 
 // stat and its struct are POSIX's.
 #include <sys/stat.h>
@@ -155,6 +156,37 @@ std::optional<contract::film::PassRanges> RangesOf(std::string_view text) {
     });
   }
   return ranges;
+}
+
+// The passes of `text`, as ZonePassesText writes them: one line per zone, its
+// first image tile and its end, then its passes: "0 510: [0,4) [12,16)".
+// Returns none when `text` does not read as such, or when its zones are empty,
+// out of order or overlapping.
+std::optional<contract::film::ZonePasses> ZonePassesOf(std::string_view text) {
+  contract::film::ZonePasses passes;
+  base::quantity::ImageTileIndex last_end;
+  for (const std::string_view line : LinesOf(text)) {
+    const std::size_t space = line.find(' ');
+    const std::size_t colon = line.find(": ");
+    if (space == std::string_view::npos || colon == std::string_view::npos ||
+        colon < space) {
+      return std::nullopt;
+    }
+    const auto first = NumberOf<std::uint32_t>(line.substr(0, space));
+    const auto end =
+        NumberOf<std::uint32_t>(line.substr(space + 1, colon - space - 1));
+    const auto ranges = RangesOf(line.substr(colon + 2));
+    if (!first.has_value() || !end.has_value() || !ranges.has_value() ||
+        *end <= *first || base::quantity::ImageTileIndex(*first) < last_end ||
+        ranges->ranges().empty()) {
+      return std::nullopt;
+    }
+    last_end = base::quantity::ImageTileIndex(*end);
+    passes.Add(
+        {.first = base::quantity::ImageTileIndex(*first), .end = last_end},
+        *ranges);
+  }
+  return passes;
 }
 
 // The layers of `text`, one per line: "<sha1>  <identifier>". Returns none
@@ -330,8 +362,8 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
                                          CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
   const auto samples = AttributeOf<std::int32_t>(part, "umbra:samplesPerPixel");
-  const auto ranges =
-      RangesOf(AttributeOf<std::string>(part, "umbra:passRanges").value_or(""));
+  const auto ranges = ZonePassesOf(
+      AttributeOf<std::string>(part, "umbra:passRanges").value_or(""));
   auto var = AttributeOf<std::string>(part, "umbra:var");
   const auto resolution = ResolutionOf(part);
   if (!index.has_value() || *index < 0 || !samples.has_value() ||

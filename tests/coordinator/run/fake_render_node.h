@@ -68,10 +68,12 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -150,6 +152,12 @@ def Scope "Render"
 // The pixels of the stage's product, and the floats of its color plane.
 inline constexpr std::size_t kPixels = 2 * 2;
 inline constexpr std::size_t kFloats = kPixels * 4;
+// The zone of the blocks of the stage's product: its whole image, the one image
+// tile that its 2 × 2 pixels fit in.
+inline constexpr contract::product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
 
 // Returns kStage with `samples` samples per pixel, and `products` products,
 // 1 or 2. The second product, "second.exr", sees what the first sees.
@@ -456,9 +464,11 @@ class FakeRenderNode {
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    EXPECT_TRUE(network::protocol::SendFilm(*control(), product, ranges,
-                                            {.counts = counts, .vars = planes})
-                    .has_value());
+    EXPECT_TRUE(
+        network::protocol::SendFilm(*control(), product,
+                                    contract::film::ZonePasses(zone_, ranges),
+                                    {.counts = counts, .vars = planes})
+            .has_value());
   }
 
   // Announces a partial film of frame `frame` that holds passes
@@ -500,9 +510,11 @@ class FakeRenderNode {
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    EXPECT_TRUE(network::protocol::SendFilm(*control(), product, ranges,
-                                            {.counts = counts, .vars = planes})
-                    .has_value());
+    EXPECT_TRUE(
+        network::protocol::SendFilm(*control(), product,
+                                    contract::film::ZonePasses(zone_, ranges),
+                                    {.counts = counts, .vars = planes})
+            .has_value());
   }
 
   // Announces a partial film of frame `frame` that holds passes
@@ -525,7 +537,8 @@ class FakeRenderNode {
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    network::protocol::FilmSender film(product, ranges, counts, planes);
+    network::protocol::FilmSender film(
+        product, contract::film::ZonePasses(zone_, ranges), counts, planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 
@@ -676,7 +689,7 @@ class FakeRenderNode {
                     *control(),
                     network::protocol::PassesLost{
                         .product = ProductFrameOf(frame, 0),
-                        .ranges = ranges,
+                        .ranges = contract::film::ZonePasses(zone_, ranges),
                         .finished = base::quantity::PassCount(finished),
                     })
                     .has_value());
@@ -778,6 +791,12 @@ class FakeRenderNode {
     if (message.kind == MessageKind::kEnd) {
       static_cast<void>(SendFigures(frame_));
     }
+    if (message.kind == MessageKind::kBlock) {
+      const auto block = network::protocol::ReadBlock(message.payload);
+      if (block.has_value() && !block->passes.IsEmpty()) {
+        zone_ = block->zone;
+      }
+    }
     return message;
   }
 
@@ -807,7 +826,21 @@ class FakeRenderNode {
   network::transport::Link link_;
   // The number of the last frame announced that the render node read.
   std::uint32_t frame_ = 0;
+  // The zone of the last block of passes that the render node read, or kZone
+  // before any. Its films and losses name their passes in it.
+  contract::product::Zone zone_ = kZone;
 };
+
+// The passes of `folded`, which holds one zone. Fails the test when it holds
+// another number of zones.
+inline contract::film::PassRanges OneZone(
+    const contract::film::ZonePasses& folded) {
+  if (folded.zones().size() != 1) {
+    ADD_FAILURE() << folded.zones().size() << " zones, not one";
+    return {};
+  }
+  return folded.zones().front().ranges;
+}
 
 // Changes a run's request before the run starts.
 using Configure = std::function<void(RunRequest&)>;

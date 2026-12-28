@@ -37,12 +37,14 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -284,13 +286,15 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
     } else if (received.kind == MessageKind::kBlockRequest && !handed) {
       handed = true;
       const protocol::ProductFrame product = ProductFrameOf(0, 0);
-      ASSERT_TRUE(
-          protocol::Send(coordinator_node,
-                         protocol::PassBlock{
-                             .product = product,
-                             .passes = BatchOf(0, kPasses),
-                             .film_interval = protocol::kFirstFilmInterval})
-              .has_value());
+      ASSERT_TRUE(protocol::Send(
+                      coordinator_node,
+                      protocol::PassBlock{
+                          .product = product,
+                          .zone = {.first = base::quantity::ImageTileIndex(0),
+                                   .end = base::quantity::ImageTileIndex(1)},
+                          .passes = BatchOf(0, kPasses),
+                          .film_interval = protocol::kFirstFilmInterval})
+                      .has_value());
       ASSERT_TRUE(
           protocol::Send(coordinator_node,
                          protocol::PassBlock{

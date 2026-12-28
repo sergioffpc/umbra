@@ -93,6 +93,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -122,6 +123,27 @@ using network::transport::MessageKind;
 // The passes [first, end).
 contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
+}
+
+// Zone passes of two zones: the passes 0 to 1 and 4 to 5 of the image tiles 0
+// to 2, and the passes 0 to 3 of the image tiles 3 to 4.
+contract::film::ZonePasses TwoZones() {
+  contract::film::ZonePasses passes(
+      {.first = base::quantity::ImageTileIndex(0),
+       .end = base::quantity::ImageTileIndex(3)},
+      contract::film::PassRanges{Passes(0, 2), Passes(4, 6)});
+  passes.Add({.first = base::quantity::ImageTileIndex(3),
+              .end = base::quantity::ImageTileIndex(5)},
+             contract::film::PassRanges{Passes(0, 4)});
+  return passes;
+}
+
+// `ranges` in the one image tile of an image of at most 16 × 16 pixels, as
+// every product of the checkpoints is.
+contract::film::ZonePasses InOneImageTile(contract::film::PassRanges ranges) {
+  return {{.first = base::quantity::ImageTileIndex(0),
+           .end = base::quantity::ImageTileIndex(1)},
+          ranges};
 }
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
@@ -450,6 +472,12 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                                .end = base::quantity::ImageTileIndex(510)},
                       .passes = Passes(4, 8),
                       .film_interval = network::protocol::kFirstFilmInterval});
+  WriteRemoteSeed(dir, "passes-lost", MessageKind::kPassesLost,
+                  network::protocol::PassesLost{
+                      .product = product,
+                      .ranges = TwoZones(),
+                      .finished = PassCount(1),
+                  });
   WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,
                   network::protocol::FilmReady{.product = product});
   WriteRemoteSeed(dir, "film-grant", MessageKind::kFilmSend,
@@ -501,9 +529,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
       .pixels = means,
       .channels = base::quantity::ChannelCount(4),
   }};
-  network::protocol::FilmSender film(
-      product, contract::film::PassRanges{Passes(0, 2), Passes(4, 6)}, counts,
-      planes);
+  network::protocol::FilmSender film(product, TwoZones(), counts, planes);
   for (const auto& [name, kind] :
        {std::pair{"film-header", MessageKind::kFilmHeader},
         std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
@@ -622,7 +648,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_origin = {0, 0},
       .data_size = {4, 2},
       .samples_per_pixel = SampleCount(16),
-      .ranges = {Passes(0, 4), Passes(8, 12)},
+      .ranges = InOneImageTile({Passes(0, 4), Passes(8, 12)}),
       .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
@@ -633,7 +659,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_origin = {1, 1},
       .data_size = {1, 2},
       .samples_per_pixel = SampleCount(8),
-      .ranges = {Passes(0, 8)},
+      .ranges = InOneImageTile({Passes(0, 8)}),
       .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {CheckpointVarOf("depth", 1, 2)},

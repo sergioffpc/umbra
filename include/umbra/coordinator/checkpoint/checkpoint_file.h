@@ -56,9 +56,11 @@
 //                           (absent for any other part)
 //   umbra:resolution        the product's resolution: "1920 1080"
 //   umbra:samplesPerPixel   the passes the product renders in all
-//   umbra:passes            how many passes the part's means average
-//   umbra:passRanges        which passes those are: "[0,4) [12,16)" is the
-//                           passes 0 to 3 and 12 to 15
+//   umbra:passes            the fewest passes that a pixel's means average
+//   umbra:passRanges        which passes those are, one line per zone: its
+//                           first image tile and its end, then its passes.
+//                           "0 510: [0,4) [12,16)" is the passes 0 to 3 and
+//                           12 to 15 of the image tiles 0 to 509
 //   umbra:worldToCamera     how the product's camera sees the frame: the 16
 //   umbra:worldToNDC        numbers of each matrix, row by row, in text, so
 //                           that no digit is lost

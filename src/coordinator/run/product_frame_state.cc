@@ -219,11 +219,23 @@ checkpoint::CheckpointProduct CheckpointProductOf(
     folded = product_frame.product_film->film();
   }
   KeepPlanes(product_frame,
-             out.ranges.passes() > base::quantity::PassCount()
-                 ? folded
-                 : std::span<const float>(),
-             out);
+             !out.ranges.IsEmpty() ? folded : std::span<const float>(), out);
   return out;
+}
+
+// Whether `ranges`, a checkpoint's passes, hold one zone, the whole image of
+// `product`, and no pass past the product's last. The run hands out that one
+// zone, so it goes on only from a checkpoint of it.
+bool IsOfTheImage(const contract::film::ZonePasses& ranges,
+                  const contract::product::RenderProduct& product) {
+  if (ranges.zones().size() != 1) {
+    return false;
+  }
+  const contract::film::ZoneRanges& held = ranges.zones().front();
+  return held.zone == contract::product::WholeImageOf(product.window) &&
+         held.ranges.ranges().back().end <=
+             base::quantity::PassIndex() +
+                 base::quantity::PassesOf(product.samples_per_pixel);
 }
 
 // The film that `product_frame` starts from when it is resumed: the
@@ -287,7 +299,7 @@ std::string HeldPasses(const checkpoint::CheckpointFrame& frame) {
     const checkpoint::CheckpointProduct& product = frame.products.at(index);
     held += std::format(
         "{}{} of the {} passes of {}", index == 0 ? "" : ", ",
-        product.ranges.passes(), product.samples_per_pixel,
+        checkpoint::LeastPassesOf(product), product.samples_per_pixel,
         product.file.empty() ? std::format("product {}", index) : product.file);
   }
   return held;
@@ -296,7 +308,7 @@ std::string HeldPasses(const checkpoint::CheckpointFrame& frame) {
 std::expected<void, Error> Resume(
     ProductFrameState& product_frame,
     std::shared_ptr<const checkpoint::CheckpointProduct> resumed) {
-  if (resumed->ranges.passes() == base::quantity::PassCount()) {
+  if (resumed->ranges.IsEmpty()) {
     return {};
   }
   const contract::product::RenderProduct& product = product_frame.product;
@@ -311,10 +323,7 @@ std::expected<void, Error> Resume(
                  resumed->data_size == size &&
                  resumed->samples.size() == pixels &&
                  resumed->vars.size() == planes.size() &&
-                 (resumed->ranges.ranges().empty() ||
-                  resumed->ranges.ranges().back().end <=
-                      base::quantity::PassIndex() +
-                          base::quantity::PassesOf(product.samples_per_pixel));
+                 IsOfTheImage(resumed->ranges, product);
   for (std::size_t index = 0; matches && index < planes.size(); ++index) {
     const checkpoint::CheckpointVar& var = resumed->vars.at(index);
     const contract::film::FilmPlane& plane = planes.at(index).plane;
@@ -356,9 +365,10 @@ void HandOut(ProductFrameState& product_frame,
       contract::product::WholeImageOf(product_frame.product.window);
   const std::array zones{product_frame.zone};
   const contract::film::PassRanges asked({until_end});
-  const contract::film::PassRanges held = product_frame.resumed != nullptr
-                                              ? product_frame.resumed->ranges
-                                              : contract::film::PassRanges();
+  const contract::film::PassRanges held =
+      product_frame.resumed != nullptr
+          ? product_frame.resumed->ranges.In(product_frame.zone)
+          : contract::film::PassRanges();
   if (held.passes() >= end) {
     product_frame.wanted = held.passes();
     product_frame.ledger = std::make_unique<contract::pass::PassLedger>(

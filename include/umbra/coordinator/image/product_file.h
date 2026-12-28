@@ -25,7 +25,7 @@
 //     ├── software             "umbra <version>"
 //     ├── frame                12
 //     ├── framesPerSecond      24/1
-//     ├── umbra:passes         64: how many passes the image holds
+//     ├── umbra:passes         64: the fewest passes that a pixel holds
 //     └── channels             color.A, color.B, color.G, color.R, depth.Z
 //
 // These files explain the parts:
@@ -40,8 +40,10 @@
 // passes are rendered, to show it early
 // (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md). The file is the
 // same as the final one, with more noise. umbra:passes tells the two apart: it
-// is then below the samples per pixel of the product. A resumed run reads it to
-// know whether its checkpoint holds more than the image shows.
+// is then below the samples per pixel of the product. The pixels of a zone hold
+// the passes of that zone (include/umbra/contract/film/zone_passes.h), so they
+// may differ; umbra:passes is the fewest, 0 when a pixel holds none. A resumed
+// run reads it to know whether its checkpoint holds more than the image shows.
 //
 // Time codes and files. framesPerSecond counts the time codes of the stage, and
 // not the files. A render with --step=2 gives a file every 2 time codes. At 24

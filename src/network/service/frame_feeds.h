@@ -395,12 +395,13 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Says the film of the `index`th product of the frame is due (kFilmReady).
   void PostReady(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_);
 
-  // A film the coordinator node granted: its product frame, and what its
-  // devices hand their device films over to. Only AwaitGranted makes one,
-  // whole, and `films` is never null, so it has no default.
+  // A film the coordinator node granted: its product frame, the zone of its
+  // blocks, and what its devices hand their device films over to. Only
+  // AwaitGranted makes one, whole, and `films` is never null, so no default.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): made whole
   struct Granted {
     protocol::ProductFrame product;
+    contract::product::Zone zone;
     contract::pass::PartialFilms* films;
   };
 
@@ -426,13 +427,11 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   void EndSending() UMBRA_EXCLUDES(mutex_);
 
   // Works as SendMerged, as a send the films' clock counts.
-  void SendTaken(contract::pass::PartialFilms& partial,
-                 protocol::ProductFrame product);
+  void SendTaken(const Granted& granted);
 
-  // Takes from `partial` what the devices handed over of `product`, merged.
-  // Sends it from its planes, where they lie.
-  void SendMerged(contract::pass::PartialFilms& partial,
-                  protocol::ProductFrame product);
+  // Takes what the devices handed over of `granted`'s product, merged, and
+  // sends it from its planes, where they lie, with the passes of its zone.
+  void SendMerged(const Granted& granted);
 
   // The passes received and not yet taken by a device, over every feed.
   [[nodiscard]] base::quantity::PassTotal AtHand() const UMBRA_REQUIRES(mutex_);

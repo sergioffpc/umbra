@@ -58,7 +58,7 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 
 namespace umbra::contract::film {
 namespace {
@@ -80,12 +80,19 @@ base::quantity::Bytes MachineMemory() {
 
 // Adds the passes of `ranges`, of a film folded whole, to `folded`.
 // `folded` holds none of them before.
-void AddFolded(const PassRanges& ranges, PassRanges& folded) {
-  const base::quantity::PassCount before = folded.passes();
-  folded.Add(ranges);
-  UMBRA_ASSERT(folded.passes() == before + ranges.passes(),
+void AddFolded(const ZonePasses& ranges, ZonePasses& folded) {
+  UMBRA_ASSERT(CanJoin(folded, ranges),
                "Begin refused a film holding a pass folded already, and "
                "nothing else folds while it arrives, so its passes all add");
+  folded.Add(ranges);
+}
+
+// Whether `folded` can take every zone of `ranges`: each is one of its zones,
+// or apart from all of them.
+bool CanTakeZones(const ZonePasses& folded, const ZonePasses& ranges) {
+  return std::ranges::all_of(ranges.zones(), [&folded](const ZoneRanges& held) {
+    return folded.CanTake(held.zone);
+  });
 }
 
 // A kInvalidArgument error for a film the product cannot take.
@@ -158,14 +165,14 @@ std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {
   return {};
 }
 
-std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
+std::expected<void, Error> ProductFilm::Resume(const ZonePasses& folded,
                                                std::span<const float> film) {
   if (film.size() != layout_.floats.Value()) {
     return std::unexpected(
         Refused(std::format("a checkpoint's film of {} floats, the frame's {}",
                             film.size(), layout_.floats)));
   }
-  if (folded_.passes() > base::quantity::PassCount() || arriving_.has_value()) {
+  if (!folded_.IsEmpty() || arriving_.has_value()) {
     return std::unexpected(
         Refused("a checkpoint's film after the frame's first film"));
   }
@@ -193,7 +200,7 @@ std::optional<base::identity::RenderNodeId> ProductFilm::GrantNext() {
 }
 
 std::expected<void, Error> ProductFilm::Begin(
-    base::identity::RenderNodeId sender, const PassRanges& ranges,
+    base::identity::RenderNodeId sender, const ZonePasses& ranges,
     FilmFloatCount floats) {
   if (granted_ != sender || arriving_.has_value()) {
     return std::unexpected(Refused(
@@ -203,10 +210,7 @@ std::expected<void, Error> ProductFilm::Begin(
     return std::unexpected(Refused(std::format(
         "a film of {} floats for a frame of {}", floats, layout_.floats)));
   }
-  PassRanges all = folded_;
-  all.Add(ranges);
-  // The check subtracts, since the sum of two pass counts may overflow.
-  if (all.passes() - folded_.passes() != ranges.passes()) {
+  if (!CanTakeZones(folded_, ranges) || !CanJoin(folded_, ranges)) {
     return std::unexpected(
         Refused(std::format("a film from render node {} of passes folded "
                             "already",
@@ -252,7 +256,7 @@ std::expected<bool, Error> ProductFilm::Fold(
   return true;
 }
 
-PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
+ZonePasses ProductFilm::Drop(base::identity::RenderNodeId sender) {
   std::erase(waiting_, sender);
   if (granted_ != sender) {
     return {};
@@ -261,12 +265,12 @@ PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
   if (!arriving_.has_value()) {
     return {};
   }
-  PassRanges interrupted = std::move(arriving_->ranges);
+  ZonePasses interrupted = std::move(arriving_->ranges);
   arriving_.reset();
   return interrupted;
 }
 
-PassRanges ProductFilm::ArrivingFrom(
+ZonePasses ProductFilm::ArrivingFrom(
     base::identity::RenderNodeId sender) const {
   if (!arriving_.has_value() || arriving_->sender != sender) {
     return {};

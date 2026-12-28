@@ -432,8 +432,7 @@ void Run::WriteSoFar(
     }
     if (product_frame->product_film == nullptr ||
         (started.has_value() &&
-         product_frame->product_film->folded().passes() ==
-             base::quantity::PassCount())) {
+         product_frame->product_film->folded().IsEmpty())) {
       continue;
     }
     const auto image = started.and_then(

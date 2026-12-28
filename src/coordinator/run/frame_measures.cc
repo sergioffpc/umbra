@@ -35,7 +35,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -216,14 +216,15 @@ void FrameMeasures::Measure(const Member& member,
       product_frame.since.try_emplace(member.figures.number, now).first;
   const std::chrono::duration<double> elapsed = now - since->second;
   since->second = now;
-  const base::quantity::PassCount arrived = product_frame.arriving.passes();
-  if (arrived == base::quantity::PassCount() || elapsed.count() <= 0.0) {
+  const base::quantity::PassTotal arrived =
+      contract::film::TotalPasses(product_frame.arriving);
+  if (arrived == base::quantity::PassTotal() || elapsed.count() <= 0.0) {
     return;
   }
   const double rate = static_cast<double>(arrived.Value()) / elapsed.count();
   pace_->rates[{member.figures.number, product_frame.figures.product}] = rate;
   Taking& taking = TakingOf(member);
-  taking.rated_passes += base::quantity::TotalOf(arrived);
+  taking.rated_passes += arrived;
   taking.rated += elapsed;
   UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                   member.Name(), product_frame.figures.product, rate);

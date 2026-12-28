@@ -44,6 +44,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -115,7 +116,7 @@ PassRanges PassesIn(const std::filesystem::path& path) {
     ADD_FAILURE() << "not one product";
     return {};
   }
-  return stored->frame.products.front().ranges;
+  return stored->frame.products.front().ranges.In(scripted::kZone);
 }
 
 // A periodic checkpoint holds what has folded, and costs no render node a
@@ -355,8 +356,10 @@ TEST_F(CheckpointsTest, ASuspendGoesOnWithoutTheImagesItCannotWrite) {
       checkpoint::ReadCheckpoint((directory / "checkpoint.0001").string());
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ASSERT_EQ(stored->frame.products.size(), 2U);
-  EXPECT_EQ(stored->frame.products.front().ranges, PassRanges({BatchOf(0, 1)}));
-  EXPECT_EQ(stored->frame.products.back().ranges, PassRanges());
+  EXPECT_EQ(
+      stored->frame.products.front().ranges,
+      contract::film::ZonePasses(scripted::kZone, PassRanges({BatchOf(0, 1)})));
+  EXPECT_TRUE(stored->frame.products.back().ranges.IsEmpty());
   EXPECT_FALSE(std::filesystem::exists(directory / "second.exr"));
 }
 
@@ -419,7 +422,8 @@ TEST_F(CheckpointsTest,
   const auto figures = resumed.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().folded, PassRanges({BatchOf(0, 8)}));
+  EXPECT_EQ(scripted::OneZone(figures->products.front().folded),
+            PassRanges({BatchOf(0, 8)}));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 8U);
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
@@ -448,7 +452,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                     .data_origin = {0, 0},
                     .data_size = {2, 2},
                     .samples_per_pixel = base::quantity::SampleCount(8),
-                    .ranges = PassRanges({BatchOf(0, 1)}),
+                    .ranges = contract::film::ZonePasses(
+                        scripted::kZone, PassRanges({BatchOf(0, 1)})),
                     .view = {},
                     .samples = std::vector<float>(4, 1.0F),
                     .vars = {{.name = "color",

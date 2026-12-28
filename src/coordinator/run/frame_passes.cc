@@ -53,7 +53,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/blocks.h"
@@ -212,18 +211,14 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
   if (const contract::film::ProductFilm* const film =
           (*product_frame)->product_film;
       film != nullptr &&
-      contract::film::Without(lost->ranges,
-                              film->ArrivingFrom(member.figures.number))
-              .passes() != lost->ranges.passes()) {
+      !contract::film::CanJoin(lost->ranges,
+                               film->ArrivingFrom(member.figures.number))) {
     return std::unexpected(
         std::format("passes lost of {} that its film arriving holds",
                     (*product_frame)->product.file));
   }
   const contract::film::ZonePasses returned =
-      (*product_frame)
-          ->ledger->Return(
-              member.figures.number,
-              contract::film::ZonePasses((*product_frame)->zone, lost->ranges));
+      (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
   (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
   UMBRA_LOG_DEBUG(kCluster, "lost: {}, {} passes of {} returned", member.Name(),
                   contract::film::TotalPasses(returned),
@@ -461,9 +456,7 @@ std::expected<void, Fault> FramePasses::Begin(
   // The render node holds only passes the ledger handed it, and that no
   // film has folded. A film of any other pass would fold a pass another
   // render node holds, or one folded already.
-  auto begun = into.ledger->IsHolding(
-                   member.figures.number,
-                   contract::film::ZonePasses(into.zone, head->ranges))
+  auto begun = into.ledger->IsHolding(member.figures.number, head->ranges)
                    ? into.product_film->Begin(member.figures.number,
                                               head->ranges, head->floats)
                    : std::expected<void, Error>(std::unexpected(
@@ -493,7 +486,7 @@ std::expected<void, Fault> FramePasses::Take(
     return std::unexpected(
         std::format("a chunk of {} that was not let go", into.product.file));
   }
-  const base::quantity::PassCount before = into.product_film->folded().passes();
+  const base::quantity::PassCount before = into.FoldedPasses();
   const auto start = (*pace_->clock)();
   const auto whole =
       into.product_film->Fold(member.figures.number, chunk->bytes);
@@ -514,16 +507,15 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
                          base::quantity::PassCount before) {
   const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
-                  into.product.file, into.product_film->folded().passes(),
-                  into.wanted, into.product_film->films(), member.Name());
-  into.ledger->Folded(number,
-                      contract::film::ZonePasses(into.zone, into.arriving));
+                  into.product.file, into.FoldedPasses(), into.wanted,
+                  into.product_film->films(), member.Name());
+  into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
-  measures.passes += base::quantity::TotalOf(into.arriving.passes());
+  measures.passes += contract::film::TotalPasses(into.arriving);
   measures.films += contract::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);
-  into.progress.Folded(number, into.product_film->folded().passes() - before);
+  into.progress.Folded(number, into.FoldedPasses() - before);
   if (product.product == shown_ && shown_film_.has_value()) {
     shown_film_.value().Show(into.product_film->film());
   }
@@ -569,7 +561,8 @@ void FramePasses::BeginProgress() {
         base::diagnostic::ProgressLine::kLater);
     product_frame->progress = ProductProgress(product_frame->phase.get());
     if (product_frame->resumed != nullptr) {
-      product_frame->progress.Resumed(product_frame->resumed->ranges.passes());
+      product_frame->progress.Resumed(
+          checkpoint::LeastPassesOf(*product_frame->resumed));
     }
   }
 }
@@ -625,8 +618,7 @@ FilmDisplay& FramePasses::OpenDisplay(const ProductFrameState& product_frame) {
 std::span<const float> FramePasses::FoldedFilmOf(
     const ProductFrameState& product_frame) {
   if (product_frame.product_film == nullptr ||
-      product_frame.product_film->folded().passes() ==
-          base::quantity::PassCount()) {
+      product_frame.product_film->folded().IsEmpty()) {
     return {};
   }
   return product_frame.product_film->film();

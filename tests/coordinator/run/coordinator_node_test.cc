@@ -674,7 +674,8 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
     EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
-    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded),
+              contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
 }
@@ -1211,13 +1212,23 @@ void SendChunks(network::transport::Connection& connection,
   }
 }
 
+// The whole image of kStage, the zone of each of its blocks: its 24 × 16 pixels
+// are 2 × 1 image tiles of 16 × 16.
+constexpr contract::product::Zone kImage{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(2),
+};
+
 // Sends on `connection` the header of a film of `product`. The film holds
-// the passes of `ranges` in `floats` floats.
+// the passes of `ranges` in kImage, in `floats` floats.
 void SendHead(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
               const contract::film::PassRanges& ranges, std::uint64_t floats) {
+  const std::uint64_t zones = 1;
   std::vector<std::uint32_t> words{product.frame.Value(),
                                    product.product.Value()};
+  const std::array<std::uint32_t, 2> zone{kImage.first.Value(),
+                                          kImage.end.Value()};
   const auto count = static_cast<std::uint64_t>(ranges.ranges().size());
   std::vector<std::uint32_t> bounds;
   for (const contract::film::PassBatch& range : ranges.ranges()) {
@@ -1225,10 +1236,9 @@ void SendHead(network::transport::Connection& connection,
     bounds.push_back(range.end.Value());
   }
   std::vector<std::span<const std::byte>> parts{
-      std::as_bytes(std::span(words)),
-      std::as_bytes(std::span(&count, 1)),
-      std::as_bytes(std::span(bounds)),
-      std::as_bytes(std::span(&floats, 1)),
+      std::as_bytes(std::span(words)),  std::as_bytes(std::span(&zones, 1)),
+      std::as_bytes(std::span(zone)),   std::as_bytes(std::span(&count, 1)),
+      std::as_bytes(std::span(bounds)), std::as_bytes(std::span(&floats, 1)),
   };
   ASSERT_TRUE(
       connection.SendParts(network::transport::MessageKind::kFilmHeader, parts)
@@ -1262,6 +1272,7 @@ void TakePasses(network::transport::Connection& connection,
     ASSERT_TRUE(block.has_value());
     ASSERT_EQ(block->product, product);
     ASSERT_FALSE(block->passes.IsEmpty());
+    EXPECT_EQ(block->zone, kImage);
     taken += block->passes.size().Value();
   }
 }
@@ -1380,7 +1391,7 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 2U);
   EXPECT_EQ(figures->products.at(0).films.Value(), 2U);
-  EXPECT_EQ(figures->products.at(0).folded,
+  EXPECT_EQ(scripted::OneZone(figures->products.at(0).folded),
             contract::film::PassRanges({BatchOf(0, 6)}));
   EXPECT_EQ(figures->products.at(1).films.Value(), 1U);
 }
@@ -1555,7 +1566,8 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
     EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
-    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded),
+              contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
   for (const int frame : {1, 2}) {
@@ -1846,7 +1858,7 @@ TEST_F(CoordinatorNodeTest,
     std::uint64_t held = 0;
     for (const checkpoint::CheckpointProduct& product :
          stored->frame.products) {
-      held += product.ranges.passes().Value();
+      held += checkpoint::LeastPassesOf(product).Value();
     }
     EXPECT_GT(held, 0U);
     EXPECT_LT(held, 6U + 3U);
@@ -1863,8 +1875,8 @@ TEST_F(CoordinatorNodeTest,
   const std::string resuming = std::format(
       "Resuming the run in '{}' from its checkpoint, at frame 2, which holds "
       "{} of the 6 passes of {}, {} of the 3 passes of {}",
-      out.string(), beauty.ranges.passes().Value(), beauty.file,
-      aux.ranges.passes().Value(), aux.file);
+      out.string(), checkpoint::LeastPassesOf(beauty).Value(), beauty.file,
+      checkpoint::LeastPassesOf(aux).Value(), aux.file);
 
   network::transport::InMemoryNetwork network;
   SteppedClock clock;
@@ -1903,7 +1915,8 @@ TEST_F(CoordinatorNodeTest,
     EXPECT_EQ(product.frame.Value(), 1U);
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
     EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
-    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded),
+              contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0002"));
@@ -1980,7 +1993,8 @@ std::optional<GuidingOutcome> ResumeGuided(
   }
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
-    EXPECT_EQ(product.folded, contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded),
+              contract::film::PassRanges({BatchOf(0, samples)}))
         << product.file;
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0002"));
@@ -2075,8 +2089,10 @@ TEST_F(CoordinatorNodeTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
     EXPECT_EQ(stored->frame.time_code, base::quantity::TimeCode(1.0));
     ASSERT_EQ(stored->frame.products.size(), 2U);
-    EXPECT_EQ(stored->frame.products.front().ranges.passes().Value(), 0U);
-    EXPECT_EQ(stored->frame.products.back().ranges.passes().Value(), 3U);
+    EXPECT_EQ(checkpoint::LeastPassesOf(stored->frame.products.front()).Value(),
+              0U);
+    EXPECT_EQ(checkpoint::LeastPassesOf(stored->frame.products.back()).Value(),
+              3U);
   }
 
   std::filesystem::remove_all(blocked);

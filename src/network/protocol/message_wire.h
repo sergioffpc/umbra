@@ -15,6 +15,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -44,6 +45,18 @@ inline void PutRanges(WireWriter& out,
   for (const contract::film::PassBatch& range : ranges.ranges()) {
     out.Put(range.first);
     out.Put(range.end);
+  }
+}
+
+// Writes `passes`: the count of their zones, then each zone's first image
+// tile and end, and its ranges as PutRanges writes them.
+inline void PutZonePasses(WireWriter& out,
+                          const contract::film::ZonePasses& passes) {
+  out.Put<std::uint64_t>(passes.zones().size());
+  for (const contract::film::ZoneRanges& held : passes.zones()) {
+    out.Put(held.zone.first);
+    out.Put(held.zone.end);
+    PutRanges(out, held.ranges);
   }
 }
 

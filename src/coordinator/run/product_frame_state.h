@@ -46,8 +46,8 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -89,9 +89,9 @@ struct ProductFrameState {
   base::quantity::PassCount wanted;
   // What has been folded, with the product's file, frame and index.
   ProductFrameFigures figures;
-  // The passes of the partial film that is arriving, from its header. Only
-  // one film of a product arrives at a time (ProductFilm).
-  contract::film::PassRanges arriving;
+  // The passes of the partial film that is arriving, in each zone, from its
+  // header. Only one film of a product arrives at a time (ProductFilm).
+  contract::film::ZonePasses arriving;
   // When the coordinator node let the last film come (kFilmSend), on its clock,
   // and how long the chunks of that film have taken to fold so far. The cost of
   // the film comes from both (include/umbra/coordinator/run/film_interval.h).
@@ -111,9 +111,17 @@ struct ProductFrameState {
   std::unique_ptr<base::diagnostic::ProgressPhase> phase;
   ProductProgress progress;
 
+  // The fewest passes that a pixel of the product film holds; 0 before the
+  // film starts, or while a pixel holds none.
+  [[nodiscard]] base::quantity::PassCount FoldedPasses() const {
+    return product_film != nullptr
+               ? contract::film::LeastPasses(product_film->folded(), zone)
+               : base::quantity::PassCount();
+  }
+
   // Whether every pass that this run renders of the product is folded.
   [[nodiscard]] bool IsDone() const {
-    return product_film != nullptr && product_film->folded().passes() >= wanted;
+    return product_film != nullptr && FoldedPasses() >= wanted;
   }
 
   // Whether the product is finished once IsDone: no pass of it is left for

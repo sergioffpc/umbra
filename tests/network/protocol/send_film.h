@@ -18,7 +18,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -28,11 +28,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::network::protocol {
 
 // Sends the partial film of `product` whole, on `connection`. `film`
-// holds the film, and `ranges` names its passes. Fails as
+// holds the film, and `ranges` names its passes in each zone. Fails as
 // Connection::Send does.
 [[nodiscard]] std::expected<void, base::core::Error> SendFilm(
     transport::Connection& connection, ProductFrame product,
-    const contract::film::PassRanges& ranges,
+    const contract::film::ZonePasses& ranges,
     const contract::film::FilmBuffers& film);
 
 }  // namespace umbra::network::protocol

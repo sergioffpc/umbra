@@ -62,6 +62,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
@@ -178,6 +179,12 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
 constexpr std::size_t kPixels = 2;
 constexpr std::size_t kMeans = 4;
 constexpr std::size_t kFloats = kPixels + kMeans;
+// The zone of every block: the one image tile of the stage's image. The render
+// node names the passes of its films and losses in it.
+constexpr contract::product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
 
 // The layout of that film.
 contract::film::FilmLayout LayoutOfFilm() {
@@ -732,6 +739,7 @@ class RenderNodeRun {
                     *coordinator_node_,
                     protocol::PassBlock{
                         .product = ProductFrameOf(0, 0),
+                        .zone = kZone,
                         .passes = BatchOf(first, end),
                         .film_interval = film_interval.value_or(film_interval_),
                     })
@@ -764,7 +772,10 @@ class RenderNodeRun {
         const auto lost = protocol::ReadPassesLost(message.payload);
         EXPECT_TRUE(lost.has_value());
         if (lost.has_value()) {
-          for (const contract::film::PassBatch& range : lost->ranges.ranges()) {
+          EXPECT_EQ(lost->ranges,
+                    contract::film::ZonePasses(kZone, lost->ranges.In(kZone)));
+          for (const contract::film::PassBatch& range :
+               lost->ranges.In(kZone).ranges()) {
             Hand(range.first.Value(), range.end.Value());
           }
           lost_.push_back(*lost);
@@ -773,7 +784,9 @@ class RenderNodeRun {
         auto head = protocol::ReadFilmHead(message.payload);
         EXPECT_TRUE(head.has_value());
         EXPECT_EQ(head->floats.Value(), kFloats);
-        arriving = Film{.ranges = head->ranges, .means = {}};
+        EXPECT_EQ(head->ranges,
+                  contract::film::ZonePasses(kZone, head->ranges.In(kZone)));
+        arriving = Film{.ranges = head->ranges.In(kZone), .means = {}};
       } else if (message.kind == MessageKind::kFilmChunk) {
         const auto chunk = protocol::ReadFilmChunk(message.payload);
         EXPECT_TRUE(chunk.has_value() && arriving.has_value());
@@ -906,7 +919,7 @@ class RenderNodeRun {
       }
       floats += bytes->bytes.size() / sizeof(float);
     }
-    return read->ranges;
+    return read->ranges.In(kZone);
   }
 
   // What the stage's device does and counts.
@@ -1157,9 +1170,10 @@ TEST(RenderNodeTest, SendsThePassesOfAFailedDeviceBackAndRendersOn) {
   EXPECT_EQ(lost.product, ProductFrameOf(0, 0));
   // The lost passes end with pass 4, the one the device failed on. The
   // others it finished.
-  ASSERT_FALSE(lost.ranges.ranges().empty());
-  EXPECT_EQ(lost.ranges.ranges().back().end, base::quantity::PassIndex(5));
-  EXPECT_EQ(lost.finished + base::quantity::PassCount(1), lost.ranges.passes());
+  const contract::film::PassRanges lost_ranges = lost.ranges.In(kZone);
+  ASSERT_FALSE(lost_ranges.ranges().empty());
+  EXPECT_EQ(lost_ranges.ranges().back().end, base::quantity::PassIndex(5));
+  EXPECT_EQ(lost.finished + base::quantity::PassCount(1), lost_ranges.passes());
   contract::film::PassRanges all;
   base::quantity::PassCount passes;
   for (const Film& film : films) {

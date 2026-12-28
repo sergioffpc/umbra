@@ -1186,8 +1186,13 @@ coordinator node then fails the run with `kResourceExhausted`, and names the
 frame.
 
 **Losing a render node.** The **pass ledger** of a product frame
-(`include/umbra/contract/pass/pass_ledger.h`) says where each pass is. A render
-node holds a pass until a film with that pass has folded:
+(`include/umbra/contract/pass/pass_ledger.h`) says where each pass is, in each
+zone of the image: a run of image tiles, numbered as the image tile order
+numbers them (`include/umbra/contract/product/image_tiles.h`). A block is a
+zone and a range of passes, and every zone of a run is the whole image. Films,
+losses and checkpoints name their passes by zone
+(`include/umbra/contract/film/zone_passes.h`). A render node holds a pass until
+a film with that pass has folded:
 
 ```text
  not handed out ──block──► held by a render node ──film folds──► folded
@@ -1778,7 +1783,8 @@ each product hands out no pass from N on, and the frame ends once those before N
 are folded. The write of the frame then saves its checkpoint, and denoises and
 writes its images, while the next frame renders. When a product is left with
 passes, the run ends with `RunFigures::unfinished` frames and exit status 3. The
-images say how many passes they hold, in the attribute `umbra:passes`
+images say how many passes they hold, in the attribute `umbra:passes`: the
+fewest passes that any pixel holds
 (`include/umbra/coordinator/image/product_file.h`). So a later run knows whether
 an image is behind its checkpoint, and writes it again if so
 (`src/coordinator/run/run_start.h`).
@@ -1806,9 +1812,10 @@ the checkpoint of the next frame at once for this, even without a pass.
 
 **What a checkpoint holds.** It holds one frame. For
 each product, it holds the product film: the mean and the count of each pixel,
-and which passes they are of (`PassRanges`,
-`include/umbra/contract/film/pass_ranges.h`). So a checkpoint says exactly
-which passes are left to render.
+and which passes they are of in each zone (`ZonePasses`,
+`include/umbra/contract/film/zone_passes.h`). So a checkpoint says exactly
+which passes are left to render. A run goes on only from a checkpoint of one
+zone, the whole image, since that is the one zone it hands out.
 
 **Every frame is in its images or in a checkpoint.** The next frame already
 renders while a frame is written. If the run crashed after a checkpoint of the

@@ -13,6 +13,8 @@
 //    c. Pass ranges are an array of ranges, each its first pass and its end.
 //       They go sorted and apart, as a PassRanges holds them.
 //    d. A zone is two numbers of 32 bits, its first image tile and its end.
+//       Zone passes are an array of zones, each followed by its pass ranges.
+//       They go sorted and apart, as a ZonePasses holds them.
 //    e. The figures of a frame go as src/network/protocol/figures_wire.cc
 //       writes them. In a kBye they come last, as an optional.
 // 2. Reading. Each reader takes the fields in the same order. It checks what
@@ -48,6 +50,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -67,7 +70,7 @@ static_assert(kFilmChunkBytes == transport::kUnsentLimit.Value(),
 using internal::GetFigures;
 using internal::PutFigures;
 using internal::PutProduct;
-using internal::PutRanges;
+using internal::PutZonePasses;
 using internal::SendWritten;
 using internal::Whole;
 using internal::WireReader;
@@ -148,6 +151,34 @@ contract::film::PassRanges GetRanges(WireReader& wire) {
     ranges.Add(range);
   }
   return ranges;
+}
+
+// The fewest bytes of a zone of zone passes: its first image tile, its end and
+// the count of its ranges.
+constexpr std::uint64_t kZoneBytes = 16;
+
+// Reads zone passes as PutZonePasses wrote them: sorted, and apart, as a
+// ZonePasses holds them. A zone that is empty, that starts before the end of
+// the zone before it, or that holds no pass, fails the message.
+contract::film::ZonePasses GetZonePasses(WireReader& wire) {
+  contract::film::ZonePasses passes;
+  const std::uint64_t count = wire.GetCount(kZoneBytes);
+  base::quantity::ImageTileIndex last_end;
+  for (std::uint64_t index = 0; index < count && !wire.HasFailed(); ++index) {
+    const contract::product::Zone zone{
+        .first = wire.Get<base::quantity::ImageTileIndex>(),
+        .end = wire.Get<base::quantity::ImageTileIndex>(),
+    };
+    const contract::film::PassRanges ranges = GetRanges(wire);
+    if (wire.HasFailed() || zone.IsEmpty() || zone.first < last_end ||
+        ranges.ranges().empty()) {
+      wire.Fail();
+      break;
+    }
+    last_end = zone.end;
+    passes.Add(zone, ranges);
+  }
+  return passes;
 }
 
 // A 4 × 4 matrix: its sixteen doubles, row after row.
@@ -373,7 +404,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
                                 const PassesLost& lost) {
   WireWriter out;
   PutProduct(out, lost.product);
-  PutRanges(out, lost.ranges);
+  PutZonePasses(out, lost.ranges);
   out.PutPasses(lost.finished);
   return SendWritten(connection, MessageKind::kPassesLost, out);
 }
@@ -554,9 +585,10 @@ std::expected<PassesLost, Error> ReadPassesLost(
   WireReader wire(payload);
   PassesLost lost;
   lost.product = GetProduct(wire);
-  lost.ranges = GetRanges(wire);
+  lost.ranges = GetZonePasses(wire);
   lost.finished = wire.GetPasses();
-  if (lost.finished > lost.ranges.passes()) {
+  if (base::quantity::TotalOf(lost.finished) >
+      contract::film::TotalPasses(lost.ranges)) {
     wire.Fail();
   }
   return Whole(wire, std::move(lost), MessageKind::kPassesLost);
@@ -608,7 +640,7 @@ std::expected<FilmHead, Error> ReadFilmHead(
   WireReader wire(payload);
   FilmHead head;
   head.product = GetProduct(wire);
-  head.ranges = GetRanges(wire);
+  head.ranges = GetZonePasses(wire);
   head.floats = wire.Get<contract::film::FilmFloatCount>();
   return Whole(wire, std::move(head), MessageKind::kFilmHeader);
 }

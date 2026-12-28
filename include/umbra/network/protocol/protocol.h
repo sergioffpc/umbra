@@ -61,7 +61,9 @@
 // Blocks. A product frame is one image file, or render product, of one frame.
 // Its work is cut into zones of the image and sample passes, and a block is a
 // zone and a range of passes (include/umbra/contract/pass/blocks.h). Every
-// zone of a run is the whole image. An empty block says that every pass
+// zone of a run is the whole image. A partial film and the passes that a GPU
+// lost name their passes in each zone (include/umbra/contract/film/
+// zone_passes.h). An empty block says that every pass
 // of the product frame is in the image, so nothing is left to render. Each
 // block also brings T, the film interval: about how often the render node sends
 // a film (include/umbra/coordinator/run/film_interval.h). The T of the last
@@ -114,7 +116,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -364,8 +366,9 @@ struct NodeHeartbeat {
 struct FilmHead {
   // The product frame.
   ProductFrame product;
-  // The passes the film holds (include/umbra/contract/film/pass_ranges.h).
-  contract::film::PassRanges ranges;
+  // The passes the film holds, in each zone
+  // (include/umbra/contract/film/zone_passes.h).
+  contract::film::ZonePasses ranges;
   // How many floats the count plane and the vars' planes hold together. The
   // chunks that follow carry them, so the last chunk is the one that reaches
   // this number.
@@ -386,8 +389,8 @@ struct FilmChunk {
 struct PassesLost {
   // The product frame.
   ProductFrame product;
-  // The passes lost.
-  contract::film::PassRanges ranges;
+  // The passes lost, in each zone.
+  contract::film::ZonePasses ranges;
   // How many of the lost passes the GPU had finished. The heartbeats counted
   // them, so the coordinator node takes them off the progress.
   base::quantity::PassCount finished;

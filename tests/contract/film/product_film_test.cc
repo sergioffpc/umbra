@@ -15,6 +15,11 @@
 // 4. A render node may send a partial film of the product only when no
 //    other partial film of it is arriving. The others wait in the order
 //    they ask. The product film knows the passes of the film arriving.
+// 5. Films of different zones fold into one product film, each pixel by its
+//    own count, and the product film holds the passes of each zone.
+//
+// Most films are of one zone, kImage, the whole image of the two pixels. The
+// test of zones takes each pixel as an image tile of its own.
 
 #include "umbra/contract/film/product_film.h"
 
@@ -34,6 +39,8 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
 namespace {
@@ -48,6 +55,20 @@ constexpr std::uint32_t kChannels = 3;
 constexpr std::size_t kFloats = kPixels + (kPixels * kChannels);
 // The same floats, as a film counts them.
 constexpr FilmFloatCount kFilmFloats(kFloats);
+
+// The zone of image tiles [first, end).
+constexpr product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
+  return {.first = base::quantity::ImageTileIndex(first),
+          .end = base::quantity::ImageTileIndex(end)};
+}
+
+// The whole image of the films: one image tile for each pixel.
+constexpr product::Zone kImage = ZoneOf(0, kPixels);
+
+// The passes of `ranges` in kImage.
+ZonePasses InImage(const PassRanges& ranges) {
+  return ZonePasses(kImage, ranges);
+}
 
 // The render node of id `id`.
 base::identity::RenderNodeId RenderNode(std::uint32_t id) {
@@ -72,17 +93,17 @@ FilmLayout TwoPixels() {
   return layout;
 }
 
-// A partial film. It holds the passes its means average, and its floats:
-// each pixel's count, then the means.
+// A partial film. It holds the passes its means average, in each zone, and
+// its floats: each pixel's count, then the means.
 struct TestFilm {
-  PassRanges ranges;
+  ZonePasses ranges;
   std::vector<float> floats;
 };
 
-// Returns a partial film whose pixels hold `counts` samples. Its means
-// start at `base`, and each float is 0.25 more than the one before. So the
-// means differ from film to film and from float to float.
-TestFilm FilmOf(PassRanges ranges, std::array<float, kPixels> counts,
+// Returns a partial film whose pixels hold `counts` samples, and the passes
+// of `ranges`. Its means start at `base`, and each float is 0.25 more than the
+// one before. So the means differ from film to film and from float to float.
+TestFilm FilmOf(ZonePasses ranges, std::array<float, kPixels> counts,
                 float base) {
   TestFilm film{.ranges = std::move(ranges), .floats = {}};
   film.floats.assign(counts.begin(), counts.end());
@@ -92,11 +113,17 @@ TestFilm FilmOf(PassRanges ranges, std::array<float, kPixels> counts,
   return film;
 }
 
-// Returns a partial film in which every pixel holds every pass of
+// Returns a partial film of kImage whose pixels hold `counts` samples.
+TestFilm FilmOf(const PassRanges& ranges, std::array<float, kPixels> counts,
+                float base) {
+  return FilmOf(InImage(ranges), counts, base);
+}
+
+// Returns a partial film of kImage in which every pixel holds every pass of
 // `ranges`.
 TestFilm FilmOf(const PassRanges& ranges, float base) {
   const auto passes = static_cast<float>(ranges.passes().Value());
-  return FilmOf(ranges, {passes, passes}, base);
+  return FilmOf(InImage(ranges), {passes, passes}, base);
 }
 
 // Sends `film` from render node `sender` into `fold`, once granted. Each
@@ -194,7 +221,7 @@ TEST(ProductFilmTest, FoldsInAnyOrderToTheMeanWeightedByCounts) {
                 cuts.at(cut % cuts.size()));
       ++cut;
     }
-    EXPECT_EQ(fold.folded(), PassRanges({Passes(0, 10)}));
+    EXPECT_EQ(fold.folded(), InImage(PassRanges({Passes(0, 10)})));
     EXPECT_EQ(fold.films().Value(), 3U);
     ExpectFilm(fold, expected);
   }
@@ -291,7 +318,7 @@ TEST(ProductFilmTest, AFilmCutShortLeavesTheFoldIntactAndItsPassesToRedo) {
   ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
   const std::vector<std::size_t> ends = {2, 8};
   SendWhole(fold, RenderNode(1), cut, ends);
-  EXPECT_EQ(fold.folded(), PassRanges({Passes(0, 7)}));
+  EXPECT_EQ(fold.folded(), InImage(PassRanges({Passes(0, 7)})));
   ExpectFilm(fold, WeightedMean(std::vector<TestFilm>{first, cut}));
 }
 
@@ -303,13 +330,13 @@ TEST(ProductFilmTest, KnowsThePassesOfTheFilmArrivingFromARenderNode) {
   ProductFilm fold = Started();
   const TestFilm first = FilmOf({Passes(0, 2)}, 1.0F);
   ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
-  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), PassRanges());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), ZonePasses());
   ASSERT_TRUE(fold.Begin(RenderNode(1), first.ranges, kFilmFloats).has_value());
   EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), first.ranges);
-  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), PassRanges());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), ZonePasses());
   ASSERT_TRUE(fold.Fold(RenderNode(1), std::as_bytes(std::span(first.floats)))
                   .has_value());
-  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), PassRanges());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(1)), ZonePasses());
 
   const TestFilm second = FilmOf({Passes(2, 4)}, 2.0F);
   ASSERT_EQ(fold.Ready(RenderNode(2)), ProductFilm::Answer::kSend);
@@ -317,7 +344,7 @@ TEST(ProductFilmTest, KnowsThePassesOfTheFilmArrivingFromARenderNode) {
       fold.Begin(RenderNode(2), second.ranges, kFilmFloats).has_value());
   EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), second.ranges);
   EXPECT_EQ(fold.Drop(RenderNode(2)), second.ranges);
-  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), PassRanges());
+  EXPECT_EQ(fold.ArrivingFrom(RenderNode(2)), ZonePasses());
 }
 
 // A product film resumed from a checkpoint folds the rest as one partial
@@ -342,8 +369,9 @@ TEST(ProductFilmTest, TheRestFoldsIntoAResumedFilmAsOneFilmOfItsPasses) {
 TEST(ProductFilmTest, RefusesAResumedFilmOfAnotherSize) {
   ProductFilm fold = Started();
   const std::vector<float> short_film(4, 1.0F);
-  EXPECT_FALSE(fold.Resume(PassRanges{Passes(0, 1)}, short_film).has_value());
-  EXPECT_EQ(fold.folded(), PassRanges());
+  EXPECT_FALSE(
+      fold.Resume(InImage(PassRanges{Passes(0, 1)}), short_film).has_value());
+  EXPECT_EQ(fold.folded(), ZonePasses());
 }
 
 // The product film grants one partial film at a time, in the order the
@@ -373,9 +401,9 @@ TEST(ProductFilmTest, GrantsOneFilmAtATimeInTheOrderAsked) {
   // Then the others get the grant, in the order they ask. A render node
   // that drops is skipped.
   EXPECT_EQ(fold.GrantNext(), RenderNode(3));
-  EXPECT_EQ(fold.Drop(RenderNode(3)), PassRanges());
+  EXPECT_EQ(fold.Drop(RenderNode(3)), ZonePasses());
   EXPECT_EQ(fold.GrantNext(), RenderNode(2));
-  EXPECT_EQ(fold.Drop(RenderNode(2)), PassRanges());
+  EXPECT_EQ(fold.Drop(RenderNode(2)), ZonePasses());
   EXPECT_EQ(fold.GrantNext(), RenderNode(1));
 }
 
@@ -390,17 +418,55 @@ TEST(ProductFilmTest, RefusesAFilmThatDoesNotFold) {
   ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
   // The product film refuses a partial film of another size, or of a pass
   // folded already.
-  EXPECT_FALSE(
-      fold.Begin(RenderNode(1), {Passes(2, 3)}, kFilmFloats - FilmFloatCount(1))
-          .has_value());
-  EXPECT_FALSE(
-      fold.Begin(RenderNode(1), {Passes(1, 3)}, kFilmFloats).has_value());
+  EXPECT_FALSE(fold.Begin(RenderNode(1), InImage({Passes(2, 3)}),
+                          kFilmFloats - FilmFloatCount(1))
+                   .has_value());
+  EXPECT_FALSE(fold.Begin(RenderNode(1), InImage({Passes(1, 3)}), kFilmFloats)
+                   .has_value());
   // It refuses chunks beyond the partial film's floats.
-  ASSERT_TRUE(
-      fold.Begin(RenderNode(1), {Passes(2, 3)}, kFilmFloats).has_value());
+  ASSERT_TRUE(fold.Begin(RenderNode(1), InImage({Passes(2, 3)}), kFilmFloats)
+                  .has_value());
   const std::vector<float> beyond(kFloats + 1, 1.0F);
   EXPECT_FALSE(
       fold.Fold(RenderNode(1), std::as_bytes(std::span(beyond))).has_value());
+}
+
+// Films of different zones fold into one product film. Each pixel is an image
+// tile of its own. The first film holds the passes 0 to 3 of pixel 0, the
+// second those of pixel 1, and the third the passes 4 to 7 of pixel 0. A pixel
+// outside a film's zone has a count of 0 in it. Each pixel ends at the mean of
+// its own samples, and the product film holds the passes of each zone. A film
+// whose zone overlaps them with a pass folded already does not begin.
+TEST(ProductFilmTest, FoldsFilmsOfDifferentZonesAndPasses) {
+  const std::vector<TestFilm> films = {
+      FilmOf(ZonePasses(ZoneOf(0, 1), PassRanges{Passes(0, 4)}), {4.0F, 0.0F},
+             1.0F),
+      FilmOf(ZonePasses(ZoneOf(1, 2), PassRanges{Passes(0, 4)}), {0.0F, 4.0F},
+             -2.0F),
+      FilmOf(ZonePasses(ZoneOf(0, 1), PassRanges{Passes(4, 8)}), {4.0F, 0.0F},
+             6.0F),
+  };
+  ProductFilm fold = Started();
+  for (const TestFilm& film : films) {
+    ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
+    SendWhole(fold, RenderNode(1), film);
+  }
+  ZonePasses folded(ZoneOf(0, 1), PassRanges{Passes(0, 8)});
+  folded.Add(ZoneOf(1, 2), PassRanges{Passes(0, 4)});
+  EXPECT_EQ(fold.folded(), folded);
+  EXPECT_EQ(fold.film()[0], 8.0F);
+  EXPECT_EQ(fold.film()[1], 4.0F);
+  ExpectFilm(fold, WeightedMean(films));
+
+  ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
+  EXPECT_FALSE(fold.Begin(RenderNode(1),
+                          ZonePasses(ZoneOf(1, 2), PassRanges{Passes(3, 5)}),
+                          kFilmFloats)
+                   .has_value());
+  EXPECT_TRUE(fold.Begin(RenderNode(1),
+                         ZonePasses(ZoneOf(1, 2), PassRanges{Passes(4, 5)}),
+                         kFilmFloats)
+                  .has_value());
 }
 
 // A product film reserves two films of the largest frame, and refuses a

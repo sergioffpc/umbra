@@ -71,6 +71,7 @@
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -301,16 +302,22 @@ void FrameFeeds::Lost(base::quantity::ProductIndex index,
                       const contract::film::LostPasses& lost) {
   protocol::PassesLost message{
       .product = {},
-      .ranges = lost.ranges,
+      .ranges = {},
       .finished = lost.finished,
   };
   {
     const std::scoped_lock lock(mutex_);
     message.product = {.frame = frame_, .product = index};
+    const std::optional<contract::product::Zone> zone =
+        index.Position() < zones_.size() ? zones_.at(index.Position())
+                                         : std::nullopt;
+    if (zone.has_value()) {
+      message.ranges = contract::film::ZonePasses(*zone, lost.ranges);
+    }
   }
   UMBRA_LOG_DEBUG(kCluster, "lost: frame {}, product {}, {} passes",
                   message.product.frame, message.product.product,
-                  message.ranges.passes());
+                  lost.ranges.passes());
   // A device's thread calls this as its render fails. The outbox's thread
   // sends the message, so the device waits on no send.
   outbox_->Post(
@@ -513,7 +520,7 @@ void FrameFeeds::PostReady(base::quantity::ProductIndex index) {
 void FrameFeeds::SendFilms() {
   base::thread::ConfigureThread("films");
   while (const std::optional<Granted> granted = AwaitGranted()) {
-    SendTaken(*granted->films, granted->product);
+    SendTaken(*granted);
     const base::quantity::ProductIndex index = granted->product.product;
     bool next_due = false;
     {
@@ -559,6 +566,7 @@ std::optional<FrameFeeds::Granted> FrameFeeds::AwaitGranted() {
               .frame = frame_,
               .product = *index,
           },
+      .zone = zones_.at(index->Position()).value_or(contract::product::Zone{}),
       .films = &*partial,
   };
 }
@@ -585,27 +593,27 @@ void FrameFeeds::EndSending() {
   waits_.EndSending(std::chrono::steady_clock::now());
 }
 
-void FrameFeeds::SendTaken(contract::pass::PartialFilms& partial,
-                           protocol::ProductFrame product) {
+void FrameFeeds::SendTaken(const Granted& granted) {
   StartSending();
-  SendMerged(partial, product);
+  SendMerged(granted);
   EndSending();
 }
 
-void FrameFeeds::SendMerged(contract::pass::PartialFilms& partial,
-                            protocol::ProductFrame product) {
+void FrameFeeds::SendMerged(const Granted& granted) {
+  const protocol::ProductFrame product = granted.product;
   const auto send = [&](const contract::film::FilmBuffers& film,
                         const contract::film::PassRanges& ranges) {
     UMBRA_LOG_DEBUG(kCluster, "film: frame {}, product {}, {} passes",
                     product.frame, product.product, ranges.passes());
-    if (auto sent = outbox_->SendFilm(
-            protocol::FilmSender(product, ranges, film.counts, film.vars));
+    if (auto sent = outbox_->SendFilm(protocol::FilmSender(
+            product, contract::film::ZonePasses(granted.zone, ranges),
+            film.counts, film.vars));
         !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
                       product.frame, product.product, sent.error().message());
     }
   };
-  static_cast<void>(partial.Take(send));
+  static_cast<void>(granted.films->Take(send));
 }
 
 base::quantity::PassTotal FrameFeeds::AtHand() const {

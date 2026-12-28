@@ -25,6 +25,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
@@ -107,8 +108,9 @@ class ToPassTest : public testing::Test {
   [[nodiscard]] PassRanges CheckpointPasses(std::string_view name) const {
     const auto stored = checkpoint::ReadCheckpoint(File(name).string());
     EXPECT_TRUE(stored.has_value()) << stored.error().message();
-    return stored.has_value() ? stored->frame.products.front().ranges
-                              : PassRanges();
+    return stored.has_value()
+               ? stored->frame.products.front().ranges.In(scripted::kZone)
+               : PassRanges();
   }
 
   // Writes the checkpoint `name` again, as if its one product held `ranges`.
@@ -116,7 +118,8 @@ class ToPassTest : public testing::Test {
     const std::string file = File(name).string();
     auto stored = checkpoint::ReadCheckpoint(file);
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    stored->frame.products.front().ranges = ranges;
+    stored->frame.products.front().ranges =
+        contract::film::ZonePasses(scripted::kZone, ranges);
     ASSERT_TRUE(
         checkpoint::WriteCheckpoint(file, stored->identity, stored->frame)
             .has_value());
@@ -186,7 +189,8 @@ TEST_F(ToPassTest, ARunWithoutThePassFinishesEveryFrame) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->unfinished.Value(), 0U);
   ASSERT_EQ(figures->products.size(), 2U);
-  EXPECT_EQ(figures->products.back().folded, PassRanges({BatchOf(0, 8)}));
+  EXPECT_EQ(scripted::OneZone(figures->products.back().folded),
+            PassRanges({BatchOf(0, 8)}));
   EXPECT_EQ(ImagePasses("beauty.0001.exr"), 8U);
   EXPECT_EQ(ImagePasses("beauty.0002.exr"), 8U);
   EXPECT_FALSE(std::filesystem::exists(File("checkpoint.0001")));

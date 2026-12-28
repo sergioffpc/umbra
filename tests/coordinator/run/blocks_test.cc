@@ -324,7 +324,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().folded,
+  EXPECT_EQ(scripted::OneZone(figures->products.front().folded),
             contract::film::PassRanges({BatchOf(0, 4)}));
 }
 

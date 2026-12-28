@@ -24,7 +24,7 @@
 
 #include "message_wire.h"
 #include "umbra/base/core/error.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -34,13 +34,13 @@
 namespace umbra::network::protocol {
 
 using internal::PutProduct;
-using internal::PutRanges;
+using internal::PutZonePasses;
 using internal::SendWritten;
 using internal::WireWriter;
 using ::umbra::base::core::Error;
 using ::umbra::network::transport::MessageKind;
 
-FilmSender::FilmSender(ProductFrame product, contract::film::PassRanges ranges,
+FilmSender::FilmSender(ProductFrame product, contract::film::ZonePasses ranges,
                        std::span<const float> counts,
                        std::span<const contract::product::FilmVar> vars)
     : product_(product), ranges_(std::move(ranges)) {
@@ -71,7 +71,7 @@ std::expected<void, Error> FilmSender::SendHeader(
   }
   WireWriter head;
   PutProduct(head, product_);
-  PutRanges(head, ranges_);
+  PutZonePasses(head, ranges_);
   head.Put(bytes / sizeof(float));
   return SendWritten(connection, MessageKind::kFilmHeader, head);
 }
