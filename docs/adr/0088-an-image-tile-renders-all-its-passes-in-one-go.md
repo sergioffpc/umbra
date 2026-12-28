@@ -422,9 +422,11 @@ tiles on demand.
   is the same.
 - **Two runs on one machine match up to rounding**, when both are guided or neither
   is. Open PGL trains the same field from the same samples, whatever their order
-  and the number of threads: #1417 tested it. But training amplifies a difference
-  in rounding. So two processors of different models may learn different fields,
-  and the noise of their images then differs, while the mean is the same.
+  and the number of threads: #1417 tested it. A difference in rounding moves the
+  samples of paths that pass close to a light, and the field moves with them. The
+  pixels whose light is steep in the field's lobes move more. So two processors of
+  different models may learn slightly different fields, and the noise of their
+  images then differs, while the mean is the same.
 - A guided run may resume with `none,cpu`. The rest of its frame is then not
   guided.
 - **Guiding pays in few scenes, at equal time.** #1448 measured it on a CPU of

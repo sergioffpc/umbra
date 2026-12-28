@@ -3332,9 +3332,10 @@ image and a pass, are taken from one counter, and each unit's samples are
 drawn by its pixels and pass alone. So the samples are the same, whatever the
 number of devices that trace them, and Open PGL trains the same field from the
 same samples, whatever their order and its threads. Every render node renders
-every pass with that field. Training amplifies a difference in rounding, so
-two processors of other models may learn other fields: the mean of their
-images is the same, and the noise may differ.
+every pass with that field. A difference in rounding moves the samples of
+paths that pass close to a light, and the field moves with them, so two
+processors of other models may learn slightly different fields: the mean of
+their images is the same, and the noise may differ.
 
 **The history.** What a session rendered before does not change a frame. A
 render node may join at frame 3, and renders it as one that has rendered
