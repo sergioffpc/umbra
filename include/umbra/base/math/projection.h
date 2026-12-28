@@ -142,8 +142,10 @@ class Projection {
   // Its 16 numbers row by row, laid out as Transform's are (see
   // Transform::numbers_). They are the identity's by default.
   std::array<T, 16> numbers_{
-      T{1}, T{0}, T{0}, T{0}, T{0}, T{1}, T{0}, T{0},
-      T{0}, T{0}, T{1}, T{0}, T{0}, T{0}, T{0}, T{1},
+      T{1}, T{0}, T{0}, T{0},  //
+      T{0}, T{1}, T{0}, T{0},  //
+      T{0}, T{0}, T{1}, T{0},  //
+      T{0}, T{0}, T{0}, T{1},
   };
 };
 

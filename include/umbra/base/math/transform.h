@@ -279,8 +279,7 @@ class Transform {
 
   // The transform whose matrix, for row vectors, has `numbers` row by row:
   // m₀₀ m₀₁ m₀₂ m₀₃ m₁₀ ... m₃₃. The translation sits at indices 12 to 14.
-  // The transform is affine: its last column (indices 3, 7, 11 and 15) is
-  // (0, 0, 0, 1)ᵀ.
+  // It is affine: its last column (indices 3, 7, 11 and 15) is (0, 0, 0, 1)ᵀ.
   UMBRA_HOST_DEVICE [[nodiscard]] static constexpr Transform FromRows(
       const std::array<T, 16>& numbers) {
     Transform transform;
@@ -399,13 +398,14 @@ class Transform {
             matrix.x[3][0], matrix.x[3][1], matrix.x[3][2], matrix.x[3][3],
         } {}
 
-  // Its 16 numbers row by row, laid out as Imath's Matrix44 lays them out.
-  // The transform keeps them as an array of scalars, so that it copies as
-  // its bytes. A Matrix44 does not, since its copy constructor is its own.
-  // The numbers are the identity's by default.
+  // Its 16 numbers row by row, as Imath's Matrix44 lays them out, and the
+  // identity's by default. They are an array of scalars, which copies as its
+  // bytes. A Matrix44 does not, since its copy constructor is its own.
   std::array<T, 16> numbers_{
-      T{1}, T{0}, T{0}, T{0}, T{0}, T{1}, T{0}, T{0},
-      T{0}, T{0}, T{1}, T{0}, T{0}, T{0}, T{0}, T{1},
+      T{1}, T{0}, T{0}, T{0},  //
+      T{0}, T{1}, T{0}, T{0},  //
+      T{0}, T{0}, T{1}, T{0},  //
+      T{0}, T{0}, T{0}, T{1},
   };
 };
 
