@@ -45,6 +45,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -271,6 +272,24 @@ struct LearnedBatch {
   contract::pass::LightSampleCount kept;
 };
 
+// Where the programs of a GPU came from, once compile_programs made them
+// ready.
+enum class ProgramSource : std::uint8_t {
+  // OptiX's disk cache held them, compiled by an earlier run for the same GPU
+  // and driver.
+  kCache,
+  // OptiX compiled them.
+  kCompiled,
+};
+
+// What a GPU did to make its programs ready.
+struct ReadiedPrograms {
+  // Whether OptiX compiled them.
+  ProgramSource source = ProgramSource::kCache;
+  // The time it took, from the cache or compiled.
+  std::chrono::nanoseconds time{};
+};
+
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
 
@@ -305,6 +324,13 @@ struct ModuleApi {
   // GPU. The loader calls it before the module is unloaded.
   void (*destroy_device)(ModuleDevice* device);
 
+  // Makes the programs of `gpu` ready before its first render: OptiX
+  // compiles them, unless its disk cache holds them. It also uploads the
+  // tables that they read, and allocates the paths. prepare_render then does
+  // none of it again. It writes into *readied whether OptiX compiled the
+  // programs, and the time it took. Fails with the cause when it cannot.
+  ModuleStatus (*compile_programs)(ModuleDevice* gpu, ReadiedPrograms* readied);
+
   // Commits `changes` to `gpu`. It uploads what the changes give into the
   // GPU's memory, and builds or updates the acceleration structures from
   // them. It waits for both, so it reads the change set only during the
@@ -319,8 +345,8 @@ struct ModuleApi {
   // numbers the image tiles of the data window in the frame's image tile
   // order, and uploads where each lies. The device keeps the device film and
   // the image tiles' table across products while they are large enough. At
-  // the first render, it compiles the programs, uploads the tables they read,
-  // and allocates the paths. It reads `frame` only during the call. Fails
+  // the first render, it does what compile_programs does, unless
+  // compile_programs did it. It reads `frame` only during the call. Fails
   // with the cause when it cannot.
   ModuleStatus (*prepare_render)(
       ModuleDevice* gpu, const contract::product::FrameParameters* frame);

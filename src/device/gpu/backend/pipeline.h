@@ -240,11 +240,11 @@ inline constexpr std::size_t kStages = 7;
 // 4. the hit group of the lights' shapes, at SBT offset kLightHitGroup.
 inline constexpr std::size_t kProgramGroups = kStages + 3;
 
-// The pipeline of a GPU and its SBT. A device compiles it once, at its first
-// render, and keeps it for every render product after. It owns the module,
-// the program groups, the linked pipeline and the SBT's records in the GPU's
-// memory. It is moved, never copied. It must be destroyed while its GPU is
-// current.
+// The pipeline of a GPU and its SBT. A device compiles it once, before its
+// first render, and keeps it for every render product after. It owns the
+// module, the program groups, the linked pipeline and the SBT's records in the
+// GPU's memory. It is moved, never copied. It must be destroyed while its GPU
+// is current.
 class Pipeline {
  public:
   // Compiles the programs for the GPU of `context`, and uploads the SBT on

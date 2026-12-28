@@ -11,24 +11,28 @@ This module is the render node's side of their talk.
 
 1. The render node receives the run, and opens the scene itself. From here on,
    it sends a heartbeat every second, and judges the coordinator node's silence.
-2. It says that it is ready, and which scene it opened. The coordinator node
-   accepts it, or refuses it when its own scene is another.
-3. For each frame announced, it commits the frame on its devices. It asks for
+2. Its GPUs compile their programs, unless OptiX's cache holds them. Its
+   heartbeats say since when, so the coordinator node shows the compile.
+3. It says that it is ready, which scene it opened, and how long the compile
+   took. The coordinator node accepts it, or refuses it when its own scene is
+   another.
+4. For each frame announced, it commits the frame on its devices. It asks for
    zones of image tiles, and the devices take smaller zones from them and
    render them. Meanwhile the host syncs the
    next frame.
-4. Every film interval, it merges what the devices rendered into a partial film
+5. Every film interval, it merges what the devices rendered into a partial film
    per product, and sends it once the coordinator node grants it. The film
    names how many passes it holds in each zone of the image that its devices
    rendered.
-5. Once a frame is over, it sends its figures of the frame.
+6. Once a frame is over, it sends its figures of the frame. Those of its first
+   frame also carry its load of the stage and its compile.
 
 A guided frame starts with a learning phase. Its devices take no pass until
 the frame's field comes. The coordinator node's own render node first traces
 the rounds that the coordinator node asks for, and sends their light samples,
 and in a run with a display each camera's small image
 (`include/umbra/contract/pass/learning.h`).
-6. It leaves when the run ends, when it is asked to stop, or when it has a
+7. It leaves when the run ends, when it is asked to stop, or when it has a
    problem and cannot go on. Its products differ from those announced, for
    example, or a device fails in a way that halts the render. A GPU that fails as it renders sits
    out instead, while another device is left. The render node then says how
@@ -60,8 +64,8 @@ Public headers (`include/umbra/network/service/`):
 - `render_node.h`: the render node's service. This file owns what a render node
   is, how it joins and leaves a run, and when a partial film is due.
   - `ServeRun` serves one run, from the run received to its end.
-  - `NodeStage` is the stage that the caller opens. It syncs, commits and
-    finishes each frame.
+  - `NodeStage` is the stage that the caller opens. It has its devices compile
+    their programs, and syncs, commits and finishes each frame.
   - `RenderNode` is what the render node says of itself, and `RunEnd` how its
     run ended.
 

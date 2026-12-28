@@ -14,9 +14,12 @@
 //    b. The join of a joining render node is checked against the coordinator
 //       node's stage identity, and accepted or refused.
 //    c. A heartbeat of a joining render node says that it is alive. One that
-//       does not decode turns it away, and so does any other message. A leave
-//       that it was asked for is no refusal: the render node is forgotten. So
-//       is one whose devices are not of the run's kind.
+//       does not decode turns it away, and so does any other message. Once
+//       a heartbeat says that the render node's GPUs have compiled their
+//       programs for kCompileShown, the compile shows as a line of its own,
+//       which kReady ends. A leave that it was asked for is no refusal: the
+//       render node is forgotten. So is one whose devices are not of the run's
+//       kind.
 //    d. A joining render node that is lost is forgotten.
 //    Every heartbeat carries the time that the render node waited on files. It
 //    goes on the process's board, for the IO line of the progress, until the
@@ -72,6 +75,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
@@ -155,20 +159,59 @@ void PostHeartbeatWaits(const Member& member,
   }
 }
 
-// Warns that `member` is still opening its stage, when it is joining and a line
-// is due at `now`. Sets when the next line is due: the first doubling of
-// kSlowStage that is still to come.
+// Warns that `member` is still opening its stage, or compiling its programs,
+// when it is joining and a line is due at `now`. Sets when the next line is
+// due: the first doubling of kSlowStage that is still to come.
 void WarnOfSlowStage(Member& member,
                      std::chrono::steady_clock::time_point now) {
   const auto joining = now - member.joining_since;
   if (member.state != Member::State::kJoining || joining < member.slow_after) {
     return;
   }
-  UMBRA_LOG_WARNING(kCluster, "{} is still opening the stage after {}",
-                    member.Name(), base::diagnostic::FormatDuration(joining));
+  UMBRA_LOG_WARNING(kCluster, "{} is still {} after {}", member.Name(),
+                    member.compiling != nullptr ? "compiling its GPU programs"
+                                                : "opening the stage",
+                    base::diagnostic::FormatDuration(joining));
   while (member.slow_after <= joining) {
     member.slow_after *= 2;
   }
+}
+
+// Shows the compile of `member`'s programs as a line of its own, once its
+// heartbeat says that it has lasted kCompileShown or more. The line names the
+// devices that compile, and counts no work, only its time.
+void ShowCompile(
+    Member& member,
+    const std::optional<network::protocol::NodeCompile>& compiling) {
+  if (member.compiling != nullptr || !compiling.has_value() ||
+      compiling->time < kCompileShown) {
+    return;
+  }
+  std::string devices;
+  for (const std::string& device : compiling->devices) {
+    devices += (devices.empty() ? ": " : ", ") + device;
+  }
+  member.compiling = std::make_unique<base::diagnostic::ProgressPhase>(
+      std::format("Compiling the GPU programs of {}{}", member.Name(), devices),
+      "");
+}
+
+// Ends the line of `member`'s compile, if it shows one, as its kReady comes.
+// The line's time is `compile`, as the render node measured it. A compile that
+// took the render node no time to note, since a cache held the programs after
+// all, ends with the line's own time.
+void EndCompile(Member& member,
+                std::optional<std::chrono::nanoseconds> compile) {
+  if (member.compiling == nullptr) {
+    return;
+  }
+  if (compile.has_value()) {
+    static_cast<void>(
+        member.compiling->FinishAt(member.compiling->start() + *compile));
+  } else {
+    static_cast<void>(member.compiling->Finish());
+  }
+  member.compiling.reset();
 }
 
 // Why the render node of `bye` leaves: its reason, then the error if there is
@@ -470,6 +513,7 @@ MemberEvent Members::HearJoining(
     return {};
   }
   PostWaits(member, *heard);
+  ShowCompile(*members_.at(position), heard->compiling);
   return {};
 }
 
@@ -482,6 +526,7 @@ MemberEvent Members::Join(std::size_t position,
   member.figures.devices = std::move(ready.devices);
   member.figures.load_time = ready.load_time;
   member.origin = ready.origin;
+  EndCompile(member, ready.compile_time);
   if (auto differs =
           contract::provenance::IdentityDifference(identity_, ready.identity)) {
     Refuse(position, *std::move(differs));

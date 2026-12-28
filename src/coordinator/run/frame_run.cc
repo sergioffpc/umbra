@@ -7,8 +7,9 @@
 // 1. Do what is due:
 //    a. report the frame before, if it is over. If its write failed, the frame
 //       ends with that error;
-//    b. move the display and the progress line on to the first product frame
-//       that is not whole;
+//    b. begin the progress lines once a render node has committed the frame,
+//       or once every product is done, and move the display and the progress
+//       line on to the first product frame that is not whole;
 //    c. start the product films that the write of the frame before has freed,
 //       and answer the films that waited for them.
 // 2. End the frame if one of these holds:
@@ -90,9 +91,7 @@ std::expected<std::optional<FrameEnd>, Error> FrameRun::Round() {
   if (auto begun = BeginRound(); !begun.has_value()) {
     return std::unexpected(begun.error());
   }
-  if (std::ranges::all_of(*product_frames_, [](const auto& product_frame) {
-        return product_frame->IsDone();
-      })) {
+  if (IsEveryProductDone()) {
     return FrameEnd::kRendered;
   }
   if (const std::optional<FrameEnd> stopped = Stop(); stopped.has_value()) {
@@ -135,6 +134,12 @@ std::expected<void, Error> FrameRun::CheckSomeDeviceFits() const {
                       : std::string("the frame at the default time"))));
 }
 
+bool FrameRun::IsEveryProductDone() const {
+  return std::ranges::all_of(*product_frames_, [](const auto& product_frame) {
+    return product_frame->IsDone();
+  });
+}
+
 std::expected<void, Error> FrameRun::BeginRound() {
   if (auto settled = (*settle_)(); !settled.has_value()) {
     return settled;
@@ -145,6 +150,9 @@ std::expected<void, Error> FrameRun::BeginRound() {
   }
   if (*learned == Released::kYes) {
     passes_.Release();
+  }
+  if (first_committed_.has_value() || IsEveryProductDone()) {
+    passes_.BeginProgress();
   }
   passes_.Advance();
   return passes_.StartFree();

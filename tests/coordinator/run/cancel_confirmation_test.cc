@@ -387,7 +387,8 @@ bool HasRecorded(const base::diagnostic::testing::ProgressCapture& shown,
 // The prompt shows while the coordinator node still prepares the run, and goes
 // away after 5 s. An interrupt that comes 6 s after the first asks again, and
 // cancels nothing. That second one is still pending as the frame begins, so a
-// third within 5 s of it cancels the run.
+// third within 5 s of it cancels the run. No render node joins, so none
+// commits the frame, and its "Rendering" line never begins.
 TEST_F(CancelConfirmationRunTest,
        InterruptsFarApartBeforeTheFirstFrameOnlyAsk) {
   RunControl control;
@@ -407,7 +408,7 @@ TEST_F(CancelConfirmationRunTest,
 
   held.Release();
   EXPECT_FALSE(run.EndsWithin(milliseconds(200)));
-  EXPECT_FALSE(RenderingEvents(shown).empty());
+  EXPECT_TRUE(RenderingEvents(shown).empty());
   EXPECT_EQ(control.requested(), RunStop::kNone);
   control.Signal(StopSignal::kInterrupt);
   const auto figures = run.Result();

@@ -47,8 +47,8 @@ Public headers (`include/umbra/network/protocol/`):
 - `protocol.h`: the messages, one struct each, with their `Send` and their
   reader. This file owns the order of the messages, and the film grant.
   - The messages of joining: the run (`kRun`), the render node that is ready,
-    with its devices and its stage identity (`kReady`), and the acceptance or
-    the refusal.
+    with its devices, its stage identity and the time its GPUs took to compile
+    their programs (`kReady`), and the acceptance or the refusal.
   - The messages of a frame: the frame's announcement, each device's commit, the
     requests and the zones that answer them (`kZoneRequest`, `kZone`), and
     the partial films with their grants. A zone goes as its first and end image
@@ -57,7 +57,8 @@ Public headers (`include/umbra/network/protocol/`):
     failed GPU lost in each zone (`kPassesLost`), so that the coordinator node
     hands them out again.
   - A render node's heartbeat, which also carries its progress, its devices'
-    live figures and its waits for files
+    live figures, its waits for files, and since when its GPUs compile, while
+    they do
     ([ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md)).
   - A render node's figures of a frame (`kFigures`).
   - A render node's leave (`kBye`). Its `LeaveCause` says whether the render

@@ -184,8 +184,6 @@ class FrameRun {
                 measures_) {
     if (learning_->IsHolding()) {
       passes_.Hold();
-    } else {
-      passes_.BeginProgress();
     }
   }
 
@@ -235,10 +233,15 @@ class FrameRun {
   // - what the run does between two rounds (Settle);
   // - moves the learning phase on, and answers the zone requests it held
   //   once the field has gone out. Fails as the learning phase fails;
-  // - moves the display and the progress line on;
+  // - begins the products' progress once a render node has committed the
+  //   frame, or once every product is done, and moves the display and the
+  //   progress line on;
   // - starts each product whose product film the write of the frame before has
   //   freed.
   [[nodiscard]] std::expected<void, base::core::Error> BeginRound();
+
+  // Whether every product of the frame holds all its passes.
+  [[nodiscard]] bool IsEveryProductDone() const;
 
   // Waits a moment for the next event among the render nodes, and acts on
   // it. Fails as Members::Next does.

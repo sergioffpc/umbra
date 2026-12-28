@@ -37,14 +37,16 @@
 // 3. Guide. Drop the guiding field held, copy the new one, if any, into the
 //    GPU's memory (field.h), and count the bytes held again. The commit drops
 //    the field too, before it counts.
-// 4. PrepareRender. Make the product's camera model from the held camera. The
+// 4. CompilePrograms. Have the renderer make its pipeline, and say from the
+//    context's last lookup whether OptiX compiled it or found it in its cache.
+// 5. PrepareRender. Make the product's camera model from the held camera. The
 //    renderer lays out the device film, numbers the image tiles, and fills in
 //    the launch's parameters, with the address of the guiding field.
-// 5. RenderStep. Run the step's waves over the zone's pixels, and wait once.
+// 6. RenderStep. Run the step's waves over the zone's pixels, and wait once.
 //    Learn runs the waves of a batch over every image tile, keeping the paths'
 //    light samples, and copies the samples into host memory (learning.h).
-// 6. CopyFilm. Copy the device film into host memory.
-// 7. ClearFilm. Set the device film to zero.
+// 7. CopyFilm. Copy the device film into host memory.
+// 8. ClearFilm. Set the device film to zero.
 //
 // Each commit rebuilds the IAS, and never refits it. Instances come and go, and
 // a refit cannot change how many records the IAS was built over.
@@ -624,6 +626,21 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
         return base::bridge::cuda::Synchronize(stream_.get(),
                                                "cannot upload the tables");
       });
+}
+
+Result<ReadiedPrograms> ModuleDevice::CompilePrograms() {
+  return MakeCurrent().and_then([&] -> Result<ReadiedPrograms> {
+    const auto start = std::chrono::steady_clock::now();
+    return renderer_.Initialize(context_.get(), stream_.get()).transform([&] {
+      const bool cached = context_.last_cache_lookup() ==
+                          base::bridge::optix::CacheLookup::kHit;
+      return ReadiedPrograms{
+          .source = cached ? ProgramSource::kCache : ProgramSource::kCompiled,
+          .time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - start),
+      };
+    });
+  });
 }
 
 Result<void> ModuleDevice::PrepareRender(

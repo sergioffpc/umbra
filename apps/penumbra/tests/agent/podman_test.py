@@ -341,6 +341,22 @@ class RunTest(PodmanTestCase):
         """A host without a GPU gives the container no device."""
         self.assertNotIn("devices", self.run_invocation(gpus=False))
 
+    def test_a_host_with_gpus_mounts_optixs_cache(self):
+        """With the GPUs comes OptiX's cache, a named volume that outlives
+        the container, where OPTIX_CACHE_PATH points."""
+        spec = self.run_invocation(gpus=True)
+        self.assertEqual(
+            spec["volumes"],
+            [{"Name": "penumbra-optix-cache", "Dest": "/var/cache/optix"}],
+        )
+        self.assertEqual(spec["env"], {"OPTIX_CACHE_PATH": "/var/cache/optix"})
+
+    def test_a_host_without_gpus_mounts_no_cache(self):
+        """A host without a GPU has no OptiX cache to keep."""
+        spec = self.run_invocation(gpus=False)
+        self.assertNotIn("volumes", spec)
+        self.assertNotIn("env", spec)
+
     def test_a_container_that_cannot_be_created_gives_podmans_error(self):
         """A failed create raises podman's message, and starts nothing."""
         self.libpod.answer(

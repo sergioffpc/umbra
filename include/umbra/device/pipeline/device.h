@@ -44,6 +44,14 @@
 // device reads only its own memory. The device film is where the device keeps
 // the image that it computes (include/umbra/contract/film/host_film.h).
 //
+// Before the first frame. A device may have programs to compile before it can
+// render at all. A GPU does: OptiX, NVIDIA's library that traces rays on a
+// GPU, compiles umbra's programs for that GPU and its driver. That takes
+// seconds, unless OptiX finds the result of an earlier run in its disk cache
+// (src/device/gpu/README.md, "Compiling the programs"). The render node has its
+// devices compile before it says that it is ready, so that the time of a
+// render holds none of it (CompilePrograms).
+//
 // What a device does for each frame. A frame is one moment of the scene, such
 // as one image of an animation. Rendering it takes two phases:
 //
@@ -100,6 +108,7 @@
 #pragma once
 
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -111,6 +120,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"  // IWYU pragma: export
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
@@ -145,6 +155,17 @@ class Device {
   // include/umbra/contract/metric/device_kind.h). Messages and logs name the
   // device by it. It never changes.
   [[nodiscard]] virtual std::string_view name() const UMBRA_LIFETIMEBOUND = 0;
+
+  // Makes the device's programs ready, before its first commit. Gives the
+  // time it took when the device compiled them. Gives none when the device has
+  // no programs to compile, as this default and a CPU device, or when a cache
+  // held them. A device that is not called first does the same work at its
+  // first render, inside the render's time. Fails with the cause when the
+  // device cannot make its programs ready. The device's render then fails in
+  // the same way.
+  [[nodiscard]] virtual std::expected<
+      std::optional<contract::metric::PhaseTime>, base::core::Error>
+  CompilePrograms();
 
   // Copies what `changes` gives into the device's own memory. Builds or
   // updates the render data from the copy, and drops what it built from the

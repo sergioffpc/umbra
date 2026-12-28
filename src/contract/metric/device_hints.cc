@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The two rules about devices, device-throttled and idle-gpu.
+// The three rules about devices, device-throttled, gpu-compile and idle-gpu.
 // include/umbra/contract/metric/hints.h explains the hints.
 //
 // 1. device-throttled. A processor that is too hot, or draws too much power,
@@ -12,7 +12,14 @@
 //    names the reason of the longer time, since the remedies differ: better
 //    cooling for heat, and a higher limit for power.
 //
-// 2. idle-gpu. A run renders on one kind of device
+// 2. gpu-compile. OptiX compiles umbra's programs for a GPU and its driver
+//    before the GPU first renders, and keeps the result in its disk cache. A
+//    run that finds it there skips the compile, which takes seconds. A render
+//    node that compiled says how long its devices took. The rule fires
+//    whenever one did, however long, since the remedy saves all of it: a cache
+//    that outlives the run, as a container keeps it only when it mounts it.
+//
+// 3. idle-gpu. A run renders on one kind of device
 //    (include/umbra/contract/metric/device_kind.h), and on CPUs unless its user
 //    asks for GPUs. So a user who has a GPU may not know that it stood still.
 //    The rule fires when a run on CPU devices left a usable GPU of the
@@ -29,6 +36,7 @@
 
 #include "hint_figures.h"
 #include "umbra/base/diagnostic/number_format.h"
+#include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/frame_statistics.h"
@@ -85,6 +93,25 @@ std::string_view ThrottleReasonOf(PhaseTime thermal, PhaseTime power) {
     return {};
   }
   return power > thermal ? "power" : "thermal";
+}
+
+std::optional<Hint> GpuCompileHint(const base::identity::HostName& render_node,
+                                   std::optional<PhaseTime> compile) {
+  if (!compile.has_value()) {
+    return std::nullopt;
+  }
+  return Hint{
+      .rule = "gpu-compile",
+      .render_node = render_node,
+      .device = {},
+      .figures = {SecondsFigure("compile_seconds", *compile)},
+      .finding =
+          std::format("{} compiled its GPU programs, which took {}.",
+                      render_node, base::diagnostic::FormatDuration(*compile)),
+      .remedy =
+          "A run that finds them in OptiX's cache skips this. Keep the "
+          "cache's directory, OPTIX_CACHE_PATH, between runs.",
+  };
 }
 
 std::optional<Hint> IdleGpuHint(std::span<const std::string> gpus) {

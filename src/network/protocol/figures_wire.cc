@@ -302,6 +302,7 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures) {
   if (figures.load.has_value()) {
     PutLoad(out, *figures.load);
   }
+  PutOptionalDuration(out, figures.compile);
   PutSync(out, figures.sync);
   PutDuration(out, figures.commit);
   out.Put<std::uint64_t>(figures.devices.size());
@@ -329,6 +330,7 @@ RenderNodeFigures GetFigures(WireReader& wire) {
   } else if (has_load == 1) {
     figures.load = GetLoad(wire);
   }
+  figures.compile = GetOptionalSeconds(wire);
   figures.sync = GetSync(wire);
   figures.commit = GetSeconds(wire);
   const std::uint64_t devices = wire.GetCount(kDeviceFiguresBytes);

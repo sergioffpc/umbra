@@ -1022,6 +1022,10 @@ measured of it. The words of the lines are these:
   node loads the stage. It converts the prims that changed into its own form,
   which is the sync. Then each device copies them into its memory, which is
   the commit.
+- `compile`: the time the render node's GPUs took to compile their programs,
+  before its first frame. It shows only when OptiX's cache did not hold them
+  (see [Clusters](#clusters)). The run's totals add up the compiles of its
+  render nodes.
 - `load IO` and `write IO`: the time blocked on reads and writes, and the bytes
   they moved. The time is the larger of what Linux measures and what umbra
   samples itself on some mounts (see [Sampled
@@ -1907,16 +1911,28 @@ each gives:
 
 - `passes`: its passes, their share of the run's, and its rate: its passes
   per second of the time it took part in the run.
+- `compile`: the time its GPUs took to compile their programs, before its
+  first frame. OptiX, NVIDIA's library that finds what a ray meets, compiles
+  umbra's programs for each GPU and its driver as the render node joins, and
+  keeps the result in a cache on the disk. A run that finds them there skips
+  the compile, and has no such line. The cache is the directory that
+  `OPTIX_CACHE_PATH` names, `/var/tmp/OptixCache_<user>` by default. A
+  container that does not keep that directory compiles the programs on every
+  run; penumbra keeps it for its tasks
+  ([Starting an agent on each
+  host](../penumbra/README.md#starting-an-agent-on-each-host)). The compile comes
+  before the render node takes part in a frame, so its time is not in any
+  frame's, and the rate does not count it. While it lasts, a line shows it:
+
+  ```text
+  Compiling the GPU programs of render node 1 (render-01): gpu0, 8.12 s, done.
+  ```
+
 - `per frame`: its mean sync and commit per frame.
 - `peak RSS`: the most memory of the machine that its process held, and the
   most that one of its devices held. With a GPU, the first figure depends on
-  OptiX, NVIDIA's library that finds what a ray meets. OptiX compiles umbra's
-  programs for the GPU the first time, inside the render node, and keeps the
-  result on the disk. Compiling adds hundreds of MiB to the peak, whatever
-  the scene. So compare only runs that found the result there. It is in the
-  directory that `OPTIX_CACHE_PATH` names, `/var/tmp/OptixCache_<user>` by
-  default. A container that does not keep that directory compiles the
-  programs on every run.
+  OptiX. Compiling the programs adds hundreds of MiB to the peak, whatever the
+  scene. So compare only runs that found them in the cache.
 - `waiting`: its devices' time waiting for work.
 - `a device sat out`: the frames that one of its devices did not render. A
   device sits out a frame when its memory is too small for the scene, or, for

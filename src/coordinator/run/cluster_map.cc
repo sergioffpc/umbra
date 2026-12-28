@@ -170,6 +170,10 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
     return;
   }
   const network::protocol::RenderNodeFigures& figures = *frame.figures;
+  if (figures.compile.has_value()) {
+    row.compile =
+        row.compile.value_or(contract::metric::PhaseTime{}) + *figures.compile;
+  }
   contract::metric::PhaseTime longest{};
   row.frames_with_figures += base::quantity::FrameCount(1);
   sums.sync += figures.sync.time;
@@ -246,6 +250,10 @@ std::string NodeLines(const RenderNodeRow& row) {
       row.lost == RenderNodeRow::Lost::kYes ? ", lost" : "",
       base::diagnostic::FormatCount(row.passes.Value()), row.share,
       RateText(row.Rate()));
+  if (row.compile.has_value()) {
+    lines += std::format("    compile: {}, before the first frame\n",
+                         base::diagnostic::FormatDuration(*row.compile));
+  }
   if (row.frames_with_figures > base::quantity::FrameCount()) {
     lines += std::format(
         "    per frame: sync {}, commit {}\n"

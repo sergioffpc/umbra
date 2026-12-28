@@ -321,6 +321,7 @@ class FakeRenderNode {
     network::protocol::NodeReady join{.devices = {},
                                       .identity = *identity_,
                                       .load_time = {},
+                                      .compile_time = std::nullopt,
                                       .origin = origin_};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back({.name = CpuName(index),
@@ -655,6 +656,7 @@ class FakeRenderNode {
                    .devices = std::move(devices),
                    .sampled_disk = std::nullopt,
                    .sampled_network = std::nullopt,
+                   .compiling = std::nullopt,
                })
         .has_value();
   }

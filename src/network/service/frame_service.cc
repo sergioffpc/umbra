@@ -103,13 +103,22 @@ void PostOwnDevices(const RenderNode& node,
       std::chrono::steady_clock::now());
 }
 
-// The heartbeat of `sources` now. It holds the time the process's wait
+// The heartbeat of `sources` at `now`. It holds the time the process's wait
 // sampler has caught so far. Until the render node is ready, it holds
-// nothing else. From then on it says how far the feeds are and what each
+// nothing else, but the time its devices have spent on their programs while
+// they compile. From then on it says how far the feeds are and what each
 // device says of itself, and the devices' figures go on the process's board.
-protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources)
+protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources,
+                                    std::chrono::steady_clock::time_point now)
     UMBRA_REQUIRES(sources.ready) {
   protocol::NodeHeartbeat heartbeat;
+  if (sources.compiling.has_value()) {
+    heartbeat.compiling = protocol::NodeCompile{
+        .devices = sources.compiling->devices,
+        .time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            now - sources.compiling->since),
+    };
+  }
   if (const NodeStage* const stage = sources.stage; stage != nullptr) {
     heartbeat = sources.feeds->Heartbeat();
     heartbeat.devices = stage->LiveFigures();
@@ -124,16 +133,17 @@ protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources)
   return heartbeat;
 }
 
-// Posts the heartbeat of `sources` now through `outbox`. It builds and
+// Posts the heartbeat of `sources` at `now` through `outbox`. It builds and
 // posts the heartbeat in one hold of `sources.ready`, so that kReady never
 // passes a heartbeat built before it.
-void PostHeartbeat(Outbox& outbox, const BeatSources& sources)
+void PostHeartbeat(Outbox& outbox, const BeatSources& sources,
+                   std::chrono::steady_clock::time_point now)
     UMBRA_EXCLUDES(sources.ready) {
   const std::scoped_lock lock(sources.ready);
-  outbox.Post(
-      [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
-        return protocol::Send(connection, heartbeat);
-      });
+  outbox.Post([heartbeat = HeartbeatOf(sources, now)](
+                  transport::Connection& connection) {
+    return protocol::Send(connection, heartbeat);
+  });
 }
 
 // Returns the bytes of `rss` that no figure counts: `rss` less the host
@@ -168,10 +178,11 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
   auto next = clock() + protocol::kHeartbeatInterval;
   while (!wake.wait_for(lock, stop, kPoll, [] { return false; }) &&
          !stop.stop_requested()) {
-    if (clock() < next) {
+    const auto now = clock();
+    if (now < next) {
       continue;
     }
-    PostHeartbeat(outbox, sources);
+    PostHeartbeat(outbox, sources, now);
     next = clock() + protocol::kHeartbeatInterval;
   }
   // The run's devices render no more.
@@ -452,6 +463,7 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
   figures.frame = number;
   if (load_ == Load::kToSend) {
     figures.load = stage_->LoadFigures();
+    figures.compile = compile_;
     load_ = Load::kSent;
   }
   figures.sync = stage.sync;

@@ -206,6 +206,10 @@ class LoggedStage final : public NodeStage {
     return load;
   }
 
+  std::optional<contract::metric::PhaseTime> CompilePrograms() override {
+    return contract::metric::PhaseTime(8.125);
+  }
+
  private:
   StageLog* log_;
   std::vector<std::string> products_;
@@ -416,7 +420,8 @@ TEST(RenderNodeFramesTest, SyncsAheadTheFrameThatTheAnnouncementNames) {
 //
 // 1. When the coordinator node announces N+1, the render node sends the figures
 //    of frame N: its sync, its commit and its render.
-// 2. Only the first frame's figures carry the load.
+// 2. Only the first frame's figures carry the load, and the compile of the
+//    devices' programs.
 // 3. The last frame's figures go as the run ends.
 TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   transport::InMemoryNetwork network;
@@ -436,6 +441,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(first->frame.Value(), 0U);
   ASSERT_TRUE(first->load.has_value());
   EXPECT_EQ(first->load->prims.Value(), 42U);
+  EXPECT_EQ(first->compile, contract::metric::PhaseTime(8.125));
   EXPECT_EQ(first->sync.prims.Value(), 100U);
   EXPECT_EQ(first->commit, contract::metric::PhaseTime(0.5));
   ASSERT_EQ(first->devices.size(), 2U);
@@ -468,6 +474,7 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   ASSERT_TRUE(last.has_value()) << last.error().message();
   EXPECT_EQ(last->frame.Value(), 1U);
   EXPECT_FALSE(last->load.has_value());
+  EXPECT_FALSE(last->compile.has_value());
   EXPECT_EQ(last->sync.prims.Value(), 101U);
   EXPECT_EQ(last->commit, contract::metric::PhaseTime(1.5));
   // An RSS below what the figures count leaves nothing uncounted.

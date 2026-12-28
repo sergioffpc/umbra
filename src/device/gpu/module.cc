@@ -25,7 +25,10 @@
 //    commit, the device has the module hand back the commit's figures. It keeps
 //    them for the render delegate to read. It has the module read the GPU's
 //    live figures from NVML when the live progress asks.
-// 4. The device renders a product:
+// 4. CompilePrograms has the module make the GPU's programs ready, and gives
+//    their time only when OptiX compiled them, not when its disk cache held
+//    them.
+// 5. The device renders a product:
 //    a. It prepares the product once.
 //    b. It takes zones from the counter, and has the module render each a step
 //       of passes at a time, waiting for each step
@@ -36,9 +39,9 @@
 //    d. When a step or a copy fails, it tells the counter the passes lost with
 //       its film, so that other devices render them. The GPU then sits out the
 //       rest of the run (include/umbra/device/pipeline/frame_render.h).
-// 5. Guide has the module copy the frame's guiding field into the GPU's
+// 6. Guide has the module copy the frame's guiding field into the GPU's
 //    memory, or drop it, and hand back the figures that count it.
-// 6. Learn has the module prepare the small image of a learning phase, trace
+// 7. Learn has the module prepare the small image of a learning phase, trace
 //    its passes, and copy their light samples into an array that the loader
 //    keeps from one learning render to the next, with room for all of them. It
 //    copies the GPU's film when the small image has vars.
@@ -75,6 +78,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
@@ -253,6 +257,21 @@ class ModuleBackedDevice final : public pipeline::Device {
   ~ModuleBackedDevice() override { api_->destroy_device(held_); }
 
   [[nodiscard]] std::string_view name() const override { return name_; }
+
+  // Has the module make the GPU's programs ready. Gives their time only when
+  // OptiX compiled them.
+  [[nodiscard]] std::expected<std::optional<contract::metric::PhaseTime>, Error>
+  CompilePrograms() override {
+    ReadiedPrograms readied;
+    if (auto compiled = ResultOf(api_->compile_programs(held_, &readied));
+        !compiled.has_value()) {
+      return std::unexpected(compiled.error());
+    }
+    if (readied.source == ProgramSource::kCache) {
+      return std::nullopt;
+    }
+    return contract::metric::PhaseTime(readied.time);
+  }
 
   // Commits through the module. Then it has the module hand back the
   // commit's figures, the bytes held among them, whether the commit failed

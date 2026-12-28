@@ -214,6 +214,9 @@ struct NodeReady {
   contract::provenance::StageIdentity identity;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
+  // How long its devices compiled their programs, after the stage opened, or
+  // none when none did (include/umbra/device/pipeline/device.h).
+  std::optional<std::chrono::nanoseconds> compile_time;
   // How the render node came to the run.
   NodeOrigin origin = NodeOrigin::kJoined;
 };
@@ -332,14 +335,22 @@ struct FilmGrant {
   ProductFrame product;
 };
 
+// A render node's compile of its GPU programs, as its heartbeats tell it.
+struct NodeCompile {
+  // The devices that compile, by name, such as "gpu0".
+  std::vector<std::string> devices;
+  // How long they have compiled so far.
+  std::chrono::nanoseconds time{};
+};
+
 // kHeartbeat from a render node. The coordinator node's own heartbeat carries
 // nothing. A render node's also brings what the coordinator node shows while
 // the frame renders: the passes finished, which move the progress between two
 // films (include/umbra/coordinator/run/product_progress.h), how each device is
 // doing, and how long the render node waited for files.
 //
-// Until the render node is ready (kReady), it holds the two waits alone, with
-// frame 0, no pass and no device.
+// Until the render node is ready (kReady), it holds the two waits, with frame
+// 0, no pass and no device, and the compile of its GPU programs while it lasts.
 struct NodeHeartbeat {
   // The frame of the render node's feeds.
   base::quantity::FrameIndex frame;
@@ -360,6 +371,9 @@ struct NodeHeartbeat {
   std::optional<std::chrono::nanoseconds> sampled_disk;
   // The same time, caught waiting on a FUSE network mount.
   std::optional<std::chrono::nanoseconds> sampled_network;
+  // The compile of its GPU programs, before kReady, while it lasts; absent at
+  // any other time. The coordinator node shows it as a line of its own.
+  std::optional<NodeCompile> compiling;
 };
 
 // kFilmHeader: the head of a partial film.

@@ -926,7 +926,7 @@ The messages of a run, in their order
  joining
    kRun: scene, settings, kind   ────────────► compares the kind of device
      of device, image tile order,              opens the stage
-     frames
+     frames                                    compiles the GPU programs
                                  ◄──────────── kReady: devices, identity
    kAccepted, or kRefused: why   ────────────►
  each frame N
@@ -995,9 +995,18 @@ any time:
    The coordinator node sends it heartbeats too, from the run on. It warns of a
    render node that is still opening the stage after 30 s, then after 1 min,
    2 min, 4 min and so on.
-4. The render node says that it is ready (`kReady`), with the identity of the
-   stage that it opened.
-5. The coordinator node accepts it (`kAccepted`) only when that identity equals
+4. A render node on GPUs compiles their programs, unless OptiX's disk cache
+   holds them (`src/device/gpu/README.md`, **Compiling the programs**). It
+   takes seconds, and comes here so that no frame waits for it: the
+   coordinator node's first split of a frame counts only the render nodes that
+   are ready. The heartbeats say since when the compile runs, and the
+   coordinator node shows it as a line of its own once it has lasted 1 s. The
+   slow-stage warnings then speak of the compile.
+5. The render node says that it is ready (`kReady`), with the identity of the
+   stage that it opened, and the time of its compile, if there was one. The
+   coordinator node reports that time apart from every frame: in the cluster
+   map, in the stats file of the first frame, and in a hint.
+6. The coordinator node accepts it (`kAccepted`) only when that identity equals
    its own. It then announces the current frame (`kFrame`), which the render
    node syncs, commits, and asks passes of.
 
@@ -1349,7 +1358,9 @@ no render node for anything.
   (`include/umbra/coordinator/run/product_progress.h`). The heartbeats carry
   the second count. So the line moves between two films, and counts each pass
   once. The heartbeats also carry each device's live figures, for the
-  progress's device lines.
+  progress's device lines. The line begins at the frame's first commit, so
+  its time and its passes per second leave out the wait for the render nodes
+  to join, and their compiles.
 
 **Figures.** The user wants to know why a frame took as long as it did, and no
 process knows that alone. So each render node sends its raw figures of a frame
@@ -1488,6 +1499,7 @@ other. A word in brackets is a phase, a step that umbra times:
  reserve the product films                create the devices
  read the checkpoints, to resume
               ──── kRun ───────────────►  open the stage [load]
+                                          compile the GPU programs [compile]
  compare the  ◄─── kReady: identity ────
  identities   ──── kAccepted ──────────►
 

@@ -78,6 +78,8 @@
 //                     render time or more
 //   idle-gpu          the run rendered on CPU devices, and left a usable GPU of
 //                     the coordinator node's machine idle
+//   gpu-compile       a render node's GPUs compiled their programs before its
+//                     first frame, since OptiX's disk cache did not hold them
 //   network-buffer    a render node's devices waited 10% of their render time
 //                     or more while a film of theirs was being sent, and a
 //                     kernel caps the connection's buffer below the size that
@@ -92,7 +94,7 @@
 // of umbra's own samples (base::machine::BlockedOn). The kinds of mount are in
 // include/umbra/base/machine/file_system.h. src/contract/metric/hints.cc says
 // how each rule decides, and why. src/contract/metric/device_hints.cc says it
-// for the two rules about devices.
+// for the three rules about devices.
 //
 // Who applies the rules. The coordinator node applies them all, as it makes the
 // report of a frame (include/umbra/coordinator/run/frame_report.h). The render
@@ -103,6 +105,7 @@
 //   load-io                           for each render node, which loads
 //   write-io, checkpoint-io           for the coordinator node, which writes
 //   device-throttled                  for each device of each render node
+//   gpu-compile                       for each render node, which compiles
 //   network-buffer, retransmissions,  for each render node's connection
 //   film-interval
 //   too-few-passes                    for the frame
@@ -283,6 +286,14 @@ struct PassSpread {
 // Returns the too-few-passes hint of `spread`. None when the frame has at
 // least as many passes as devices, or rendered in less than a second.
 [[nodiscard]] std::optional<Hint> TooFewPassesHint(const PassSpread& spread);
+
+// Returns the gpu-compile hint of the render node `render_node`, whose devices
+// took `compile` to compile their programs before its first frame
+// (include/umbra/device/pipeline/device.h). None when they compiled none: each
+// found its programs in OptiX's disk cache, or has none.
+[[nodiscard]] std::optional<Hint> GpuCompileHint(
+    const base::identity::HostName& render_node,
+    std::optional<PhaseTime> compile);
 
 // Returns the idle-gpu hint of a run on CPU devices that left the GPUs named
 // `gpus` ("gpu0") of the coordinator node's machine idle. None when `gpus` is

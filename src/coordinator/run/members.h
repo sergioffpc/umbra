@@ -85,6 +85,7 @@
 #include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -104,6 +105,12 @@ namespace umbra::coordinator::run {
 // How long a render node may be joining before the coordinator node first warns
 // that it is still opening its stage.
 inline constexpr std::chrono::seconds kSlowStage{30};
+
+// How long a joining render node's devices compile their programs before the
+// coordinator node shows the compile, as a line of its own. Programs that a
+// cache holds are ready in less, so that line shows only a true compile,
+// which takes seconds.
+inline constexpr std::chrono::seconds kCompileShown{1};
 
 // A render node of the run, from its connection on.
 struct Member {
@@ -138,6 +145,10 @@ struct Member {
   // How long the render node is joining when the next warning of its slow stage
   // is due: kSlowStage, doubled until it is later than the last warning.
   std::chrono::seconds slow_after = kSlowStage;
+  // The line of the compile of the render node's programs, from the heartbeat
+  // that says it has lasted kCompileShown to its kReady, which ends it. Null at
+  // any other time.
+  std::unique_ptr<base::diagnostic::ProgressPhase> compiling;
   // What sends to the render node. It is there from the moment that the render
   // node is admitted. It is declared after `link`, so it stops before the
   // connection is destroyed.

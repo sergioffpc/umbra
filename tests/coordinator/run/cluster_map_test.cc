@@ -348,6 +348,33 @@ TEST(ClusterMapTest, ItsLinesShowEachRenderNodeAndItsDevicesUnderIt) {
   EXPECT_EQ(text.back(), '\n') << text;
 }
 
+// A render node whose GPUs compiled their programs shows the compile under its
+// passes, apart from its rate. Its figures carry the compile with its first
+// frame alone, so the second frame adds nothing. A render node that compiled
+// nothing shows no such line.
+TEST(ClusterMapTest, ARenderNodeThatCompiledShowsTheCompileOnce) {
+  RenderNodeFrame first =
+      NodeOf(1, "render-01", {{.passes = 2, .seconds = 1.0}});
+  first.figures->compile = PhaseTime(8.125);
+  const std::vector<FrameReport> frames{
+      FrameOf(0, base::quantity::TimeCode(1.0), 1.0,
+              {first, NodeOf(2, "render-02", {{.passes = 2, .seconds = 1.0}})}),
+      FrameOf(1, base::quantity::TimeCode(2.0), 1.0,
+              {NodeOf(1, "render-01", {{.passes = 2, .seconds = 1.0}}),
+               NodeOf(2, "render-02", {{.passes = 2, .seconds = 1.0}})})};
+  const ClusterMap map = ClusterMapOf(frames);
+  ASSERT_EQ(map.render_nodes.size(), 2U);
+  EXPECT_EQ(map.render_nodes.at(0).compile, PhaseTime(8.125));
+  EXPECT_EQ(map.render_nodes.at(1).compile, std::nullopt);
+  const std::string text = ClusterMapText(map);
+  EXPECT_NE(text.find("    passes: 4 (50%), 2.0 passes/s\n"
+                      "    compile: 8.13 s, before the first frame\n"
+                      "    per frame:"),
+            std::string::npos)
+      << text;
+  EXPECT_EQ(text.find("compile:"), text.rfind("compile:")) << text;
+}
+
 // The tests of the map of a coordinator node's run. The suite initializes
 // StageRender once, before its first test.
 class ClusterMapRunTest : public testing::Test {

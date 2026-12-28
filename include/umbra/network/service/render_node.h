@@ -60,11 +60,15 @@
 //    more files, its layers (include/umbra/render/frontend/session/session.h).
 //    A render node that cannot open the stage, or cannot read one of its layers
 //    to identify it, leaves and says why (kBye).
-// 4. The render node says that it is ready (kReady). The message holds its
-//    devices, the time the stage took to open, and the stage identity, which
-//    tells whether two processes opened the same scene
+// 4. The render node's devices compile their programs, which only a GPU has.
+//    That takes seconds, unless a cache holds them. Meanwhile its heartbeats
+//    say how long it has been at it, and the coordinator node shows it.
+// 5. The render node says that it is ready (kReady). The message holds its
+//    devices, the time the stage took to open, the time its devices took to
+//    compile when they compiled, and the stage identity, which tells whether
+//    two processes opened the same scene
 //    (include/umbra/contract/provenance/stage_identity.h).
-// 5. The coordinator node compares that identity with its own. It accepts the
+// 6. The coordinator node compares that identity with its own. It accepts the
 //    render node when they are equal (kAccepted). Otherwise it refuses the
 //    render node and says what differs (kRefused), and the render node logs a
 //    warning.
@@ -334,6 +338,17 @@ class NodeStage {
   // them empty, as this default does.
   [[nodiscard]] virtual contract::metric::LoadStatistics LoadFigures() const {
     return {};
+  }
+
+  // Has the stage's devices make their programs ready, one after another,
+  // before the first frame (include/umbra/device/pipeline/device.h). Gives the
+  // time they took when a device compiled its programs, and none when none
+  // did, as this default does for a stage whose devices have none. A device
+  // that cannot make them ready fails again as it renders, and the stage
+  // leaves it to fail there.
+  [[nodiscard]] virtual std::optional<contract::metric::PhaseTime>
+  CompilePrograms() {
+    return std::nullopt;
   }
 
   // What each device says of itself now, in the devices' order

@@ -14,10 +14,10 @@
 // 2. describe_devices reads each GPU's properties from the CUDA runtime, and
 //    marks the GPUs older than sm_120. Then, if a GPU is left, it loads OptiX
 //    once. If OptiX cannot load, it marks those GPUs unusable.
-// 3. The other functions create a device, commit to it, hand it a guiding
-//    field, prepare and render with it, trace a learning phase's passes with
-//    it, hand back its last commit's figures and its live figures, and destroy
-//    it.
+// 3. The other functions create a device, compile its programs, commit to
+//    it, hand it a guiding field, prepare and render with it, trace a learning
+//    phase's passes with it, hand back its last commit's figures and its live
+//    figures, and destroy it.
 
 #include <driver_types.h>
 #include <optix.h>
@@ -249,6 +249,17 @@ ModuleStatus StatusOf(const Result<void>& result) {
   return result.has_value() ? ModuleStatus() : FailedStatus(result.error());
 }
 
+// See ModuleDevice::CompilePrograms.
+ModuleStatus CompilePrograms(ModuleDevice* const gpu,
+                             ReadiedPrograms* const readied) {
+  const auto compiled = gpu->CompilePrograms();
+  if (!compiled.has_value()) {
+    return FailedStatus(compiled.error());
+  }
+  *readied = *compiled;
+  return {};
+}
+
 // See ModuleDevice::PrepareRender.
 ModuleStatus PrepareRender(
     ModuleDevice* const gpu,
@@ -351,6 +362,7 @@ constexpr ModuleApi kApi{
     .describe_devices = DescribeDevices,
     .create_device = CreateDevice,
     .destroy_device = DestroyDevice,
+    .compile_programs = CompilePrograms,
     .commit = Commit,
     .prepare_render = PrepareRender,
     .render_step = RenderStep,

@@ -279,6 +279,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
                     .color_config = {.source = "/ocio/config.ocio",
                                      .sha1 = "cccc"}},
                .load_time = std::chrono::nanoseconds(1'500'000'001),
+               .compile_time = std::chrono::nanoseconds(8'120'000'003),
            })
           .has_value());
 
@@ -295,6 +296,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   EXPECT_EQ(join->identity.color_config.source, "/ocio/config.ocio");
   EXPECT_EQ(join->identity.color_config.sha1, "cccc");
   EXPECT_EQ(join->load_time, std::chrono::nanoseconds(1'500'000'001));
+  EXPECT_EQ(join->compile_time, std::chrono::nanoseconds(8'120'000'003));
 }
 
 // A join says how the render node came to the run. The render node that
@@ -315,6 +317,7 @@ TEST(ProtocolTest, AJoinSaysWhetherTheCoordinatorNodeStartedIt) {
       ReadReady(Next(*pair.coordinator_node, MessageKind::kReady));
   ASSERT_TRUE(joined.has_value()) << joined.error().message();
   EXPECT_EQ(joined->origin, NodeOrigin::kJoined);
+  EXPECT_EQ(joined->compile_time, std::nullopt);
 }
 
 // A frame says whether its products wait for a guiding field. A frame
@@ -644,7 +647,8 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
                                                     .finished = finished,
                                                     .devices = {},
                                                     .sampled_disk = {},
-                                                    .sampled_network = {}})
+                                                    .sampled_network = {},
+                                                    .compiling = {}})
                   .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
@@ -672,7 +676,8 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
                                             .finished = {ImageTilePassTotal(4)},
                                             .devices = {every, none},
                                             .sampled_disk = {},
-                                            .sampled_network = {}})
+                                            .sampled_network = {},
+                                            .compiling = {}})
           .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
@@ -698,7 +703,8 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
 
 // A heartbeat carries the render node's sampled waits on the disk and on
 // the network mounts, each to the nanosecond, or absent without a sampler's
-// source. A heartbeat of a render node not ready holds them alone.
+// source. A heartbeat of a render node not ready holds them alone, and how
+// long its devices have compiled their programs, while they do.
 TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const NodeHeartbeat present{
@@ -707,6 +713,8 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
       .devices = {},
       .sampled_disk = std::chrono::nanoseconds(2'500'000'007),
       .sampled_network = std::chrono::nanoseconds(1),
+      .compiling = NodeCompile{.devices = {"gpu0", "gpu1"},
+                               .time = std::chrono::nanoseconds(1'250'000'009)},
   };
   const NodeHeartbeat absent{
       .frame = FrameIndex(2),
@@ -714,6 +722,7 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
       .devices = {base::machine::LiveFigures{}},
       .sampled_disk = std::nullopt,
       .sampled_network = std::nullopt,
+      .compiling = std::nullopt,
   };
   ASSERT_TRUE(Send(*pair.render_node, present).has_value());
   ASSERT_TRUE(Send(*pair.render_node, absent).has_value());
@@ -722,6 +731,10 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   ASSERT_TRUE(first.has_value()) << first.error().message();
   EXPECT_EQ(first->sampled_disk, std::chrono::nanoseconds(2'500'000'007));
   EXPECT_EQ(first->sampled_network, std::chrono::nanoseconds(1));
+  ASSERT_TRUE(first->compiling.has_value());
+  EXPECT_EQ(first->compiling->devices,
+            (std::vector<std::string>{"gpu0", "gpu1"}));
+  EXPECT_EQ(first->compiling->time, std::chrono::nanoseconds(1'250'000'009));
   EXPECT_EQ(first->frame, FrameIndex(0));
   EXPECT_TRUE(first->finished.empty());
   EXPECT_TRUE(first->devices.empty());
@@ -730,6 +743,7 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   ASSERT_TRUE(second.has_value()) << second.error().message();
   EXPECT_EQ(second->sampled_disk, std::nullopt);
   EXPECT_EQ(second->sampled_network, std::nullopt);
+  EXPECT_EQ(second->compiling, std::nullopt);
   EXPECT_EQ(second->finished,
             (std::vector<ImageTilePassTotal>{ImageTilePassTotal(3)}));
   EXPECT_EQ(second->devices.size(), 1U);
@@ -746,7 +760,8 @@ TEST(ProtocolTest, AHeartbeatWithAShareOutOfRangeIsMalformed) {
                                                     .finished = {},
                                                     .devices = {figures},
                                                     .sampled_disk = {},
-                                                    .sampled_network = {}})
+                                                    .sampled_network = {},
+                                                    .compiling = {}})
                   .has_value());
   std::vector<std::byte> payload =
       Next(*pair.coordinator_node, MessageKind::kHeartbeat);
@@ -797,6 +812,7 @@ RenderNodeFigures SomeFigures() {
   load.io.sampled_disk_blocked = std::chrono::duration<double>(1.25);
   load.io.sampled_network_blocked = std::chrono::duration<double>(0.0);
   figures.load = load;
+  figures.compile = std::chrono::duration<double>(8.125);
   figures.sync.time = std::chrono::duration<double>(2.25);
   figures.sync.prims = contract::metric::PrimCount(1180);
   figures.sync.host_copies.cameras = base::quantity::Bytes(77);
@@ -873,6 +889,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
             sent.load->io.sampled_disk_blocked);
   EXPECT_EQ(read.load->io.sampled_network_blocked,
             sent.load->io.sampled_network_blocked);
+  EXPECT_EQ(read.compile, sent.compile);
   EXPECT_EQ(read.sync.time, sent.sync.time);
   EXPECT_EQ(read.sync.prims.Value(), 1180U);
   EXPECT_EQ(read.sync.host_copies.cameras, base::quantity::Bytes(77));
@@ -971,6 +988,7 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
   load.io.sampled_disk_blocked = next();
   load.io.sampled_network_blocked = next();
   figures.load = load;
+  figures.compile = next();
   figures.sync.time = next();
   for (contract::metric::PrimSyncStatistics& type : figures.sync.prim_types) {
     type.work = next();
@@ -1015,6 +1033,7 @@ std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
     durations.push_back(figures.load->io.sampled_disk_blocked);
     durations.push_back(figures.load->io.sampled_network_blocked);
   }
+  durations.push_back(figures.compile);
   durations.emplace_back(figures.sync.time);
   for (const contract::metric::PrimSyncStatistics& type :
        figures.sync.prim_types) {
@@ -1058,8 +1077,8 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
   const auto durations = DurationsOf(*figures);
-  // The figures hold 23 durations beside one per prim type.
-  ASSERT_EQ(durations.size(), 23U + contract::metric::kPrimTypes);
+  // The figures hold 24 durations beside one per prim type.
+  ASSERT_EQ(durations.size(), 24U + contract::metric::kPrimTypes);
   for (std::size_t index = 0; index < durations.size(); ++index) {
     ASSERT_TRUE(durations.at(index).has_value()) << index;
     EXPECT_EQ(
@@ -1407,13 +1426,15 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
       0x01,                                            // A wait on the disk:
       0x09, 0x0a, 0x0b, 0x0c, 0x00, 0x00, 0x00, 0x00,  // 0x0c0b0a09 ns.
       0x00,                                            // None on the network.
+      0x00,                                            // No compile.
   });
   const NodeHeartbeat sent{
       .frame = FrameIndex(0x04030201),
       .finished = {ImageTilePassTotal(0x08070605), ImageTilePassTotal(12)},
       .devices = {},
       .sampled_disk = std::chrono::nanoseconds(0x0c0b0a09),
-      .sampled_network = std::nullopt};
+      .sampled_network = std::nullopt,
+      .compiling = std::nullopt};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
   EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kHeartbeat), bytes);
@@ -1436,6 +1457,7 @@ TEST(ProtocolTest, AHeartbeatCountsPassesOfImageTilesIn64Bits) {
       0x0c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,  // 2³² + 12 passes.
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // No device.
       0x00, 0x00,                                      // No sampled wait.
+      0x00,                                            // No compile.
   });
   const auto beat = ReadHeartbeat(bytes);
   ASSERT_TRUE(beat.has_value()) << beat.error().message();

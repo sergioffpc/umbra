@@ -209,6 +209,10 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
     hints.push_back(std::move(hint));
   }
   std::ranges::move(ThrottledHintsOf(node, figures), std::back_inserter(hints));
+  if (auto compiled =
+          contract::metric::GpuCompileHint(node.host, figures.compile)) {
+    hints.push_back(*std::move(compiled));
+  }
   for (contract::metric::Hint& hint :
        contract::metric::LinkHintsOf(LinkOf(node, figures))) {
     hints.push_back(std::move(hint));
@@ -587,9 +591,24 @@ Value MountKindOf(base::machine::FileSystemKind kind) {
   return {};
 }
 
+// The members that only the figures of a render node's first frame hold: its
+// load of the stage, and the compile of its programs when there was one.
+Object FirstFrameOf(const RenderNodeFigures& figures) {
+  Object members;
+  if (figures.load.has_value()) {
+    members.push_back(
+        {.name = "load", .value = contract::metric::LoadOf(*figures.load)});
+  }
+  if (figures.compile.has_value()) {
+    members.push_back(
+        {.name = "compile_seconds", .value = SecondsOf(*figures.compile)});
+  }
+  return members;
+}
+
 // The members of the entry of `node` after the coordinator node's measures.
-// They are the render node's own `figures`, with the load first when the
-// figures hold it.
+// They are the render node's own `figures`, with those of its first frame
+// first when the figures hold them.
 Object FiguresOf(const RenderNodeFigures& figures,
                  const RenderNodeFrame& node) {
   Array devices;
@@ -597,11 +616,7 @@ Object FiguresOf(const RenderNodeFigures& figures,
   for (const network::protocol::DeviceFigures& device : figures.devices) {
     devices.push_back(DeviceOf(device, node));
   }
-  Object members;
-  if (figures.load.has_value()) {
-    members.push_back(
-        {.name = "load", .value = contract::metric::LoadOf(*figures.load)});
-  }
+  Object members = FirstFrameOf(figures);
   for (Member& member : Object{
            {.name = "seconds", .value = SecondsOf(figures.time)},
            {.name = "peak_rss_bytes", .value = figures.peak_rss_bytes},

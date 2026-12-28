@@ -95,6 +95,37 @@ constexpr std::uint64_t kCountBytes = 8;
 // The fewest bytes of a device's live figures: 7 absent optionals.
 constexpr std::uint64_t kLiveFiguresBytes = 7;
 
+// An optional compile: a byte, then when the byte is 1 the compile's time and
+// the names of its devices.
+void PutCompile(WireWriter& out, const std::optional<NodeCompile>& compile) {
+  out.Put<std::uint8_t>(compile.has_value() ? 1 : 0);
+  if (!compile.has_value()) {
+    return;
+  }
+  PutDuration(out, compile->time);
+  out.Put<std::uint64_t>(compile->devices.size());
+  for (const std::string& device : compile->devices) {
+    out.PutString(device);
+  }
+}
+
+// Reads an optional compile, as PutCompile writes one.
+std::optional<NodeCompile> GetCompile(WireReader& wire) {
+  const auto has = wire.Get<std::uint8_t>();
+  if (has > 1) {
+    wire.Fail();
+  }
+  if (has != 1) {
+    return std::nullopt;
+  }
+  NodeCompile compile{.devices = {}, .time = GetDuration(wire)};
+  const std::uint64_t devices = wire.GetCount(kStringBytes);
+  for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
+    compile.devices.push_back(wire.GetString());
+  }
+  return compile;
+}
+
 // An optional time code: a byte, then the time code's double when the byte
 // is 1.
 void PutTimeCode(WireWriter& out,
@@ -301,6 +332,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.PutString(ready.identity.color_config.source);
   out.PutString(ready.identity.color_config.sha1);
   PutDuration(out, ready.load_time);
+  PutOptionalDuration(out, ready.compile_time);
   out.Put(ready.origin);
   return SendWritten(connection, MessageKind::kReady, out);
 }
@@ -421,6 +453,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   }
   PutOptionalDuration(out, heartbeat.sampled_disk);
   PutOptionalDuration(out, heartbeat.sampled_network);
+  PutCompile(out, heartbeat.compiling);
   return SendWritten(connection, MessageKind::kHeartbeat, out);
 }
 
@@ -460,6 +493,7 @@ std::expected<NodeReady, Error> ReadReady(std::span<const std::byte> payload) {
   ready.identity.color_config.source = wire.GetString();
   ready.identity.color_config.sha1 = wire.GetString();
   ready.load_time = GetDuration(wire);
+  ready.compile_time = GetOptionalDuration(wire);
   ready.origin = wire.GetEnum(NodeOrigin::kForked);
   return Whole(wire, std::move(ready), MessageKind::kReady);
 }
@@ -610,6 +644,7 @@ std::expected<NodeHeartbeat, Error> ReadHeartbeat(
   }
   heartbeat.sampled_disk = GetOptionalDuration(wire);
   heartbeat.sampled_network = GetOptionalDuration(wire);
+  heartbeat.compiling = GetCompile(wire);
   return Whole(wire, std::move(heartbeat), MessageKind::kHeartbeat);
 }
 

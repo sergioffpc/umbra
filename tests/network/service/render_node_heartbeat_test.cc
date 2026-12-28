@@ -6,7 +6,8 @@
 // render node tells the coordinator node that it is alive. Once it is ready, it
 // also tells how many passes its devices have finished of each product of the
 // frame, counted from the frame's start. So the coordinator node's progress
-// moves between two partial films.
+// moves between two partial films. While its devices compile their programs,
+// it tells since when, so the coordinator node shows the compile.
 //
 // The test plays the coordinator node. The render node's stage renders nothing.
 // Its one device takes the passes of the first product from its feed, batch by
@@ -39,6 +40,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -151,6 +153,45 @@ class TakingStage final : public NodeStage {
   contract::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
 };
 
+// A TakingStage whose devices compile their programs before the first frame.
+// The compile waits for the test, and then says it took 8.125 s.
+class CompilingStage final : public NodeStage {
+ public:
+  CompilingStage(contract::pass::ProductPasses& passes,
+                 std::shared_future<void> compiled)
+      : taking_(passes), compiled_(std::move(compiled)) {}
+
+  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  Identity() const override {
+    return taking_.Identity();
+  }
+
+  std::optional<contract::metric::PhaseTime> CompilePrograms() override {
+    compiled_.wait();
+    return contract::metric::PhaseTime(8.125);
+  }
+
+  std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
+      base::quantity::FrameIndex number,
+      std::optional<base::quantity::TimeCode> time_code) override {
+    return taking_.SyncFrame(number, time_code);
+  }
+
+  std::expected<std::vector<protocol::DeviceCommit>, base::core::Error>
+  CommitFrame() override {
+    return taking_.CommitFrame();
+  }
+
+  std::expected<void, base::core::Error> FinishFrame() override {
+    return taking_.FinishFrame();
+  }
+
+ private:
+  TakingStage taking_;
+  // Ready once the test lets the compile end.
+  std::shared_future<void> compiled_;
+};
+
 // Returns the next message on `connection` within 10 s. It returns kNone
 // when no message comes, or when the connection closes.
 transport::Received Next(transport::Connection& connection) {
@@ -232,6 +273,77 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
   coordinator_node.Close();
   serving.join();
   EXPECT_EQ(end, RunEnd::kCoordinatorNodeLost);
+}
+
+// A render node's heartbeats name its GPUs, and say how long they have compiled
+// their programs, while they do, so the coordinator node can show the compile.
+// The compile waits for the test. Meanwhile the coordinator node hears
+// heartbeats whose compile grows, by the second of the stepped clock. Once the
+// compile ends, the render node says it is ready, with the time the stage gave.
+TEST(RenderNodeHeartbeatTest, SaysHowLongItsDevicesHaveCompiled) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link{
+      .render_node = base::identity::RenderNodeId{1},
+      .peer = {},
+      .host = base::identity::HostName("render-01"),
+      .control = std::move(pair.render_node),
+  };
+  SteppedClock clock;
+  std::promise<void> compile;
+  const std::shared_future<void> compiled = compile.get_future().share();
+  std::thread serving([&] {
+    static_cast<void>(ServeRun(
+        link,
+        {.devices = {{.name = "gpu0",
+                      .kind = contract::metric::DeviceKind::kGpu,
+                      .memory_bytes = base::quantity::Bytes()}}},
+        [&compiled](const protocol::RunMessage& /*run*/,
+                    contract::pass::ProductPasses& passes)
+            -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+          return std::make_unique<CompilingStage>(passes, compiled);
+        },
+        clock.AsClock()));
+  });
+  transport::Connection& coordinator_node = *pair.coordinator_node;
+  EXPECT_TRUE(
+      protocol::Send(
+          coordinator_node,
+          protocol::RunMessage{.scene = "scene.usda",
+                               .settings = "/Render/final",
+                               .kind = contract::metric::DeviceKind::kGpu,
+                               .time_codes = {std::nullopt},
+                               .current_frame = base::quantity::FrameIndex(0)})
+          .has_value());
+
+  std::vector<std::chrono::nanoseconds> compiling;
+  for (int message = 0; message < 50 && compiling.size() < 3; ++message) {
+    const transport::Received received = Next(coordinator_node);
+    ASSERT_EQ(received.kind, MessageKind::kHeartbeat)
+        << transport::MessageKindName(received.kind);
+    const auto heartbeat = protocol::ReadHeartbeat(received.payload);
+    ASSERT_TRUE(heartbeat.has_value()) << heartbeat.error().message();
+    if (heartbeat->compiling.has_value()) {
+      EXPECT_EQ(heartbeat->compiling->devices,
+                std::vector<std::string>{"gpu0"});
+      compiling.push_back(heartbeat->compiling->time);
+    }
+  }
+  ASSERT_EQ(compiling.size(), 3U);
+  EXPECT_TRUE(std::ranges::is_sorted(compiling));
+  EXPECT_LT(compiling.front(), compiling.back());
+
+  compile.set_value();
+  transport::Received received = Next(coordinator_node);
+  while (received.kind == MessageKind::kHeartbeat) {
+    received = Next(coordinator_node);
+  }
+  ASSERT_EQ(received.kind, MessageKind::kReady)
+      << transport::MessageKindName(received.kind);
+  const auto ready = protocol::ReadReady(received.payload);
+  ASSERT_TRUE(ready.has_value()) << ready.error().message();
+  EXPECT_EQ(ready->compile_time, std::chrono::nanoseconds(8'125'000'000));
+  coordinator_node.Close();
+  serving.join();
 }
 
 // A heartbeat says the passes that the devices have finished so far. The

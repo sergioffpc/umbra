@@ -323,6 +323,28 @@ answer may take a while, since the host downloads the image for it. `GPUS` in
 asks again a minute later. Once umbra has answered, the agent asks again only
 when it restarts. So restart the agent after you change a GPU or its driver.
 
+**OptiX's cache.** Before a GPU renders, OptiX, NVIDIA's library for tracing
+rays, compiles umbra's programs for that GPU and its driver. That takes
+seconds, and OptiX keeps the result in a cache on disk, so that the next run
+finds it there. A container's files go with the container, so the agent keeps
+the cache in a podman volume, `penumbra-optix-cache`, that outlives the tasks.
+Each task of a GPU job mounts it at `/var/cache/optix`, and the containers of
+the host share it. podman makes the volume for the first task that needs it.
+So the first GPU task on a host, and the first after an upgrade of umbra or of
+the driver, compile; the others start at once. The task's log says how long a
+compile took, and so does the stats file of its first frame.
+
+The volume lives in the storage of the farm's user. With rootless podman, that
+is `~/.local/share/containers/storage/volumes/penumbra-optix-cache/` by
+default, and `podman volume inspect penumbra-optix-cache` gives its path. The
+cache holds some 15 MiB for each build of umbra and driver. To clear it,
+remove the volume when no task of a GPU job runs on the host; the next task
+makes it again:
+
+```sh
+podman volume rm penumbra-optix-cache
+```
+
 The agent also frees the host's disk: it removes the umbra images that no
 unfinished job uses. It keeps the farm's own.
 

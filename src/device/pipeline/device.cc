@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
@@ -25,6 +27,11 @@
 namespace umbra::device::pipeline {
 
 Device::~Device() = default;
+
+std::expected<std::optional<contract::metric::PhaseTime>, base::core::Error>
+Device::CompilePrograms() {
+  return std::nullopt;
+}
 
 std::expected<void, base::core::Error> Device::Guide(
     const render::backend::guiding::FieldArrays* UMBRA_NULLABLE /*field*/) {

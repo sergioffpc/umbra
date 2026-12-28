@@ -843,6 +843,37 @@ TEST(HintsTest, AnIdleGpuFires) {
 // idle-gpu stays quiet when no GPU was idle.
 TEST(HintsTest, NoIdleGpuIsQuiet) { EXPECT_FALSE(IdleGpuHint({}).has_value()); }
 
+// gpu-compile fires for a render node whose devices compiled their programs,
+// however short the compile. The hint names the render node and the time, and
+// tells how to keep OptiX's cache.
+TEST(HintsTest, ACompileOfTheGpuProgramsFires) {
+  const auto hint = GpuCompileHint(base::identity::HostName("render-02"),
+                                   PhaseTime(duration<double>(8.125)));
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->rule, "gpu-compile");
+  EXPECT_EQ(hint->render_node, base::identity::HostName("render-02"));
+  EXPECT_TRUE(hint->device.empty());
+  ASSERT_EQ(hint->figures.size(), 1U);
+  EXPECT_EQ(hint->figures.front().name, "compile_seconds");
+  EXPECT_EQ(hint->figures.front().value, 8.125);
+  EXPECT_EQ(hint->finding,
+            "render-02 compiled its GPU programs, which took 8.13 s.");
+  EXPECT_EQ(hint->remedy,
+            "A run that finds them in OptiX's cache skips this. Keep the "
+            "cache's directory, OPTIX_CACHE_PATH, between runs.");
+  EXPECT_TRUE(GpuCompileHint(base::identity::HostName("render-02"),
+                             PhaseTime(duration<double>(0.001)))
+                  .has_value());
+}
+
+// gpu-compile stays quiet for a render node that compiled nothing: OptiX's
+// cache held its programs, or it has no GPU.
+TEST(HintsTest, NoCompileIsQuiet) {
+  EXPECT_FALSE(
+      GpuCompileHint(base::identity::HostName("render-02"), std::nullopt)
+          .has_value());
+}
+
 // A hint's info line indents each line of the remedy under the finding. The
 // case has a remedy of two lines.
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {

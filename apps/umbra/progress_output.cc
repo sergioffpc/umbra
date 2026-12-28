@@ -107,9 +107,13 @@ std::uint64_t HundredthsDone(std::uint64_t done, std::uint64_t total) {
 }
 
 // The status of a phase: "<Phase>:  75% (9/12 <unit>)", or
-// "<Phase>: 9 <unit>" without a total.
+// "<Phase>: 9 <unit>" without a total, or "<Phase>" alone for a phase that
+// counts no work.
 std::string Status(const ProgressPhase& phase, std::uint64_t done,
                    std::uint64_t total) {
+  if (phase.unit().empty()) {
+    return std::string(phase.name());
+  }
   if (total == ProgressPhase::kUnknownTotal) {
     return std::format("{}: {} {}", phase.name(),
                        base::diagnostic::FormatCount(done), phase.unit());
@@ -124,13 +128,16 @@ std::string Status(const ProgressPhase& phase, std::uint64_t done,
 }
 
 // The line of a running phase. It adds the throughput and the time left
-// when `rate` shows them.
+// when `rate` shows them. A phase that counts no work shows its time so far.
 std::string RunningLine(const ProgressPhase& phase, ProgressRate rate) {
   const std::uint64_t done = phase.Done();
   const std::uint64_t total = phase.Total();
   std::string line = Status(phase, done, total);
   const std::chrono::duration<double> elapsed =
       std::chrono::steady_clock::now() - phase.start();
+  if (phase.unit().empty()) {
+    return line + ", " + base::diagnostic::FormatDuration(elapsed);
+  }
   // The work of an earlier run took none of the phase's time.
   const std::uint64_t done_since_start = phase.DoneSinceStart();
   if (rate == ProgressRate::kHidden || done_since_start == 0 ||

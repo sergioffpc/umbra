@@ -457,6 +457,10 @@ void AddRenderNodeWork(Lines& lines, const Value& report, const Value& node) {
   if (const Value* const load = Child(node, "load")) {
     AddLoad(lines, *load, HintOnNode(report, node, "load-io"));
   }
+  if (const auto compile = TimeOf(node, "compile_seconds")) {
+    lines.Add(1, "compile",
+              std::format("{}, before the first frame", Duration(*compile)));
+  }
   if (const Value* const sync = Child(node, "sync")) {
     AddSync(lines, *sync);
   }
@@ -524,7 +528,22 @@ struct Totals {
   // The rays of the frames, summed over their render times. Empty when no
   // frame holds rays.
   std::optional<Rays> rays;
+  // The compiles of the render nodes' programs before their first frames,
+  // summed, and how many render nodes compiled.
+  Seconds compile{};
+  std::uint64_t compiled = 0;
 };
+
+// Adds to `totals` the compiles of the render nodes of the frame that `report`
+// reports.
+void AddCompiles(Totals& totals, const Value& report) {
+  for (const Value& node : Elements(report, "render_nodes")) {
+    if (const auto compile = TimeOf(node, "compile_seconds")) {
+      totals.compile += *compile;
+      ++totals.compiled;
+    }
+  }
+}
 
 // Sums the times of `frames`, and finds their slowest and largest.
 Totals TotalsOf(std::span<const FrameFile> frames) {
@@ -544,6 +563,7 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     if (const auto rays = FrameRaysOf(report)) {
       totals.rays = totals.rays.value_or(Rays()) += *rays;
     }
+    AddCompiles(totals, report);
     if (totals.slowest == nullptr ||
         whole > TimeOf(*totals.slowest, "seconds").value_or(Seconds())) {
       totals.slowest = &report;
@@ -675,6 +695,12 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames,
     lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
   }
   lines.Add(1, "write", PhaseTotal(totals.products.write, totals));
+  if (totals.compiled > 0) {
+    lines.Add(
+        1, "compile",
+        std::format("{}, {} before their first frame", Duration(totals.compile),
+                    Counted(totals.compiled, "render node", "render nodes")));
+  }
   if (totals.rays.has_value()) {
     lines.Add(1, "rays", RaysText(*totals.rays));
   }
