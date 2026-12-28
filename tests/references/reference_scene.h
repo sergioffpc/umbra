@@ -30,12 +30,25 @@
 // 3. With one pass, there is no mean to take. The pixel is its sample, and the
 //    same machine gives the same bits every time.
 //
-// Why no path guiding. Every reference scene turns it off
-// (`umbra:pathGuiding = 0`). A guided frame learns its guiding field from the
-// frame's own paths, and the training amplifies the rounding of the processor
-// that runs it. So the noise of a guided render may differ between processors
-// of other models, and a reference image would hold on one machine alone
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+// Path guiding. Every reference scene renders with path guiding, umbra's
+// default, so the reference tests cover the guided path too. A guided frame
+// first traces small images of the scene, and trains a guiding field on the
+// light that they find. Then the bounces of every pixel follow that field
+// (include/umbra/contract/pass/learning.h). The render still repeats to the
+// last bit on one machine:
+//
+// 1. The learning phase draws the same samples, whatever the number of
+//    threads that trace them.
+// 2. Open PGL trains the same field from the same samples, whatever their
+//    order.
+// 3. The image's one pass then draws the same directions from that field.
+//
+// Another processor rounds the distance t of some rays differently
+// (reference_image.h). In a guided frame, that moves the samples of the
+// learning phase as well. The field follows the samples, and the direction of
+// every guided bounce follows the field. So a guided image moves further with
+// the rounding than an unguided one, most of all in a pixel whose path passes
+// close to a light.
 
 #pragma once
 
