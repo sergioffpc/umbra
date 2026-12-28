@@ -110,6 +110,18 @@ class PassLedger {
   [[nodiscard]] Block Take(base::identity::RenderNodeId render_node,
                            base::quantity::PassCount size);
 
+  // Hands `render_node` a zone with every pass left of it in one range, as a
+  // run on CPU devices hands out its work
+  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The
+  // zone holds as many image tiles as `work` covers with those passes, and at
+  // least one. It starts at the first image tile with returned passes, or
+  // with passes never handed out when none are returned, and ends before an
+  // image tile that holds other passes, or that lies in another zone of the
+  // ledger. It is empty when no pass is left. For example, of image tiles of
+  // 64 passes each, work of 200 passes of image tiles gives 3 image tiles.
+  [[nodiscard]] Block TakeZone(base::identity::RenderNodeId render_node,
+                               base::quantity::ImageTilePassTotal work);
+
   // Records that a partial film of `render_node` with the passes of `passes`
   // is folded. The render node no longer holds those passes.
   void Folded(base::identity::RenderNodeId render_node,
@@ -134,11 +146,19 @@ class PassLedger {
   [[nodiscard]] bool IsHolding(base::identity::RenderNodeId render_node,
                                const film::ZonePasses& passes) const;
 
+  // The passes that each image tile of the next zone holds (TakeZone): those
+  // of the first range of returned passes, or of passes never handed out when
+  // none are returned. None when no pass is left.
+  [[nodiscard]] base::quantity::PassCount NextPasses() const;
+
   // The passes left to hand out, returned or never handed out, as passes of
   // image tiles.
   [[nodiscard]] base::quantity::ImageTilePassTotal PassesLeft() const;
 
  private:
+  // Records that `render_node` holds the passes of `block`, if any.
+  void Hold(base::identity::RenderNodeId render_node, const Block& block);
+
   // The zones the ledger was made with, sorted. A block never reaches past
   // one of them.
   std::vector<product::Zone> zones_;

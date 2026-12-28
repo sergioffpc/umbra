@@ -58,6 +58,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -274,8 +275,11 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::pass::Block block = product_frame->ledger->Take(
-        member.figures.number, BlockSize(member, *product_frame));
+    const contract::pass::Block block =
+        product_frame->blocks == ProductFrameState::Blocks::kZones
+            ? TakeZone(member, *product_frame)
+            : product_frame->ledger->Take(member.figures.number,
+                                          BlockSize(member, *product_frame));
     if (!block.IsEmpty()) {
       Hand(member, *product_frame, block);
       return product_frame.get();
@@ -309,13 +313,81 @@ void FramePasses::AnswerWaitingRequests() {
   }
 }
 
+contract::pass::Block FramePasses::TakeZone(const Member& member,
+                                            ProductFrameState& product_frame) {
+  const base::quantity::PassCount passes = product_frame.ledger->NextPasses();
+  if (passes == base::quantity::PassCount()) {
+    return {};
+  }
+  const std::optional<base::quantity::ImageTilePassTotal> work =
+      ZoneWork(member, product_frame, passes);
+  if (!work.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster,
+                    "assign: {}, product {}: less than an image tile is its "
+                    "share, which a faster render node takes",
+                    member.Name(), product_frame.figures.product);
+    return {};
+  }
+  return product_frame.ledger->TakeZone(member.figures.number, *work);
+}
+
+std::optional<base::quantity::ImageTilePassTotal> FramePasses::ZoneWork(
+    const Member& member, const ProductFrameState& product_frame,
+    base::quantity::PassCount passes) const {
+  const base::quantity::ProductIndex product = product_frame.figures.product;
+  const auto own = pace_->rates.find({member.figures.number, product});
+  if (own == pace_->rates.end()) {
+    return base::quantity::ImageTilePassTotal(
+        std::uint64_t{contract::product::kCpuZoneImageTiles.Value()} *
+        passes.Value());
+  }
+  const double rate = own->second;
+  double work = rate * member.film_interval.interval.count() *
+                static_cast<double>(product_frame.zone.size().Value());
+  const OtherRates others = OtherRatesOf(member, product);
+  if (others.count > base::quantity::RenderNodeCount()) {
+    const auto left =
+        static_cast<double>(product_frame.ledger->PassesLeft().Value());
+    const double share =
+        others.rated == others.count
+            ? left * rate / (2.0 * (rate + others.together))
+            : left / (2.0 * static_cast<double>(others.count.Value() + 1));
+    if (others.rated == others.count && rate < others.fastest &&
+        share < static_cast<double>(passes.Value())) {
+      return std::nullopt;
+    }
+    work = std::min(work, share);
+  }
+  // A share that ends within a thousandth above a whole number rounds down,
+  // since the excess is a rounding error.
+  constexpr double kRounding = 1e-3;
+  constexpr double kMost = 0x1p62;
+  return base::quantity::ImageTilePassTotal(static_cast<std::uint64_t>(
+      std::clamp(std::ceil(work - kRounding), 1.0, kMost)));
+}
+
+FramePasses::OtherRates FramePasses::OtherRatesOf(
+    const Member& member, base::quantity::ProductIndex product) const {
+  OtherRates others;
+  for (const Member* const other : members_->accepted()) {
+    if (other == &member || !other->IsLive() || other->fit == 0U) {
+      continue;
+    }
+    others.count += base::quantity::RenderNodeCount(1);
+    const auto found = pace_->rates.find({other->figures.number, product});
+    if (found != pace_->rates.end()) {
+      others.rated += base::quantity::RenderNodeCount(1);
+      others.together += found->second;
+      others.fastest = std::max(others.fastest, found->second);
+    }
+  }
+  return others;
+}
+
 base::quantity::PassCount FramePasses::BlockSize(
     const Member& member, const ProductFrameState& product_frame) const {
   constexpr auto kMost =
       static_cast<double>(std::numeric_limits<std::uint32_t>::max());
-  if (product_frame.blocks == ProductFrameState::Blocks::kWholeZones) {
-    return base::quantity::PassCount(std::numeric_limits<std::uint32_t>::max());
-  }
   // The zones of a product are of one size, but for the last, so the first
   // gives how many of a zone's passes make one pass of the whole image.
   const double zones_per_image =

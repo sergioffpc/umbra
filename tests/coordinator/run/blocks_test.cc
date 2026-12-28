@@ -52,6 +52,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "fake_render_node.h"
@@ -60,6 +61,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/protocol.h"
@@ -489,6 +491,166 @@ TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(late.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
+}
+
+// The zones of a run on CPU devices. Each zone holds every pass left of its
+// image tiles, and the coordinator node sizes it by the image tiles it holds.
+
+// A run on CPU devices of one product of `samples` samples per pixel, whose
+// image is one row of `image_tiles` image tiles of kImageTileSize.
+std::unique_ptr<CoordinatorNodeRun> CpuRowRun(std::uint32_t samples,
+                                              std::uint32_t image_tiles) {
+  const scripted::Resolution row{.width = image_tiles * 16, .height = 16};
+  auto stage = StageRender::Open(StageOf(samples, 1, row));
+  if (!stage.has_value()) {
+    ADD_FAILURE() << stage.error().message();
+    return nullptr;
+  }
+  return std::make_unique<CoordinatorNodeRun>(
+      *std::move(stage), 1, Cluster::kNo, [](RunRequest& request) {
+        request.kind = contract::metric::DeviceKind::kCpu;
+      });
+}
+
+// A render node of `run`, of one device, on `host`, that renders a row of
+// `image_tiles` image tiles, and has joined the run's first frame.
+std::unique_ptr<FakeRenderNode> RowNode(CoordinatorNodeRun& run,
+                                        std::uint32_t image_tiles,
+                                        std::string host) {
+  auto node = std::make_unique<FakeRenderNode>(run, 1, 0, std::move(host));
+  node->SetPixels(std::size_t{image_tiles} * 16 * 16);
+  EXPECT_TRUE(node->Join().has_value());
+  EXPECT_EQ(node->AwaitFrame(), 0U);
+  return node;
+}
+
+// The image tiles [first, end) of a block, in a form a test can compare.
+using ImageTiles = std::pair<std::uint32_t, std::uint32_t>;
+
+// Returns the image tiles of `block`.
+ImageTiles TilesOf(const network::protocol::PassBlock& block) {
+  return {block.zone.first.Value(), block.zone.end.Value()};
+}
+
+// The passes [first, end) of the image tiles [first_tile, end_tile).
+contract::film::ZonePasses TilePasses(std::uint32_t first_tile,
+                                      std::uint32_t end_tile,
+                                      std::uint32_t first, std::uint32_t end) {
+  return {{.first = base::quantity::ImageTileIndex(first_tile),
+           .end = base::quantity::ImageTileIndex(end_tile)},
+          contract::film::PassRanges{BatchOf(first, end)}};
+}
+
+// A zone holds the image tiles that the render node renders in T at its
+// measured rate, with all their passes. The rate counts passes of the whole
+// image: a pass of a tenth of the image is a tenth of a pass. Here the image is
+// 1000 image tiles of 4 passes, and T is 1 s.
+//
+// 1. With no rate, the first zone holds 64 image tiles.
+// 2. They are sky, and their film comes after 0.1 s: 64 × 4 / 1000 = 0.256
+//    passes, so 2.56 passes per second. In T, that is 2.56 × 1000 = 2560
+//    passes of image tiles, so 640 image tiles of 4 passes.
+// 3. They are foliage, and their film comes after 4 s: 2.56 passes, so 0.64
+//    passes per second. The next zone holds 160 image tiles.
+// 4. The last zone holds the 136 image tiles left.
+TEST_F(BlocksTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
+  constexpr std::uint32_t kImageTiles = 1000;
+  const auto run = CpuRowRun(4, kImageTiles);
+  ASSERT_NE(run, nullptr);
+  const auto node = RowNode(*run, kImageTiles, "render-01");
+
+  const network::protocol::PassBlock first = node->AskProduct(0);
+  EXPECT_EQ(TilesOf(first), (ImageTiles{0, 64}));
+  EXPECT_EQ(Of(first).second, (Passes{0, 4}));
+  run->clock().Advance(std::chrono::milliseconds(100));
+  node->SendZonesFilm(0, TilePasses(0, 64, 0, 4), 4.0F);
+  EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{64, 704}));
+  run->clock().Advance(std::chrono::milliseconds(4000));
+  node->SendZonesFilm(0, TilePasses(64, 704, 0, 4), 4.0F);
+  EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{704, 864}));
+  node->SendZonesFilm(0, TilePasses(704, 864, 0, 4), 4.0F);
+  EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{864, 1000}));
+  node->SendZonesFilm(0, TilePasses(864, 1000, 0, 4), 4.0F);
+  EXPECT_TRUE(node->NextBlock().IsEmpty());
+
+  EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
+  const auto figures = run->Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 4U);
+}
+
+// Two render nodes share the zones by their rates, the zones shrink towards
+// the end of the product, and the faster render node gets the last ones. The
+// image is 256 image tiles of 16 passes, and T is 1 s.
+//
+// - Both start with 64 image tiles. After 1 s, the slow one sends 4 passes of
+//   its zone, 1 pass of the whole image, so 1 pass per second. Its next zone
+//   holds what it renders in T, 256 passes of image tiles, so 16 image tiles.
+//   The other render node has no rate yet, so the share, L / (2 · 2) of the
+//   L = 2048 passes of image tiles left, is no less.
+// - The fast one sends all 16 passes of its zone, 4 passes of the whole image,
+//   so 4 passes per second.
+// - Each zone is then at most half of the render node's share of what is left,
+//   L · r / (2 · (r + R)), with r the render node's rate and R the other's: a
+//   tenth of L for the slow one, and four tenths for the fast one. Of the 1792
+//   passes left, the fast one gets ⌈716.8⌉ = 717, so 44 image tiles of 16
+//   passes. Of the 1088 left, the slow one gets ⌈108.8⌉, 6 image tiles.
+// - A render node whose share is less than one image tile, and that is not the
+//   fastest, gets none. Its request waits. Of 112 passes left, the slow one's
+//   share is 11.2 passes, less than 16, so the fast one renders the last 7
+//   image tiles. Its zones shrink to one image tile.
+TEST_F(BlocksTest, ZonesFollowTheRatesAndShrinkAndTheFastestEndsTheProduct) {
+  constexpr std::uint32_t kImageTiles = 256;
+  const auto run = CpuRowRun(16, kImageTiles);
+  ASSERT_NE(run, nullptr);
+  const auto fast = RowNode(*run, kImageTiles, "render-01");
+  const auto slow = RowNode(*run, kImageTiles, "render-02");
+
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{0, 64}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{64, 128}));
+  run->clock().Advance(std::chrono::milliseconds(1000));
+  slow->SendZonesFilm(0, TilePasses(64, 128, 0, 4), 4.0F);
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{128, 144}));
+  fast->SendZonesFilm(0, TilePasses(0, 64, 0, 16), 16.0F);
+
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{144, 188}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{188, 194}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{194, 218}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{218, 221}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{221, 235}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{235, 237}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{237, 244}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{244, 245}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{245, 249}));
+  // The slow render node's share is less than one image tile: it waits.
+  slow->AskOnly(0);
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{249, 251}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{251, 253}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{253, 254}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{254, 255}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{255, 256}));
+
+  // Every film folds, and the product ends.
+  contract::film::ZonePasses fast_rest = TilePasses(144, 188, 0, 16);
+  for (const ImageTiles tiles : {ImageTiles{194, 218}, ImageTiles{221, 235},
+                                 ImageTiles{237, 244}, ImageTiles{245, 256}}) {
+    fast_rest.Add(TilePasses(tiles.first, tiles.second, 0, 16));
+  }
+  fast->SendZonesFilm(0, fast_rest, 16.0F);
+  contract::film::ZonePasses slow_rest = TilePasses(64, 128, 4, 16);
+  for (const ImageTiles tiles :
+       {ImageTiles{128, 144}, ImageTiles{188, 194}, ImageTiles{218, 221},
+        ImageTiles{235, 237}, ImageTiles{244, 245}}) {
+    slow_rest.Add(TilePasses(tiles.first, tiles.second, 0, 16));
+  }
+  slow->SendZonesFilm(0, slow_rest, 16.0F);
+  EXPECT_TRUE(fast->NextBlock().IsEmpty());
+  EXPECT_TRUE(slow->NextBlock().IsEmpty());
+  EXPECT_EQ(fast->Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(slow->Next().kind, MessageKind::kEnd);
+  const auto figures = run->Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 16U);
 }
 
 }  // namespace

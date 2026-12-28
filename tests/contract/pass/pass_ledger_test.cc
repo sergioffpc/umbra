@@ -107,6 +107,11 @@ Passes PassesOf(const Block& block) {
   return {block.passes.first.Value(), block.passes.end.Value()};
 }
 
+// Returns the range of passes of `block` as a pair, whatever its zone.
+Passes RangeOf(const Block& block) {
+  return {block.passes.first.Value(), block.passes.end.Value()};
+}
+
 // The render node of id `id`.
 RenderNodeId RenderNode(std::uint32_t id) { return RenderNodeId{id}; }
 
@@ -387,6 +392,30 @@ TEST(PassLedgerTest, AResumedProductFrameHandsOutWhatEachZoneLacks) {
   EXPECT_EQ(second.zone, ZoneOf(4, 8));
   EXPECT_EQ(second.passes.end, PassIndex(5));
   EXPECT_TRUE(ledger.Take(RenderNode(1), PassCount(8)).IsEmpty());
+}
+
+// A zone handed out by its work holds as many image tiles as the work covers,
+// each with every pass left of them, and at least one. The image is 8 image
+// tiles of 4 passes. Work of 10 passes of image tiles covers 2 image tiles,
+// and work of 1 still gives one. Image tiles 4 to 7 hold 2 passes already, so
+// work of 4 covers 2 of them.
+TEST(PassLedgerTest, CutsAZoneOfTheImageTilesThatItsWorkCovers) {
+  constexpr std::array kImageOf8{ZoneOf(0, 8)};
+  PassLedger ledger(SampleCount(4), kImageOf8,
+                    ZonePasses(ZoneOf(4, 8), PassRanges{Batch(0, 2)}));
+  const Block first = ledger.TakeZone(RenderNode(1), ImageTilePassTotal(10));
+  EXPECT_EQ(first.zone, ZoneOf(0, 2));
+  EXPECT_EQ(RangeOf(first), (Passes{0, 4}));
+  const Block second = ledger.TakeZone(RenderNode(2), ImageTilePassTotal(1));
+  EXPECT_EQ(second.zone, ZoneOf(2, 3));
+  EXPECT_EQ(RangeOf(second), (Passes{0, 4}));
+  // A zone ends where the image tiles' passes change.
+  const Block third = ledger.TakeZone(RenderNode(1), ImageTilePassTotal(100));
+  EXPECT_EQ(third.zone, ZoneOf(3, 4));
+  const Block fourth = ledger.TakeZone(RenderNode(1), ImageTilePassTotal(4));
+  EXPECT_EQ(fourth.zone, ZoneOf(4, 6));
+  EXPECT_EQ(RangeOf(fourth), (Passes{2, 4}));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(4));
 }
 
 }  // namespace

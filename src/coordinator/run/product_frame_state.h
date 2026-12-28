@@ -79,18 +79,21 @@ struct ProductFrameState {
   // The zone of the whole image of the product's window
   // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
   contract::product::Zone zone;
-  // The zones that its ledger hands out, in their order, those of
-  // contract::product::ZonesOf: of kCpuZoneImageTiles in a run on CPU
-  // devices, whose threads each render an image tile through its passes, and
-  // of kGpuZoneImageTiles in a run on GPUs, which fill a wave with a zone's
-  // pixels and 16 of its passes. HandOut sets them.
+  // The zones that its ledger hands out, in their order: the whole image in a
+  // run on CPU devices, from which FramePasses::TakeZone cuts zones by rate,
+  // and those of contract::product::ZonesOf, of kGpuZoneImageTiles, in a run
+  // on GPUs, which fill a wave with a zone's pixels and 16 of its passes.
+  // HandOut sets them.
   std::vector<contract::product::Zone> zones;
-  // How many passes a block of a zone holds (FramePasses::BlockSize):
-  // - kWholeZones: every pass of the zone that is left, in a run on CPU
-  //   devices. A thread renders an image tile through all its passes in one
-  //   go, and a zone has one holder at a time.
-  // - kByRate: as many as the render node renders in T, in a run on GPUs.
-  enum class Blocks : std::uint8_t { kWholeZones, kByRate };
+  // What a block of the product holds (FramePasses::TakeZone,
+  // FramePasses::BlockSize):
+  // - kZones: a zone of image tiles sized by the render node's rate, with
+  //   every pass left of them, in a run on CPU devices. A thread renders an
+  //   image tile through all its passes in one go, and a zone has one holder
+  //   at a time.
+  // - kByRate: as many passes of the whole image as the render node renders
+  //   in T, in a run on GPUs.
+  enum class Blocks : std::uint8_t { kZones, kByRate };
   Blocks blocks = Blocks::kByRate;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
@@ -209,9 +212,9 @@ std::expected<void, base::core::Error> Resume(
     base::quantity::SampleCount samples_per_pixel,
     std::optional<base::quantity::PassCount> to_pass);
 
-// Decides which passes the run renders of `product_frame`, in which zones, and
-// makes the ledger that hands them out. Call it after Resume. The zones are
-// those of a run on devices of `kind` (ProductFrameState::zones). The run
+// Decides which passes the run renders of `product_frame`, and makes the
+// ledger that hands them out. Call it after Resume. The blocks are those of a
+// run on devices of `kind` (ProductFrameState::blocks). The run
 // renders the passes that the checkpoint lacks, image tile by image tile. With
 // `to_pass`, it renders none from that pass on, and none at all in an image
 // tile that holds that many already. For example, a product has 1024 passes,

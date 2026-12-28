@@ -235,12 +235,60 @@ class FramePasses {
   // product on the render node.
   void SendEnd(Member& member, const ProductFrameState& product_frame);
 
-  // How many passes a block of `product_frame`'s product holds for `member`.
-  // In a run on CPU devices, it is every pass left of the zone
-  // (ProductFrameState::Blocks). In one on GPUs, it is as many as the render
-  // node renders in one film interval T at its rate r, which counts passes of
-  // the whole image. A block is of one zone, a part of the image, so its
-  // passes make that work when there are z zones in the image:
+  // The next zone of `product_frame`'s product for `member`, in a run on CPU
+  // devices, with every pass left of its image tiles (ProductFrameState::
+  // Blocks). The zone holds the passes of image tiles of ZoneWork, at least one
+  // image tile. Empty when no pass is left, or when ZoneWork gives none.
+  [[nodiscard]] contract::pass::Block TakeZone(
+      const Member& member, ProductFrameState& product_frame);
+
+  // How much work, in passes of image tiles, the next zone of
+  // `product_frame`'s product holds for `member`, whose image tiles hold
+  // `passes` passes each. The zone keeps the render node busy about one film
+  // interval T at its rate r, which counts passes of the whole image. So it
+  // holds r · T passes of the whole image, as passes of image tiles:
+  //
+  //   by T = r · T · I
+  //
+  // with I the image tiles of the image. While other render nodes R take part
+  // in the frame, the zone is also at most half of the render node's share of
+  // the passes of image tiles left, L:
+  //
+  //   share = L · r / (2 · (r + R))
+  //
+  // R adds up the other render nodes' rates. Until each of them has a rate,
+  // the share is L / (2 · N), with N the render nodes. The share shrinks the
+  // zones towards the end of the product, where the time of an image tile is
+  // the roughest guess: one of sky is fast, and one of foliage slow. Halving
+  // the share, as factoring does (src/contract/pass/batch_size.h), leaves a
+  // render node that guessed too low the time to catch up.
+  //
+  // A render node whose share is less than one image tile gets none, unless
+  // it is the fastest: the faster ones render the last image tiles. Its
+  // request waits, and ZoneWork gives nothing. A render node without a rate
+  // gets kCpuZoneImageTiles image tiles.
+  [[nodiscard]] std::optional<base::quantity::ImageTilePassTotal> ZoneWork(
+      const Member& member, const ProductFrameState& product_frame,
+      base::quantity::PassCount passes) const;
+
+  // The render nodes other than `member` that render the frame, and their
+  // rates on `product`, in passes of the whole image per second.
+  struct OtherRates {
+    // The render nodes, and those of them with a rate.
+    base::quantity::RenderNodeCount count;
+    base::quantity::RenderNodeCount rated;
+    // Their rates added up, and the largest.
+    double together = 0.0;
+    double fastest = 0.0;
+  };
+  [[nodiscard]] OtherRates OtherRatesOf(
+      const Member& member, base::quantity::ProductIndex product) const;
+
+  // How many passes a block of `product_frame`'s product holds for `member`,
+  // in a run on GPUs: as many as the render node renders in one film interval
+  // T at its rate r, which counts passes of the whole image. A block is of one
+  // zone, a part of the image, so its passes make that work when there are z
+  // zones in the image:
   //
   //   passes = max(1, ⌊⌊r · T⌋ · z⌋)
   //
