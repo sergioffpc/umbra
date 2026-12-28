@@ -31,6 +31,11 @@ umbra_add_test(
   base::quantity
   render::backend::density
   render::backend::guiding)
+# The reader's copy of Open PGL's layout lies among its sources
+# (src/render/backend/guiding/exported_layout.h): the tests check it against
+# Open PGL's header.
+target_include_directories(umbra_render_backend_guiding_tests PRIVATE
+                           "${PROJECT_SOURCE_DIR}/src/render/backend/guiding")
 target_link_libraries(umbra_render_backend_guiding_tests PRIVATE
                       openpgl::openpgl
                       umbra_render_backend_guiding_test_support

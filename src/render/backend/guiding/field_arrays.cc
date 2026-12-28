@@ -8,10 +8,11 @@
 // never cast in place: they need not lie where a float may be read.
 //
 // Each element of the bytes is read into a struct of plain numbers laid out as
-// Open PGL's (openpgl/surfacefieldexport.h), and becomes an element of umbra's
-// once it is checked. The peak and the spread of a lobe are computed again
-// from its κ, in double precision: Open PGL computes them in floats, with an
-// approximate exponential, and the computed ones add up to 1 more closely.
+// Open PGL's (src/render/backend/guiding/exported_layout.h), and becomes an
+// element of umbra's once it is checked. The peak and the spread of a lobe are
+// computed again from its κ, in double precision: Open PGL computes them in
+// floats, with an approximate exponential, and the computed ones add up to 1
+// more closely.
 
 #include "umbra/render/backend/guiding/field_arrays.h"
 
@@ -30,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "exported_layout.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/direction.h"
@@ -49,58 +51,12 @@ using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::math::World;
 
-// Open PGL's PGLSurfaceFieldHeader.
-struct RawHeader {
-  std::uint64_t size;
-  std::uint64_t nodes_offset;
-  std::uint64_t regions_offset;
-  std::uint64_t neighbours_offset;
-  std::uint64_t lobes_offset;
-  std::uint32_t node_count;
-  std::uint32_t region_count;
-  std::uint32_t neighbour_count;
-  std::uint32_t lobe_count;
-  std::uint32_t lookup;
-  std::uint32_t parallax;
-  std::array<float, 3> lower;
-  std::array<float, 3> upper;
-};
+using guiding_internal::RawHeader;
+using guiding_internal::RawLobe;
+using guiding_internal::RawNeighbour;
+using guiding_internal::RawNode;
+using guiding_internal::RawRegion;
 
-// Open PGL's PGLSurfaceFieldNode.
-struct RawNode {
-  float split;
-  std::uint32_t bits;
-};
-
-// Open PGL's PGLSurfaceFieldRegion.
-struct RawRegion {
-  std::array<float, 3> pivot;
-  std::uint32_t first_lobe;
-  std::uint32_t lobe_count;
-  std::uint32_t first_neighbour;
-  std::uint32_t neighbour_count;
-};
-
-// Open PGL's PGLSurfaceFieldNeighbour.
-struct RawNeighbour {
-  std::array<float, 3> position;
-  std::uint32_t region;
-};
-
-// Open PGL's PGLSurfaceFieldLobe.
-struct RawLobe {
-  std::array<float, 3> direction;
-  float weight;
-  float kappa;
-  float normalization;
-  float e_minus_2_kappa;
-  float distance;
-};
-
-static_assert(sizeof(RawHeader) == 88 && sizeof(RawNode) == 8 &&
-                  sizeof(RawRegion) == 28 && sizeof(RawNeighbour) == 16 &&
-                  sizeof(RawLobe) == 32,
-              "the structs have Open PGL's sizes, without padding");
 static_assert(sizeof(Node) == sizeof(RawNode) &&
                   sizeof(Region) == sizeof(RawRegion) &&
                   sizeof(Neighbour) == sizeof(RawNeighbour) &&

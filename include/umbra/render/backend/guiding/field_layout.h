@@ -7,7 +7,8 @@
 // region and a lobe are, belong to
 // include/umbra/render/backend/guiding/guiding_field.h. Each element has the
 // size and the order of numbers of Open PGL's, so a device copies the arrays as
-// they are. The code is single-source
+// they are; the reader's tests check them, and the numbers of Lookup and
+// kMostLobes, against Open PGL's header. The code is single-source
 // (include/umbra/base/core/single_source.h).
 
 #pragma once

@@ -16,6 +16,7 @@
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 #include <gtest/gtest.h>
+#include <openpgl/common.h>
 #include <openpgl/surfacefieldexport.h>
 
 #include <algorithm>
@@ -26,8 +27,10 @@
 #include <limits>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "exported_layout.h"
 #include "field_bytes.h"
 #include "training_samples.h"
 #include "umbra/base/bridge/openpgl/field.h"
@@ -47,6 +50,94 @@ namespace openpgl = ::umbra::base::bridge::openpgl;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::math::Pointf;
 using ::umbra::base::math::World;
+
+// The reader's copy of Open PGL's layout (exported_layout.h, field_layout.h)
+// matches Open PGL's header: each struct's size and the place of each of its
+// numbers, and the numbers of the lookups and of the most lobes. A change of
+// Open PGL's layout fails here, as the tests build. The checks stand in a test
+// because the render backend may not include Open PGL's header, which the
+// bridge owns, and the bridge may not include the render backend's.
+
+// Whether T has the size of Open PGL's U.
+template <typename T, typename U>
+constexpr bool kSameSize = sizeof(T) == sizeof(U);
+
+static_assert(kSameSize<guiding_internal::RawHeader, PGLSurfaceFieldHeader>);
+static_assert(offsetof(guiding_internal::RawHeader, size) ==
+              offsetof(PGLSurfaceFieldHeader, size));
+static_assert(offsetof(guiding_internal::RawHeader, nodes_offset) ==
+              offsetof(PGLSurfaceFieldHeader, nodesOffset));
+static_assert(offsetof(guiding_internal::RawHeader, regions_offset) ==
+              offsetof(PGLSurfaceFieldHeader, regionsOffset));
+static_assert(offsetof(guiding_internal::RawHeader, neighbours_offset) ==
+              offsetof(PGLSurfaceFieldHeader, neighboursOffset));
+static_assert(offsetof(guiding_internal::RawHeader, lobes_offset) ==
+              offsetof(PGLSurfaceFieldHeader, lobesOffset));
+static_assert(offsetof(guiding_internal::RawHeader, node_count) ==
+              offsetof(PGLSurfaceFieldHeader, numNodes));
+static_assert(offsetof(guiding_internal::RawHeader, region_count) ==
+              offsetof(PGLSurfaceFieldHeader, numRegions));
+static_assert(offsetof(guiding_internal::RawHeader, neighbour_count) ==
+              offsetof(PGLSurfaceFieldHeader, numNeighbours));
+static_assert(offsetof(guiding_internal::RawHeader, lobe_count) ==
+              offsetof(PGLSurfaceFieldHeader, numLobes));
+static_assert(offsetof(guiding_internal::RawHeader, lookup) ==
+              offsetof(PGLSurfaceFieldHeader, lookup));
+static_assert(offsetof(guiding_internal::RawHeader, parallax) ==
+              offsetof(PGLSurfaceFieldHeader, parallax));
+static_assert(offsetof(guiding_internal::RawHeader, lower) ==
+              offsetof(PGLSurfaceFieldHeader, boundsLower));
+static_assert(offsetof(guiding_internal::RawHeader, upper) ==
+              offsetof(PGLSurfaceFieldHeader, boundsUpper));
+
+static_assert(kSameSize<guiding_internal::RawNode, PGLSurfaceFieldNode>);
+static_assert(kSameSize<Node, PGLSurfaceFieldNode>);
+static_assert(offsetof(guiding_internal::RawNode, split) ==
+              offsetof(PGLSurfaceFieldNode, splitPosition));
+static_assert(offsetof(guiding_internal::RawNode, bits) ==
+              offsetof(PGLSurfaceFieldNode, axisAndIndex));
+
+static_assert(kSameSize<guiding_internal::RawRegion, PGLSurfaceFieldRegion>);
+static_assert(kSameSize<Region, PGLSurfaceFieldRegion>);
+static_assert(offsetof(guiding_internal::RawRegion, pivot) ==
+              offsetof(PGLSurfaceFieldRegion, pivot));
+static_assert(offsetof(guiding_internal::RawRegion, first_lobe) ==
+              offsetof(PGLSurfaceFieldRegion, firstLobe));
+static_assert(offsetof(guiding_internal::RawRegion, lobe_count) ==
+              offsetof(PGLSurfaceFieldRegion, numLobes));
+static_assert(offsetof(guiding_internal::RawRegion, first_neighbour) ==
+              offsetof(PGLSurfaceFieldRegion, firstNeighbour));
+static_assert(offsetof(guiding_internal::RawRegion, neighbour_count) ==
+              offsetof(PGLSurfaceFieldRegion, numNeighbours));
+
+static_assert(
+    kSameSize<guiding_internal::RawNeighbour, PGLSurfaceFieldNeighbour>);
+static_assert(kSameSize<Neighbour, PGLSurfaceFieldNeighbour>);
+static_assert(offsetof(guiding_internal::RawNeighbour, position) ==
+              offsetof(PGLSurfaceFieldNeighbour, position));
+static_assert(offsetof(guiding_internal::RawNeighbour, region) ==
+              offsetof(PGLSurfaceFieldNeighbour, region));
+
+static_assert(kSameSize<guiding_internal::RawLobe, PGLSurfaceFieldLobe>);
+static_assert(kSameSize<Lobe, PGLSurfaceFieldLobe>);
+static_assert(offsetof(guiding_internal::RawLobe, direction) ==
+              offsetof(PGLSurfaceFieldLobe, direction));
+static_assert(offsetof(guiding_internal::RawLobe, weight) ==
+              offsetof(PGLSurfaceFieldLobe, weight));
+static_assert(offsetof(guiding_internal::RawLobe, kappa) ==
+              offsetof(PGLSurfaceFieldLobe, kappa));
+static_assert(offsetof(guiding_internal::RawLobe, normalization) ==
+              offsetof(PGLSurfaceFieldLobe, normalization));
+static_assert(offsetof(guiding_internal::RawLobe, e_minus_2_kappa) ==
+              offsetof(PGLSurfaceFieldLobe, eMinus2Kappa));
+static_assert(offsetof(guiding_internal::RawLobe, distance) ==
+              offsetof(PGLSurfaceFieldLobe, distance));
+
+static_assert(std::to_underlying(Lookup::kRegion) ==
+              PGL_SURFACE_FIELD_LOOKUP_REGION);
+static_assert(std::to_underlying(Lookup::kNearest) ==
+              PGL_SURFACE_FIELD_LOOKUP_NEAREST);
+static_assert(kMostLobes.Value() == PGL_VMM_MAX_COMPONENTS);
 
 constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 
