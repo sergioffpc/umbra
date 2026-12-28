@@ -246,11 +246,6 @@ std::vector<Breakage> RegionBreakages() {
                       [](auto& region) { region.firstNeighbour = 3; });
        },
        "region 1: its 2 neighbours from 3"},
-      {"weights that add up to 1.25",
-       [](auto& bytes) {
-         ChangeLobe(bytes, 0, [](auto& lobe) { lobe.weight = 0.5F; });
-       },
-       "region 0: its lobes' weights add up to 1.25"},
       {"a neighbour of no region",
        [](auto& bytes) {
          ChangeNeighbour(bytes, 3,
@@ -482,6 +477,32 @@ TEST(FieldArraysTest, ReadsAKappaUpToTheLargestThatOpenPglWrites) {
   EXPECT_NE(above.error().message().find("lobe 0: its kappa"),
             std::string::npos)
       << above.error().message();
+}
+
+// A region whose lobes' weights do not add up to 1 is read with each weight
+// divided by their sum, so that its densities add up to 1 over the sphere and
+// its draws follow them. Open PGL writes such regions: in ALab, one whose
+// weights add up to 0.406. Here region 0's two lobes weigh 0.25 and 0.156, and
+// are read as 0.616 and 0.384.
+TEST(FieldArraysTest, ReadsARegionWhoseWeightsDoNotAddUpTo1) {
+  std::vector<std::byte> bytes = TwoRegions();
+  ChangeLobe(bytes, 1, [](auto& lobe) { lobe.weight = 0.156F; });
+  const auto arrays = FieldArrays::Read(bytes, openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  const GuidingField view = arrays->View();
+  EXPECT_NEAR(view.lobes[0].weight.Value(), 0.25 / 0.406, 1e-6);
+  EXPECT_NEAR(view.lobes[1].weight.Value(), 0.156 / 0.406, 1e-6);
+  EXPECT_EQ(view.lobes[2].weight.Value(), 1.0F);
+}
+
+// A region whose lobes all weigh 0 says nothing, and is read as a region
+// without lobes, where the field has no answer.
+TEST(FieldArraysTest, ReadsARegionWhoseLobesWeighNothingAsOneWithoutLobes) {
+  std::vector<std::byte> bytes = TwoRegions();
+  ChangeLobe(bytes, 2, [](auto& lobe) { lobe.weight = 0; });
+  const auto arrays = FieldArrays::Read(bytes, openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  EXPECT_EQ(arrays->View().regions[1].lobe_count, LobeCount());
 }
 
 // A distance of 0 and an infinite one are read: Open PGL writes 0 for a lobe

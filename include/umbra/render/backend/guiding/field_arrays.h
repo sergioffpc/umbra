@@ -25,8 +25,7 @@
 //   tree ends. A leaf names a region of the array.
 // - A region's pivot is finite. Its lobes and neighbours lie in their arrays.
 //   It holds at most 32 lobes, and lists at most 8 neighbours, and at least
-//   one when the field reads the nearest regions. Its lobes' weights add up to
-//   1, within kWeightTolerance.
+//   one when the field reads the nearest regions.
 // - A neighbour's position is finite, and its region lies in the array.
 // - A lobe's mean has length 1. Its weight lies in [0, 1]. Its κ is at least
 //   0, and at most the largest κ that Open PGL writes, which the caller gives.
@@ -35,6 +34,13 @@
 //   them. Its distance is 0 or more, and may be infinite: 0 is a distance that
 //   Open PGL has not learned, and an infinite one a light far away. Neither
 //   turns the lobe.
+//
+// A region's lobes' weights are read divided by their sum, so that they add up
+// to 1, and the region's densities add up to 1 over the sphere and its draws
+// follow them. Open PGL writes most regions with weights that add up to 1 but
+// for rounding, and a few whose weights add up to less: one of ALab's adds up
+// to 0.406. A region whose lobes all weigh 0 says nothing, and is read as one
+// without lobes, where the field has no answer.
 //
 // Open PGL's third way to choose a region, among all the neighbours by their
 // distances, is refused: Open PGL v0.7.1 itself reads it wrongly in fields of
@@ -57,11 +63,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::guiding {
-
-// How far from 1 the weights of a region's lobes may add up to. Open PGL
-// keeps them as floats that add up to 1 but for rounding, a few parts in 10
-// million for 32 lobes.
-inline constexpr double kWeightTolerance = 1e-4;
 
 // How far, as a share, a lobe's peak and its e^(−2κ) may lie from those that
 // its κ gives. Open PGL computes them in floats, a few parts in 10 million

@@ -308,10 +308,9 @@ std::expected<std::vector<Neighbour>, Error> NeighboursOf(
   return neighbours;
 }
 
-// Why `raw` breaks a rule of a region, of a field whose header is `header`
-// and whose lobes are `lobes`, or empty when it keeps them.
-std::string BrokenRuleOf(const RawRegion& raw, const RawHeader& header,
-                         std::span<const Lobe> lobes) {
+// Why `raw` breaks a rule of a region, of a field whose header is `header`,
+// or empty when it keeps them.
+std::string BrokenRuleOf(const RawRegion& raw, const RawHeader& header) {
   if (!base::math::IsFinite(PointOf(raw.pivot))) {
     return "its pivot is not finite";
   }
@@ -330,32 +329,45 @@ std::string BrokenRuleOf(const RawRegion& raw, const RawHeader& header,
                        raw.neighbour_count, raw.first_neighbour,
                        header.neighbour_count);
   }
-  double weights = 0;
-  for (const Lobe& lobe : lobes.subspan(raw.first_lobe, raw.lobe_count)) {
-    weights += static_cast<double>(lobe.weight.Value());
-  }
-  if (raw.lobe_count > 0 && !(std::abs(weights - 1) <= kWeightTolerance)) {
-    return std::format("its lobes' weights add up to {}", weights);
-  }
   return {};
 }
 
-// The regions of `bytes`, once each keeps the rules of a region.
+// Divides the weights of `lobes`, the lobes of one region, by their sum, so
+// that they add up to 1. Returns whether they weigh anything: a region whose
+// lobes all weigh 0 says nothing, and keeps no lobes.
+bool HasWeightsOfOne(std::span<Lobe> lobes) {
+  double weights = 0;
+  for (const Lobe& lobe : lobes) {
+    weights += static_cast<double>(lobe.weight.Value());
+  }
+  if (!(weights > 0)) {
+    return false;
+  }
+  for (Lobe& lobe : lobes) {
+    lobe.weight = density::Probability(
+        static_cast<float>(static_cast<double>(lobe.weight.Value()) / weights));
+  }
+  return true;
+}
+
+// The regions of `bytes`, once each keeps the rules of a region. The weights
+// of each region's lobes, in `lobes`, become ones that add up to 1.
 std::expected<std::vector<Region>, Error> RegionsOf(
     std::span<const std::byte> bytes, const RawHeader& header,
-    std::span<const Lobe> lobes) {
+    std::span<Lobe> lobes) {
   std::vector<Region> regions;
   regions.reserve(header.region_count);
   for (std::uint32_t k = 0; k < header.region_count; ++k) {
     const auto raw = ElementAt<RawRegion>(bytes, header.regions_offset, k);
-    if (const std::string broken = BrokenRuleOf(raw, header, lobes);
-        !broken.empty()) {
+    if (const std::string broken = BrokenRuleOf(raw, header); !broken.empty()) {
       return Broken(std::format("region {}: {}", k, broken));
     }
+    const bool weighs =
+        HasWeightsOfOne(lobes.subspan(raw.first_lobe, raw.lobe_count));
     regions.push_back({
         .pivot = PointOf(raw.pivot),
         .first_lobe = LobeIndex(raw.first_lobe),
-        .lobe_count = LobeCount(raw.lobe_count),
+        .lobe_count = LobeCount(weighs ? raw.lobe_count : 0),
         .first_neighbour = NeighbourIndex(raw.first_neighbour),
         .neighbour_count = NeighbourCount(raw.neighbour_count),
     });
