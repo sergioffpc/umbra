@@ -4,7 +4,6 @@
 umbra_add_test(
   umbra_contract_pass_tests
   SOURCES
-  batch_size_test.cc
   blocks_test.cc
   learning_test.cc
   other_devices_test.cc

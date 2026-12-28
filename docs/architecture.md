@@ -2126,51 +2126,17 @@ those of its step, and another GPU renders them. The GPU's thread finds the
 pixel of each sample in a table of the zone's image tiles, which the host
 numbers once per product (`src/device/gpu/backend/zone_pixels.h`).
 
-**The size of a batch.** A device may instead take batches from the counter: a
-few passes of the whole image at a time (`PassCounter::ForEachBatch`). CPU
-devices and GPUs take zones. In a short batch, the costs that do not depend on the
-passes take most of the time. A long batch keeps others waiting. So a batch
-lasts about 100 ms on every device (`kBatchTarget`). Each device keeps its time
-per pass, as a moving average over the whole run, and sizes a batch as the
-least of three numbers
-([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md),
-`include/umbra/contract/pass/batch_size.h`):
-
-1. **What it renders in 100 ms.**
-2. **Its share of the passes at hand.** At the end of a product, one device
-   must not take all that is left. So while others take passes too, a device
-   takes at most a share that follows its speed. With L the passes at hand, r
-   the device's rate and R that of the others together, the share is
-   ⌈L·r / (r + R)⌉. Until every device shows its time, it is one part in 2D,
-   for D devices.
-3. **What it ends in time.** One pass of a slow device may last longer than the
-   rest of the product on the faster ones. So a device takes b passes only if
-   it ends them by the time the others have rendered what it leaves ([ADR
-   0078](adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
-   With t its time per pass, and E(k) the time in which the others end their
-   batches and then k more whole passes
-   (`include/umbra/contract/pass/other_devices.h`), that is b·t ≤ E(L − b). The
-   fastest device, and a device alone, have no such limit.
-
-For example, a CPU at 10 ms per pass and a GPU at 1 ms have 16 passes left. The
-CPU could render 10 in 100 ms, its share is 2, and it ends only 1 in time. So
-it takes 1. With 5 passes left, it takes none.
-
-A first batch is one pass in two cases. The device has no time yet, in its
-first batch of the run. Or other devices are still to reach the product, and
-nobody knows how fast they are.
-
 The devices show each other their times through atomics, without a lock
 (`include/umbra/contract/pass/takers.h`).
 
 **Stepping aside.** A device that may take none steps aside. On a render node,
 it hands its film over and waits. It looks again when a block arrives, when the
-passes at hand run out, or when the devices that take change. On a counter
+work at hand runs out, or when the devices that take change. On a counter
 without a feed, it leaves the product. The last device that takes never steps
-aside, so someone always renders the last passes.
+aside, so someone always renders the last image tiles.
 
 **From product to product.** The time at the end of a product in which devices
-wait for the last batches is its tail. To use it, each device goes on by
+wait for the last zones is its tail. To use it, each device goes on by
 itself. Each product has its own counter, and each device its own film of it:
 
 ```text

@@ -190,8 +190,6 @@ class TakingBackFeed final : public contract::pass::PassFeed {
   explicit TakingBackFeed(std::deque<Block> blocks)
       : blocks_(std::move(blocks)) {}
 
-  PassBatch Take(base::quantity::PassCount /*size*/) override { return {}; }
-
   Block TakeBlock(Zone /*image*/, const contract::pass::ZoneLimit& limit,
                   contract::pass::FeedIdle& /*idle*/) override {
     return TryTakeBlock(limit);

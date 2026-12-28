@@ -126,7 +126,7 @@ void FrameFeeds::Begin(base::quantity::FrameIndex frame,
     feeds_.push_back(NewFeed(product, board_));
   }
   film_feeds_.resize(feeds_.size());
-  given_.assign(feeds_.size(), base::quantity::PassTotal());
+  given_.assign(feeds_.size(), base::quantity::ImageTileCount());
   asking_ = Asking::kNo;
   commit_ = Commit::kPending;
   fit_ = 0;
@@ -167,13 +167,12 @@ void FrameFeeds::Give(const protocol::PassBlock& block) {
     }
     // A guided frame's first block comes once its learning phase is over,
     // after the commit. The devices render from then, so T runs from here.
-    if (std::ranges::all_of(given_, [](base::quantity::PassTotal given) {
-          return given == base::quantity::PassTotal();
+    if (std::ranges::all_of(given_, [](base::quantity::ImageTileCount given) {
+          return given == base::quantity::ImageTileCount();
         })) {
       StartFilmClocks();
     }
-    given_.at(block.product.product.Position()) +=
-        base::quantity::TotalOf(block.passes.size());
+    given_.at(block.product.product.Position()) += block.zone.size();
     asking_ = Asking::kNo;
     feeds_.at(block.product.product.Position())
         ->blocks()
@@ -393,7 +392,7 @@ void FrameFeeds::AskIfDue() {
     asking_ = Asking::kWaiting;
     frame = frame_;
   }
-  // This often runs on a device's thread, between two batches. The
+  // This often runs on a device's thread, between two zones. The
   // outbox's thread sends the request, so the device waits on no send.
   outbox_->Post([frame](transport::Connection& connection) {
     return protocol::Send(connection, protocol::PassRequest{.frame = frame});
@@ -592,23 +591,17 @@ void FrameFeeds::SendMerged(const Granted& granted) {
   static_cast<void>(granted.films->Take(send));
 }
 
-base::quantity::PassTotal FrameFeeds::AtHand() const {
-  base::quantity::PassTotal at_hand;
+base::quantity::ImageTileCount FrameFeeds::AtHand() const {
+  base::quantity::ImageTileCount at_hand;
   for (std::size_t feed = 0; feed < feeds_.size(); ++feed) {
-    const base::quantity::PassTotal taken = feeds_.at(feed)->blocks().taken();
-    const base::quantity::PassTotal given = given_.at(feed);
+    const base::quantity::ImageTileCount taken =
+        feeds_.at(feed)->blocks().taken();
+    const base::quantity::ImageTileCount given = given_.at(feed);
     if (given > taken) {
       at_hand += given - taken;
     }
   }
   return at_hand;
-}
-
-contract::film::PassBatch NodeFeed::Take(base::quantity::PassCount size) {
-  owner_->AskIfDue();
-  const contract::film::PassBatch batch = blocks_.Take(size);
-  owner_->AskIfDue();
-  return batch;
 }
 
 namespace {
@@ -655,16 +648,6 @@ class Waiting final : public contract::pass::FeedIdle {
 
 }  // namespace
 
-contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
-                                               contract::pass::FeedIdle& idle) {
-  owner_->AskIfDue();
-  Waiting waiting(*owner_, index_, idle, WaitKind::kForPasses);
-  const contract::film::PassBatch batch = blocks_.TakeOrIdle(size, waiting);
-  waiting.Done();
-  owner_->AskIfDue();
-  return batch;
-}
-
 contract::pass::Block NodeFeed::TakeBlock(
     contract::product::Zone image, const contract::pass::ZoneLimit& limit,
     contract::pass::FeedIdle& idle) {
@@ -687,8 +670,6 @@ base::quantity::ImageTilePassTotal NodeFeed::finished() const {
   return base::quantity::ImageTilePassTotal(
       finished_.load(std::memory_order_relaxed));
 }
-
-base::quantity::PassCount NodeFeed::AtHand() const { return blocks_.AtHand(); }
 
 base::quantity::ImageTilePassTotal NodeFeed::WorkAtHand() const {
   return blocks_.WorkAtHand();

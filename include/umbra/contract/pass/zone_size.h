@@ -17,10 +17,9 @@
 // end the product last.
 //
 // The solution. The devices of a render node take smaller zones from the zones
-// it holds, by the rules of passes (include/umbra/contract/pass/batch_size.h),
-// with work in place of passes. The work of a zone is its passes of image
-// tiles: an image tile through 64 passes is 64 of them. A device measures its
-// time per pass of an image tile, and takes the least of two numbers:
+// it holds. The work of a zone is its passes of image tiles: an image tile
+// through 64 passes is 64 of them. A device measures its time per pass of an
+// image tile, and takes the least of two numbers:
 //
 // - its share of the work at hand. While other devices take, the share is one
 //   part in 2D of it, for D devices, until every device shows a time. Then it
@@ -33,10 +32,82 @@
 // A device alone has neither limit, and takes each zone whole. A device that
 // has measured nothing yet takes one image tile for each of its threads.
 //
+// The share. Say that 20 image tiles of 1 pass each are left, and that two
+// devices take them. While the slow one, of 10 ms per pass of an image tile,
+// renders 1, the fast one, of 1 ms, renders 10. So the slow one's share is 1
+// image tile of every 11, and the fast one's 10. With L the work left, r the
+// work that the device renders per second, and R that of all the others
+// together:
+//
+//   share = ⌈L·r / (r + R)⌉
+//
+// A device shows its time to the others after its first zone
+// (include/umbra/contract/pass/takers.h). Until all of them show one, nobody
+// knows the rates, and the share is one part in 2D for D devices. The next
+// zones come from less work left, so they shrink, down to single image tiles.
+//
+// The tail. The tail is the time at the end of a product in which devices
+// without work wait for the last zones. The product ends with its last image
+// tile, so one slow device can make it longer. Let 5 image tiles of 1 pass be
+// left for the two devices above. Each column is 1 ms, and a dot is a device
+// without work:
+//
+//   the slow one takes one:            the slow one takes none:
+//     slow  ██████████                   slow  ·····
+//     fast  ████······                   fast  █████
+//
+// The slow device's one image tile costs the product 5 ms. So a device takes
+// only the work that it finishes before the other devices finish the rest, or
+// at the same moment. Of 5, the slow one takes none, and steps aside
+// (include/umbra/contract/pass/takers.h). With t the device's time per pass of
+// an image tile, b the work it takes, and E(k) the time in which the others end
+// what they render and then k more passes of image tiles
+// (include/umbra/contract/pass/other_devices.h):
+//
+//   b·t ≤ E(L − b)
+//
+// Two devices have no such limit. One is a device that sees no other's time,
+// such as a device alone. The other is the fastest, since no device would
+// render the work that it leaves any sooner.
+//
+// The start of a product. The devices do not all reach a product at once. The
+// first to come sees no other device, and would take a zone as if it were
+// alone. So while devices are still to come, a device's first zone of the
+// product is one image tile for each of its threads.
+//
 // Its time. The threads of a device render image tiles side by side. So the
 // time of the device per pass of an image tile is the time that a thread takes,
-// divided by its threads: the device renders that many in the same time. The
-// time is a moving average, as that of a pass is, and lasts the run.
+// divided by its threads: the device renders that many in the same time.
+//
+// The smoothed average. A step may take longer for a reason that has nothing
+// to do with its image tiles, such as another program that uses the machine for
+// a moment. If the next zone followed that one time, it would be far too small.
+// So the device keeps an average of its time per sample, one pass of one pixel,
+// and moves it only half of the way to each new time. From an average of
+// 10 µs, a step at 30 µs moves it to 20 µs. A step at 10 µs then moves it to
+// 15 µs. Older times fade, and one odd time changes little. With t the newest
+// time, a the average, and α the part of the way it moves, 1/2 here
+// (kSampleTimeWeight):
+//
+//   a ← a + α·(t − a)
+//
+// The device keeps the average for the whole run. Its time per pass of an image
+// tile is that time multiplied by the pixels of an image tile.
+//
+// Where the share comes from. Guided self-scheduling gives each of D processors
+// 1/D of the work left. Factoring gives them half of that, so that the first to
+// take, which may be slow, does not end last. umbra takes factoring's half
+// until the devices show their times. After that, the share follows the rates,
+// and the limit on the tail keeps a slow device from ending last.
+//
+// Sources:
+// - Constantine D. Polychronopoulos and David J. Kuck, "Guided Self-Scheduling:
+//   A Practical Scheduling Scheme for Parallel Supercomputers", IEEE
+//   Transactions on Computers C-36(12), 1987, doi:10.1109/TC.1987.5009495; the
+//   share of 1/D of what is left.
+// - Susan Flynn Hummel, Edith Schonberg and Lawrence E. Flynn, "Factoring: A
+//   Method for Scheduling Parallel Loops", Communications of the ACM 35(8),
+//   1992, doi:10.1145/135226.135232; half of that share.
 
 #pragma once
 
@@ -59,6 +130,10 @@ inline constexpr base::quantity::ImageTileCount kAllImageTiles(
     std::numeric_limits<std::uint32_t>::max());
 inline constexpr base::quantity::ImageTilePassTotal kAllWork(
     std::numeric_limits<std::uint64_t>::max());
+
+// α: the part of the way that a device's smoothed time per sample moves to the
+// time of its newest step, from 0 to 1.
+inline constexpr double kSampleTimeWeight = 0.5;
 
 // How large a zone a device takes, at most: no more image tiles than
 // `image_tiles`, and no more than `work` covers with their passes. A zone

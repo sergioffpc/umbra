@@ -31,7 +31,6 @@
 #include <optional>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/pass/other_devices.h"
 #include "umbra/contract/pass/pass_feed.h"
 
@@ -95,19 +94,6 @@ void Taker::Show(std::optional<std::chrono::duration<double>> pass_time) {
     takers_->seats_.at(*seat_).store(SeatOf(pass_time),
                                      std::memory_order_relaxed);
   }
-}
-
-void Taker::Renders(std::chrono::steady_clock::time_point start,
-                    base::quantity::PassCount passes,
-                    std::optional<std::chrono::duration<double>> pass_time) {
-  if (!seat_.has_value() || !pass_time.has_value()) {
-    return;
-  }
-  const auto end =
-      start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                  *pass_time * static_cast<double>(passes.Value()));
-  takers_->ends_.at(*seat_).store(end.time_since_epoch().count(),
-                                  std::memory_order_relaxed);
 }
 
 void Taker::RendersUntil(std::chrono::steady_clock::time_point end) {

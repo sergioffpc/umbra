@@ -61,8 +61,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::backend::integrator {
 
 // What a device needs to start the paths of a batch. A batch is the sample
-// passes that the device renders at once
-// (include/umbra/contract/pass/batch_size.h). PixelSampling points into the
+// passes that the device renders at once, a step of its image tiles
+// (include/umbra/contract/pass/pass_feed.h). PixelSampling points into the
 // device's own memory, and lives while the device renders the batch. Its maker
 // names every field.
 // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): made whole

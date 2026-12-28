@@ -107,8 +107,8 @@ struct SummedPass {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the batches a device takes its passes in
-// (include/umbra/contract/pass/batch_size.h). A batch holds at least one
+// Is the tag of the batches that a device's log records
+// (include/umbra/contract/pass/batch_log.h). A batch holds at least one
 // pass, so 32 bits hold every batch of a product.
 struct Batch {
   using Rep = std::uint32_t;

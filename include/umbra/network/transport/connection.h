@@ -180,7 +180,7 @@ struct LinkFigures {
   // The segments sent again.
   base::quantity::SegmentCount segments_retransmitted;
   // The round trip, as a smoothed average of the kernel's measures
-  // (include/umbra/contract/pass/batch_size.h says what that is).
+  // (include/umbra/contract/pass/zone_size.h says what that is).
   std::chrono::microseconds round_trip{0};
   // The largest that a connection's send buffer may grow on this machine,
   // under the kernel's limits

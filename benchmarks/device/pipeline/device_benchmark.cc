@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of two things that the devices of a render share: the merge of
-// their films (TakeFilms, include/umbra/contract/film/host_film.h), and the
-// counter that they take their passes from (PassCounter,
-// include/umbra/contract/pass/pass_counter.h).
+// Benchmarks of the merge of the films of the devices of a render (TakeFilms,
+// include/umbra/contract/film/host_film.h).
 //
 // The merge. Each device averages its own samples in a film of its own. The
 // merge folds the films of all the devices into one, a mean weighted by each
@@ -41,51 +39,6 @@
 // full suite adds K of 1, 2, 8 and 64 at 4K and 8K, with and without ranges
 // (bench::FullSuite). A case whose films and buffers do not fit in half the
 // available memory is skipped with a message.
-//
-// The tail. The devices of a render take batches of passes from one counter
-// until none is left. A faster device comes back for more, so the devices end
-// close together, but not at once. The devices that find no pass left wait for
-// the others' last batches. That time is the product's tail
-// (include/umbra/contract/pass/batch_size.h). For example, the last batches of
-// three devices, with █ on a batch and · waiting:
-//
-//   device 0  ██████████
-//   device 1  ███████···
-//   device 2  ████████··
-//                    ▲ no pass is left
-//
-// The more devices share a product, and the fewer passes it has, the larger the
-// tail's share of its time. With more devices than passes, some device finds no
-// pass at all, and waits throughout. In a render, the devices that wait go on
-// to the next product (include/umbra/device/pipeline/frame_render.h), which
-// fills the time. A frame's last product has no next one, so its tail stays.
-//
-// BM_PassTail measures the tail with D simulated devices, a thread each. Their
-// speeds spread evenly from 1 to 4 times the slowest's. With 4 devices, they
-// are 1, 2, 3 and 4 times. The devices take batches through
-// PassCounter::ForEachBatch, the loop of a real render. A device "renders" a
-// batch by sleeping for the time of its passes: 1 ms or 20 ms per pass on the
-// slowest device.
-//
-// The batches are either fixed, 4 passes each, or adaptive, sized as the
-// devices of a render size theirs (include/umbra/contract/pass/batch_size.h).
-// Read the two side by side, case by case, to tell what the rule costs or gains
-// at the tail.
-//
-// The case reports the occupancy, the share of their time that the D devices
-// spent on batches. The wall time runs from the first device's start to the
-// last one's end:
-//
-//   occupancy = busy time / (D × wall time)
-//
-// An occupancy of 1 is a product without a tail. A slower or busier machine
-// stretches both times alike, and threads that sleep do not need a core each.
-// So the occupancy stays stable on a shared CI runner, where the time per
-// product does not.
-//
-// The quick suite has 2, 4 and 16 devices, on products of 16 and 256 passes of
-// 1 ms. The full suite adds 64 devices, products of 1024 passes, and passes of
-// 20 ms. A batch aims to last 100 ms, so it holds only a few passes of 20 ms.
 
 #include <benchmark/benchmark.h>
 
@@ -93,10 +46,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
-#include <latch>
 #include <span>
-#include <thread>
-#include <tuple>
 #include <vector>
 
 #include "fixtures/films.h"
@@ -105,7 +55,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/batch_size.h"
 #include "umbra/device/pipeline/device.h"
 
 namespace umbra::device::pipeline {
@@ -221,111 +170,6 @@ void Cases(benchmark::Benchmark* benchmark) {
 }
 
 BENCHMARK(BM_TakeFilms)->Apply(Cases);
-
-// The passes of each of BM_PassTail's fixed batches.
-constexpr std::uint32_t kTailBatchSize = 4;
-// How many times faster than the slowest the fastest device renders.
-constexpr double kFastestSpeed = 4.0;
-
-// The time a pass takes on simulated device `device` of `devices`. The
-// devices' speeds spread evenly from 1 to kFastestSpeed. The slowest device
-// takes `slowest` a pass.
-std::chrono::nanoseconds PassTimeOf(std::uint32_t device, std::uint32_t devices,
-                                    std::chrono::milliseconds slowest) {
-  const double spread =
-      devices > 1 ? static_cast<double>(device) / (devices - 1) : 0.0;
-  const double speed = 1.0 + ((kFastestSpeed - 1.0) * spread);
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::duration<double, std::nano>(slowest) / speed);
-}
-
-// What one simulated device did with a product: when it started, when it
-// ended, and the batches it rendered.
-struct SimulatedRun {
-  // The time before the device takes its first batch, and the time after it
-  // finds no pass left.
-  std::chrono::steady_clock::time_point start;
-  std::chrono::steady_clock::time_point end;
-  // The device's batches, each timed from its taking to its end.
-  contract::pass::BatchLog log;
-};
-
-// Measures the occupancy of devices that share a product's passes. The
-// arguments are the devices, the product's passes, the milliseconds of a pass
-// on the slowest device, and whether the batches are adaptive (1) or fixed
-// (0).
-void BM_PassTail(benchmark::State& state) {
-  const auto devices = static_cast<std::uint32_t>(state.range(0));
-  const auto passes = static_cast<std::uint32_t>(state.range(1));
-  const std::chrono::milliseconds slowest(state.range(2));
-  const contract::pass::BatchSize size =
-      state.range(3) != 0 ? contract::pass::BatchSize()
-                          : contract::pass::BatchSize::Fixed(
-                                base::quantity::PassCount(kTailBatchSize));
-  // Each device keeps its size from one product to the next, as a device
-  // keeps it for the whole run.
-  std::vector<contract::pass::BatchSize> sizes(devices, size);
-  double occupancy = 0.0;
-  for (auto _ : state) {
-    contract::pass::PassCounter counter{base::quantity::SampleCount(passes)};
-    counter.ExpectDevices(base::quantity::DeviceCount(devices));
-    std::vector<SimulatedRun> runs(devices);
-    // Every device starts once all are made, as a render starts them
-    // together. The threads join as the block ends.
-    std::latch ready(devices);
-    {
-      std::vector<std::jthread> threads;
-      threads.reserve(devices);
-      for (std::uint32_t device = 0; device < devices; ++device) {
-        threads.emplace_back([&, device] {
-          const std::chrono::nanoseconds pass =
-              PassTimeOf(device, devices, slowest);
-          SimulatedRun& run = runs[device];
-          ready.arrive_and_wait();
-          run.start = std::chrono::steady_clock::now();
-          // A sleep never fails.
-          std::ignore = counter.ForEachBatch(
-              sizes[device], run.log, [&](contract::film::PassBatch batch) {
-                std::this_thread::sleep_for(pass * batch.size().Value());
-                return std::expected<void, base::core::Error>();
-              });
-          run.end = std::chrono::steady_clock::now();
-        });
-      }
-    }
-
-    auto first = runs.front().start;
-    auto last = runs.front().end;
-    std::chrono::duration<double> busy{0};
-    for (const SimulatedRun& run : runs) {
-      first = std::min(first, run.start);
-      last = std::max(last, run.end);
-      busy += run.log.time();
-    }
-    const std::chrono::duration<double> wall = last - first;
-    state.SetIterationTime(wall.count());
-    occupancy += busy / (wall * devices);
-  }
-  state.counters["occupancy"] =
-      occupancy / static_cast<double>(state.iterations());
-}
-
-// Registers the cases of the suite that runs. Each count of devices runs
-// with each count of passes of the suite, with fixed and adaptive batches.
-void PassTailCases(benchmark::Benchmark* benchmark) {
-  benchmark->ArgNames({"devices", "passes", "pass_ms", "adaptive"})
-      ->ArgsProduct({{2, 4, 16}, {16, 256}, {1}, {0, 1}});
-  if (bench::FullSuite()) {
-    benchmark->ArgsProduct({{2, 4, 16, 64}, {1024}, {1}, {0, 1}})
-        ->ArgsProduct({{64}, {16, 256}, {1}, {0, 1}})
-        ->ArgsProduct({{2, 4, 16, 64}, {16, 256}, {20}, {0, 1}});
-  }
-  benchmark->Unit(benchmark::kMillisecond)
-      ->UseManualTime()
-      ->Apply(bench::Micro);
-}
-
-BENCHMARK(BM_PassTail)->Apply(PassTailCases);
 
 }  // namespace
 }  // namespace umbra::device::pipeline

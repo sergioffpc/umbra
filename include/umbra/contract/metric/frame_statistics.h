@@ -340,8 +340,8 @@ struct DeviceRenderStatistics {
   // The passes the device rendered. Its share of the product's passes is its
   // share of the work.
   base::quantity::PassCount passes;
-  // The batches the device took the passes in, each about 100 ms long
-  // (include/umbra/contract/pass/batch_size.h).
+  // The batches of the device's log, one per render of a product
+  // (include/umbra/contract/pass/batch_log.h).
   base::quantity::BatchCount batches;
   // The mean time of a batch. Zero without any batch.
   PhaseTime batch_time{};

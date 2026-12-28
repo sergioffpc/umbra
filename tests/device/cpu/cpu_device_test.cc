@@ -202,10 +202,6 @@ class OneBlockThenWait final : public contract::pass::PassFeed {
   explicit OneBlockThenWait(contract::film::PassBatch passes)
       : passes_(passes) {}
 
-  contract::film::PassBatch Take(base::quantity::PassCount /*size*/) override {
-    return {};
-  }
-
   contract::pass::Block TakeBlock(contract::product::Zone image,
                                   const contract::pass::ZoneLimit& /*limit*/,
                                   contract::pass::FeedIdle& idle) override {
@@ -253,10 +249,6 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
  public:
   explicit StopsAfterAStep(contract::film::PassBatch passes)
       : passes_(passes) {}
-
-  contract::film::PassBatch Take(base::quantity::PassCount /*size*/) override {
-    return {};
-  }
 
   contract::pass::Block TakeBlock(contract::product::Zone image,
                                   const contract::pass::ZoneLimit& /*limit*/,

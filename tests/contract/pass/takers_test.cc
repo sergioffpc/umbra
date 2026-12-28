@@ -25,13 +25,16 @@
 #include <optional>
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/zone_size.h"
 
 namespace umbra::contract::pass {
 namespace {
 
 using base::quantity::DeviceCount;
-using base::quantity::PassCount;
+using base::quantity::ImageTileCount;
+using base::quantity::ImageTilePassTotal;
+using base::quantity::PixelCount;
+using base::quantity::SampleTotal;
 using std::chrono::milliseconds;
 
 // The other devices' figures, in milliseconds.
@@ -89,25 +92,25 @@ TEST(TakersTest, ADeviceShowsItsNewestTime) {
   EXPECT_DOUBLE_EQ(SeenBy(cpu).fastest, 4.0);
 }
 
-// A slower device takes the last passes once the faster one has left. A CPU of
-// 10 ms per pass, beside a GPU of 1 ms, takes none of 10 passes. Once the GPU
-// leaves, the CPU is alone, and takes them.
+// A slower device takes the last work once the faster one has left. A CPU of
+// 10 ms per pass of an image tile, beside a GPU of 1 ms, takes none of 10
+// passes of image tiles. Once the GPU leaves, the CPU is alone, and takes them.
 TEST(TakersTest, TheLimitGoesWhenTheOthersLeave) {
   Takers takers;
-  BatchSize size;
-  size.Rendered(PassCount(1), milliseconds(10));
-  const Taker cpu(takers, size.PassTime());
+  ZoneSize size(ImageTileCount(1), PixelCount(256));
+  size.Rendered(SampleTotal(256), milliseconds(10));
+  const Taker cpu(takers, size.ImageTilePassTime());
   const auto shared = [&] {
-    return SharedPasses{.left = PassCount(10),
-                        .devices = takers.count(),
-                        .others = cpu.Others()};
+    return SharedWork{.left = ImageTilePassTotal(10),
+                      .devices = takers.count(),
+                      .others = cpu.Others()};
   };
   {
     const Taker gpu(takers, milliseconds(1));
-    EXPECT_EQ(size.Next(shared()), PassCount(0));
+    EXPECT_EQ(size.Next(shared()).work, ImageTilePassTotal(0));
   }
   EXPECT_EQ(takers.count(), DeviceCount(1));
-  EXPECT_EQ(size.Next(shared()), PassCount(10));
+  EXPECT_EQ(size.Next(shared()).work, kAllWork);
 }
 
 // A device that steps aside counts no more, and shows no time. The last
@@ -162,20 +165,20 @@ TEST(TakersTest, TakersThatExpectNothingSeeNoneToCome) {
   EXPECT_EQ(cpu.Others().company(), Company::kHere);
 }
 
-// A device shows how long it still renders its batch. A GPU starts a batch of
-// 100 passes of 1 s. So the others see that it is not done before 10 s. Once
-// the GPU is back from the batch, they see it free.
-TEST(TakersTest, ADeviceShowsTheBatchItRenders) {
+// A device shows how long it still renders its zones. A GPU renders for
+// 100 s more. So the others see that it is not done before 10 s. Once the GPU
+// is back from its zones, they see it free.
+TEST(TakersTest, ADeviceShowsTheZonesItRenders) {
   Takers takers;
   const Taker cpu(takers, std::chrono::seconds(10));
   Taker gpu(takers, std::chrono::seconds(1));
-  gpu.Renders(std::chrono::steady_clock::now(), PassCount(100),
-              std::chrono::seconds(1));
-  EXPECT_FALSE(
-      cpu.Others().CanFinishBefore(PassCount(), std::chrono::seconds(10)));
+  gpu.RendersUntil(std::chrono::steady_clock::now() +
+                   std::chrono::seconds(100));
+  EXPECT_FALSE(cpu.Others().CanFinishBefore(ImageTilePassTotal(),
+                                            std::chrono::seconds(10)));
   gpu.Publish(std::chrono::seconds(1));
-  EXPECT_TRUE(
-      cpu.Others().CanFinishBefore(PassCount(), std::chrono::seconds(10)));
+  EXPECT_TRUE(cpu.Others().CanFinishBefore(ImageTilePassTotal(),
+                                           std::chrono::seconds(10)));
 }
 
 }  // namespace

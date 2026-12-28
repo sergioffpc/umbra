@@ -44,22 +44,10 @@ namespace umbra::contract::film {
 // - Without a FilmSchedule, as in the tests and benchmarks of a device, the
 //   hand-off copies the film (HostFilm::Write), and the device keeps it.
 //
-// A device that renders batches of passes of the whole image, as a GPU does,
-// drives the hand-off like this:
-//
-//   FilmHandOff hand_off(frame, layout, host);
-//   passes.ForEachBatch(size, log, [&](PassBatch batch) {
-//     hand_off.Rendering(batch);
-//     render batch into the film, a running mean over hand_off.passes();
-//     return hand_off.AfterBatch(batch, copy);
-//   }, [&] { return hand_off.BeforeWait(copy); });
-//   hand_off.AtTheEnd(copy);
-//   on a failure: passes.Lose(hand_off.Lost());
-//
-// A device that renders image tiles, as a CPU device does, tells the hand-off
-// of the passes its film holds with Add, asks the FilmSchedule with Schedule,
-// and gives its film with Answer once IsAsked says that a request waits. All
-// of that happens while no thread of the device writes the film.
+// A device tells the hand-off of the zone it takes with Taking, of the passes
+// its film holds with Add, asks the FilmSchedule with Schedule, and gives its
+// film with Answer once IsAsked says that a request waits. All of that happens
+// while no thread of the device writes the film.
 //
 // Here `copy` copies the device film into the span it receives, as in
 // HostFilm::Write. Each copy goes with the passes it holds, in each zone.

@@ -95,8 +95,10 @@ class NoPasses final : public contract::pass::ProductPasses,
   void Finished(base::quantity::ProductIndex /*product*/) override {}
 
  private:
-  [[nodiscard]] contract::film::PassBatch Take(
-      base::quantity::PassCount /*size*/) override {
+  [[nodiscard]] contract::pass::Block TakeBlock(
+      contract::product::Zone /*image*/,
+      const contract::pass::ZoneLimit& /*limit*/,
+      contract::pass::FeedIdle& /*idle*/) override {
     return {};
   }
   void AfterBatch() override {}

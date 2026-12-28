@@ -39,8 +39,6 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -97,8 +95,8 @@ class SteppedClock {
 };
 
 // A stage of one product, /beauty, that renders nothing. Its device takes
-// every pass of the product from the feed that its sync took. It takes one
-// pass per batch, until the feed ends.
+// every image tile of the product from the feed that its sync took, and
+// renders it at once, until the feed ends.
 class TakingStage final : public NodeStage {
  public:
   explicit TakingStage(contract::pass::ProductPasses& passes)
@@ -128,19 +126,26 @@ class TakingStage final : public NodeStage {
     }
     contract::pass::PassCounter counter(base::quantity::SampleCount(kPasses),
                                         *feed_);
-    // The image is one image tile, so that a pass of it is one pass of an
-    // image tile.
-    counter.SetImage({.first = base::quantity::ImageTileIndex(0),
-                      .end = base::quantity::ImageTileIndex(1)});
-    contract::pass::BatchLog unrecorded;
-    return counter.ForEachBatch(
-        contract::pass::BatchSize::Fixed(base::quantity::PassCount(1)),
-        unrecorded,
-        [](contract::film::PassBatch)
-            -> std::expected<void, base::core::Error> { return {}; });
+    // The image is one image tile.
+    const contract::product::Zone image{
+        .first = base::quantity::ImageTileIndex(0),
+        .end = base::quantity::ImageTileIndex(1),
+    };
+    NoIdle idle;
+    for (contract::pass::Block zone = counter.TakeBlock(image, {}, idle);
+         !zone.IsEmpty(); zone = counter.TakeBlock(image, {}, idle)) {
+      counter.Rendered(zone, image.size());
+    }
+    return {};
   }
 
  private:
+  // A device that hands nothing over before it waits.
+  class NoIdle final : public contract::pass::FeedIdle {
+   public:
+    void BeforeWait() override {}
+  };
+
   contract::pass::ProductPasses* passes_;
   // The feed of the product synced last; null before the first sync.
   contract::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;

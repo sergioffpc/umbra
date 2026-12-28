@@ -260,8 +260,8 @@ class FramePasses {
   // the share is L / (2 · N), with N the render nodes. The share shrinks the
   // zones towards the end of the product, where the time of an image tile is
   // the roughest guess: one of sky is fast, and one of foliage slow. Halving
-  // the share, as factoring does (src/contract/pass/batch_size.h), leaves a
-  // render node that guessed too low the time to catch up.
+  // the share, as factoring does (include/umbra/contract/pass/zone_size.h),
+  // leaves a render node that guessed too low the time to catch up.
   //
   // A render node whose share is less than one image tile gets none, unless
   // it is the fastest: the faster ones render the last image tiles. Its

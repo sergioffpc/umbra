@@ -93,7 +93,6 @@
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
@@ -410,7 +409,6 @@ struct RenderPass::Prepared {
     // The devices swap and zero into their host films. The films go as
     // partial films to whoever handed out the passes.
     frame.partial_films = &product_passes->Rendering(index, partial);
-    passes.SetImage(contract::product::WholeImageOf(frame.image.window));
     passes.ExpectDevices(base::quantity::DeviceCount(
         static_cast<std::uint32_t>(pass.devices_.size())));
     carry->Begin(index, films);

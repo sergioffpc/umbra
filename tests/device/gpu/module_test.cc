@@ -617,7 +617,7 @@ Buffers Render(pipeline::Device& device, const Product& product,
   std::array<contract::film::HostFilm, 1> films;
   const auto rendered = device.Render(frame, passes, films.front(), log);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
-  EXPECT_EQ(passes.taken(), passes.count());
+  EXPECT_TRUE(passes.HasHandedOutEveryImageTile());
   const auto layout = contract::film::PlanFilm(frame);
   EXPECT_TRUE(layout.has_value());
   std::vector<float> counts(layout.has_value() ? layout->pixels.Value() : 0,

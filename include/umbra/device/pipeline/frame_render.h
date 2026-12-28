@@ -13,7 +13,7 @@
 // The problem. The devices do not finish a product at the same moment. Say cpu1
 // comes back for more passes and finds none, while cpu0 still has 60 ms of work
 // left in its last batch. The time in which devices wait for the last batches
-// is the product's tail (include/umbra/contract/pass/batch_size.h). If cpu1
+// is the product's tail (include/umbra/contract/pass/zone_size.h). If cpu1
 // stood still, it would lose those 60 ms, and again some time at the end of
 // every product.
 //

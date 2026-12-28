@@ -118,10 +118,10 @@ std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
   return directory;
 }
 
-// Hands out every pass of one product, in the batches the devices ask for.
-// The passes run from 0 to the product's samples per pixel. Until that
-// count is known, the feed hands out none. No device asks before the frame
-// is committed.
+// Hands out the whole image of one product, with every pass, to the first
+// device that asks. The passes run from 0 to the product's samples per pixel.
+// Until that count is known, the feed hands out none. No device asks before
+// the frame is committed.
 class AllPasses final : public contract::pass::PassFeed {
  public:
   // Hands out passes 0 to `count`, `count` excluded.
@@ -129,24 +129,25 @@ class AllPasses final : public contract::pass::PassFeed {
     count_.store(count.Value(), std::memory_order_release);
   }
 
-  [[nodiscard]] contract::film::PassBatch Take(
-      base::quantity::PassCount size) override {
-    const std::uint64_t count = count_.load(std::memory_order_acquire);
-    const std::uint64_t first = next_.fetch_add(size.Value());
-    if (first >= count) {
+  [[nodiscard]] contract::pass::Block TakeBlock(
+      contract::product::Zone image, const contract::pass::ZoneLimit& /*limit*/,
+      contract::pass::FeedIdle& /*idle*/) override {
+    const std::uint32_t count = count_.load(std::memory_order_acquire);
+    if (count == 0 || taken_.exchange(true)) {
       return {};
     }
     return {
-        .first = base::quantity::PassIndex(static_cast<std::uint32_t>(first)),
-        .end = base::quantity::PassIndex(static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(first + size.Value(), count))),
+        .zone = image,
+        .passes = {.first = base::quantity::PassIndex(),
+                   .end = base::quantity::PassIndex(count)},
     };
   }
 
  private:
-  // The number of passes to hand out, and the next pass.
+  // The number of passes to hand out.
   std::atomic<std::uint32_t> count_{0};
-  std::atomic<std::uint64_t> next_{0};
+  // Whether a device took the image.
+  std::atomic<bool> taken_{false};
 };
 
 // A schedule that never asks for a partial film. Each device hands its

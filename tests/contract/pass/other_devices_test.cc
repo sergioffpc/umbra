@@ -29,7 +29,7 @@ namespace umbra::contract::pass {
 namespace {
 
 using base::quantity::DeviceCount;
-using base::quantity::PassCount;
+using base::quantity::ImageTilePassTotal;
 using std::chrono::milliseconds;
 
 // The time in milliseconds.
@@ -60,9 +60,9 @@ TEST(OtherDevicesTest, TheOthersFinishWholePasses) {
   others.Add(milliseconds(1));
   others.Add(milliseconds(1));
   const std::chrono::duration<double> before(0.0019);
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(2), before));
-  EXPECT_FALSE(others.CanFinishBefore(PassCount(3), before));
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(3), milliseconds(3)));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(2), before));
+  EXPECT_FALSE(others.CanFinishBefore(ImageTilePassTotal(3), before));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(3), milliseconds(3)));
 }
 
 // The others have finished k passes at the k-th end among all their passes.
@@ -73,8 +73,8 @@ TEST(OtherDevicesTest, KPassesTakeTheKthEnd) {
   others.Add(milliseconds(1));
   others.Add(milliseconds(3));
   const std::chrono::duration<double> just_after(0.00301);
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(4), just_after));
-  EXPECT_FALSE(others.CanFinishBefore(PassCount(5), just_after));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(4), just_after));
+  EXPECT_FALSE(others.CanFinishBefore(ImageTilePassTotal(5), just_after));
 }
 
 // A pass that ends at the time itself is not finished before it. A GPU of 1 ms
@@ -82,8 +82,8 @@ TEST(OtherDevicesTest, KPassesTakeTheKthEnd) {
 TEST(OtherDevicesTest, APassThatEndsWithTheTimeIsNotBefore) {
   OtherDevices others;
   others.Add(milliseconds(1));
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(2), milliseconds(3)));
-  EXPECT_FALSE(others.CanFinishBefore(PassCount(3), milliseconds(3)));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(2), milliseconds(3)));
+  EXPECT_FALSE(others.CanFinishBefore(ImageTilePassTotal(3), milliseconds(3)));
 }
 
 // A batch that a device renders delays the passes after it. A GPU of 1 ms that
@@ -93,8 +93,8 @@ TEST(OtherDevicesTest, ABatchInFlightDelaysThePasses) {
   OtherDevices others;
   others.Add(milliseconds(1), milliseconds(2));
   const std::chrono::duration<double> before(0.0035);
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(1), before));
-  EXPECT_FALSE(others.CanFinishBefore(PassCount(2), before));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(1), before));
+  EXPECT_FALSE(others.CanFinishBefore(ImageTilePassTotal(2), before));
 }
 
 // A batch that ends after the time keeps the product open past it. A GPU
@@ -104,8 +104,8 @@ TEST(OtherDevicesTest, ABatchThatEndsAfterTheTimeIsNotFinished) {
   OtherDevices others;
   others.Add(milliseconds(1));
   others.Add(milliseconds(1), milliseconds(5));
-  EXPECT_FALSE(others.CanFinishBefore(PassCount(), milliseconds(4)));
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(), milliseconds(6)));
+  EXPECT_FALSE(others.CanFinishBefore(ImageTilePassTotal(), milliseconds(4)));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(), milliseconds(6)));
 }
 
 // When no other device shows a time, the others finish no pass, however long
@@ -115,8 +115,9 @@ TEST(OtherDevicesTest, NoOtherDeviceFinishesNoPass) {
   OtherDevices others;
   others.Add(milliseconds(0));
   EXPECT_EQ(others.timed(), DeviceCount());
-  EXPECT_FALSE(others.CanFinishBefore(PassCount(1), std::chrono::seconds(1)));
-  EXPECT_TRUE(others.CanFinishBefore(PassCount(), milliseconds(0)));
+  EXPECT_FALSE(
+      others.CanFinishBefore(ImageTilePassTotal(1), std::chrono::seconds(1)));
+  EXPECT_TRUE(others.CanFinishBefore(ImageTilePassTotal(), milliseconds(0)));
 }
 
 // The others count up to kMostTimedTakers devices, and no more.

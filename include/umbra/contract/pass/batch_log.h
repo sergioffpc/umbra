@@ -61,14 +61,14 @@ struct BatchRecord {
 // cases.
 //
 // The memory. The device allocates the records itself, before its first batch,
-// as PassCounter::ForEachBatch starts. That is on the thread that drives the
+// as it starts the product. That is on the thread that drives the
 // device. On a CPU device, this thread runs on the cores of the device's NUMA
 // node, so the records lie in that node's memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// The cost. Recording a batch is a few additions and one store. The loop reads
-// the clock for each batch anyway, to size the next one
-// (include/umbra/contract/pass/batch_size.h).
+// The cost. Recording a batch is a few additions and one store. The device
+// reads the clock for each batch anyway, to size its next zone
+// (include/umbra/contract/pass/zone_size.h).
 class BatchLog {
  public:
   // A log that keeps no record, only its counts.
@@ -106,7 +106,7 @@ class BatchLog {
   }
 
   // Adds `wait` to the time the device waited for passes while its feed had
-  // none for it (PassFeed::TakeOrIdle, PassFeed::AwaitChange). When
+  // none for it (PassFeed::TakeBlock, PassFeed::AwaitChange). When
   // CountWaitsIn gave a WaitClock, the wait ends there too.
   void Waited(std::chrono::steady_clock::duration wait) {
     waited_ += wait;

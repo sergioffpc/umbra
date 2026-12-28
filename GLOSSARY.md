@@ -144,12 +144,10 @@ product's samples per pixel are taken
 _Owner:_ `include/umbra/contract/pass/pass_counter.h`
 
 **Batch**:
-A batch is the consecutive sample passes of the whole data window that a device
-takes at once from the pass counter, sized to last about 100 ms. CPU and GPU
-devices take no batches: they take zones, and render them in steps
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
-docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
-_Owner:_ `include/umbra/contract/pass/batch_size.h`
+A batch is what a device's log records of one render of a product: the passes
+of image tiles it rendered, counted as passes of the whole image, and their
+time.
+_Owner:_ `include/umbra/contract/pass/batch_log.h`
 _Avoid:_ image tile; step, which is the passes a device renders of a zone or
 an image tile at a time
 
@@ -382,12 +380,12 @@ _Owner:_ `include/umbra/contract/pass/pass_counter.h`
 **Smoothed average**:
 A smoothed average moves only part of the way to each new measure, so one odd
 measure changes it little.
-_Owner:_ `include/umbra/contract/pass/batch_size.h`
+_Owner:_ `include/umbra/contract/pass/zone_size.h`
 
 **Tail of a product**:
-The tail is the end of a render product, when devices without passes wait for
-the last batches.
-_Owner:_ `include/umbra/contract/pass/batch_size.h`
+The tail is the end of a render product, when devices without image tiles wait
+for the last zones.
+_Owner:_ `include/umbra/contract/pass/zone_size.h`
 
 **Stepping aside**:
 A slow device steps aside when the faster devices can render the last passes

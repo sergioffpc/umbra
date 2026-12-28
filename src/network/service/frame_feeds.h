@@ -92,18 +92,8 @@ class NodeFeed final : public contract::pass::PassFeed,
         board_(std::move(board)),
         blocks_(board_.get(), index) {}
 
-  // Asks for passes when due, then takes a batch from the blocks. It waits
-  // for one when none is at hand, and asks again when due.
-  [[nodiscard]] contract::film::PassBatch Take(
-      base::quantity::PassCount size) override;
-
-  // Works as Take. Before it waits, it marks the product frame's next film
-  // due as soon as it holds a pass. `idle` hands the device film over.
-  [[nodiscard]] contract::film::PassBatch TakeOrIdle(
-      base::quantity::PassCount size, contract::pass::FeedIdle& idle) override;
-
   // Has a device that stepped aside wait until something changes, as BlockFeed
-  // does. It marks the film due before the wait, as TakeOrIdle does.
+  // does. It marks the film due before the wait, as TakeBlock does.
   [[nodiscard]] contract::pass::AfterRefusal AwaitChange(
       contract::pass::FeedIdle& idle) override;
 
@@ -116,7 +106,6 @@ class NodeFeed final : public contract::pass::PassFeed,
   // See BlockFeed.
   [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
   [[nodiscard]] bool IsStopping() const override;
-  [[nodiscard]] base::quantity::PassCount AtHand() const override;
   [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand() const override;
 
   // Asks the devices for their device films once T has passed since the last
@@ -127,8 +116,11 @@ class NodeFeed final : public contract::pass::PassFeed,
   // since the devices were asked.
   void AfterHandOver() override;
 
-  // Take a zone of the next block, as BlockFeed does, and ask for passes as
-  // TakeOrIdle does. TryTakeBlock takes none unless one is at hand.
+  // Asks for blocks when due, then takes a zone of the next block, as
+  // BlockFeed does. It waits for one when none is at hand, and asks again when
+  // due. Before it waits, it marks the product frame's next film due as soon
+  // as it holds a pass. `idle` hands the device film over. TryTakeBlock takes
+  // none unless one is at hand.
   [[nodiscard]] contract::pass::Block TakeBlock(
       contract::product::Zone image, const contract::pass::ZoneLimit& limit,
       contract::pass::FeedIdle& idle) override;
@@ -437,8 +429,9 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // sends it from its planes, where they lie, with the passes of its zone.
   void SendMerged(const Granted& granted);
 
-  // The passes received and not yet taken by a device, over every feed.
-  [[nodiscard]] base::quantity::PassTotal AtHand() const UMBRA_REQUIRES(mutex_);
+  // The image tiles received and not yet taken by a device, over every feed.
+  [[nodiscard]] base::quantity::ImageTileCount AtHand() const
+      UMBRA_REQUIRES(mutex_);
 
   Outbox* outbox_;
   const protocol::Clock* clock_;
@@ -468,11 +461,11 @@ class FrameFeeds final : public contract::pass::ProductPasses {
       UMBRA_GUARDED_BY(mutex_);
   std::vector<std::unique_ptr<NodeFeed>> next_ UMBRA_GUARDED_BY(mutex_);
   std::vector<PartialFilmFeed> next_film_feeds_ UMBRA_GUARDED_BY(mutex_);
-  // The devices that fit the frame. The feeds ask for passes when fewer
-  // are at hand.
+  // The devices that fit the frame. The feeds ask for a block when fewer
+  // image tiles are at hand.
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
-  // The passes received for each product of the frame, in their order.
-  std::vector<base::quantity::PassTotal> given_ UMBRA_GUARDED_BY(mutex_);
+  // The image tiles received for each product of the frame, in their order.
+  std::vector<base::quantity::ImageTileCount> given_ UMBRA_GUARDED_BY(mutex_);
   // See Asking.
   Asking asking_ UMBRA_GUARDED_BY(mutex_) = Asking::kNo;
   // Whether the frame is committed. The feeds ask for nothing before.

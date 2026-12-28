@@ -2,8 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a device sizes its zones. include/umbra/contract/pass/zone_size.h says
-// what the rules are for, and include/umbra/contract/pass/batch_size.h how the
-// share and the limit in time come about, for passes.
+// what the rules are for, and how the share and the limit in time come about.
 //
 // InTime finds the largest work in time by bisection. With more work, the
 // device ends later, and the others have less to do, so they end no later. So
@@ -19,7 +18,6 @@
 #include <optional>
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/other_devices.h"
 
 namespace umbra::contract::pass {
@@ -58,7 +56,7 @@ void ZoneSize::Rendered(base::quantity::SampleTotal samples,
     sample_time_ = newest;
     return;
   }
-  *sample_time_ += kPassTimeWeight * (newest - *sample_time_);
+  *sample_time_ += kSampleTimeWeight * (newest - *sample_time_);
 }
 
 base::quantity::ImageTilePassTotal ZoneSize::ShareOf(

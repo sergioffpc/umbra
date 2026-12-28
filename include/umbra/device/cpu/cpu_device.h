@@ -268,7 +268,7 @@ class CpuDevice final : public pipeline::Device {
   // Renders `frame`, and returns when `passes` has no pass left. It fails:
   // - with kInternal, when the device holds no camera of `frame`'s id;
   // - with kInvalidArgument, when `frame` has more vars than kMaxFilmPlanes;
-  // - as contract::pass::PassCounter::ForEachBatch does.
+  // - with the error of a hand-over of its film that failed.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
       const contract::product::FrameParameters& frame,
       contract::pass::PassCounter& passes, contract::film::HostFilm& film,

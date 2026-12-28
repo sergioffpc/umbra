@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -65,8 +66,6 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -205,7 +204,7 @@ contract::film::FilmLayout LayoutOfFilm() {
 struct Rendering {
   // The product's samples per pixel.
   std::uint32_t samples = 10;
-  // The passes of a batch.
+  // The passes of a step of the image tile.
   std::uint32_t batch = 1;
   // The time of the stepped clock each pass takes.
   std::chrono::milliseconds pass_time{400};
@@ -338,7 +337,6 @@ class FakeStage final : public NodeStage {
     gate_->Wait();
     contract::pass::PassCounter counter(
         base::quantity::SampleCount(rendering_.samples), *committed_.feed);
-    counter.SetImage(kZone);
     auto rendered = RenderOn(counter, frame, render, watch_->fails_after);
     if (!rendered.has_value() && watch_->fails_after.has_value()) {
       // The failed device sits out, and another renders on.
@@ -352,9 +350,57 @@ class FakeStage final : public NodeStage {
   }
 
  private:
+  // What a device does before its feed makes it wait: `hand_over`. A failure
+  // stays, and the device takes nothing more.
+  class HandOverIdle final : public contract::pass::FeedIdle {
+   public:
+    explicit HandOverIdle(
+        std::function<std::expected<void, base::core::Error>()> hand_over)
+        : hand_over_(std::move(hand_over)) {}
+
+    void BeforeWait() override {
+      if (handed_.has_value()) {
+        handed_ = hand_over_();
+      }
+    }
+
+    // The first failure of a hand-over, if any.
+    [[nodiscard]] const std::expected<void, base::core::Error>& handed() const {
+      return handed_;
+    }
+
+   private:
+    std::function<std::expected<void, base::core::Error>()> hand_over_;
+    std::expected<void, base::core::Error> handed_;
+  };
+
+  // Renders the passes of `zone` with `render`, in steps of the passes of
+  // Rendering::batch, and tells `counter` each step rendered, as a device
+  // does.
+  template <typename Render>
+  std::expected<void, base::core::Error> RenderZone(
+      contract::pass::PassCounter& counter, const contract::pass::Block& zone,
+      const Render& render) const {
+    for (base::quantity::PassIndex first = zone.passes.first;
+         first < zone.passes.end;) {
+      const contract::film::PassBatch step{
+          .first = first,
+          .end = std::min(zone.passes.end,
+                          first + base::quantity::PassCount(rendering_.batch)),
+      };
+      if (auto rendered = render(zone.zone, step); !rendered.has_value()) {
+        return rendered;
+      }
+      counter.Rendered({.zone = zone.zone, .passes = step}, zone.zone.size());
+      first = step.end;
+    }
+    return {};
+  }
+
   // Has a device render the product of `frame` from `counter` into
-  // `render`. It fails after `fails_after` batches, if set, once it has told
+  // `render`. It fails after `fails_after` steps, if set, once it has told
   // the counter what it lost.
+  // NOLINTNEXTLINE(readability-function-size): the device's two callbacks.
   std::expected<void, base::core::Error> RenderOn(
       contract::pass::PassCounter& counter,
       const contract::product::FrameParameters& frame, ProductRender& render,
@@ -366,55 +412,67 @@ class FakeStage final : public NodeStage {
       std::ranges::copy(film, into.begin());
       return std::expected<void, base::core::Error>();
     };
-    contract::pass::BatchLog unrecorded;
     std::uint32_t batches = 0;
-    auto rendered = counter.ForEachBatch(
-        contract::pass::BatchSize::Fixed(
-            base::quantity::PassCount(rendering_.batch)),
-        unrecorded,
-        [&](contract::film::PassBatch batch)
-            -> std::expected<void, base::core::Error> {
-          hand_off.Rendering(batch);
-          if (fails_after.has_value() && batches++ == *fails_after) {
-            return std::unexpected(base::core::Error(
-                base::core::ErrorCode::kUnavailable, "the GPU fell off"));
-          }
-          for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
-               ++pass) {
-            // Each pass adds one sample to the mean of those before it.
-            const contract::film::PassCounts counts{
-                .before = base::quantity::SamplesIn(hand_off.passes() +
-                                                    (pass - batch.first)),
-                .batch = base::quantity::SampleCount(1),
-            };
-            for (std::size_t value = 0; value < kMeans; ++value) {
-              float& mean = film.at(kPixels + value);
-              mean = contract::film::UpdateMean(
-                  mean, SampleOf(pass.Value(), value), counts);
-            }
-          }
-          const std::uint32_t passes = batch.size().Value();
-          std::ranges::fill(
-              std::span(film).first(kPixels),
-              static_cast<float>(hand_off.passes().Value() + passes));
-          clock_->Advance(rendering_.pass_time * passes);
-          watch_->rendered += passes;
-          auto handed = hand_off.AfterBatch(batch, copy);
-          if (watch_->waits_for_films) {
-            AwaitSent(render.partial);
-          }
-          return handed;
-        },
-        [&]() -> std::expected<void, base::core::Error> {
-          if (!watch_->hands_over_waiting) {
-            return {};
-          }
-          if (++watch_->waits == watch_->held_wait &&
-              watch_->hand_over != nullptr) {
-            watch_->hand_over->Wait();
-          }
-          return hand_off.BeforeWait(copy);
-        });
+    const auto render_step = [&](contract::product::Zone zone,
+                                 contract::film::PassBatch batch)
+        -> std::expected<void, base::core::Error> {
+      if (fails_after.has_value() && batches++ == *fails_after) {
+        return std::unexpected(base::core::Error(
+            base::core::ErrorCode::kUnavailable, "the GPU fell off"));
+      }
+      for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
+           ++pass) {
+        // Each pass adds one sample to the mean of those before it.
+        const contract::film::PassCounts counts{
+            .before = base::quantity::SamplesIn(hand_off.passes() +
+                                                (pass - batch.first)),
+            .batch = base::quantity::SampleCount(1),
+        };
+        for (std::size_t value = 0; value < kMeans; ++value) {
+          float& mean = film.at(kPixels + value);
+          mean = contract::film::UpdateMean(mean, SampleOf(pass.Value(), value),
+                                            counts);
+        }
+      }
+      const std::uint32_t passes = batch.size().Value();
+      std::ranges::fill(std::span(film).first(kPixels),
+                        static_cast<float>(hand_off.passes().Value() + passes));
+      clock_->Advance(rendering_.pass_time * passes);
+      watch_->rendered += passes;
+      hand_off.Add(contract::film::ZonePasses(zone, {batch}));
+      hand_off.Schedule();
+      std::expected<void, base::core::Error> handed;
+      if (hand_off.IsAsked()) {
+        handed = hand_off.Answer(copy);
+      }
+      if (watch_->waits_for_films) {
+        AwaitSent(render.partial);
+      }
+      return handed;
+    };
+    HandOverIdle idle([&]() -> std::expected<void, base::core::Error> {
+      if (!watch_->hands_over_waiting) {
+        return {};
+      }
+      if (++watch_->waits == watch_->held_wait &&
+          watch_->hand_over != nullptr) {
+        watch_->hand_over->Wait();
+      }
+      return hand_off.BeforeWait(copy);
+    });
+    std::expected<void, base::core::Error> rendered;
+    while (rendered.has_value()) {
+      const contract::pass::Block zone = counter.TakeBlock(kZone, {}, idle);
+      if (!idle.handed().has_value()) {
+        hand_off.Taking(contract::film::ZonePasses(zone.zone, {zone.passes}));
+        rendered = idle.handed();
+      } else if (zone.IsEmpty()) {
+        break;
+      } else {
+        hand_off.Taking(contract::film::ZonePasses(zone.zone, {zone.passes}));
+        rendered = RenderZone(counter, zone, render_step);
+      }
+    }
     if (rendered.has_value()) {
       rendered = hand_off.AtTheEnd(copy);
     }
@@ -1144,12 +1202,13 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
 // the render node renders on. A pass takes 0.4 s, and T = 1 s. The case
 // goes this way:
 //
-// 1. The device renders passes 0 to 3, and hands its film over after T.
-// 2. The device fails on pass 4. It loses pass 4, and the passes in its
-//    film. The render node sends them back (kPassesLost), with the number
+// 1. The device takes the image tile with passes 0 to 9. It renders passes 0
+//    to 3, and hands its film over after T.
+// 2. The device fails on pass 4. It loses passes 4 to 9, and the passes in
+//    its film. The render node sends them back (kPassesLost), with the number
 //    of them finished.
 // 3. The coordinator node hands them out again. Another device renders
-//    them, and passes 5 to 9.
+//    them.
 //
 // Every pass reaches one partial film, which holds the mean of exactly its
 // passes. The device renders on as its films go, so where T cuts them
@@ -1172,12 +1231,12 @@ TEST(RenderNodeTest, SendsThePassesOfAFailedDeviceBackAndRendersOn) {
   ASSERT_EQ(run.lost().size(), 1U);
   const protocol::PassesLost& lost = run.lost().front();
   EXPECT_EQ(lost.product, ProductFrameOf(0, 0));
-  // The lost passes end with pass 4, the one the device failed on. The
-  // others it finished.
+  // The lost passes end with passes 4 to 9: the one the device failed on,
+  // and those after it. The others it finished.
   const contract::film::PassRanges lost_ranges = lost.ranges.In(kZone);
   ASSERT_FALSE(lost_ranges.ranges().empty());
-  EXPECT_EQ(lost_ranges.ranges().back().end, base::quantity::PassIndex(5));
-  EXPECT_EQ(lost.finished + base::quantity::ImageTilePassTotal(1),
+  EXPECT_EQ(lost_ranges.ranges().back().end, base::quantity::PassIndex(10));
+  EXPECT_EQ(lost.finished + base::quantity::ImageTilePassTotal(6),
             contract::film::ImageTilePasses(lost.ranges));
   contract::film::PassRanges all;
   base::quantity::PassCount passes;
