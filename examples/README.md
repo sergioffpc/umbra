@@ -8,6 +8,7 @@ the words used here.
 | [`cornell_box.usda`](#the-cornell-box) | one image of a small room with a lamp |
 | [`cornell_box_movie.usda`](#the-cornell-box-as-a-movie) | the same room in 48 images, which make a movie |
 | [`showcase.usda`](#the-showcase) | the image of the repository's README |
+| [`sunlit_room.usda`](#the-sunlit-room) | a room lit through one window, which path guiding is measured on |
 | [ALab](#alab), to download | a frame of a film scene, with over 300 objects |
 
 Each scene says in its render settings which images to make. umbra writes them
@@ -95,6 +96,28 @@ shows what the latest release renders. Each release changes the scene to show
 what it adds. Here, it is the Cornell box, written as `showcase.exr`. For
 umbra's developers, `python3 -m forge release --showcase` renders it into
 `docs/images/showcase.png`.
+
+## The sunlit room
+
+`sunlit_room.usda` is a room of 6 by 3 by 5 meters, closed but for one window
+of 1.2 by 1.2 meters. The sun shines through the window onto the floor, and the
+blue sky shows through it:
+
+```sh
+umbra render <repository>/examples/sunlit_room.usda
+```
+
+The image has 1920 by 1080 pixels, with 256 samples in each. It is the file
+`output/sunlit_room/final/default/sunlit_room.exr`.
+
+The sun reaches the patch of floor under the window, and nothing else. The
+walls, the ceiling, the table and the ball are lit by the light that the patch
+sends back, and by the sky through the window. A bounce that picks its
+direction from the material alone rarely finds the patch or the window, so
+the room is grainy. This is the light that
+[path guiding](../apps/umbra/README.md#path-guiding) learns, and the scene
+it is measured on: add `bool umbra:pathGuiding = 0` to its render settings to
+render the room without it.
 
 ## ALab
 

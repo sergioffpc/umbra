@@ -1,0 +1,210 @@
+#usda 1.0
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+(
+    doc = "A room of 6 by 3 by 5 meters, closed but for one window of 1.2 by 1.2 meters in its right wall. The sun shines through the window onto the floor, and the sky shows through it. Everything else in the room is lit by the light that the sunlit patch and the walls send back, which few bounces find when they choose their direction from the material alone."
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        float focalLength = 18
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float2 clippingRange = (0.01, 100)
+        double3 xformOp:translate = (0.3, 1.5, 4.7)
+        float xformOp:rotateY = -50
+        float xformOp:rotateX = -6
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:rotateX"]
+    }
+
+    def DistantLight "sun"
+    {
+        float inputs:angle = 0.53
+        float inputs:intensity = 30
+        bool inputs:normalize = 1
+        color3f inputs:color = (1, 0.92, 0.82)
+        float xformOp:rotateY = 72
+        float xformOp:rotateX = -35
+        uniform token[] xformOpOrder = ["xformOp:rotateY", "xformOp:rotateX"]
+    }
+
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 1
+        color3f inputs:color = (0.55, 0.7, 1)
+    }
+
+    def Scope "materials"
+    {
+        def Material "wall"
+        {
+            token outputs:surface.connect = </World/materials/wall/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.75, 0.72, 0.66)
+                float inputs:roughness = 1
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+        def Material "floor"
+        {
+            token outputs:surface.connect = </World/materials/floor/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.48, 0.34, 0.22)
+                float inputs:roughness = 0.6
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+        def Material "table"
+        {
+            token outputs:surface.connect = </World/materials/table/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.2, 0.35, 0.55)
+                float inputs:roughness = 0.4
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+        def Material "shelf"
+        {
+            token outputs:surface.connect = </World/materials/shelf/surface.outputs:surface>
+            def Shader "surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.65, 0.2, 0.12)
+                float inputs:roughness = 1
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+    }
+
+    def Xform "room" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/materials/wall>
+
+        def Mesh "floor" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/materials/floor>
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(0, 0, 0), (0, 0, 5), (6, 0, 5), (6, 0, 0)]
+        }
+        def Mesh "ceiling"
+        {
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(0, 3, 0), (6, 3, 0), (6, 3, 5), (0, 3, 5)]
+        }
+        def Mesh "back_wall"
+        {
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(0, 0, 0), (6, 0, 0), (6, 3, 0), (0, 3, 0)]
+        }
+        def Mesh "front_wall"
+        {
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(0, 0, 5), (0, 3, 5), (6, 3, 5), (6, 0, 5)]
+        }
+        def Mesh "left_wall"
+        {
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(0, 0, 0), (0, 3, 0), (0, 3, 5), (0, 0, 5)]
+        }
+        # The right wall, around the window: from 2 to 3.2 meters along z and
+        # from 1 to 2.2 meters up.
+        def Mesh "window_wall"
+        {
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            point3f[] points = [
+                (6, 0, 0), (6, 0, 2), (6, 3, 2), (6, 3, 0),
+                (6, 0, 3.2), (6, 0, 5), (6, 3, 5), (6, 3, 3.2),
+                (6, 0, 2), (6, 0, 3.2), (6, 1, 3.2), (6, 1, 2),
+                (6, 2.2, 2), (6, 2.2, 3.2), (6, 3, 3.2), (6, 3, 2)]
+        }
+        def Cube "table" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/materials/table>
+            double size = 1
+            double3 xformOp:translate = (2.2, 0.375, 1.2)
+            float3 xformOp:scale = (1.4, 0.75, 0.8)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+        def Cube "shelf" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/materials/shelf>
+            double size = 1
+            double3 xformOp:translate = (0.25, 1, 2.2)
+            float3 xformOp:scale = (0.5, 2, 1.6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+        def Sphere "ball"
+        {
+            double radius = 0.35
+            double3 xformOp:translate = (4.6, 0.35, 0.8)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "final"
+    {
+        rel camera = </World/camera>
+        int2 resolution = (1920, 1080)
+        int umbra:samplesPerPixel = 256
+        rel products = </Render/beauty>
+    }
+
+    def RenderProduct "beauty"
+    {
+        token productName = "sunlit_room.exr"
+        rel orderedVars = [</Render/vars/color>]
+    }
+
+    def Scope "vars"
+    {
+        def RenderVar "color"
+        {
+            uniform string sourceName = "color"
+        }
+    }
+}
