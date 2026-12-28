@@ -25,12 +25,19 @@ macros, and whether each include is needed. It would miss the mistake. So
 this script makes ctcache ask for output that keeps those lines (``-dD
 -dI``). Any change to a macro or an include then changes the digest.
 
-The paths in the output. ``checks.lint`` makes ctcache keep what clang-tidy
-printed, warnings included, and print it again on the next hit. That output
-names files by their absolute paths, in the tree that ran clang-tidy. Every
-worktree of a machine shares the cache. So this script stores the output with
-the tree's root replaced by a placeholder, and puts back the root of the tree
-that reads it.
+The output. ``checks.lint`` makes ctcache keep what clang-tidy printed,
+warnings included, and print it again on the next hit. So this script checks
+what ctcache keeps and gives back:
+
+- The output names files by their absolute paths, in the tree that ran
+  clang-tidy. Every worktree of a machine shares the cache. So the output is
+  stored with the tree's root replaced by a placeholder, and the root of the
+  tree that reads it is put back.
+- Only a run that clang-tidy finished is stored, so that a crash is never
+  given back as a result.
+- ctcache writes an entry in place. A lint stopped while it writes would
+  leave a part of the output, which every later hit would give back as the
+  whole. So each entry ends with a mark, and one without it is a miss.
 
 The environment chooses the cache:
 
@@ -63,6 +70,9 @@ PLACEHOLDER = b"<umbra-tree>/"
 # nothing that fails, 1 when it did. ctcache keeps an entry's status in its
 # first byte.
 FINISHED = (b"\x00", b"\x01")
+# What ends an entry that ctcache wrote whole. ctcache writes an entry in
+# place, so a lint stopped while it writes leaves a part of one.
+END = b"<umbra-end>"
 
 
 def load_ctcache(path: str):
@@ -104,14 +114,12 @@ def keep_directives(ctcache) -> None:
 
 
 def relocate_output(ctcache) -> None:
-    """Makes the output that ctcache keeps independent of the tree's place.
+    """Makes ctcache keep finished runs whole, wherever the tree lies.
 
-    It stores the output with the tree's root replaced by PLACEHOLDER, and
-    gives it back with the root of this tree. It stores only the runs that
-    clang-tidy finished, so that a crash is not given back as a result. An
-    entry with no output is one that ctcache kept without it, from a run
-    that did not keep output: it counts as a miss, so that clang-tidy runs
-    again.
+    It stores the output of a finished run with the tree's root replaced by
+    PLACEHOLDER, and END after it. It gives an entry back with the root of
+    this tree. An entry without END counts as a miss, so that clang-tidy
+    runs again: one cut short, and one that ctcache kept without output.
 
     Args:
         ctcache: ctcache's client module.
@@ -122,11 +130,13 @@ def relocate_output(ctcache) -> None:
 
     def load_here(self, digest):
         data = load(self, digest)
-        return data.replace(PLACEHOLDER, TREE_ROOT) if data else None
+        if data is None or not data.endswith(END):
+            return None
+        return data.removesuffix(END).replace(PLACEHOLDER, TREE_ROOT)
 
     def store_anywhere(self, digest, data: bytes) -> None:
         if data[:1] in FINISHED:
-            store(self, digest, data.replace(TREE_ROOT, PLACEHOLDER))
+            store(self, digest, data.replace(TREE_ROOT, PLACEHOLDER) + END)
 
     cache.get_cache_data = load_here
     cache.store_in_cache_with_data = store_anywhere

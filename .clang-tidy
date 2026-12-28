@@ -126,7 +126,7 @@ CustomChecks:
   - Name: umbra-bool-parameter
     Query: |
       let flag qualType(hasCanonicalType(anyOf(qualType(booleanType()), hasDeclaration(classTemplateSpecializationDecl(anyOf(hasName("::std::bitset"), allOf(hasAnyName("::std::optional", "::std::vector"), hasTemplateArgument(0, refersToType(booleanType())))))))))
-      match parmVarDecl(unless(isInstantiated()), hasType(qualType(anyOf(flag, references(flag)))), unless(isExpansionInSystemHeader())).bind("umbra-bool-parameter")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(qualType(anyOf(flag, references(flag)))), unless(isExpansionInSystemHeader())).bind("umbra-bool-parameter")
     Diagnostic:
       - BindName: umbra-bool-parameter
         Message: "bool (or bool flag) parameter; use an enum class with an explicit underlying type"
@@ -139,7 +139,7 @@ CustomChecks:
   - Name: umbra-bool-field
     Query: |
       let flag qualType(hasCanonicalType(anyOf(qualType(booleanType()), hasDeclaration(classTemplateSpecializationDecl(anyOf(hasName("::std::bitset"), allOf(hasAnyName("::std::optional", "::std::vector"), hasTemplateArgument(0, refersToType(booleanType())))))))))
-      match fieldDecl(unless(isInstantiated()), hasType(qualType(anyOf(flag, references(flag)))), unless(isExpansionInSystemHeader())).bind("umbra-bool-field")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(qualType(anyOf(flag, references(flag)))), unless(isExpansionInSystemHeader())).bind("umbra-bool-field")
     Diagnostic:
       - BindName: umbra-bool-field
         Message: "bool (or bool flag) data member; use an enum class with an explicit underlying type"
@@ -241,8 +241,8 @@ CustomChecks:
       # the density's type, which render/backend owns.
       let learning allOf(isExpansionInFileMatching("/umbra/contract/pass/learning[.]h$"), hasAnyName("light", "density"))
       let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, kappas, nodes, choices, lanes, learning)
-      match fieldDecl(unless(isInstantiated()), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(exempt)).bind("umbra-raw-arithmetic")
-      match parmVarDecl(unless(isInstantiated()), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--"))))), unless(exempt)).bind("umbra-raw-arithmetic")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(exempt)).bind("umbra-raw-arithmetic")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--"))))), unless(exempt)).bind("umbra-raw-arithmetic")
     Diagnostic:
       - BindName: umbra-raw-arithmetic
         Message: "raw arithmetic member or parameter of a public header; use a Quantity, an Index, a Count, a Fraction or an enum class, or list it with its reason in its query in .clang-tidy"
@@ -276,8 +276,8 @@ CustomChecks:
       let named matchesName("::(([^:]*_)?(angles?|inclinations?|degrees?|radians?|distances?|radius|radii|diameters?|depths?|apertures?|focal|near|far|clipping|t_min|t_max)(_[^:]*)?|[^:]*(Angle|Inclination|Degree|Radian|Distance|Radius|Radii|Diameter|Depth|Aperture|Focal|Near|Far|Clipping)(s|es)?([^a-z:][^:]*)?)$")
       let sized qualType(anyOf(real, references(real)))
       let measured matchesName("::(([^:]*_)?(lengths?|widths?|heights?)(_[^:]*)?|[^:]*(Length|Width|Height)(s)?([^a-z:][^:]*)?)$")
-      match fieldDecl(unless(isInstantiated()), anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
-      match parmVarDecl(unless(isInstantiated()), anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
       match functionDecl(unless(isInstantiated()), anyOf(allOf(returns(typed), named), allOf(returns(sized), measured)), unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
     Diagnostic:
       - BindName: umbra-unit-geometry
@@ -307,8 +307,8 @@ CustomChecks:
       let raw qualType(anyOf(number, numbers, dependent))
       let typed qualType(anyOf(raw, references(raw)))
       let named matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|secs?|milliseconds|microseconds|nanoseconds|millis|micros|nanos|msecs?|usecs?|nsecs?|ms|us|ns|ttls?|elapsed|intervals?|deadlines?|delays?|times?|shutter)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Milliseconds|Microseconds|Nanoseconds|Millis|Micros|Nanos|Ttl|Elapsed|Interval|Deadline|Delay|Time|Shutter)(s|es)?([^a-z:][^:]*)?)$")
-      match fieldDecl(unless(isInstantiated()), hasType(typed), named, unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
-      match parmVarDecl(unless(isInstantiated()), hasType(typed), named, unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), named, unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), named, unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
       match functionDecl(unless(isInstantiated()), returns(typed), named, unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
     Diagnostic:
       - BindName: umbra-unit-time
@@ -344,8 +344,8 @@ CustomChecks:
       let typed qualType(anyOf(raw, references(raw)))
       let named matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$")
       let united matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")
-      match fieldDecl(unless(isInstantiated()), hasType(typed), named, unless(united), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
-      match parmVarDecl(unless(isInstantiated()), hasType(typed), named, unless(united), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), named, unless(united), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), named, unless(united), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
       match functionDecl(unless(isInstantiated()), returns(typed), named, unless(united), unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
     Diagnostic:
       - BindName: umbra-unit-identity
@@ -374,7 +374,7 @@ CustomChecks:
       let integral qualType(anyOf(integer, integers, references(qualType(anyOf(integer, integers)))))
       let identity allOf(isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/(contract/(film|metric|pass|prim|product)|coordinator/(checkpoint|directory|image|run)|device|network/(protocol|service|transport))/"), matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$"), unless(matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")))
       let raw qualType(hasCanonicalType(anyOf(qualType(builtinType(), unless(booleanType()), unless(asString("void"))), hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::basic_string", "::std::basic_string_view"))), pointsTo(isAnyCharacter()))))
-      match fieldDecl(unless(isInstantiated()), hasType(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(hasType(integral), identity))).bind("umbra-unit-field")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(hasType(integral), identity))).bind("umbra-unit-field")
     Diagnostic:
       - BindName: umbra-unit-field
         Message: "raw number or string data member named for a unit or a role; use a Quantity, an Index, a Count or an enum class"
@@ -402,7 +402,7 @@ CustomChecks:
       let integral qualType(anyOf(integer, integers, references(qualType(anyOf(integer, integers)))))
       let identity allOf(isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/(contract/(film|metric|pass|prim|product)|coordinator/(checkpoint|directory|image|run)|device|network/(protocol|service|transport))/"), matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$"), unless(matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")))
       let raw qualType(hasCanonicalType(anyOf(qualType(builtinType(), unless(booleanType()), unless(asString("void"))), hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::basic_string", "::std::basic_string_view"))), pointsTo(isAnyCharacter()))))
-      match parmVarDecl(unless(isInstantiated()), hasType(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(hasType(integral), identity))).bind("umbra-unit-parameter")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(hasType(integral), identity))).bind("umbra-unit-parameter")
     Diagnostic:
       - BindName: umbra-unit-parameter
         Message: "raw number or string parameter named for a unit or a role; use a Quantity, an Index, a Count or an enum class"
