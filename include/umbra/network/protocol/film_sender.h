@@ -28,9 +28,9 @@ namespace umbra::network::protocol {
 // planes are not copied, so they must outlive the FilmSender.
 class FilmSender {
  public:
-  // The film of `product`, of the passes of `ranges`, whose count plane is
+  // The film of `product`, of the passes of `passes`, whose count plane is
   // `counts` and whose vars' planes are `vars` (contract::film::FilmBuffers).
-  FilmSender(ProductFrame product, contract::film::ZonePasses ranges,
+  FilmSender(ProductFrame product, contract::film::ZonePasses passes,
              std::span<const float> counts UMBRA_LIFETIME_CAPTURE_BY_THIS,
              std::span<const contract::product::FilmVar> vars
                  UMBRA_LIFETIME_CAPTURE_BY_THIS);
@@ -61,7 +61,7 @@ class FilmSender {
 
   // What the header says of the film.
   ProductFrame product_;
-  contract::film::ZonePasses ranges_;
+  contract::film::ZonePasses passes_;
   // Each plane, in order. next_ is the first plane with bytes not yet sent.
   std::vector<PlaneBytes> rest_;
   std::size_t next_ = 0;

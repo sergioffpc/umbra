@@ -89,7 +89,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -121,6 +120,8 @@
 
 namespace umbra::coordinator::run {
 namespace {
+
+using ::umbra::base::quantity::PassCount;
 
 using render::frontend::session::StageRender;
 using scripted::BatchOf;
@@ -674,8 +675,7 @@ TEST_F(CoordinatorNodeTest, FoldsEveryPassOfEveryProductFrameOnce) {
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
     EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
-    EXPECT_EQ(scripted::OneZone(product.folded),
-              contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded), PassCount(samples))
         << product.file;
   }
 }
@@ -1220,25 +1220,20 @@ constexpr contract::product::Zone kImage{
 };
 
 // Sends on `connection` the header of a film of `product`. The film holds
-// the passes of `ranges` in kImage, in `floats` floats.
+// the passes of `passes` in kImage, in `floats` floats.
 void SendHead(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
-              const contract::film::PassRanges& ranges, std::uint64_t floats) {
+              contract::film::PassBatch passes, std::uint64_t floats) {
   const std::uint64_t zones = 1;
   std::vector<std::uint32_t> words{product.frame.Value(),
                                    product.product.Value()};
   const std::array<std::uint32_t, 2> zone{kImage.first.Value(),
                                           kImage.end.Value()};
-  const auto count = static_cast<std::uint64_t>(ranges.ranges().size());
-  std::vector<std::uint32_t> bounds;
-  for (const contract::film::PassBatch& range : ranges.ranges()) {
-    bounds.push_back(range.first.Value());
-    bounds.push_back(range.end.Value());
-  }
+  const auto count = static_cast<std::uint64_t>(passes.size().Value());
   std::vector<std::span<const std::byte>> parts{
-      std::as_bytes(std::span(words)),  std::as_bytes(std::span(&zones, 1)),
-      std::as_bytes(std::span(zone)),   std::as_bytes(std::span(&count, 1)),
-      std::as_bytes(std::span(bounds)), std::as_bytes(std::span(&floats, 1)),
+      std::as_bytes(std::span(words)),      std::as_bytes(std::span(&zones, 1)),
+      std::as_bytes(std::span(zone)),       std::as_bytes(std::span(&count, 1)),
+      std::as_bytes(std::span(&floats, 1)),
   };
   ASSERT_TRUE(
       connection.SendParts(network::transport::MessageKind::kFilmHeader, parts)
@@ -1391,8 +1386,7 @@ TEST_F(CoordinatorNodeTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 2U);
   EXPECT_EQ(figures->products.at(0).films.Value(), 2U);
-  EXPECT_EQ(scripted::OneZone(figures->products.at(0).folded),
-            contract::film::PassRanges({BatchOf(0, 6)}));
+  EXPECT_EQ(scripted::OneZone(figures->products.at(0).folded), PassCount(6));
   EXPECT_EQ(figures->products.at(1).films.Value(), 1U);
 }
 
@@ -1566,8 +1560,7 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
     EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
-    EXPECT_EQ(scripted::OneZone(product.folded),
-              contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded), PassCount(samples))
         << product.file;
   }
   for (const int frame : {1, 2}) {
@@ -1923,8 +1916,7 @@ TEST_F(CoordinatorNodeTest,
     EXPECT_EQ(product.frame.Value(), 1U);
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
     EXPECT_EQ(product.passes_folded.Value(), samples) << product.file;
-    EXPECT_EQ(scripted::OneZone(product.folded),
-              contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded), PassCount(samples))
         << product.file;
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0002"));
@@ -2001,8 +1993,7 @@ std::optional<GuidingOutcome> ResumeGuided(
   }
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product.Value() == 0 ? 6 : 3;
-    EXPECT_EQ(scripted::OneZone(product.folded),
-              contract::film::PassRanges({BatchOf(0, samples)}))
+    EXPECT_EQ(scripted::OneZone(product.folded), PassCount(samples))
         << product.file;
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint.0002"));

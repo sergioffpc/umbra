@@ -10,14 +10,14 @@
 //
 // Every function that meets two sets lays one over the other (Overlay). The
 // first and the end of every zone of both cut the image tiles into pieces, and
-// within a piece each set holds one PassRanges, or none:
+// within a piece each set holds one count, 0 where it has no zone:
 //
 //   left     0 ───────────── 8
 //   right          4 ───────────── 12
 //   pieces   0 ─── 4 ─────── 8 ─── 12
 //
 // Each piece gets what the function makes of the two, and the pieces are
-// appended in order, so neighbours that hold the same passes join.
+// appended in order, so neighbours that hold as many passes join.
 
 #include "umbra/contract/film/zone_passes.h"
 
@@ -31,16 +31,10 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
 namespace {
-
-// The passes common to `left` and `right`.
-PassRanges Common(const PassRanges& left, const PassRanges& right) {
-  return Without(left, Without(left, right));
-}
 
 // The image tile past every zone: the end of a set's last piece.
 constexpr base::quantity::ImageTileIndex kPastEvery(
@@ -51,7 +45,7 @@ constexpr base::quantity::ImageTileIndex kPastEvery(
 class Cursor {
  public:
   explicit Cursor(
-      std::span<const ZoneRanges> zones UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      std::span<const ZoneCount> zones UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : zones_(zones) {}
 
   // Whether it has gone past every zone.
@@ -73,11 +67,12 @@ class Cursor {
     return Zone().first > first ? Zone().first : Zone().end;
   }
 
-  // The passes of the image tile `tile`; none when no zone holds it.
-  [[nodiscard]] PassRanges At(base::quantity::ImageTileIndex tile) const {
+  // The passes of the image tile `tile`; 0 when no zone holds it.
+  [[nodiscard]] base::quantity::PassCount At(
+      base::quantity::ImageTileIndex tile) const {
     return !IsDone() && Zone().first <= tile && tile < Zone().end
-               ? zones_.subspan(at_).front().ranges
-               : PassRanges();
+               ? zones_.subspan(at_).front().passes
+               : base::quantity::PassCount();
   }
 
   // Goes past the zones that end at or before `from`.
@@ -93,7 +88,7 @@ class Cursor {
     return zones_.subspan(at_).front().zone;
   }
 
-  std::span<const ZoneRanges> zones_;
+  std::span<const ZoneCount> zones_;
   std::size_t at_ = 0;
 };
 
@@ -121,26 +116,26 @@ ZonePasses Overlay(const ZonePasses& left, const ZonePasses& right,
   return result;
 }
 
-ZonePasses::ZonePasses(product::Zone zone, const PassRanges& ranges) {
-  Append(zone, ranges);
+ZonePasses::ZonePasses(product::Zone zone, base::quantity::PassCount passes) {
+  Append(zone, passes);
 }
 
-void ZonePasses::Append(product::Zone zone, const PassRanges& ranges) {
-  if (zone.IsEmpty() || ranges.ranges().empty()) {
+void ZonePasses::Append(product::Zone zone, base::quantity::PassCount passes) {
+  if (zone.IsEmpty() || passes == base::quantity::PassCount()) {
     return;
   }
   UMBRA_ASSERT(zones_.empty() || zones_.back().zone.end <= zone.first,
                "the pieces of an overlay come in order, apart");
   if (!zones_.empty() && zones_.back().zone.end == zone.first &&
-      zones_.back().ranges == ranges) {
+      zones_.back().passes == passes) {
     zones_.back().zone.end = zone.end;
     return;
   }
-  zones_.push_back({.zone = zone, .ranges = ranges});
+  zones_.push_back({.zone = zone, .passes = passes});
 }
 
-void ZonePasses::Add(product::Zone zone, const PassRanges& ranges) {
-  Add(ZonePasses(zone, ranges));
+void ZonePasses::Add(product::Zone zone, base::quantity::PassCount passes) {
+  Add(ZonePasses(zone, passes));
 }
 
 void ZonePasses::Add(const ZonePasses& other) {
@@ -148,20 +143,19 @@ void ZonePasses::Add(const ZonePasses& other) {
     return;
   }
   *this = Overlay(*this, other,
-                  [](const PassRanges& held, const PassRanges& added) {
-                    PassRanges both = held;
-                    both.Add(added);
-                    return both;
-                  });
+                  [](base::quantity::PassCount held,
+                     base::quantity::PassCount added) { return held + added; });
 }
 
-PassRanges ZonePasses::In(product::Zone zone) const {
+base::quantity::PassCount ZonePasses::In(product::Zone zone) const {
   if (zone.IsEmpty()) {
     return {};
   }
+  // The zones are sorted and apart, so they cover `zone` when each starts
+  // where the one before ended, from the zone's first image tile on.
   base::quantity::ImageTileIndex covered = zone.first;
-  std::optional<PassRanges> common;
-  for (const ZoneRanges& held : zones_) {
+  std::optional<base::quantity::PassCount> least;
+  for (const ZoneCount& held : zones_) {
     if (!product::IsOverlapping(held.zone, zone)) {
       continue;
     }
@@ -169,25 +163,28 @@ PassRanges ZonePasses::In(product::Zone zone) const {
       return {};
     }
     covered = std::max(covered, held.zone.end);
-    common = common.has_value() ? Common(*common, held.ranges) : held.ranges;
+    least = std::min(least.value_or(held.passes), held.passes);
   }
-  return covered < zone.end ? PassRanges() : common.value_or(PassRanges());
+  return covered < zone.end ? base::quantity::PassCount()
+                            : least.value_or(base::quantity::PassCount());
 }
 
 ZonePasses Without(const ZonePasses& from, const ZonePasses& removed) {
-  return Overlay(from, removed,
-                 [](const PassRanges& held, const PassRanges& taken) {
-                   return Without(held, taken);
-                 });
+  return Overlay(
+      from, removed,
+      [](base::quantity::PassCount held, base::quantity::PassCount taken) {
+        return held > taken ? held - taken : base::quantity::PassCount();
+      });
 }
 
-bool CanJoin(const ZonePasses& left, const ZonePasses& right) {
-  return std::ranges::all_of(left.zones(), [&right](const ZoneRanges& one) {
-    return std::ranges::all_of(right.zones(), [&one](const ZoneRanges& other) {
-      return !product::IsOverlapping(one.zone, other.zone) ||
-             Without(one.ranges, other.ranges) == one.ranges;
-    });
-  });
+ZonePasses OutsideOf(const ZonePasses& set, const ZonePasses& other) {
+  return Overlay(
+      set, other,
+      [](base::quantity::PassCount held, base::quantity::PassCount there) {
+        return there == base::quantity::PassCount()
+                   ? held
+                   : base::quantity::PassCount();
+      });
 }
 
 bool Contains(const ZonePasses& whole, const ZonePasses& part) {
@@ -196,33 +193,12 @@ bool Contains(const ZonePasses& whole, const ZonePasses& part) {
 
 base::quantity::ImageTilePassTotal ImageTilePasses(const ZonePasses& set) {
   base::quantity::ImageTilePassTotal total;
-  for (const ZoneRanges& held : set.zones()) {
+  for (const ZoneCount& held : set.zones()) {
     total += base::quantity::ImageTilePassTotal(
-        static_cast<std::uint64_t>(held.ranges.passes().Value()) *
+        static_cast<std::uint64_t>(held.passes.Value()) *
         held.zone.size().Value());
   }
   return total;
-}
-
-base::quantity::PassCount LeastPasses(const ZonePasses& set,
-                                      product::Zone image) {
-  // The zones are sorted and apart, so they cover `image` when each starts
-  // where the one before ended, from the image's first image tile on.
-  base::quantity::ImageTileIndex covered = image.first;
-  std::optional<base::quantity::PassCount> least;
-  for (const ZoneRanges& held : set.zones()) {
-    if (!product::IsOverlapping(held.zone, image)) {
-      continue;
-    }
-    if (held.zone.first > covered) {
-      return {};
-    }
-    covered = std::max(covered, held.zone.end);
-    least =
-        std::min(least.value_or(held.ranges.passes()), held.ranges.passes());
-  }
-  return covered < image.end ? base::quantity::PassCount()
-                             : least.value_or(base::quantity::PassCount());
 }
 
 }  // namespace umbra::contract::film

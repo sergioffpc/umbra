@@ -15,11 +15,12 @@
 // BM_TakeFilms merges K films (benchmarks/fixtures/films.h):
 //
 // - Each film has a window of 1080p, 4K or 8K, and holds 1 or 4 vars.
-// - Each film is the mean of 16 passes, taken in 4 batches between the other
-//   devices' batches. That is what a device film holds when K devices share a
-//   product.
-// - With ranges, the merge also gathers which passes the merged films hold, as
-//   a render node does for a partial film. Without ranges, it only counts them.
+// - Each film is the mean of 16 passes of an image tile of its own. That is
+//   what a device film holds when K devices share a product: each renders its
+//   own zones.
+// - With zones, the merge also gathers how many passes the merged films hold in
+//   each zone, as a render node does for a partial film. Without zones, it only
+//   counts them.
 //
 // The timed loop reads memory that is already in use: the films are written,
 // and the buffers they merge into are filled, before the loop. A take empties
@@ -35,8 +36,8 @@
 // - that rate as a share of the roofline, the rate of a plain copy of the same
 //   films into the same buffers (benchmarks/fixtures/films.h).
 //
-// The quick suite merges K of 1, 2 and 4 films at 1080p, without ranges. The
-// full suite adds K of 1, 2, 8 and 64 at 4K and 8K, with and without ranges
+// The quick suite merges K of 1, 2 and 4 films at 1080p, without zones. The
+// full suite adds K of 1, 2, 8 and 64 at 4K and 8K, with and without zones
 // (bench::FullSuite). A case whose films and buffers do not fit in half the
 // available memory is skipped with a message.
 
@@ -60,32 +61,18 @@
 namespace umbra::device::pipeline {
 namespace {
 
-// The batches a film holds, and the passes of each batch.
-constexpr std::uint32_t kBatches = 4;
-constexpr std::uint32_t kBatchSize = 4;
-
-// The passes that device `device` of `devices` took. Its batches are one in
-// every `devices` that the shared counter handed out.
-contract::film::PassRanges PassesOf(std::uint32_t device,
-                                    std::uint32_t devices) {
-  contract::film::PassRanges ranges;
-  for (std::uint32_t batch = 0; batch < kBatches; ++batch) {
-    const std::uint32_t first = (device + batch * devices) * kBatchSize;
-    ranges.Add({.first = base::quantity::PassIndex(first),
-                .end = base::quantity::PassIndex(first + kBatchSize)});
-  }
-  return ranges;
-}
+// The passes a film holds.
+constexpr base::quantity::PassCount kPasses(16);
 
 // Measures the time of a merge of films and its share of the copy rate. The
 // arguments are the films, the window height, the vars, and whether the merge
-// gathers the ranges (1) or not (0).
+// gathers the zone passes (1) or not (0).
 void BM_TakeFilms(benchmark::State& state) {
   const auto count = static_cast<std::uint32_t>(state.range(0));
   const contract::film::FilmLayout layout =
       fixtures::FilmLayoutOf(static_cast<std::uint32_t>(state.range(1)),
                              static_cast<std::uint32_t>(state.range(2)));
-  const bool with_ranges = state.range(3) != 0;
+  const bool with_zones = state.range(3) != 0;
   const base::quantity::Bytes film_bytes =
       base::quantity::BytesOf<float>(layout.floats.Value());
   if (!fixtures::Affordable((count + 1U) * film_bytes)) {
@@ -96,14 +83,13 @@ void BM_TakeFilms(benchmark::State& state) {
   std::vector<contract::film::ZonePasses> held(count);
   for (std::uint32_t index = 0; index < count; ++index) {
     const float value = 0.25F * static_cast<float>(index + 1);
-    const contract::film::PassRanges passes = PassesOf(index, count);
-    // The films' zone is of one image tile: the merge copies the films
-    // whatever their zones.
-    held[index] =
-        contract::film::ZonePasses({.first = base::quantity::ImageTileIndex(0),
-                                    .end = base::quantity::ImageTileIndex(1)},
-                                   passes);
-    const auto samples = static_cast<float>(passes.passes().Value());
+    // Each film's zone is an image tile of its own: the merge copies the
+    // films whatever their zones.
+    const base::quantity::ImageTileIndex tile(index);
+    held[index] = contract::film::ZonePasses(
+        {.first = tile, .end = tile + base::quantity::ImageTileCount(1)},
+        kPasses);
+    const auto samples = static_cast<float>(kPasses.Value());
     const std::expected<void, base::core::Error> written =
         films[index].Write(layout, held[index], [&](std::span<float> into) {
           std::ranges::fill(into.first(layout.pixels.Value()), samples);
@@ -137,9 +123,9 @@ void BM_TakeFilms(benchmark::State& state) {
     }
     state.ResumeTiming();
     const auto start = std::chrono::steady_clock::now();
-    contract::film::ZonePasses ranges;
+    contract::film::ZonePasses passes;
     base::quantity::ImageTilePassTotal merged = contract::film::TakeFilms(
-        films, layout, into, with_ranges ? &ranges : nullptr);
+        films, layout, into, with_zones ? &passes : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();
     loop += std::chrono::steady_clock::now() - start;
@@ -158,9 +144,9 @@ void BM_TakeFilms(benchmark::State& state) {
 }
 
 // Registers the cases of the suite that runs. Each count of films runs with
-// each window height, var count and ranges setting of the suite.
+// each window height, var count and zones setting of the suite.
 void Cases(benchmark::Benchmark* benchmark) {
-  benchmark->ArgNames({"films", "height", "vars", "ranges"})
+  benchmark->ArgNames({"films", "height", "vars", "zones"})
       ->ArgsProduct({{1, 2, 4}, {fixtures::k1080p}, {1, 4}, {0}});
   if (bench::FullSuite()) {
     benchmark->ArgsProduct(

@@ -27,9 +27,10 @@
 //       buffer's count less n. The difference is exact, since counts are whole
 //       numbers of at most 2²⁴.
 // 5. The film's last float swaps the two buffers, and adds the film's passes to
-//    the folded ones. Begin checked that none of them was folded already. The
-//    code asserts it too, since a pass folded twice would count its samples
-//    twice.
+//    the folded ones. The coordinator node checks, before Begin, that its
+//    render node holds them (include/umbra/contract/pass/pass_ledger.h), so
+//    none of them is folded already: a pass folded twice would count its
+//    samples twice.
 
 #include "umbra/contract/film/product_film.h"
 
@@ -51,7 +52,6 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -76,15 +76,6 @@ base::quantity::Bytes MachineMemory() {
   }
   return base::quantity::Bytes(static_cast<std::uint64_t>(page)) *
          static_cast<std::uint64_t>(pages);
-}
-
-// Adds the passes of `ranges`, of a film folded whole, to `folded`.
-// `folded` holds none of them before.
-void AddFolded(const ZonePasses& ranges, ZonePasses& folded) {
-  UMBRA_ASSERT(CanJoin(folded, ranges),
-               "Begin refused a film holding a pass folded already, and "
-               "nothing else folds while it arrives, so its passes all add");
-  folded.Add(ranges);
 }
 
 // A kInvalidArgument error for a film the product cannot take.
@@ -194,7 +185,7 @@ std::optional<base::identity::RenderNodeId> ProductFilm::GrantNext() {
 }
 
 std::expected<void, Error> ProductFilm::Begin(
-    base::identity::RenderNodeId sender, const ZonePasses& ranges,
+    base::identity::RenderNodeId sender, const ZonePasses& passes,
     FilmFloatCount floats) {
   if (granted_ != sender || arriving_.has_value()) {
     return std::unexpected(Refused(
@@ -204,15 +195,9 @@ std::expected<void, Error> ProductFilm::Begin(
     return std::unexpected(Refused(std::format(
         "a film of {} floats for a frame of {}", floats, layout_.floats)));
   }
-  if (!CanJoin(folded_, ranges)) {
-    return std::unexpected(
-        Refused(std::format("a film from render node {} of passes folded "
-                            "already",
-                            sender)));
-  }
   arriving_ = Arriving{
       .sender = sender,
-      .ranges = ranges,
+      .passes = passes,
       .folded_floats = FilmFloatCount(),
   };
   return {};
@@ -243,7 +228,7 @@ std::expected<bool, Error> ProductFilm::Fold(
     return false;
   }
   current_ = Other(current_);
-  AddFolded(arriving.ranges, folded_);
+  folded_.Add(arriving.passes);
   films_ += PartialFilmCount(1);
   arriving_.reset();
   granted_.reset();
@@ -259,7 +244,7 @@ ZonePasses ProductFilm::Drop(base::identity::RenderNodeId sender) {
   if (!arriving_.has_value()) {
     return {};
   }
-  ZonePasses interrupted = std::move(arriving_->ranges);
+  ZonePasses interrupted = std::move(arriving_->passes);
   arriving_.reset();
   return interrupted;
 }
@@ -269,7 +254,7 @@ ZonePasses ProductFilm::ArrivingFrom(
   if (!arriving_.has_value() || arriving_->sender != sender) {
     return {};
   }
-  return arriving_->ranges;
+  return arriving_->passes;
 }
 
 std::span<const float> ProductFilm::film() const {

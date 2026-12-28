@@ -26,12 +26,13 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
 namespace {
+
+using ::umbra::base::quantity::PassCount;
 
 // The zone of the films' passes: one image tile, so that a pass of it is one
 // pass of an image tile.
@@ -45,12 +46,6 @@ constexpr std::size_t kPixels = 2;
 constexpr std::uint32_t kChannels = 3;
 // The floats of a film: the count plane's floats, then the var plane's.
 constexpr std::size_t kFloats = kPixels + (kPixels * kChannels);
-
-// The passes [first, end).
-PassBatch Passes(std::uint32_t first, std::uint32_t end) {
-  return {.first = base::quantity::PassIndex(first),
-          .end = base::quantity::PassIndex(end)};
-}
 
 // Returns the layout of a film of kPixels pixels, whose one var has
 // kChannels channels. The count plane comes first, then the var's plane.
@@ -74,11 +69,11 @@ std::vector<float> FilmOf(float samples, float mean) {
   return film;
 }
 
-// Hands `film`, which averages `ranges`, over to `host`.
-void HandOver(HostFilm& host, const PassRanges& ranges,
+// Hands `film`, which averages `passes` passes, over to `host`.
+void HandOver(HostFilm& host, PassCount passes,
               const std::vector<float>& film) {
   const auto added = host.Add(
-      TwoPixels(), ZonePasses(kZone, ranges),
+      TwoPixels(), ZonePasses(kZone, passes),
       [&film](std::span<float> into) -> std::expected<void, base::core::Error> {
         std::ranges::copy(film, into.begin());
         return {};
@@ -88,8 +83,8 @@ void HandOver(HostFilm& host, const PassRanges& ranges,
 
 // What `host` holds: its passes, and its floats.
 struct Held {
-  // The passes `host` holds, empty when it holds none.
-  PassRanges ranges;
+  // The passes `host` holds, 0 when it holds none.
+  PassCount passes;
   // The film's means, count plane first, as FilmView::means lays them out.
   std::vector<float> floats;
 };
@@ -98,8 +93,8 @@ struct Held {
 Held HeldBy(const HostFilm& host) {
   Held held;
   host.Read([&held](const FilmView& view) {
-    if (view.ranges != nullptr) {
-      held.ranges = view.ranges->In(kZone);
+    if (view.zones != nullptr) {
+      held.passes = view.zones->In(kZone);
     }
     held.floats.assign(view.means.begin(), view.means.end());
   });
@@ -110,34 +105,34 @@ Held HeldBy(const HostFilm& host) {
 // holds no pass. After one hand-over, it holds that hand-over alone.
 TEST(HostFilmTest, AFilmOfTheNextFrameHoldsOnlyItsOwnPasses) {
   HostFilm before;
-  HandOver(before, PassRanges{Passes(0, 4)}, FilmOf(4.0F, 0.25F));
-  HandOver(before, PassRanges{Passes(4, 6)}, FilmOf(2.0F, 0.75F));
+  HandOver(before, PassCount(4), FilmOf(4.0F, 0.25F));
+  HandOver(before, PassCount(2), FilmOf(2.0F, 0.75F));
   before.Take([](const FilmView&) {});
 
   HostFilm next;
   next.Reuse(before.Release());
-  EXPECT_EQ(HeldBy(next).ranges.passes(), base::quantity::PassCount());
+  EXPECT_EQ(HeldBy(next).passes, base::quantity::PassCount());
 
-  HandOver(next, PassRanges{Passes(0, 3)}, FilmOf(3.0F, 0.5F));
+  HandOver(next, PassCount(3), FilmOf(3.0F, 0.5F));
   const Held held = HeldBy(next);
-  EXPECT_EQ(held.ranges, PassRanges{Passes(0, 3)});
+  EXPECT_EQ(held.passes, PassCount(3));
   EXPECT_EQ(held.floats, FilmOf(3.0F, 0.5F));
 }
 
 // A film released with passes it still holds passes none of them on.
 TEST(HostFilmTest, AFilmReleasedWithItsPassesHandsOnNoPass) {
   HostFilm before;
-  HandOver(before, PassRanges{Passes(0, 4)}, FilmOf(4.0F, 0.25F));
+  HandOver(before, PassCount(4), FilmOf(4.0F, 0.25F));
 
   HostFilm next;
   next.Reuse(before.Release());
-  EXPECT_EQ(HeldBy(before).ranges.passes(), base::quantity::PassCount());
-  EXPECT_EQ(HeldBy(next).ranges.passes(), base::quantity::PassCount());
+  EXPECT_EQ(HeldBy(before).passes, base::quantity::PassCount());
+  EXPECT_EQ(HeldBy(next).passes, base::quantity::PassCount());
 
-  HandOver(next, PassRanges{Passes(0, 1)}, FilmOf(1.0F, 0.125F));
-  HandOver(next, PassRanges{Passes(1, 2)}, FilmOf(1.0F, 0.375F));
+  HandOver(next, PassCount(1), FilmOf(1.0F, 0.125F));
+  HandOver(next, PassCount(1), FilmOf(1.0F, 0.375F));
   const Held held = HeldBy(next);
-  EXPECT_EQ(held.ranges, PassRanges{Passes(0, 2)});
+  EXPECT_EQ(held.passes, PassCount(2));
   EXPECT_EQ(held.floats, FilmOf(2.0F, 0.25F));
 }
 
@@ -145,13 +140,13 @@ TEST(HostFilmTest, AFilmReleasedWithItsPassesHandsOnNoPass) {
 // offered the memory of another.
 TEST(HostFilmTest, AFilmHandedOverToKeepsItsOwn) {
   HostFilm before;
-  HandOver(before, PassRanges{Passes(0, 4)}, FilmOf(4.0F, 0.25F));
+  HandOver(before, PassCount(4), FilmOf(4.0F, 0.25F));
 
   HostFilm next;
-  HandOver(next, PassRanges{Passes(4, 5)}, FilmOf(1.0F, 0.5F));
+  HandOver(next, PassCount(1), FilmOf(1.0F, 0.5F));
   next.Reuse(before.Release());
   const Held held = HeldBy(next);
-  EXPECT_EQ(held.ranges, PassRanges{Passes(4, 5)});
+  EXPECT_EQ(held.passes, PassCount(1));
   EXPECT_EQ(held.floats, FilmOf(1.0F, 0.5F));
 }
 

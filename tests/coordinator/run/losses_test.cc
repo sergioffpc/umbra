@@ -75,7 +75,6 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -87,6 +86,8 @@
 
 namespace umbra::coordinator::run {
 namespace {
+
+using ::umbra::base::quantity::PassCount;
 
 using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::coordinator::run::scripted::BatchOf;
@@ -178,7 +179,7 @@ std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
 void ExpectFoldedOnce(const RunFigures& figures, std::uint32_t samples) {
   ASSERT_EQ(figures.products.size(), 1U);
   EXPECT_EQ(scripted::OneZone(figures.products.front().folded),
-            contract::film::PassRanges({BatchOf(0, samples)}));
+            PassCount(samples));
   EXPECT_EQ(figures.products.front().passes_folded.Value(), samples);
 }
 
@@ -334,9 +335,9 @@ TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
 // lost. The two contradict each other: those passes fold with the partial film,
 // and a lost pass would be rendered again and fold twice. The first of two
 // render nodes holds the 2 passes of the image. It sends the header of a
-// partial film of pass 0, then says a device lost pass 0. The coordinator node
-// loses it and discards the partial film. Both passes answer the second render
-// node's request.
+// partial film of pass 0, then says a device lost both passes, pass 0 among
+// them. The coordinator node loses it and discards the partial film. Both
+// passes answer the second render node's request.
 TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode loser(run, 1, 0, "render-01");
@@ -348,7 +349,7 @@ TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
 
   EXPECT_EQ(loser.Ask(0), (Passes{0, 2}));
   loser.SendFilmHead(0, 0, 1);
-  loser.Lose(0, contract::film::PassRanges{BatchOf(0, 1)}, 0);
+  loser.Lose(0, PassCount(2), 0);
   EXPECT_EQ(loser.Next().kind, MessageKind::kNone);
   const std::vector<Passes> blocks = RenderTheRest(other, 2, 0);
   EXPECT_EQ(blocks, (std::vector<Passes>{{0, 2}}));
@@ -427,9 +428,8 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   const network::protocol::PassBlock second = other.AskProduct(0);
   EXPECT_EQ(second.zone, zone(64, 65));
   EXPECT_EQ(second.passes.end.Value(), kSamples);
-  contract::film::ZonePasses sent(
-      zone(0, 10), contract::film::PassRanges{BatchOf(0, kSamples)});
-  sent.Add(zone(10, 64), contract::film::PassRanges{BatchOf(0, 16)});
+  contract::film::ZonePasses sent(zone(0, 10), PassCount(kSamples));
+  sent.Add(zone(10, 64), PassCount(16));
   lost.SendZonesFilm(0, sent, 16.0F);
   lost.Vanish();
   other.SendFilm(0, 0, kSamples);
@@ -445,8 +445,7 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().folded,
-            contract::film::ZonePasses(
-                zone(0, 65), contract::film::PassRanges{BatchOf(0, kSamples)}));
+            contract::film::ZonePasses(zone(0, 65), PassCount(kSamples)));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), kSamples);
 }
 
@@ -610,7 +609,7 @@ TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
 
   EXPECT_EQ(node.Ask(0), (Passes{0, 4}));
   node.SendFilm(0, 0, 1);
-  node.Lose(0, contract::film::PassRanges{BatchOf(0, 4)}, 1);
+  node.Lose(0, PassCount(4), 1);
   const std::vector<Passes> blocks = RenderTheRest(node, 4, 1);
   EXPECT_EQ(blocks, (std::vector<Passes>{{1, 4}}));
 

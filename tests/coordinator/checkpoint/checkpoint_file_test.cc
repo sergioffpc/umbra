@@ -8,7 +8,7 @@
 // Nothing lost. A resumed run gives the images of a run that never stopped only
 // when it gets back exactly what was written. So the tests write a checkpoint
 // of a frame in progress, and read it back. The products of that frame differ
-// in resolution, data window and pass ranges, and one of them has not started.
+// in resolution, data window and zone passes, and one of them has not started.
 // What is read must equal what was written: the run's identity, and the frame,
 // field by field and mean by mean.
 //
@@ -62,7 +62,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
@@ -76,15 +75,9 @@
 namespace umbra::coordinator::checkpoint {
 namespace {
 
-using ::umbra::base::core::ErrorCode;
+using ::umbra::base::quantity::PassCount;
 
-// The passes from `first` up to, and not including, `end`.
-contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
-  return {
-      .first = base::quantity::PassIndex(first),
-      .end = base::quantity::PassIndex(end),
-  };
-}
+using ::umbra::base::core::ErrorCode;
 
 // The zone of the image tiles [first, end).
 contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
@@ -94,9 +87,10 @@ contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
   };
 }
 
-// `ranges` in the one image tile of an image of at most 16 × 16 pixels.
-contract::film::ZonePasses InOneImageTile(contract::film::PassRanges ranges) {
-  return {ZoneOf(0, 1), ranges};
+// `passes` passes in the one image tile of an image of at most 16 × 16
+// pixels.
+contract::film::ZonePasses InOneImageTile(std::uint32_t passes) {
+  return {ZoneOf(0, 1), PassCount(passes)};
 }
 
 // A var of `channels` values per pixel, over a data window of `pixels`
@@ -165,7 +159,7 @@ CheckpointFrame AFrame() {
       .data_origin = {0, 0},
       .data_size = {4, 2},
       .samples_per_pixel = base::quantity::SampleCount(16),
-      .ranges = InOneImageTile({Passes(0, 4), Passes(8, 12)}),
+      .passes = InOneImageTile(8),
       .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {},
@@ -194,7 +188,7 @@ CheckpointFrame AFrame() {
       .data_origin = {1, 1},
       .data_size = {1, 2},
       .samples_per_pixel = base::quantity::SampleCount(8),
-      .ranges = InOneImageTile({Passes(0, 8)}),
+      .passes = InOneImageTile(8),
       .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {},
@@ -202,7 +196,7 @@ CheckpointFrame AFrame() {
   depth.vars.push_back(VarOf("depth", 1, PixelsOf(depth.data_size), 3.0F));
   CheckpointProduct waiting = beauty;
   waiting.file.clear();
-  waiting.ranges = {};
+  waiting.passes = {};
   std::ranges::fill(waiting.samples, 0.0F);
   for (CheckpointVar& var : waiting.vars) {
     std::ranges::fill(var.means, 0.0F);
@@ -233,7 +227,7 @@ void ExpectSameFrame(const CheckpointFrame& read,
     EXPECT_EQ(got.data_origin, want.data_origin) << index;
     EXPECT_EQ(got.data_size, want.data_size) << index;
     EXPECT_EQ(got.samples_per_pixel, want.samples_per_pixel) << index;
-    EXPECT_EQ(got.ranges, want.ranges) << index;
+    EXPECT_EQ(got.passes, want.passes) << index;
     EXPECT_EQ(got.view.world_to_camera.Rows(), want.view.world_to_camera.Rows())
         << index;
     EXPECT_EQ(got.view.world_to_ndc.Rows(), want.view.world_to_ndc.Rows())
@@ -367,7 +361,7 @@ std::optional<T> AttributeOf(const base::bridge::oiio::ExrReadPart& part,
 
 // A part's header gives the numbers of its product in the types that the layout
 // says, whatever types hold them in memory. The product's index, its samples
-// per pixel and its passes are 32-bit integers, and its pass ranges are text.
+// per pixel and its passes are 32-bit integers, and its zone passes are text.
 // The case reads the header of beauty's first part, without ReadCheckpoint.
 TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
   const ScratchDirectory scratch;
@@ -382,28 +376,26 @@ TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
   EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:product"), 0);
   EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:samplesPerPixel"), 16);
   EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:passes"), 8);
-  EXPECT_EQ(AttributeOf<std::string>(beauty, "umbra:passRanges"),
-            "0 1: [0,4) [8,12)");
+  EXPECT_EQ(AttributeOf<std::string>(beauty, "umbra:zonePasses"), "0 1: 8");
 }
 
 // A product whose zones hold different passes reads back with the passes of
 // each, and its header holds the fewest. The product is 40 × 20 pixels: 3 × 2
-// image tiles of 16 × 16. The image tiles 0 to 2 hold the passes 0 to 3 and 6
-// to 7, the image tiles 3 and 4 the passes 0 to 1, and the image tile 5 none.
-// Its pixels hold 0 passes at least. Without the image tile 5, they hold 2.
+// image tiles of 16 × 16. The image tiles 0 to 2 hold 6 passes, the image
+// tiles 3 and 4 hold 2, and the image tile 5 none. Its pixels hold 0 passes at
+// least. Once the image tile 5 holds 3, they hold 2.
 TEST(CheckpointFileTest, AProductOfZonesReadsBackWithThePassesOfEach) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  contract::film::ZonePasses ranges(
-      ZoneOf(0, 3), contract::film::PassRanges{Passes(0, 4), Passes(6, 8)});
-  ranges.Add(ZoneOf(3, 5), contract::film::PassRanges{Passes(0, 2)});
+  contract::film::ZonePasses passes(ZoneOf(0, 3), PassCount(6));
+  passes.Add(ZoneOf(3, 5), PassCount(2));
   CheckpointProduct zoned{
       .file = "zoned.1001.exr",
       .resolution = {40, 20},
       .data_origin = {0, 0},
       .data_size = {40, 20},
       .samples_per_pixel = base::quantity::SampleCount(8),
-      .ranges = ranges,
+      .passes = passes,
       .view = {},
       .samples = std::vector<float>(800, 2.0F),
       .vars = {VarOf("color", 4, 800, 0.5F)},
@@ -422,11 +414,10 @@ TEST(CheckpointFileTest, AProductOfZonesReadsBackWithThePassesOfEach) {
   const auto parts = base::bridge::oiio::ReadMultipartExr(path);
   ASSERT_TRUE(parts.has_value()) << parts.error().message();
   EXPECT_EQ(AttributeOf<std::int32_t>(parts->front(), "umbra:passes"), 0);
-  EXPECT_EQ(AttributeOf<std::string>(parts->front(), "umbra:passRanges"),
-            "0 3: [0,4) [6,8)\n3 5: [0,2)");
+  EXPECT_EQ(AttributeOf<std::string>(parts->front(), "umbra:zonePasses"),
+            "0 3: 6\n3 5: 2");
 
-  frame.products.front().ranges.Add(ZoneOf(5, 6),
-                                    contract::film::PassRanges{Passes(0, 3)});
+  frame.products.front().passes.Add(ZoneOf(5, 6), PassCount(3));
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   EXPECT_EQ(LeastPassesOf(frame.products.front()).Value(), 2U);
   const auto whole = base::bridge::oiio::ReadMultipartExr(path);
@@ -456,7 +447,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   CheckpointFrame frame = AFrame();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   frame.products.pop_back();
-  frame.products.front().ranges = InOneImageTile({Passes(0, 12)});
+  frame.products.front().passes = InOneImageTile(12);
 
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   const auto stored = ReadCheckpoint(path);
@@ -575,7 +566,7 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
         {.name = "umbra:resolution", .value = "1 1"},
         {.name = "umbra:samplesPerPixel", .value = 4},
         {.name = "umbra:passes", .value = 2},
-        {.name = "umbra:passRanges", .value = "0 1: [0,2)"},
+        {.name = "umbra:zonePasses", .value = "0 1: 2"},
         {.name = "umbra:version", .value = "1.4.0"},
         {.name = "umbra:commit", .value = "8bf805a"},
         {.name = "umbra:scene", .value = "/shots/shot010.usda"},
@@ -633,7 +624,7 @@ void WriteOnePart(const std::string& path, std::int32_t product,
       {.name = "umbra:var", .value = "depth"},
       {.name = "umbra:resolution", .value = "1 1"},
       {.name = "umbra:samplesPerPixel", .value = 4},
-      {.name = "umbra:passRanges", .value = "0 1: [0,2)"},
+      {.name = "umbra:zonePasses", .value = "0 1: 2"},
       {.name = "umbra:version", .value = "1.4.0"},
       {.name = "umbra:scene", .value = "/shots/shot010.usda"},
       {.name = "umbra:settings", .value = "/Render/final"},

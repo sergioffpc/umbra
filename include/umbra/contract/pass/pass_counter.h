@@ -139,7 +139,7 @@ class PassCounter {
   // if any, is told (PassFeed::Lost). Called from the device's thread, as
   // its render fails.
   void Lose(const film::LostPasses& lost) {
-    if (feed_ != nullptr && !lost.ranges.IsEmpty()) {
+    if (feed_ != nullptr && !lost.passes.IsEmpty()) {
       feed_->Lost(lost);
     }
   }

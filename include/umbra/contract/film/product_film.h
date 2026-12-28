@@ -160,15 +160,14 @@ class ProductFilm {
   // none while a film is granted, or when no render node waits.
   [[nodiscard]] std::optional<base::identity::RenderNodeId> GrantNext();
 
-  // Begins the film of `sender`, which holds the passes of `ranges`, in each
+  // Begins the film of `sender`, which holds the passes of `passes`, in each
   // zone. Its chunks carry `floats` floats. Fails with kInvalidArgument unless
-  // all of these hold:
-  //
-  // - `sender` is granted, and has no film arriving;
-  // - `floats` is the frame's size;
-  // - no pixel holds one of its passes folded already (CanJoin).
+  // `sender` is granted, has no film arriving, and `floats` is the frame's
+  // size. The caller checks that the film holds no pass folded already: the
+  // coordinator node asks its ledger
+  // (include/umbra/contract/pass/pass_ledger.h).
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
-      base::identity::RenderNodeId sender, const ZonePasses& ranges,
+      base::identity::RenderNodeId sender, const ZonePasses& passes,
       FilmFloatCount floats);
 
   // Folds the next chunk of the film of `sender` into the second buffer.
@@ -214,7 +213,7 @@ class ProductFilm {
     // The render node that sends the film.
     base::identity::RenderNodeId sender{};
     // The passes the film holds, in each zone.
-    ZonePasses ranges;
+    ZonePasses passes;
     // The film's floats folded so far.
     FilmFloatCount folded_floats;
   };

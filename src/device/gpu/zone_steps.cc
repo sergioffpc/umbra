@@ -31,7 +31,6 @@
 #include "umbra/contract/film/film_hand_off.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -200,7 +199,7 @@ class ZoneSteps {
   // The passes of `block`, as the hand-off counts them.
   [[nodiscard]] static contract::film::ZonePasses Of(
       const contract::pass::Block& block) {
-    return {block.zone, contract::film::PassRanges{block.passes}};
+    return {block.zone, block.passes.size()};
   }
 
   GpuSteps* gpu_;

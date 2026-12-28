@@ -28,11 +28,11 @@ base::quantity::ImageTilePassTotal PartialFilms::Take(const FilmSink& send) {
   const std::scoped_lock lock(mutex_);
   counts_.resize(static_cast<std::size_t>(layout_->pixels.Value()));
   const film::FilmBuffers buffers{.counts = counts_, .vars = vars_};
-  film::ZonePasses ranges;
+  film::ZonePasses passes;
   const base::quantity::ImageTilePassTotal taken =
-      film::TakeFilms(films_, *layout_, buffers, &ranges);
+      film::TakeFilms(films_, *layout_, buffers, &passes);
   if (taken > base::quantity::ImageTilePassTotal()) {
-    send(buffers, ranges);
+    send(buffers, passes);
   }
   return taken;
 }

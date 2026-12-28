@@ -49,7 +49,6 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/learning.h"
@@ -233,11 +232,11 @@ void TakePasses(network::transport::Connection& connection,
 }
 
 // Sends a partial film of `product` once the coordinator node grants it. Each
-// of the kPixels pixels holds the passes of `ranges`. Each of the `floats`
+// of the kPixels pixels holds the passes of `passes`. Each of the `floats`
 // floats of the var plane is `value`.
 void SendFilm(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
-              const contract::film::PassRanges& ranges, std::uint64_t floats,
+              contract::film::PassBatch passes, std::uint64_t floats,
               float value) {
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = product})
@@ -245,18 +244,17 @@ void SendFilm(network::transport::Connection& connection,
   Expect(connection, network::transport::MessageKind::kFilmSend);
   // One plane holds every float. The coordinator node reads the planes as one
   // stream, however the partial film cuts it.
-  std::vector<float> counts(kPixels,
-                            static_cast<float>(ranges.passes().Value()));
+  std::vector<float> counts(kPixels, static_cast<float>(passes.size().Value()));
   std::vector<float> means(floats, value);
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(1)}};
-  ASSERT_TRUE(
-      network::protocol::SendFilm(connection, product,
-                                  contract::film::ZonePasses(kZone, ranges),
-                                  {.counts = counts, .vars = planes})
-          .has_value());
+  ASSERT_TRUE(network::protocol::SendFilm(
+                  connection, product,
+                  contract::film::ZonePasses(kZone, passes.size()),
+                  {.counts = counts, .vars = planes})
+                  .has_value());
 }
 
 // The tests of the display. The suite initializes StageRender once, before its
@@ -370,9 +368,8 @@ constexpr std::size_t kWidePixels = 8 * 4;
 // floats is `value`.
 void SendWideFilm(network::transport::Connection& connection,
                   network::protocol::ProductFrame product,
-                  const contract::film::PassRanges& ranges,
-                  std::vector<float> counts, std::uint32_t channels,
-                  float value) {
+                  contract::film::PassBatch passes, std::vector<float> counts,
+                  std::uint32_t channels, float value) {
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = product})
                   .has_value());
@@ -382,11 +379,11 @@ void SendWideFilm(network::transport::Connection& connection,
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(channels)}};
-  ASSERT_TRUE(
-      network::protocol::SendFilm(connection, product,
-                                  contract::film::ZonePasses(kZone, ranges),
-                                  {.counts = counts, .vars = planes})
-          .has_value());
+  ASSERT_TRUE(network::protocol::SendFilm(
+                  connection, product,
+                  contract::film::ZonePasses(kZone, passes.size()),
+                  {.counts = counts, .vars = planes})
+                  .has_value());
 }
 
 // A guided frame shows the small image of its learning phase, enlarged, as

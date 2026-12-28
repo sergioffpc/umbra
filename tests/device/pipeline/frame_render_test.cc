@@ -79,7 +79,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -116,8 +115,7 @@ contract::pass::Block BlockOf(std::uint32_t first, std::uint32_t end) {
 // one pass, as the passes that a film holds.
 contract::film::ZonePasses ZonePassesOf(std::uint32_t first,
                                         std::uint32_t end) {
-  return contract::film::ZonePasses(TilesOf(first, end),
-                                    contract::film::PassRanges{kOnePass});
+  return contract::film::ZonePasses(TilesOf(first, end), kOnePass.size());
 }
 
 using ::umbra::base::core::Error;
@@ -240,14 +238,14 @@ class PassDevice final : public Device {
           rendered >=
               ImageTilePassTotal(std::uint64_t{*fails_after_} * zone_)) {
         contract::film::ZonePasses taken = held;
-        taken.Add(zone.zone, contract::film::PassRanges{zone.passes});
-        passes.Lose({.ranges = taken, .finished = rendered});
+        taken.Add(zone.zone, zone.passes.size());
+        passes.Lose({.passes = taken, .finished = rendered});
         return std::unexpected(
             failure_ == ErrorCode::kResourceExhausted
                 ? Error(failure_, "out of memory")
                 : Error(failure_, "an illegal memory access"));
       }
-      held.Add(zone.zone, contract::film::PassRanges{zone.passes});
+      held.Add(zone.zone, zone.passes.size());
       batches.Record({.first = zone.passes.first,
                       .passes = zone.passes.size(),
                       .time = {}});
@@ -699,15 +697,18 @@ class ScriptedFeeds {
 
  private:
   // Hands the passes of `lost` out again from the `index`th product's feed,
-  // as the coordinator node of a render node does.
+  // as the coordinator node of a render node does. The image tiles of the
+  // products have one pass, so the lost passes of an image tile are its
+  // first ones.
   void TakeBack(std::size_t index, const contract::film::LostPasses& lost) {
     {
       const std::scoped_lock lock(mutex_);
       lost_.push_back(lost);
-      for (const contract::film::ZoneRanges& zone : lost.ranges.zones()) {
-        for (const contract::film::PassBatch& range : zone.ranges.ranges()) {
-          held_.at(index).push_back({.zone = zone.zone, .passes = range});
-        }
+      for (const contract::film::ZoneCount& zone : lost.passes.zones()) {
+        held_.at(index).push_back(
+            {.zone = zone.zone,
+             .passes = {.first = PassIndex(0),
+                        .end = PassIndex(0) + zone.passes}});
       }
     }
     changed_.notify_all();
@@ -984,7 +985,7 @@ TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsImageTilesGoBack) {
   ASSERT_TRUE(second_finished.has_value()) << second_finished.error().message();
   const std::vector<contract::film::LostPasses> lost = feeds.at(0).lost();
   ASSERT_EQ(lost.size(), 1U);
-  EXPECT_EQ(lost.front().ranges, ZonePassesOf(0, 8));
+  EXPECT_EQ(lost.front().passes, ZonePassesOf(0, 8));
   EXPECT_EQ(lost.front().finished, base::quantity::ImageTilePassTotal(4));
   EXPECT_EQ(first_events.end(0), ProductEnd::kRendered);
   EXPECT_EQ(PassesOf(first.products.at(0).films.at(1)), ImageTilePassTotal());
@@ -1023,7 +1024,7 @@ TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   EXPECT_EQ(finished.error().message(),
             "device cpu0: an illegal memory access");
   EXPECT_EQ(events.end(0), ProductEnd::kFailed);
-  EXPECT_EQ(feeds.lost().front().ranges, ZonePassesOf(0, 4));
+  EXPECT_EQ(feeds.lost().front().passes, ZonePassesOf(0, 4));
 }
 
 // A GPU that runs out of memory as it renders halts the render, as any
@@ -1053,7 +1054,7 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   EXPECT_EQ(finished.error().code(), ErrorCode::kResourceExhausted);
   EXPECT_EQ(finished.error().message(), "device gpu0: out of memory");
   EXPECT_EQ(events.end(0), ProductEnd::kFailed);
-  EXPECT_EQ(feeds.lost().front().ranges, ZonePassesOf(0, 8));
+  EXPECT_EQ(feeds.lost().front().passes, ZonePassesOf(0, 8));
 }
 
 // A GPU that fails as it renders, with no other device left in the run,

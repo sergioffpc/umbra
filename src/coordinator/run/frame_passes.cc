@@ -115,6 +115,27 @@ std::chrono::nanoseconds BlockIntervalOf(const FilmInterval& interval) {
   return std::chrono::round<std::chrono::nanoseconds>(interval.interval);
 }
 
+// Whether the passes `lost` that `sender` says a device lost contradict the
+// partial film arriving from it. The passes of that film fold with it, so no
+// device lost them: the render node holds both, or returning the lost ones
+// would hand out passes twice. Without a film arriving, lost passes beyond
+// those the render node holds are folded already, and the ledger returns none
+// of them.
+bool IsLosingItsArrivingFilm(const ProductFrameState& product_frame,
+                             base::identity::RenderNodeId sender,
+                             const contract::film::ZonePasses& lost) {
+  if (product_frame.product_film == nullptr) {
+    return false;
+  }
+  contract::film::ZonePasses both =
+      product_frame.product_film->ArrivingFrom(sender);
+  if (both.IsEmpty()) {
+    return false;
+  }
+  both.Add(lost);
+  return !product_frame.ledger->IsHolding(sender, both);
+}
+
 }  // namespace
 
 bool FramePasses::IsStopping() const {
@@ -207,19 +228,14 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
   if (!product_frame.has_value()) {
     return std::unexpected(product_frame.error());
   }
-  // The passes of the film arriving from the render node fold with it, so
-  // no device lost them. Returning them would hand them out twice.
-  if (const contract::film::ProductFilm* const film =
-          (*product_frame)->product_film;
-      film != nullptr &&
-      !contract::film::CanJoin(lost->ranges,
-                               film->ArrivingFrom(member.figures.number))) {
+  if (IsLosingItsArrivingFilm(**product_frame, member.figures.number,
+                              lost->passes)) {
     return std::unexpected(
         std::format("passes lost of {} that its film arriving holds",
                     (*product_frame)->product.file));
   }
   const contract::film::ZonePasses returned =
-      (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
+      (*product_frame)->ledger->Return(member.figures.number, lost->passes);
   (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
   UMBRA_LOG_DEBUG(kCluster, "lost: {}, {:.3g} passes of {} returned",
                   member.Name(), (*product_frame)->ImagePassesOf(returned),
@@ -508,9 +524,9 @@ std::expected<void, Fault> FramePasses::Begin(
   // The render node holds only passes the ledger handed it, and that no
   // film has folded. A film of any other pass would fold a pass another
   // render node holds, or one folded already.
-  auto begun = into.ledger->IsHolding(member.figures.number, head->ranges)
+  auto begun = into.ledger->IsHolding(member.figures.number, head->passes)
                    ? into.product_film->Begin(member.figures.number,
-                                              head->ranges, head->floats)
+                                              head->passes, head->floats)
                    : std::expected<void, Error>(std::unexpected(
                          Error(ErrorCode::kInvalidArgument,
                                "passes its render node does not hold")));
@@ -519,7 +535,7 @@ std::expected<void, Fault> FramePasses::Begin(
                                        into.product.file,
                                        begun.error().message()));
   }
-  into.arriving = std::move(head->ranges);
+  into.arriving = std::move(head->passes);
   return {};
 }
 
@@ -575,6 +591,10 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
   GrantNext(into);
   if (into.IsDone() && into.ended == ProductFrameState::Told::kNo) {
     End(into);
+  } else {
+    // Passes that a device lost wait for the film of the passes before them,
+    // which may be this one (contract::pass::PassLedger).
+    AnswerWaitingRequests();
   }
 }
 
@@ -615,7 +635,7 @@ void FramePasses::BeginProgress() {
         ProductProgress(product_frame->zone.size(), product_frame->phase.get());
     if (product_frame->resumed != nullptr) {
       product_frame->progress.Resumed(
-          contract::film::ImageTilePasses(product_frame->resumed->ranges));
+          contract::film::ImageTilePasses(product_frame->resumed->passes));
     }
   }
 }

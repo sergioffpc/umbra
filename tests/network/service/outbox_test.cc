@@ -26,7 +26,6 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -38,6 +37,8 @@
 namespace umbra::network::service {
 namespace {
 
+using ::umbra::base::quantity::PassCount;
+
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
 
@@ -47,14 +48,6 @@ protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
   return {
       .frame = base::quantity::FrameIndex(frame),
       .product = base::quantity::ProductIndex(product),
-  };
-}
-
-// The batch of the passes from `first` up to, and not including, `end`.
-contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
-  return {
-      .first = base::quantity::PassIndex(first),
-      .end = base::quantity::PassIndex(end),
   };
 }
 
@@ -171,12 +164,12 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
        .pixels = color,
        .channels = base::quantity::ChannelCount(4)},
   };
-  const contract::film::ZonePasses ranges(
+  const contract::film::ZonePasses passes(
       {.first = base::quantity::ImageTileIndex(0),
        .end = base::quantity::ImageTileIndex(1)},
-      contract::film::PassRanges{BatchOf(0, 1)});
+      PassCount(1));
   Outbox outbox(*pair.render_node);
-  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), ranges, {}, planes));
+  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), passes, {}, planes));
 
   // The header goes out, then a heartbeat and a block request posted
   // meanwhile, then the first chunk.
@@ -224,7 +217,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
                       contract::film::ZonePasses(
                           {.first = base::quantity::ImageTileIndex(0),
                            .end = base::quantity::ImageTileIndex(1)},
-                          contract::film::PassRanges{BatchOf(0, 2)}),
+                          PassCount(2)),
                       {}, planes))
                   .has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),

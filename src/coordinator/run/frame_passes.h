@@ -320,7 +320,9 @@ class FramePasses {
   // 2. The rate of `member` and the cost of the film are measured.
   // 3. The progress and the display move on.
   // 4. The next film that waits is granted.
-  // 5. The product ends when every pass of it is folded.
+  // 5. The product ends when every pass of it is folded. Otherwise the
+  //    requests that wait are served again: the film may free passes that a
+  //    device lost.
   void Folded(Member& member, ProductFrameState& into,
               network::protocol::ProductFrame product);
 

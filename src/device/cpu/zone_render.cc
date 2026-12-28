@@ -81,7 +81,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_hand_off.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -105,7 +104,8 @@ namespace {
 constexpr std::chrono::milliseconds kScheduleInterval(10);
 
 // The passes of `pieces`, image tile by image tile. Image tiles in a row that
-// hold the same passes make one zone. Sorts `pieces`.
+// hold as many passes make one zone, and the pieces of one image tile add up.
+// Sorts `pieces`.
 contract::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
   std::ranges::sort(pieces, {}, [](const Piece& piece) {
     return std::pair(piece.tile.Value(), piece.passes.first.Value());
@@ -116,8 +116,7 @@ contract::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
     while (end < pieces.size() &&
            pieces.at(end).tile ==
                pieces.at(end - 1).tile + base::quantity::ImageTileCount(1) &&
-           pieces.at(end).passes.first == pieces.at(first).passes.first &&
-           pieces.at(end).passes.end == pieces.at(first).passes.end) {
+           pieces.at(end).passes.size() == pieces.at(first).passes.size()) {
       ++end;
     }
     passes.Add(
@@ -125,7 +124,7 @@ contract::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
             .first = pieces.at(first).tile,
             .end = pieces.at(end - 1).tile + base::quantity::ImageTileCount(1),
         },
-        contract::film::PassRanges{pieces.at(first).passes});
+        pieces.at(first).passes.size());
     first = end;
   }
   return passes;
@@ -379,8 +378,7 @@ void ZoneRender::Queue(const contract::pass::Block& block) {
   UMBRA_ASSERT(block.zone.end <= image_.end,
                "a block's zone lies in the image: the coordinator node cuts "
                "the zones of the image of kImageTileSize, as the device does");
-  hand_off_.Taking(contract::film::ZonePasses(
-      block.zone, contract::film::PassRanges{block.passes}));
+  hand_off_.Taking(contract::film::ZonePasses(block.zone, block.passes.size()));
   blocks_.push_back(block);
   starving_.store(false, std::memory_order_relaxed);
 }

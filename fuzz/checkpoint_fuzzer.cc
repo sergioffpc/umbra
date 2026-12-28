@@ -55,14 +55,11 @@ bool HoldsItsOwnPasses(const StoredCheckpoint& stored) {
   return std::ranges::all_of(
       stored.frame.products,
       [](const coordinator::checkpoint::CheckpointProduct& product) {
-        // A range's end is one past its last pass, so it is at most the
-        // number of the product's passes.
         return std::ranges::all_of(
-            product.ranges.zones(),
-            [&product](const contract::film::ZoneRanges& held) {
-              return held.ranges.ranges().back().end <=
-                     base::quantity::PassIndex() +
-                         base::quantity::PassesOf(product.samples_per_pixel);
+            product.passes.zones(),
+            [&product](const contract::film::ZoneCount& held) {
+              return held.passes <=
+                     base::quantity::PassesOf(product.samples_per_pixel);
             });
       });
 }

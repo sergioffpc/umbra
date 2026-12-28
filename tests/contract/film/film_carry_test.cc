@@ -29,12 +29,13 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
 namespace {
+
+using ::umbra::base::quantity::PassCount;
 
 using ::umbra::base::quantity::ProductCount;
 using ::umbra::base::quantity::ProductIndex;
@@ -70,9 +71,7 @@ FilmLayout TwoPixels() {
 void HandOverEach(std::span<HostFilm> films) {
   for (HostFilm& film : films) {
     const auto added = film.Add(
-        TwoPixels(),
-        ZonePasses(kZone, PassRanges{{.first = base::quantity::PassIndex(0),
-                                      .end = base::quantity::PassIndex(1)}}),
+        TwoPixels(), ZonePasses(kZone, PassCount(1)),
         [](std::span<float> into) -> std::expected<void, base::core::Error> {
           std::ranges::fill(into, 1.0F);
           return {};

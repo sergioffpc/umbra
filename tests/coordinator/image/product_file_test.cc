@@ -23,7 +23,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -73,11 +72,7 @@ TEST(ProductFileTest, AnImageOfAPixelOfNoPassHoldsZeroPasses) {
       .first = base::quantity::ImageTileIndex(1),
       .end = base::quantity::ImageTileIndex(2),
   };
-  contract::film::ZonePasses folded(first,
-                                    contract::film::PassRanges{{
-                                        .first = base::quantity::PassIndex(0),
-                                        .end = base::quantity::PassIndex(4),
-                                    }});
+  contract::film::ZonePasses folded(first, base::quantity::PassCount(4));
   // The pixels of the first image tile hold a depth, those of the second none.
   std::vector<float> depth(20, 0.0F);
   for (std::size_t pixel = 0; pixel < 16; ++pixel) {
@@ -86,7 +81,7 @@ TEST(ProductFileTest, AnImageOfAPixelOfNoPassHoldsZeroPasses) {
   contract::product::RenderedProduct rendered{
       .product = &product,
       .vars = {{.var = &product.vars.front(), .pixels = depth}},
-      .passes = contract::film::LeastPasses(folded, image),
+      .passes = folded.In(image),
   };
 
   ASSERT_TRUE(WriteProduct(rendered, std::nullopt,
@@ -94,11 +89,8 @@ TEST(ProductFileTest, AnImageOfAPixelOfNoPassHoldsZeroPasses) {
                   .has_value());
   EXPECT_EQ(PassesInFile(file.string()), base::quantity::PassCount(0));
 
-  folded.Add(second, contract::film::PassRanges{{
-                         .first = base::quantity::PassIndex(0),
-                         .end = base::quantity::PassIndex(2),
-                     }});
-  rendered.passes = contract::film::LeastPasses(folded, image);
+  folded.Add(second, base::quantity::PassCount(2));
+  rendered.passes = folded.In(image);
   ASSERT_TRUE(WriteProduct(rendered, std::nullopt,
                            base::quantity::TimeCodesPerSecond(24.0))
                   .has_value());

@@ -24,9 +24,8 @@
 // - A decoder gives a message or fails with kInvalidArgument.
 // - A message of a kind that the protocol has an encoder for makes a round
 //   trip. Encoded, it decodes again, and encodes into the same bytes.
-// - The first encoding need not equal the payload's bytes. A decoder merges
-//   the pass ranges that a payload lists apart. So the check is that the
-//   encoding is stable, not that it gives the input back.
+// - The check is that the encoding is stable, not that it gives the input
+//   back: the first encoding need not equal the payload's bytes.
 // - A film chunk's bytes are whole floats, the payload's last bytes.
 //
 // 1. Pick the decoder of the first byte's kind, and decode the rest.

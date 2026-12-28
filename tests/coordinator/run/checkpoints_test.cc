@@ -43,7 +43,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
@@ -58,7 +57,8 @@
 namespace umbra::coordinator::run {
 namespace {
 
-using ::umbra::contract::film::PassRanges;
+using ::umbra::base::quantity::PassCount;
+
 using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::Configure;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
@@ -108,17 +108,17 @@ bool AwaitFile(const std::filesystem::path& path) {
   return false;
 }
 
-// Returns the pass ranges of `zone` of the one product of the checkpoint at
+// Returns the passes of `zone` of the one product of the checkpoint at
 // `path`.
-PassRanges PassesIn(const std::filesystem::path& path,
-                    contract::product::Zone zone = scripted::kZone) {
+PassCount PassesIn(const std::filesystem::path& path,
+                   contract::product::Zone zone = scripted::kZone) {
   const auto stored = checkpoint::ReadCheckpoint(path.string());
   EXPECT_TRUE(stored.has_value()) << stored.error().message();
   if (!stored.has_value() || stored->frame.products.size() != 1) {
     ADD_FAILURE() << "not one product";
     return {};
   }
-  return stored->frame.products.front().ranges.In(zone);
+  return stored->frame.products.front().passes.In(zone);
 }
 
 // A periodic checkpoint holds what has folded, and costs no render node a
@@ -157,7 +157,7 @@ TEST_F(CheckpointsTest,
       .first = base::quantity::ImageTileIndex(0),
       .end = base::quantity::ImageTileIndex(64),
   };
-  EXPECT_EQ(PassesIn(checkpoint, held), PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(PassesIn(checkpoint, held), PassCount(1));
 
   // The run completes, and the coordinator node deletes its checkpoint.
   contract::film::ZonePasses rest = scripted::TilePasses(0, 64, 1, 8);
@@ -228,7 +228,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   // The run writes two checkpoints: the periodic one and the suspend's.
   EXPECT_EQ(figures->checkpoints.written.Value(), 2U);
-  EXPECT_EQ(PassesIn(checkpoint), PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(PassesIn(checkpoint), PassCount(1));
 }
 
 // A suspend stops the render nodes, folds the partial films they still send,
@@ -263,8 +263,7 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   EXPECT_TRUE(figures->products.empty());
-  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
-            PassRanges({BatchOf(0, 2)}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(2));
   EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
             base::quantity::PassCount(2));
 }
@@ -325,8 +324,7 @@ TEST_F(CheckpointsTest, ACancelOfAResumedRunLeavesTheFrameAsItWas) {
       EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
     }
     ASSERT_TRUE(run.Result().has_value());
-    EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
-              PassRanges({BatchOf(0, 1)}));
+    EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(1));
     EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
               base::quantity::PassCount(1));
   }
@@ -361,10 +359,9 @@ TEST_F(CheckpointsTest, ASuspendGoesOnWithoutTheImagesItCannotWrite) {
       checkpoint::ReadCheckpoint((directory / "checkpoint.0001").string());
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ASSERT_EQ(stored->frame.products.size(), 2U);
-  EXPECT_EQ(
-      stored->frame.products.front().ranges,
-      contract::film::ZonePasses(scripted::kZone, PassRanges({BatchOf(0, 1)})));
-  EXPECT_TRUE(stored->frame.products.back().ranges.IsEmpty());
+  EXPECT_EQ(stored->frame.products.front().passes,
+            contract::film::ZonePasses(scripted::kZone, PassCount(1)));
+  EXPECT_TRUE(stored->frame.products.back().passes.IsEmpty());
   EXPECT_FALSE(std::filesystem::exists(directory / "second.exr"));
 }
 
@@ -394,8 +391,7 @@ TEST_F(CheckpointsTest,
     EXPECT_NE(figures.error().message().find("checkpoint"), std::string::npos)
         << figures.error().message();
   }
-  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
-            PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(1));
 
   // Two render nodes join the resumed run.
   CoordinatorNodeRun resumed(
@@ -419,8 +415,7 @@ TEST_F(CheckpointsTest,
   const auto figures = resumed.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(scripted::OneZone(figures->products.front().folded),
-            PassRanges({BatchOf(0, 8)}));
+  EXPECT_EQ(scripted::OneZone(figures->products.front().folded), PassCount(8));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 8U);
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
@@ -449,8 +444,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                     .data_origin = {0, 0},
                     .data_size = {2, 2},
                     .samples_per_pixel = base::quantity::SampleCount(8),
-                    .ranges = contract::film::ZonePasses(
-                        scripted::kZone, PassRanges({BatchOf(0, 1)})),
+                    .passes = contract::film::ZonePasses(scripted::kZone,
+                                                         PassCount(1)),
                     .view = {},
                     .samples = std::vector<float>(4, 1.0F),
                     .vars = {{.name = "color",

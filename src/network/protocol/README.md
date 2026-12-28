@@ -99,6 +99,6 @@ Private headers (`src/network/protocol/`):
 - `figures_wire.h`: writes and reads the figures of a frame, for the two
   messages that carry them.
 - `message_wire.h`: what the readers of every message share: reading a payload
-  whole, and writing a product frame and pass ranges.
+  whole, and writing a product frame and zone passes.
 
 The tests are in `tests/network/protocol/`.

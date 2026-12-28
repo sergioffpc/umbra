@@ -283,7 +283,7 @@ void FrameFeeds::Lost(base::quantity::ProductIndex index,
                       const contract::film::LostPasses& lost) {
   protocol::PassesLost message{
       .product = {},
-      .ranges = lost.ranges,
+      .passes = lost.passes,
       .finished = lost.finished,
   };
   {
@@ -292,7 +292,7 @@ void FrameFeeds::Lost(base::quantity::ProductIndex index,
   }
   UMBRA_LOG_DEBUG(kCluster, "lost: frame {}, product {}, {} image tile passes",
                   message.product.frame, message.product.product,
-                  contract::film::ImageTilePasses(lost.ranges));
+                  contract::film::ImageTilePasses(lost.passes));
   // A device's thread calls this as its render fails. The outbox's thread
   // sends the message, so the device waits on no send.
   outbox_->Post(
@@ -576,13 +576,13 @@ void FrameFeeds::SendTaken(const Granted& granted) {
 void FrameFeeds::SendMerged(const Granted& granted) {
   const protocol::ProductFrame product = granted.product;
   const auto send = [&](const contract::film::FilmBuffers& film,
-                        const contract::film::ZonePasses& ranges) {
+                        const contract::film::ZonePasses& passes) {
     UMBRA_LOG_DEBUG(kCluster,
                     "film: frame {}, product {}, {} image tile passes",
                     product.frame, product.product,
-                    contract::film::ImageTilePasses(ranges));
+                    contract::film::ImageTilePasses(passes));
     if (auto sent = outbox_->SendFilm(
-            protocol::FilmSender(product, ranges, film.counts, film.vars));
+            protocol::FilmSender(product, passes, film.counts, film.vars));
         !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
                       product.frame, product.product, sent.error().message());

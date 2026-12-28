@@ -92,7 +92,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -125,25 +124,24 @@ contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
 
-// Zone passes of two zones: the passes 0 to 1 and 4 to 5 of the image tiles 0
-// to 2, and the passes 0 to 3 of the image tiles 3 to 4.
+// Zone passes of two zones: 4 passes of the image tiles 0 to 2, and 2 of the
+// image tiles 3 to 4.
 contract::film::ZonePasses TwoZones() {
-  contract::film::ZonePasses passes(
-      {.first = base::quantity::ImageTileIndex(0),
-       .end = base::quantity::ImageTileIndex(3)},
-      contract::film::PassRanges{Passes(0, 2), Passes(4, 6)});
+  contract::film::ZonePasses passes({.first = base::quantity::ImageTileIndex(0),
+                                     .end = base::quantity::ImageTileIndex(3)},
+                                    PassCount(4));
   passes.Add({.first = base::quantity::ImageTileIndex(3),
               .end = base::quantity::ImageTileIndex(5)},
-             contract::film::PassRanges{Passes(0, 4)});
+             PassCount(2));
   return passes;
 }
 
-// `ranges` in the one image tile of an image of at most 16 × 16 pixels, as
-// every product of the checkpoints is.
-contract::film::ZonePasses InOneImageTile(contract::film::PassRanges ranges) {
+// `passes` passes in the one image tile of an image of at most 16 × 16 pixels,
+// as every product of the checkpoints is.
+contract::film::ZonePasses InOneImageTile(std::uint32_t passes) {
   return {{.first = base::quantity::ImageTileIndex(0),
            .end = base::quantity::ImageTileIndex(1)},
-          ranges};
+          PassCount(passes)};
 }
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
@@ -475,8 +473,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "passes-lost", MessageKind::kPassesLost,
                   network::protocol::PassesLost{
                       .product = product,
-                      .ranges = TwoZones(),
-                      .finished = PassCount(1),
+                      .passes = TwoZones(),
+                      .finished = base::quantity::ImageTilePassTotal(1),
                   });
   WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,
                   network::protocol::FilmReady{.product = product});
@@ -485,7 +483,8 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "heartbeat", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
                       .frame = FrameIndex(2),
-                      .finished = {PassCount(4), PassCount(0)},
+                      .finished = {base::quantity::ImageTilePassTotal(4),
+                                   base::quantity::ImageTilePassTotal(0)},
                       .devices = {HeartbeatFiguresOfADevice()},
                       .sampled_disk = std::chrono::milliseconds(250),
                       .sampled_network = std::chrono::nanoseconds(0),
@@ -493,7 +492,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "heartbeat-no-sampler", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
                       .frame = FrameIndex(2),
-                      .finished = {PassCount(4)},
+                      .finished = {base::quantity::ImageTilePassTotal(4)},
                       .devices = {HeartbeatFiguresOfADevice()},
                       .sampled_disk = std::nullopt,
                       .sampled_network = std::nullopt,
@@ -648,7 +647,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_origin = {0, 0},
       .data_size = {4, 2},
       .samples_per_pixel = SampleCount(16),
-      .ranges = InOneImageTile({Passes(0, 4), Passes(8, 12)}),
+      .passes = InOneImageTile(8),
       .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
@@ -659,14 +658,14 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_origin = {1, 1},
       .data_size = {1, 2},
       .samples_per_pixel = SampleCount(8),
-      .ranges = InOneImageTile({Passes(0, 8)}),
+      .passes = InOneImageTile(8),
       .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {CheckpointVarOf("depth", 1, 2)},
   };
   coordinator::checkpoint::CheckpointProduct waiting = depth;
   waiting.file.clear();
-  waiting.ranges = {};
+  waiting.passes = {};
   WriteCheckpointSeed(
       dir, "frame",
       {.time_code = base::quantity::TimeCode(1001.0),

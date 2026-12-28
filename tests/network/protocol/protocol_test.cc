@@ -52,7 +52,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -125,9 +124,9 @@ contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
           .end = base::quantity::ImageTileIndex(end)};
 }
 
-// `ranges`, in the zone of the image tiles 0 to 9.
-contract::film::ZonePasses InTenImageTiles(contract::film::PassRanges ranges) {
-  return {ZoneOf(0, 10), ranges};
+// `passes` passes, in the zone of the image tiles 0 to 9.
+contract::film::ZonePasses InTenImageTiles(std::uint32_t passes) {
+  return {ZoneOf(0, 10), PassCount(passes)};
 }
 
 // Returns the payload of the next message on `connection`. The message
@@ -145,16 +144,15 @@ std::vector<std::byte> Next(transport::Connection& connection,
 }
 
 // The passes a device of a render node lost read back as sent: the product
-// frame, the ranges of each zone, and the passes of them the device finished.
-// A loss with an empty range is malformed.
+// frame, the passes of each zone, and the passes of them the device finished.
+// A loss of a zone of no pass is malformed.
 TEST(ProtocolTest, LostPassesReadBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  contract::film::ZonePasses ranges(
-      ZoneOf(0, 3), contract::film::PassRanges{Passes(4, 8), Passes(12, 13)});
-  ranges.Add(ZoneOf(5, 6), contract::film::PassRanges{Passes(0, 1)});
+  contract::film::ZonePasses passes(ZoneOf(0, 3), PassCount(5));
+  passes.Add(ZoneOf(5, 6), PassCount(1));
   const PassesLost sent{
       .product = At(3, 1),
-      .ranges = ranges,
+      .passes = passes,
       .finished = ImageTilePassTotal(4),
   };
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
@@ -163,21 +161,20 @@ TEST(ProtocolTest, LostPassesReadBackAsSent) {
       ReadPassesLost(Next(*pair.coordinator_node, MessageKind::kPassesLost));
   ASSERT_TRUE(lost.has_value()) << lost.error().message();
   EXPECT_EQ(lost->product, sent.product);
-  EXPECT_EQ(lost->ranges, sent.ranges);
+  EXPECT_EQ(lost->passes, sent.passes);
   EXPECT_EQ(lost->finished, ImageTilePassTotal(4));
 
-  // The product frame, one zone [0, 1) of one range [5, 5), and no pass
-  // finished.
-  const std::vector<std::byte> empty_range = BytesOf(
-      {3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
-       1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-  EXPECT_FALSE(ReadPassesLost(empty_range).has_value());
+  // The product frame, one zone [0, 1) of no pass, and no pass finished.
+  const std::vector<std::byte> no_pass =
+      BytesOf({3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+               1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  EXPECT_FALSE(ReadPassesLost(no_pass).has_value());
 }
 
-// A zone as LostPayloadOf writes it, and the ranges of its passes.
+// A zone as LostPayloadOf writes it, and its count of passes.
 struct ZoneOnTheWire {
   contract::product::Zone zone;
-  std::initializer_list<contract::film::PassBatch> ranges;
+  std::uint64_t passes = 0;
 };
 
 // The payload of a kPassesLost message of product frame (0, 0) whose zones
@@ -193,75 +190,46 @@ std::vector<std::byte> LostPayloadOf(
   for (const ZoneOnTheWire& zone : zones) {
     put(zone.zone.first.Value());
     put(zone.zone.end.Value());
-    put(static_cast<std::uint64_t>(zone.ranges.size()));
-    for (const contract::film::PassBatch& range : zone.ranges) {
-      put(range.first.Value());
-      put(range.end.Value());
-    }
+    put(zone.passes);
   }
   put(std::uint64_t{0});
   return bytes;
 }
 
-// The payload of a kPassesLost message of product frame (0, 0) whose ranges,
-// of the zone of the image tiles 0 to 9, are `ranges`, in that order.
-std::vector<std::byte> LostPayloadOf(
-    std::initializer_list<contract::film::PassBatch> ranges) {
-  return LostPayloadOf(
-      {ZoneOnTheWire{.zone = ZoneOf(0, 10), .ranges = ranges}});
-}
-
-// Ranges cross sorted and apart, as a PassRanges holds them. Ranges that
-// come out of order, overlap or touch are malformed. So a payload of many
-// ranges reads in one pass over them.
-TEST(ProtocolTest, RangesOutOfOrderOverlappingOrTouchingAreMalformed) {
-  const auto apart =
-      ReadPassesLost(LostPayloadOf({Passes(0, 2), Passes(3, 4)}));
-  ASSERT_TRUE(apart.has_value()) << apart.error().message();
-  EXPECT_EQ(apart->ranges, InTenImageTiles(contract::film::PassRanges{
-                               Passes(0, 2), Passes(3, 4)}));
-  EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(3, 4), Passes(0, 2)})).has_value());
-  EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(0, 3), Passes(2, 4)})).has_value());
-  EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(0, 2), Passes(2, 4)})).has_value());
-  EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(0, 4), Passes(1, 2)})).has_value());
-}
-
 // Zones cross sorted and apart, as a ZonePasses holds them, each with one
-// range at least. Zones that come out of order or overlap, an empty zone, and
-// a zone of no range are malformed. Zones that touch are apart.
+// pass at least. Zones that come out of order or overlap, an empty zone, a
+// zone of no pass, a count of passes past 32 bits, and two zones that meet
+// with as many passes, which a ZonePasses holds as one, are malformed. Zones
+// that meet with other counts are apart.
 TEST(ProtocolTest, ZonesOutOfOrderOverlappingOrEmptyAreMalformed) {
-  const auto apart = ReadPassesLost(
-      LostPayloadOf({{.zone = ZoneOf(0, 2), .ranges = {Passes(0, 1)}},
-                     {.zone = ZoneOf(2, 4), .ranges = {Passes(1, 2)}}}));
+  const auto apart =
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 1},
+                                    {.zone = ZoneOf(2, 4), .passes = 2}}));
   ASSERT_TRUE(apart.has_value()) << apart.error().message();
-  contract::film::ZonePasses expected(ZoneOf(0, 2),
-                                      contract::film::PassRanges{Passes(0, 1)});
-  expected.Add(ZoneOf(2, 4), contract::film::PassRanges{Passes(1, 2)});
-  EXPECT_EQ(apart->ranges, expected);
+  contract::film::ZonePasses expected(ZoneOf(0, 2), PassCount(1));
+  expected.Add(ZoneOf(2, 4), PassCount(2));
+  EXPECT_EQ(apart->passes, expected);
   EXPECT_FALSE(
-      ReadPassesLost(
-          LostPayloadOf({{.zone = ZoneOf(2, 4), .ranges = {Passes(0, 1)}},
-                         {.zone = ZoneOf(0, 2), .ranges = {Passes(0, 1)}}}))
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(2, 4), .passes = 1},
+                                    {.zone = ZoneOf(0, 2), .passes = 1}}))
           .has_value());
   EXPECT_FALSE(
-      ReadPassesLost(
-          LostPayloadOf({{.zone = ZoneOf(0, 3), .ranges = {Passes(0, 1)}},
-                         {.zone = ZoneOf(2, 4), .ranges = {Passes(1, 2)}}}))
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 3), .passes = 1},
+                                    {.zone = ZoneOf(2, 4), .passes = 2}}))
           .has_value());
   EXPECT_FALSE(
-      ReadPassesLost(
-          LostPayloadOf({{.zone = ZoneOf(0, 2), .ranges = {Passes(0, 1)}},
-                         {.zone = ZoneOf(0, 2), .ranges = {Passes(1, 2)}}}))
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 1},
+                                    {.zone = ZoneOf(2, 4), .passes = 1}}))
           .has_value());
-  EXPECT_FALSE(ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(3, 3),
-                                              .ranges = {Passes(0, 1)}}}))
-                   .has_value());
   EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .ranges = {}}}))
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(3, 3), .passes = 1}}))
+          .has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 0}}))
+          .has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2),
+                                     .passes = std::uint64_t{1} << 32U}}))
           .has_value());
 }
 
@@ -1217,11 +1185,10 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
        .pixels = depth,
        .channels = base::quantity::ChannelCount(1)},
   };
-  contract::film::ZonePasses ranges(
-      ZoneOf(0, 4), contract::film::PassRanges{Passes(0, 2), Passes(5, 6)});
-  ranges.Add(ZoneOf(4, 9), contract::film::PassRanges{Passes(2, 3)});
+  contract::film::ZonePasses passes(ZoneOf(0, 4), PassCount(3));
+  passes.Add(ZoneOf(4, 9), PassCount(1));
   const ProductFrame product = At(3, 1);
-  ASSERT_TRUE(SendFilm(*pair.render_node, product, ranges,
+  ASSERT_TRUE(SendFilm(*pair.render_node, product, passes,
                        {.counts = counts, .vars = planes})
                   .has_value());
 
@@ -1229,7 +1196,7 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
       ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->product, product);
-  EXPECT_EQ(head->ranges, ranges);
+  EXPECT_EQ(head->passes, passes);
   EXPECT_EQ(head->floats, contract::film::FilmFloatCount(
                               counts.size() + color.size() + depth.size()));
   std::vector<float> arrived;
@@ -1270,8 +1237,7 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
       {.source = contract::product::VarSource::kColor,
        .pixels = wide,
        .channels = base::quantity::ChannelCount(kChannels)}};
-  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0),
-                       InTenImageTiles({Passes(0, 1)}),
+  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), InTenImageTiles(1),
                        {.counts = counts, .vars = planes})
                   .has_value());
   ASSERT_TRUE(

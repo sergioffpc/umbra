@@ -10,12 +10,10 @@
 //    this file adds:
 //    a. A product frame is two numbers of 32 bits, its frame and its product.
 //    b. The number of a pass takes 32 bits, and a count of passes 64.
-//    c. Pass ranges are an array of ranges, each its first pass and its end.
-//       They go sorted and apart, as a PassRanges holds them.
-//    d. A zone is two numbers of 32 bits, its first image tile and its end.
-//       Zone passes are an array of zones, each followed by its pass ranges.
-//       They go sorted and apart, as a ZonePasses holds them.
-//    e. The figures of a frame go as src/network/protocol/figures_wire.cc
+//    c. A zone is two numbers of 32 bits, its first image tile and its end.
+//       Zone passes are an array of zones, each followed by its count of
+//       passes. They go sorted and apart, as a ZonePasses holds them.
+//    d. The figures of a frame go as src/network/protocol/figures_wire.cc
 //       writes them. In a kBye they come last, as an optional.
 // 2. Reading. Each reader takes the fields in the same order. It checks what
 //    the type does not, such as an enum past its last value. A field that does
@@ -49,7 +47,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -80,8 +77,7 @@ using ::umbra::base::core::ErrorCode;
 using ::umbra::network::transport::MessageKind;
 
 // The fewest bytes on the wire of each item that a list counts. GetCount
-// checks a list's count against them. A pass range is two 32-bit numbers.
-constexpr std::uint64_t kRangeBytes = 8;
+// checks a list's count against them.
 // A device: its name's length, its kind and its memory, at least.
 constexpr std::uint64_t kDeviceBytes = 8 + 1 + 8;
 // A string: its length, at least.
@@ -129,54 +125,36 @@ ProductFrame GetProduct(WireReader& wire) {
   return product;
 }
 
-// Reads ranges as PutRanges wrote them: sorted, and apart, as a PassRanges
-// holds them. A range that is empty, or that starts at or before the end of
-// the range before it, fails the message. So each range goes in after the
-// last one, and adding it moves no other.
-contract::film::PassRanges GetRanges(WireReader& wire) {
-  contract::film::PassRanges ranges;
-  const std::uint64_t count = wire.GetCount(kRangeBytes);
-  ranges.Reserve(contract::film::RangeCount(count));
-  for (std::uint64_t index = 0; index < count && !wire.HasFailed(); ++index) {
-    const contract::film::PassBatch range{
-        .first = wire.Get<base::quantity::PassIndex>(),
-        .end = wire.Get<base::quantity::PassIndex>(),
-    };
-    if (range.end <= range.first ||
-        (!ranges.ranges().empty() &&
-         range.first <= ranges.ranges().back().end)) {
-      wire.Fail();
-      break;
-    }
-    ranges.Add(range);
-  }
-  return ranges;
-}
-
-// The fewest bytes of a zone of zone passes: its first image tile, its end and
-// the count of its ranges.
+// The bytes of a zone of zone passes: its first image tile, its end and its
+// count of passes.
 constexpr std::uint64_t kZoneBytes = 16;
 
 // Reads zone passes as PutZonePasses wrote them: sorted, and apart, as a
-// ZonePasses holds them. A zone that is empty, that starts before the end of
-// the zone before it, or that holds no pass, fails the message.
+// ZonePasses holds them. A zone that is empty, that holds no pass, that starts
+// before the end of the zone before it, or that meets it with as many passes,
+// fails the message. So the set reads back as it was written.
 contract::film::ZonePasses GetZonePasses(WireReader& wire) {
   contract::film::ZonePasses passes;
   const std::uint64_t count = wire.GetCount(kZoneBytes);
-  base::quantity::ImageTileIndex last_end;
+  contract::film::ZoneCount last;
   for (std::uint64_t index = 0; index < count && !wire.HasFailed(); ++index) {
-    const contract::product::Zone zone{
-        .first = wire.Get<base::quantity::ImageTileIndex>(),
-        .end = wire.Get<base::quantity::ImageTileIndex>(),
+    const contract::film::ZoneCount held{
+        .zone =
+            {
+                .first = wire.Get<base::quantity::ImageTileIndex>(),
+                .end = wire.Get<base::quantity::ImageTileIndex>(),
+            },
+        .passes = wire.GetPasses(),
     };
-    const contract::film::PassRanges ranges = GetRanges(wire);
-    if (wire.HasFailed() || zone.IsEmpty() || zone.first < last_end ||
-        ranges.ranges().empty()) {
+    if (wire.HasFailed() || held.zone.IsEmpty() ||
+        held.passes == base::quantity::PassCount() ||
+        held.zone.first < last.zone.end ||
+        (held.zone.first == last.zone.end && held.passes == last.passes)) {
       wire.Fail();
       break;
     }
-    last_end = zone.end;
-    passes.Add(zone, ranges);
+    last = held;
+    passes.Add(held.zone, held.passes);
   }
   return passes;
 }
@@ -404,7 +382,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
                                 const PassesLost& lost) {
   WireWriter out;
   PutProduct(out, lost.product);
-  PutZonePasses(out, lost.ranges);
+  PutZonePasses(out, lost.passes);
   out.Put<std::uint64_t>(lost.finished.Value());
   return SendWritten(connection, MessageKind::kPassesLost, out);
 }
@@ -585,9 +563,9 @@ std::expected<PassesLost, Error> ReadPassesLost(
   WireReader wire(payload);
   PassesLost lost;
   lost.product = GetProduct(wire);
-  lost.ranges = GetZonePasses(wire);
+  lost.passes = GetZonePasses(wire);
   lost.finished = base::quantity::ImageTilePassTotal(wire.Get<std::uint64_t>());
-  if (lost.finished > contract::film::ImageTilePasses(lost.ranges)) {
+  if (lost.finished > contract::film::ImageTilePasses(lost.passes)) {
     wire.Fail();
   }
   return Whole(wire, std::move(lost), MessageKind::kPassesLost);
@@ -639,7 +617,7 @@ std::expected<FilmHead, Error> ReadFilmHead(
   WireReader wire(payload);
   FilmHead head;
   head.product = GetProduct(wire);
-  head.ranges = GetZonePasses(wire);
+  head.passes = GetZonePasses(wire);
   head.floats = wire.Get<contract::film::FilmFloatCount>();
   return Whole(wire, std::move(head), MessageKind::kFilmHeader);
 }

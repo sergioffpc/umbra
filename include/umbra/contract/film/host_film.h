@@ -131,9 +131,9 @@ struct FilmView {
   // The passes the means average, as passes of image tiles. It is 0 when the
   // device rendered no pass, and the means are then meaningless.
   base::quantity::ImageTilePassTotal passes;
-  // Which passes they are, in each zone. It is null for a film read from
-  // elsewhere than a HostFilm, whose passes are not known one by one.
-  const ZonePasses* UMBRA_NULLABLE ranges = nullptr;
+  // How many passes they are in each zone. It is null for a film read from
+  // elsewhere than a HostFilm, whose passes are not known zone by zone.
+  const ZonePasses* UMBRA_NULLABLE zones = nullptr;
 };
 
 // The memory of a HostFilm, without the passes it held: what Release gives
@@ -154,27 +154,27 @@ struct FilmStorage {
 class HostFilm {
  public:
   // Replaces what it holds with a film laid out as `layout`, which averages
-  // the passes of `ranges` in each zone. `copy` writes the film. It is callable
+  // the passes of `passes` in each zone. `copy` writes the film. It is callable
   // as std::expected<void, base::core::Error>(std::span<float>), and receives
   // the layout's floats, under the lock. When `copy` fails, the HostFilm holds
   // no pass, and Write returns the failure. Write allocates when the film
   // grows.
   template <typename Copier>
   [[nodiscard]] std::expected<void, base::core::Error> Write(
-      const FilmLayout& layout, const ZonePasses& ranges, const Copier& copy)
+      const FilmLayout& layout, const ZonePasses& passes, const Copier& copy)
       UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     means_.resize(static_cast<std::size_t>(layout.floats.Value()));
     std::expected<void, base::core::Error> copied =
         copy(std::span<float>(means_));
-    ranges_ = copied.has_value() ? ranges : ZonePasses();
+    zone_passes_ = copied.has_value() ? passes : ZonePasses();
     Publish();
     return copied;
   }
 
   // Adds a film handed over to what it holds, for swap and zero.
-  // The film is laid out as `layout`, and averages the passes of `ranges` in
-  // each zone. A pixel of a zone that `ranges` does not hold has a count of 0.
+  // The film is laid out as `layout`, and averages the passes of `passes` in
+  // each zone. A pixel of a zone that `passes` does not hold has a count of 0.
   // `copy` writes it, as in Write. The HostFilm then holds one film of the
   // passes of both:
   // - each pixel's values fold as their plane's kind says, weighted by the
@@ -184,10 +184,10 @@ class HostFilm {
   // failure. Add allocates when the film grows.
   template <typename Copier>
   [[nodiscard]] std::expected<void, base::core::Error> Add(
-      const FilmLayout& layout, const ZonePasses& ranges, const Copier& copy)
+      const FilmLayout& layout, const ZonePasses& passes, const Copier& copy)
       UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    const bool holds = !ranges_.IsEmpty();
+    const bool holds = !zone_passes_.IsEmpty();
     std::vector<float>& into = holds ? added_ : means_;
     into.resize(static_cast<std::size_t>(layout.floats.Value()));
     std::expected<void, base::core::Error> copied =
@@ -198,20 +198,20 @@ class HostFilm {
     if (holds) {
       FoldFilm(means_, added_, layout);
     }
-    ranges_.Add(ranges);
+    zone_passes_.Add(passes);
     Publish();
     return copied;
   }
 
   // Calls `read`, callable as void(const FilmView&), on what it holds,
-  // under the lock. The view and its ranges are valid during the call only.
+  // under the lock. The view and its zones are valid during the call only.
   template <typename Reader>
   void Read(const Reader& read) const UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     read(FilmView{
         .means = means_,
-        .passes = ImageTilePasses(ranges_),
-        .ranges = &ranges_,
+        .passes = ImageTilePasses(zone_passes_),
+        .zones = &zone_passes_,
     });
   }
 
@@ -222,10 +222,10 @@ class HostFilm {
     const std::scoped_lock lock(mutex_);
     read(FilmView{
         .means = means_,
-        .passes = ImageTilePasses(ranges_),
-        .ranges = &ranges_,
+        .passes = ImageTilePasses(zone_passes_),
+        .zones = &zone_passes_,
     });
-    ranges_ = ZonePasses();
+    zone_passes_ = ZonePasses();
     Publish();
   }
 
@@ -249,7 +249,8 @@ class HostFilm {
   void Reuse(FilmStorage storage) UMBRA_EXCLUDES(mutex_);
 
  private:
-  // Copies the passes of ranges_ into passes_, after each change of ranges_.
+  // Copies the passes of zone_passes_ into passes_, after each change of
+  // zone_passes_.
   void Publish() UMBRA_REQUIRES(mutex_);
 
   // Held while the film is written or read.
@@ -257,10 +258,10 @@ class HostFilm {
   // The film's means, as large as its layout's floats.
   std::vector<float> means_ UMBRA_GUARDED_BY(mutex_);
   // The passes the means average, in each zone.
-  ZonePasses ranges_ UMBRA_GUARDED_BY(mutex_);
+  ZonePasses zone_passes_ UMBRA_GUARDED_BY(mutex_);
   // Where Add copies a film handed over, before Add folds it into means_.
   std::vector<float> added_ UMBRA_GUARDED_BY(mutex_);
-  // The passes of ranges_, stored under the lock. See passes().
+  // The passes of zone_passes_, stored under the lock. See passes().
   std::atomic<base::quantity::ImageTilePassTotal> passes_;
   static_assert(
       std::atomic<base::quantity::ImageTilePassTotal>::is_always_lock_free);
@@ -290,13 +291,13 @@ base::quantity::ImageTilePassTotal MergeFilm(
 //   own film bit for bit.
 // - It returns the passes merged. When it merges none, the render buffers
 //   are left as they were.
-// - When `ranges` is not null, the passes of every film taken in are added
+// - When `passes` is not null, the passes of every film taken in are added
 //   to it. Each film's passes are read under its lock, with its means. So
 //   they are exactly the passes merged.
 // Host code, outside the hot path.
 base::quantity::ImageTilePassTotal TakeFilms(
     std::span<HostFilm> films, const FilmLayout& layout,
-    const FilmBuffers& into, ZonePasses* UMBRA_NULLABLE ranges = nullptr);
+    const FilmBuffers& into, ZonePasses* UMBRA_NULLABLE passes = nullptr);
 
 }  // namespace umbra::contract::film
 

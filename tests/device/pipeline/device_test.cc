@@ -22,21 +22,22 @@
 //   the sum of the films' counts. A device that rendered nothing is left out.
 //   The films merge in a fixed order, so the same films give the same bits.
 // - Merge while the devices render. It reads the copies of the device films,
-//   and the pass ranges that it gives are exactly the passes that its means
-//   average.
-// - Hand-off. It answers each copy request once. Its memory follows the pass
-//   ranges that the device film gains, never the samples per pixel asked for,
-//   which may be more than a machine holds.
+//   and the passes that it gives in each image tile are exactly the passes
+//   that its means average there.
+// - Hand-off. It answers each copy request once. Its memory follows the zones
+//   that the device film gains, never the samples per pixel asked for, which
+//   may be more than a machine holds.
 // - Failure. A device that fails loses exactly the passes it took that no film
 //   of the host holds. Its feed hands those passes out again.
 // - Partial films. On a render node, a device hands its film over whole, and
 //   starts again at zero passes. Each partial film taken while the devices
-//   render holds the mean of exactly the passes of its ranges, and each pass is
-//   in one partial film only. Folding them all, in the order they come, gives
-//   the mean of every pass.
+//   render holds the mean of exactly its passes, and each pass is in one
+//   partial film only. Folding them all, in the order they come, gives the
+//   mean of every pass.
 //
 // The tests write a range of passes as [first, end), where `end` is the pass
-// after the last: [0, 4) is passes 0, 1, 2 and 3.
+// after the last: [0, 4) is passes 0, 1, 2 and 3. The passes of an image tile
+// come in order, so a count of passes says which they are.
 
 #include "umbra/device/pipeline/device.h"
 
@@ -62,7 +63,6 @@
 #include "umbra/contract/film/film_hand_off.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -76,12 +76,6 @@ namespace {
 using base::quantity::PassCount;
 using base::quantity::PassIndex;
 using base::quantity::SampleCount;
-
-// The batch of the passes from `first` up to, and not including, `end`.
-[[maybe_unused]] contract::film::PassBatch Passes(std::uint32_t first,
-                                                  std::uint32_t end) {
-  return {.first = PassIndex(first), .end = PassIndex(end)};
-}
 
 // A full log keeps its first batches and still counts every batch. A log
 // with room for 2 batches, handed 3, keeps the first 2 and counts all 3.
@@ -183,23 +177,15 @@ constexpr contract::product::Zone kZone{
     .end = base::quantity::ImageTileIndex(1),
 };
 
-// `ranges`, as passes of kZone.
-contract::film::ZonePasses InZone(const contract::film::PassRanges& ranges) {
-  return {kZone, ranges};
-}
+// `passes` passes of kZone.
+contract::film::ZonePasses InZone(PassCount passes) { return {kZone, passes}; }
 
-// TakeFilms of `films`, as passes of kZone: adds the passes taken to
-// `ranges`, if not null, and returns how many they are.
+// TakeFilms of `films`, as passes of kZone: returns how many they are.
 PassCount TakeInZone(std::span<contract::film::HostFilm> films,
                      const contract::film::FilmLayout& layout,
-                     const contract::film::FilmBuffers& into,
-                     contract::film::PassRanges* ranges = nullptr) {
-  contract::film::ZonePasses taken;
+                     const contract::film::FilmBuffers& into) {
   const base::quantity::ImageTilePassTotal passes =
-      contract::film::TakeFilms(films, layout, into, &taken);
-  if (ranges != nullptr) {
-    ranges->Add(taken.In(kZone));
-  }
+      contract::film::TakeFilms(films, layout, into);
   return PassCount(static_cast<std::uint32_t>(passes.Value()));
 }
 
@@ -247,8 +233,7 @@ void WriteFilm(contract::film::HostFilm& film,
                const std::vector<float>& means, std::uint32_t passes) {
   const std::vector<float> floats = FilmOf(counts, means);
   const auto written = film.Write(
-      TwoPixels(), InZone(contract::film::PassRanges{Passes(0, passes)}),
-      [&](std::span<float> into) {
+      TwoPixels(), InZone(PassCount(passes)), [&](std::span<float> into) {
         std::ranges::copy(floats, into.begin());
         return std::expected<void, base::core::Error>();
       });
@@ -369,9 +354,8 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   contract::film::HostFilm film;
   WriteFilm(film, {1.0F, 2.0F, 3.0F, 4.0F}, 4);
 
-  const auto written = film.Write(
-      TwoPixels(), InZone(contract::film::PassRanges{Passes(0, 8)}),
-      [](std::span<float>) {
+  const auto written =
+      film.Write(TwoPixels(), InZone(PassCount(8)), [](std::span<float>) {
         return std::expected<void, base::core::Error>(
             std::unexpected(base::core::Error(
                 base::core::ErrorCode::kUnavailable, "copy failed")));
@@ -395,31 +379,26 @@ TEST(CopyRequestTest, NumbersEveryRequest) {
   EXPECT_EQ(copies.generation(), contract::product::CopyRequestCount(2));
 }
 
-// Pass ranges that touch merge into one, whatever the order they come in.
-// Their passes count once each.
-TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
-  contract::film::PassRanges ranges;
-  ranges.Add(Passes(8, 12));
-  ranges.Add(Passes(0, 4));
-  ranges.Add(Passes(4, 6));
-  ranges.Add(Passes(20, 22));
-
-  EXPECT_EQ(ranges.passes(), PassCount(12));
-  EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 6), Passes(8, 12),
-                                                Passes(20, 22)}));
-  ranges.Add(Passes(6, 8));
-  EXPECT_EQ(ranges,
-            (contract::film::PassRanges{Passes(0, 12), Passes(20, 22)}));
+// Records `passes` passes of `zone`, just rendered into the device film of
+// `hand_off`, as a device does after each step: tells the film schedule, and
+// answers a copy request with `copy` when one waits.
+template <typename Copier>
+std::expected<void, base::core::Error> AfterStep(
+    contract::film::FilmHandOff& hand_off, contract::product::Zone zone,
+    PassCount passes, const Copier& copy) {
+  hand_off.Add(contract::film::ZonePasses(zone, passes));
+  hand_off.Schedule();
+  return hand_off.IsAsked() ? hand_off.Answer(copy)
+                            : std::expected<void, base::core::Error>();
 }
 
-// A hand-off's memory follows the pass ranges its device film gains, batch
-// after batch, not the passes asked for
+// A hand-off's memory follows the zones its device film gains, step after
+// step, not the passes asked for
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). A product may ask for
-// any samples per pixel the protocol carries. That is far more ranges than a
-// machine could hold. Here the product asks for 2³² − 1 passes. A hand-off
-// that made room for each would run out of memory. The host's film gets the
-// ranges the device rendered.
-TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
+// any samples per pixel the protocol carries, far more passes than a machine
+// could hold. Here the product asks for 2³² − 1 passes, and the device takes
+// all of them in kZone. The host's film gets the passes the device rendered.
+TEST(FilmHandOffTest, HoldsRoomForTheZonesItGainsNotThePassesAskedFor) {
   contract::product::FrameParameters frame;
   frame.image.window = kWindow;
   frame.samples_per_pixel = SampleCount(0xFFFFFFFFU);
@@ -431,22 +410,20 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
     return std::expected<void, base::core::Error>();
   };
 
-  // The batches of one device of three, which take turns.
-  for (const contract::film::PassBatch batch :
-       {Passes(0, 4), Passes(12, 16), Passes(24, 28)}) {
-    ASSERT_TRUE(hand_off.AfterBatch(batch, copy).has_value());
+  hand_off.Taking(InZone(PassCount(0xFFFFFFFFU)));
+  for (int step = 0; step < 3; ++step) {
+    ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(4), copy).has_value());
   }
 
   ASSERT_TRUE(hand_off.AtTheEnd(copy).has_value());
 
-  contract::film::PassRanges ranges;
+  contract::film::ZonePasses passes;
   host.Read([&](const contract::film::FilmView& view) {
-    if (view.ranges != nullptr) {
-      ranges = view.ranges->In(kZone);
+    if (view.zones != nullptr) {
+      passes = *view.zones;
     }
   });
-  EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 4), Passes(12, 16),
-                                                Passes(24, 28)}));
+  EXPECT_EQ(passes, InZone(PassCount(12)));
 }
 
 // A film schedule that never finds a partial film due. The test raises the
@@ -470,17 +447,18 @@ std::expected<void, base::core::Error> CopyFails(std::span<float> /*into*/) {
 }
 
 // A device that fails loses the passes since its last hand-over, and the
-// batch it was rendering. The case is a device on a render node:
+// step it was rendering. The case is a device on a render node, which takes
+// 16 passes of kZone:
 //
 //   passes      what happens                      after the failure
 //   [0, 4)      rendered                          the host has them
 //   [4, 8)      rendered, then a hand-over        the host has them
 //   [8, 10)     rendered                          lost, counted finished
-//   [10, 12)    the device fails on them          lost, not finished
+//   [10, 16)    the device fails on them          lost, not finished
 //
 // The feed had counted [8, 10) as finished. So the loss says how many of its
 // passes that is: 2.
-TEST(FilmHandOffTest, LosesThePassesSinceItsLastHandOverAndTheBatchItFailed) {
+TEST(FilmHandOffTest, LosesThePassesSinceItsLastHandOverAndTheStepItFailed) {
   contract::product::CopyRequest copies;
   Unscheduled schedule;
   contract::product::FrameParameters frame;
@@ -492,25 +470,21 @@ TEST(FilmHandOffTest, LosesThePassesSinceItsLastHandOverAndTheBatchItFailed) {
   const contract::film::FilmLayout layout = TwoPixels();
   contract::film::FilmHandOff hand_off(frame, layout, host);
 
-  hand_off.Rendering(Passes(0, 4));
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 4), CopyHalves).has_value());
+  hand_off.Taking(InZone(PassCount(16)));
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(4), CopyHalves).has_value());
   copies.Raise();
-  hand_off.Rendering(Passes(4, 8));
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(4, 8), CopyHalves).has_value());
-  hand_off.Rendering(Passes(8, 10));
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(8, 10), CopyHalves).has_value());
-  hand_off.Rendering(Passes(10, 12));
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(4), CopyHalves).has_value());
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(2), CopyHalves).has_value());
 
   const contract::film::LostPasses lost = hand_off.Lost();
-  EXPECT_EQ(lost.ranges.In(kZone), (contract::film::PassRanges{Passes(8, 12)}));
+  EXPECT_EQ(lost.passes, InZone(PassCount(8)));
   EXPECT_EQ(lost.finished, base::quantity::ImageTilePassTotal(2));
 }
 
 // A hand-over that fails loses the passes of the film it would have handed
-// over, the batch just rendered among them. The device renders passes [0, 4),
-// then [4, 6), after which its hand-over fails. It loses [0, 6). Its feed
-// counted only [0, 4) as finished: the failure came before the feed heard of
-// [4, 6).
+// over, the step just rendered among them. The device takes passes [0, 6),
+// renders [0, 4), then [4, 6), after which its hand-over fails. It loses
+// [0, 6). Its feed counted all 6 as finished, as the device rendered them.
 TEST(FilmHandOffTest, AFailedHandOverLosesTheFilmItWouldHaveHandedOver) {
   contract::product::CopyRequest copies;
   Unscheduled schedule;
@@ -523,21 +497,20 @@ TEST(FilmHandOffTest, AFailedHandOverLosesTheFilmItWouldHaveHandedOver) {
   const contract::film::FilmLayout layout = TwoPixels();
   contract::film::FilmHandOff hand_off(frame, layout, host);
 
-  hand_off.Rendering(Passes(0, 4));
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 4), CopyHalves).has_value());
+  hand_off.Taking(InZone(PassCount(6)));
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(4), CopyHalves).has_value());
   copies.Raise();
-  hand_off.Rendering(Passes(4, 6));
-  ASSERT_FALSE(hand_off.AfterBatch(Passes(4, 6), CopyFails).has_value());
+  ASSERT_FALSE(AfterStep(hand_off, kZone, PassCount(2), CopyFails).has_value());
 
   const contract::film::LostPasses lost = hand_off.Lost();
-  EXPECT_EQ(lost.ranges.In(kZone), (contract::film::PassRanges{Passes(0, 6)}));
-  EXPECT_EQ(lost.finished, base::quantity::ImageTilePassTotal(4));
+  EXPECT_EQ(lost.passes, InZone(PassCount(6)));
+  EXPECT_EQ(lost.finished, base::quantity::ImageTilePassTotal(6));
 }
 
 // Off a render node, a device copies its film and keeps its passes. The
-// passes of the copy the host holds are not lost. The device renders passes
-// [0, 4), copies its film after [4, 8), then fails on [8, 12). It loses
-// [8, 12) alone.
+// passes of the copy the host holds are not lost. The device takes passes
+// [0, 12), renders [0, 4), copies its film after [4, 8), then fails on
+// [8, 12). It loses [8, 12) alone.
 TEST(FilmHandOffTest, KeepsThePassesOfTheCopyTheHostHolds) {
   contract::product::CopyRequest copies;
   contract::product::FrameParameters frame;
@@ -548,15 +521,13 @@ TEST(FilmHandOffTest, KeepsThePassesOfTheCopyTheHostHolds) {
   const contract::film::FilmLayout layout = TwoPixels();
   contract::film::FilmHandOff hand_off(frame, layout, host);
 
-  hand_off.Rendering(Passes(0, 4));
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 4), CopyHalves).has_value());
+  hand_off.Taking(InZone(PassCount(12)));
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(4), CopyHalves).has_value());
   copies.Raise();
-  hand_off.Rendering(Passes(4, 8));
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(4, 8), CopyHalves).has_value());
-  hand_off.Rendering(Passes(8, 12));
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(4), CopyHalves).has_value());
 
   const contract::film::LostPasses lost = hand_off.Lost();
-  EXPECT_EQ(lost.ranges.In(kZone), (contract::film::PassRanges{Passes(8, 12)}));
+  EXPECT_EQ(lost.passes, InZone(PassCount(4)));
   EXPECT_EQ(lost.finished, base::quantity::ImageTilePassTotal(0));
 }
 
@@ -566,99 +537,142 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
   return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
 }
 
-// Renders `batch` into `film`, a film of TwoPixels that holds `held` passes,
-// as a device does. Each mean becomes the running mean of SampleOf over its
-// passes. Each pixel's count becomes the passes the film then holds.
-void RenderBatch(std::vector<float>& film, PassCount held,
-                 contract::film::PassBatch batch) {
-  const std::span<float> means = std::span(film).subspan(kPixels);
-  for (std::uint32_t pass = batch.first.Value(); pass < batch.end.Value();
-       ++pass) {
+// The image tile of each pixel of TwoPixels, in the tests where devices
+// render side by side: pixel 0 is image tile 0, and pixel 1 is image tile 1.
+// A device renders the passes of one of them, as two devices never render one
+// image tile at once.
+contract::product::Zone TileOf(std::size_t pixel) {
+  const base::quantity::ImageTileIndex first(static_cast<std::uint32_t>(pixel));
+  return {.first = first, .end = first + base::quantity::ImageTileCount(1)};
+}
+
+// The means of `pixel` in a film of TwoPixels: its 2 channels.
+constexpr std::size_t kPixelMeans = kMeans / kPixels;
+
+// Renders the passes [first, first + passes) of `pixel` into `film`, a film
+// of TwoPixels whose pixel holds `held` passes, as a device does. Each mean of
+// the pixel becomes the running mean of SampleOf over its passes, and its
+// count the passes it then holds.
+void RenderStep(std::vector<float>& film, std::size_t pixel, PassCount held,
+                std::uint32_t first, std::uint32_t passes) {
+  const std::span<float> means =
+      std::span(film).subspan(kPixels + (pixel * kPixelMeans), kPixelMeans);
+  for (std::uint32_t pass = first; pass < first + passes; ++pass) {
     const contract::film::PassCounts counts{
-        .before =
-            base::quantity::SamplesIn(held + (PassIndex(pass) - batch.first)),
+        .before = base::quantity::SamplesIn(held + PassCount(pass - first)),
         .batch = SampleCount(1),
     };
-    for (std::size_t value = 0; value < means.size(); ++value) {
-      means[value] = contract::film::UpdateMean(means[value],
-                                                SampleOf(pass, value), counts);
+    for (std::size_t channel = 0; channel < kPixelMeans; ++channel) {
+      means[channel] = contract::film::UpdateMean(
+          means[channel], SampleOf(pass, (pixel * kPixelMeans) + channel),
+          counts);
     }
   }
-  std::ranges::fill(std::span(film).first(kPixels),
-                    static_cast<float>((held + batch.size()).Value()));
+  film.at(pixel) = static_cast<float>((held + PassCount(passes)).Value());
 }
 
-// The next passes of a product of `count` passes for a device of a test, at
-// most `size`, from `next`, which the test's devices share. Each pass goes to
-// one device. Empty once every pass is taken.
-contract::film::PassBatch TakePasses(std::atomic<std::uint32_t>& next,
-                                     std::uint32_t count, std::uint32_t size) {
-  const std::uint32_t first = next.fetch_add(size);
-  if (first >= count) {
-    return {};
+// The mean of SampleOf at `value` over the passes [first, end).
+double MeanOf(std::uint32_t first, std::uint32_t end, std::size_t value) {
+  double sum = 0.0;
+  for (std::uint32_t pass = first; pass < end; ++pass) {
+    sum += static_cast<double>(SampleOf(pass, value));
   }
-  return Passes(first, std::min(first + size, count));
+  return sum / static_cast<double>(end - first);
 }
 
-// The pass ranges of a take are exactly the passes its means average. Two
-// devices render while the host raises copy requests and takes whatever
-// copies the films hold. Each take holds as many passes as its ranges, and
-// the mean of SampleOf over them. Together the takes hold every pass.
-TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
+// How a device gives its film: it copies it whole, or hands it over by swap
+// and zero.
+enum class Given : std::uint8_t { kCopied, kSwapped };
+
+// Expects `film`, a film of TwoPixels, to hold the mean of SampleOf over the
+// passes of each pixel's image tile that `passes` gives, and their count. A
+// copied film holds the first passes of each image tile, [0, n). A film
+// handed over by swap and zero holds the passes after those of the films
+// before it, [first, first + n). Sets `first` past them.
+void ExpectMeansOfTheirPasses(const contract::film::FilmBuffers& film,
+                              const contract::film::ZonePasses& passes,
+                              std::array<std::uint32_t, kPixels>& first,
+                              Given given) {
+  for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+    const std::uint32_t taken = passes.In(TileOf(pixel)).Value();
+    if (taken == 0) {
+      continue;
+    }
+    const std::uint32_t start = given == Given::kSwapped ? first.at(pixel) : 0;
+    EXPECT_EQ(film.counts[pixel], static_cast<float>(taken));
+    for (std::size_t channel = 0; channel < kPixelMeans; ++channel) {
+      const std::size_t value = (pixel * kPixelMeans) + channel;
+      EXPECT_NEAR(film.vars.front().pixels[value],
+                  MeanOf(start, start + taken, value), 1e-3);
+    }
+    first.at(pixel) = start + taken;
+  }
+}
+
+// A device of the tests where devices render side by side: renders `passes`
+// passes of the image tile of `pixel` into `host`, in steps of `size`, as
+// `frame` says, and gives its film as a device does.
+void RenderPixel(const contract::product::FrameParameters& frame,
+                 contract::film::HostFilm& host, std::size_t pixel,
+                 std::uint32_t passes, std::uint32_t size) {
+  const contract::film::FilmLayout layout = TwoPixels();
+  contract::film::FilmHandOff hand_off(frame, layout, host);
+  std::vector<float> film(layout.floats.Value(), 0.0F);
+  const auto copy = [&](std::span<float> into) {
+    std::ranges::copy(film, into.begin());
+    return std::expected<void, base::core::Error>();
+  };
+  const contract::product::Zone zone = TileOf(pixel);
+  hand_off.Taking(contract::film::ZonePasses(zone, PassCount(passes)));
+  for (std::uint32_t first = 0; first < passes; first += size) {
+    const std::uint32_t step = std::min(size, passes - first);
+    RenderStep(film, pixel, hand_off.held().In(zone), first, step);
+    ASSERT_TRUE(AfterStep(hand_off, zone, PassCount(step), copy).has_value());
+  }
+  EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
+}
+
+// The passes of a take, in each image tile, are exactly the passes its means
+// average there. Two devices render an image tile each while the host raises
+// copy requests and takes whatever copies the films hold. A device copies its
+// whole film, so each take holds the first passes of each image tile it
+// reaches, as many as its counts say, and the mean of SampleOf over them.
+// Together the takes reach every pass.
+TEST(TakeFilmsTest, GivesThePassesOfTheMeansItTakesWhileDevicesRender) {
   constexpr std::uint32_t kPasses = 4096;
-  std::atomic<std::uint32_t> next{0};
   contract::product::CopyRequest copies;
   contract::product::FrameParameters frame;
   frame.image.window = kWindow;
   frame.copies = &copies;
   std::array<contract::film::HostFilm, 2> films;
   const contract::film::FilmLayout layout = TwoPixels();
-  const auto device = [&](contract::film::HostFilm& host, std::uint32_t size) {
-    contract::film::FilmHandOff hand_off(frame, layout, host);
-    std::vector<float> film(layout.floats.Value(), 0.0F);
-    const auto copy = [&](std::span<float> into) {
-      std::ranges::copy(film, into.begin());
-      return std::expected<void, base::core::Error>();
-    };
-    for (contract::film::PassBatch batch = TakePasses(next, kPasses, size);
-         !batch.IsEmpty(); batch = TakePasses(next, kPasses, size)) {
-      RenderBatch(film, hand_off.passes(), batch);
-      ASSERT_TRUE(hand_off.AfterBatch(batch, copy).has_value());
-    }
-    EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
-  };
-  // Every pass a take gave.
-  contract::film::PassRanges all;
+  // The most passes a take gave of each pixel.
+  std::array<std::uint32_t, kPixels> reached{};
   // Checks the take of what the films hold now.
   const auto check = [&] {
     Buffers buffers(0.0F);
-    const std::vector<float>& buffer = buffers.color;
-    contract::film::PassRanges ranges;
-    const PassCount taken = TakeInZone(films, layout, buffers.View(), &ranges);
-    ASSERT_EQ(ranges.passes(), taken);
-    all.Add(ranges);
-    const std::uint32_t merged = taken.Value();
-    if (merged == 0) {
-      return;
-    }
-    EXPECT_EQ(buffers.counts,
-              std::vector<float>(kPixels, static_cast<float>(merged)));
-    for (std::size_t value = 0; value < kMeans; ++value) {
-      double sum = 0.0;
-      for (const contract::film::PassBatch& range : ranges.ranges()) {
-        for (std::uint32_t pass = range.first.Value(); pass < range.end.Value();
-             ++pass) {
-          sum += static_cast<double>(SampleOf(pass, value));
-        }
-      }
-      EXPECT_NEAR(buffer.at(value), sum / static_cast<double>(merged), 1e-3);
+    contract::film::ZonePasses passes;
+    const base::quantity::ImageTilePassTotal taken =
+        contract::film::TakeFilms(films, layout, buffers.View(), &passes);
+    ASSERT_EQ(contract::film::ImageTilePasses(passes), taken);
+    std::array<std::uint32_t, kPixels> first{};
+    ExpectMeansOfTheirPasses(buffers.View(), passes, first, Given::kCopied);
+    for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+      reached.at(pixel) = std::max(reached.at(pixel), first.at(pixel));
     }
   };
 
+  std::atomic<std::uint32_t> done{0};
   {
-    const std::jthread first([&] { device(films.at(0), 3); });
-    const std::jthread second([&] { device(films.at(1), 5); });
-    while (next.load() < kPasses) {
+    const std::jthread first([&] {
+      RenderPixel(frame, films.at(0), 0, kPasses, 3);
+      ++done;
+    });
+    const std::jthread second([&] {
+      RenderPixel(frame, films.at(1), 1, kPasses, 5);
+      ++done;
+    });
+    while (done.load() < 2) {
       static_cast<void>(copies.Raise());
       check();
       std::this_thread::yield();
@@ -666,7 +680,7 @@ TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   }
 
   check();
-  EXPECT_EQ(all, (contract::film::PassRanges{Passes(0, kPasses)}));
+  EXPECT_EQ(reached, (std::array<std::uint32_t, kPixels>{kPasses, kPasses}));
 }
 
 // Says when a partial film is due, to the devices of a test. It calls `ask`
@@ -694,32 +708,20 @@ class EveryFewBatches final : public contract::product::FilmSchedule {
   std::atomic<std::uint32_t> batches_{0};
 };
 
-// The mean of SampleOf at `value` over the passes of `ranges`.
-double MeanOf(const contract::film::PassRanges& ranges, std::size_t value) {
-  double sum = 0.0;
-  for (const contract::film::PassBatch& range : ranges.ranges()) {
-    for (std::uint32_t pass = range.first.Value(); pass < range.end.Value();
-         ++pass) {
-      sum += static_cast<double>(SampleOf(pass, value));
-    }
-  }
-  return sum / static_cast<double>(ranges.passes().Value());
-}
-
 // Partial films fold to the mean of every pass, weighted by their counts. Two
-// devices of a render node render a product. Each hands its device film over
-// whole, and starts again at zero passes. The test asks for a partial film
-// every 7 batches, where a render node asks at regular times. It takes the
+// devices of a render node render an image tile each. Each hands its device
+// film over whole, and starts again at zero passes. The test asks for a partial
+// film every 7 steps, where a render node asks at regular times. It takes the
 // partial film once a device hands its device film over. The case checks that:
 //
-// - each partial film holds the mean of SampleOf over exactly its passes;
+// - each partial film holds the mean of SampleOf over exactly its passes, the
+//   ones after those of the partial films before it;
 // - the coordinator node's fold of them all, in the order they come, holds
 //   every pass once;
 // - the fold holds the mean of SampleOf over every pass, up to the rounding
 //   of the merges.
 TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   constexpr std::uint32_t kPasses = 4096;
-  std::atomic<std::uint32_t> next{0};
   contract::product::CopyRequest requests;
   contract::product::FrameParameters frame;
   frame.image.window = kWindow;
@@ -729,54 +731,27 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   std::vector<float> buffer(kMeans, 0.0F);
   const std::array vars = {ColorOf(buffer)};
   contract::pass::PartialFilms partial(films, layout, vars, requests);
-  const auto device = [&](contract::film::HostFilm& host, std::uint32_t size) {
-    contract::film::FilmHandOff hand_off(frame, layout, host);
-    std::vector<float> film(layout.floats.Value(), -1.0F);
-    const auto copy = [&](std::span<float> into) {
-      std::ranges::copy(film, into.begin());
-      return std::expected<void, base::core::Error>();
-    };
-    for (contract::film::PassBatch batch = TakePasses(next, kPasses, size);
-         !batch.IsEmpty(); batch = TakePasses(next, kPasses, size)) {
-      RenderBatch(film, hand_off.passes(), batch);
-      ASSERT_TRUE(hand_off.AfterBatch(batch, copy).has_value());
-    }
-    EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
-  };
   // The product film, and the passes it holds, which the devices'
   // threads fold into, one at a time.
   std::mutex folding;
   Buffers folded(0.0F);
-  contract::film::PassRanges folded_ranges;
+  std::array<std::uint32_t, kPixels> first{};
   base::quantity::ImageTilePassTotal folded_passes;
   std::uint64_t partial_films = 0;
   const contract::pass::FilmSink send =
       [&](const contract::film::FilmBuffers& film,
-          const contract::film::ZonePasses& zone_ranges) {
-        const contract::film::PassRanges ranges = zone_ranges.In(kZone);
+          const contract::film::ZonePasses& passes) {
         const std::scoped_lock lock(folding);
         ++partial_films;
         ASSERT_EQ(film.vars.size(), 1U);
-        for (const float count : film.counts) {
-          EXPECT_EQ(count, static_cast<float>(ranges.passes().Value()));
-        }
-        for (std::size_t value = 0; value < kMeans; ++value) {
-          EXPECT_NEAR(film.vars.front().pixels[value], MeanOf(ranges, value),
-                      1e-3);
-        }
-        contract::film::PassRanges all = folded_ranges;
-        all.Add(ranges);
-        EXPECT_EQ(all.passes(), folded_ranges.passes() + ranges.passes())
-            << "a pass in two partial films";
-        folded_ranges = all;
+        ExpectMeansOfTheirPasses(film, passes, first, Given::kSwapped);
         // The film as it goes on the wire: its counts, then its one plane.
         std::vector<float> floats(film.counts.begin(), film.counts.end());
         floats.insert(floats.end(), film.vars.front().pixels.begin(),
                       film.vars.front().pixels.end());
         folded_passes += contract::film::MergeFilm(
             {.means = floats,
-             .passes =
-                 base::quantity::ImageTilePassTotal(ranges.passes().Value())},
+             .passes = contract::film::ImageTilePasses(passes)},
             folded_passes, layout, folded.View());
       };
 
@@ -785,19 +760,21 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
       [&] { static_cast<void>(partial.Take(send)); });
   frame.partial_films = &schedule;
   {
-    const std::jthread first([&] { device(films.at(0), 3); });
-    const std::jthread second([&] { device(films.at(1), 5); });
+    const std::jthread one(
+        [&] { RenderPixel(frame, films.at(0), 0, kPasses, 3); });
+    const std::jthread two(
+        [&] { RenderPixel(frame, films.at(1), 1, kPasses, 5); });
   }
   // What the devices handed over after the last take: the last film.
   static_cast<void>(partial.Take(send));
 
   EXPECT_GT(partial_films, 1U);
-  EXPECT_EQ(folded_passes, base::quantity::ImageTilePassTotal(kPasses));
-  EXPECT_EQ(folded_ranges, (contract::film::PassRanges{Passes(0, kPasses)}));
+  EXPECT_EQ(folded_passes, base::quantity::ImageTilePassTotal(2 * kPasses));
+  EXPECT_EQ(first, (std::array<std::uint32_t, kPixels>{kPasses, kPasses}));
   EXPECT_EQ(folded.counts,
             std::vector<float>(kPixels, static_cast<float>(kPasses)));
   for (std::size_t value = 0; value < kMeans; ++value) {
-    EXPECT_NEAR(folded.color.at(value), MeanOf(folded_ranges, value), 1e-3);
+    EXPECT_NEAR(folded.color.at(value), MeanOf(0, kPasses, value), 1e-3);
   }
 }
 
@@ -814,30 +791,26 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
       return std::expected<void, base::core::Error>();
     };
   };
-  ASSERT_TRUE(film.Add(TwoPixels(),
-                       InZone(contract::film::PassRanges{Passes(0, 1)}),
-                       filled(1.0F, 4.0F))
+  ASSERT_TRUE(film.Add(TwoPixels(), InZone(PassCount(1)), filled(1.0F, 4.0F))
                   .has_value());
-  ASSERT_TRUE(film.Add(TwoPixels(),
-                       InZone(contract::film::PassRanges{Passes(1, 4)}),
-                       filled(3.0F, 0.0F))
+  ASSERT_TRUE(film.Add(TwoPixels(), InZone(PassCount(3)), filled(3.0F, 0.0F))
                   .has_value());
   std::vector<float> means;
-  contract::film::PassRanges ranges;
+  PassCount passes;
   film.Take([&](const contract::film::FilmView& view) {
     means.assign(view.means.begin(), view.means.end());
-    ranges = view.ranges->In(kZone);
+    passes = view.zones->In(kZone);
   });
   base::quantity::ImageTilePassTotal left(1);
   film.Read([&](const contract::film::FilmView& view) { left = view.passes; });
 
   EXPECT_EQ(means, FilmOf({4.0F, 4.0F}, std::vector<float>(kMeans, 1.0F)));
-  EXPECT_EQ(ranges, (contract::film::PassRanges{Passes(0, 4)}));
+  EXPECT_EQ(passes, PassCount(4));
   EXPECT_EQ(left, base::quantity::ImageTilePassTotal(0));
 }
 
-// A device copies its device film once per copy request, after the batch
-// that follows the request. A batch with no new request copies nothing.
+// A device copies its device film once per copy request, after the step that
+// follows the request. A step with no new request copies nothing.
 TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   contract::product::CopyRequest copies;
   contract::product::FrameParameters frame;
@@ -853,12 +826,13 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
     return std::expected<void, base::core::Error>();
   };
 
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(0, 2), copy).has_value());
+  hand_off.Taking(InZone(PassCount(6)));
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(2), copy).has_value());
   const int unasked = copied;
   copies.Raise();
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(2, 4), copy).has_value());
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(2), copy).has_value());
   const int answered = copied;
-  ASSERT_TRUE(hand_off.AfterBatch(Passes(4, 6), copy).has_value());
+  ASSERT_TRUE(AfterStep(hand_off, kZone, PassCount(2), copy).has_value());
 
   EXPECT_EQ(unasked, 0);
   EXPECT_EQ(answered, 1);

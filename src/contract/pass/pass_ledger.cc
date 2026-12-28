@@ -4,26 +4,38 @@
 // How the pass ledger moves passes from place to place.
 // include/umbra/contract/pass/pass_ledger.h says what the places are.
 //
-// 1. Handing out a zone. The zone comes from the first range of the first zone
-//    of returned passes, with all those passes, cut to the work asked, and to
-//    the zone of the ledger that holds its first image tile. With none
-//    returned, it comes in the same way from the passes never handed out,
-//    which start as every pass of every zone less those folded in a
-//    checkpoint.
+// The ledger keeps counts of passes for each image tile, never their numbers.
+// The numbers follow from the counts. A zone has one holder at a time, and the
+// passes of each pixel go in order. So, of an image tile of N passes, the
+// folded ones are the first, [0, f), the ones a render node holds come next,
+// and the ones returned or never handed out are the last:
+//
+//   pass       0 ─────── f ────────── f + h ───────── N
+//              folded      held by a render node   returned, or never handed
+//
+// 1. Handing out a zone. The zone comes from the first zone of returned passes
+//    that no render node holds a pass of, with all those passes, cut to the
+//    work asked, and to the zone of the ledger that holds its first image
+//    tile. With none, it comes in the same way from the passes never handed
+//    out, which start as every pass of every zone less those folded in a
+//    checkpoint. Its passes are the last ones of each image tile: [N − c, N)
+//    for c passes.
 // 2. Moving the passes:
-//    a. A block handed out is added to what its render node holds.
+//    a. A zone handed out is added to what its render node holds.
 //    b. The passes of a folded film are taken off what their render node holds.
 //    c. All that a lost render node holds goes to the returned passes.
 //    d. When a render node loses only some passes, those of them that it holds
-//       go to the returned passes.
-// 3. Checking a film (IsHolding). Does the render node hold every pass that the
-//    film names, in the same zone? Nothing of the film may be left once what
-//    the render node holds is taken out of it.
-// 4. Checking the ledger itself. A pass is in one place at a time. So a block
-//    adds all its passes to those its render node holds, and the passes that a
-//    render node gives back all add to the returned ones. The code asserts
-//    both. A pass that was in two places would be rendered twice, and its
-//    samples would count twice in the image.
+//       go to the returned passes. They are the last ones it holds, since its
+//       films hold the first ones.
+// 3. Waiting for a film. Returned passes of an image tile wait while a render
+//    node still holds passes of it: a film of those comes first, and folds
+//    the passes before them.
+// 4. Checking a film (IsHolding). Does the render node hold as many passes as
+//    the film names, in each image tile?
+// 5. Checking the ledger itself. A pass is in one place at a time. So a zone
+//    handed out holds image tiles that no render node holds a pass of. The code
+//    asserts it. A pass that was in two places would be rendered twice, and
+//    its samples would count twice in the image.
 
 #include "umbra/contract/pass/pass_ledger.h"
 
@@ -37,7 +49,6 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -46,16 +57,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 namespace {
-
-// The passes of the samples of a pixel: those of the samples per pixel.
-film::PassRanges EveryPass(base::quantity::SampleCount samples_per_pixel) {
-  const film::PassBatch every{
-      .first = base::quantity::PassIndex(0),
-      .end = base::quantity::PassIndex(0) +
-             base::quantity::PassesOf(samples_per_pixel),
-  };
-  return film::PassRanges{every};
-}
 
 // The zone of `zones`, sorted and apart, that holds the image tile `tile`;
 // none when no zone does.
@@ -69,24 +70,26 @@ std::optional<product::Zone> ZoneHolding(std::span<const product::Zone> zones,
 }
 
 // Cuts from `from` a zone of the image tiles that `work` covers with the
-// first range of passes of its first zone, at least one, and takes those
-// passes out of `from`. The zone ends where the zone of `from` ends, and where
-// the zone of `zones` that holds its first image tile ends. Empty when `from`
-// holds none.
+// passes of its first zone, at least one, and takes those passes out of
+// `from`. The passes are the last ones of the `samples_per_pixel`. The zone
+// ends where the zone of `from` ends, and where the zone of `zones` that holds
+// its first image tile ends. Empty when `from` holds none.
 Block CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
+              base::quantity::PassCount samples_per_pixel,
               base::quantity::ImageTilePassTotal work) {
   if (from.IsEmpty()) {
     return {};
   }
-  const film::ZoneRanges& front = from.zones().front();
-  const film::PassBatch range = front.ranges.ranges().front();
+  const film::ZoneCount& front = from.zones().front();
   const std::optional<product::Zone> cut = ZoneHolding(zones, front.zone.first);
   UMBRA_ASSERT(cut.has_value(),
                "the ledger holds passes only of the zones it was made with");
   const std::uint64_t covered =
-      std::max<std::uint64_t>(work.Value() / range.size().Value(), 1);
+      std::max<std::uint64_t>(work.Value() / front.passes.Value(), 1);
   const std::uint64_t most =
       (std::min(front.zone.end, cut->end) - front.zone.first).Value();
+  const base::quantity::PassIndex first =
+      base::quantity::PassIndex(0) + (samples_per_pixel - front.passes);
   const Block block{
       .zone =
           {
@@ -95,10 +98,9 @@ Block CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
                      base::quantity::ImageTileCount(
                          static_cast<std::uint32_t>(std::min(covered, most))),
           },
-      .passes = range,
+      .passes = {.first = first, .end = first + front.passes},
   };
-  from = film::Without(
-      from, film::ZonePasses(block.zone, film::PassRanges{block.passes}));
+  from = film::Without(from, film::ZonePasses(block.zone, front.passes));
   return block;
 }
 
@@ -107,34 +109,43 @@ Block CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
 PassLedger::PassLedger(base::quantity::SampleCount samples_per_pixel,
                        std::span<const product::Zone> zones,
                        const film::ZonePasses& folded)
-    : zones_(zones.begin(), zones.end()) {
+    : samples_per_pixel_(base::quantity::PassesOf(samples_per_pixel)),
+      zones_(zones.begin(), zones.end()) {
   std::ranges::sort(zones_, {}, &product::Zone::first);
-  const film::PassRanges every = EveryPass(samples_per_pixel);
   film::ZonePasses all;
   for (const product::Zone zone : zones) {
-    all.Add(zone, every);
+    all.Add(zone, samples_per_pixel_);
   }
   left_ = film::Without(all, folded);
 }
 
-void PassLedger::Hold(base::identity::RenderNodeId render_node,
-                      const Block& block) {
-  if (block.IsEmpty()) {
-    return;
+film::ZonePasses PassLedger::Held() const {
+  film::ZonePasses all;
+  for (const auto& [render_node, held] : held_) {
+    all.Add(held);
   }
-  film::ZonePasses& held = held_[render_node];
-  const film::ZonePasses taken(block.zone, film::PassRanges{block.passes});
-  UMBRA_ASSERT(film::CanJoin(held, taken),
-               "a pass is in one place at a time: the passes never handed "
-               "out and the returned ones hold no pass a render node holds");
-  held.Add(taken);
+  return all;
+}
+
+film::ZonePasses PassLedger::Free() const {
+  return film::OutsideOf(returned_, Held());
 }
 
 Block PassLedger::TakeZone(base::identity::RenderNodeId render_node,
                            base::quantity::ImageTilePassTotal work) {
-  const Block block = returned_.IsEmpty() ? CutZone(left_, zones_, work)
-                                          : CutZone(returned_, zones_, work);
-  Hold(render_node, block);
+  film::ZonePasses free = Free();
+  const Block block = free.IsEmpty()
+                          ? CutZone(left_, zones_, samples_per_pixel_, work)
+                          : CutZone(free, zones_, samples_per_pixel_, work);
+  if (block.IsEmpty()) {
+    return block;
+  }
+  const film::ZonePasses taken(block.zone, block.passes.size());
+  UMBRA_ASSERT(film::OutsideOf(taken, Held()) == taken,
+               "a pass is in one place at a time: no render node holds a "
+               "pass of an image tile handed out");
+  returned_ = film::Without(returned_, taken);
+  held_[render_node].Add(taken);
   return block;
 }
 
@@ -157,9 +168,6 @@ film::ZonePasses PassLedger::Return(base::identity::RenderNodeId render_node) {
   }
   film::ZonePasses returned = std::move(found->second);
   held_.erase(found);
-  UMBRA_ASSERT(film::CanJoin(returned_, returned),
-               "a pass is in one place at a time: a returned pass is held by "
-               "no render node until it is handed out again");
   returned_.Add(returned);
   return returned;
 }
@@ -177,9 +185,6 @@ film::ZonePasses PassLedger::Return(base::identity::RenderNodeId render_node,
   if (found->second.IsEmpty()) {
     held_.erase(found);
   }
-  UMBRA_ASSERT(film::CanJoin(returned_, returned),
-               "a pass is in one place at a time: the passes returned were "
-               "held by the render node, so none of them is returned yet");
   returned_.Add(returned);
   return returned;
 }
@@ -192,9 +197,10 @@ bool PassLedger::IsHolding(base::identity::RenderNodeId render_node,
 }
 
 base::quantity::PassCount PassLedger::NextPasses() const {
-  const film::ZonePasses& next = returned_.IsEmpty() ? left_ : returned_;
+  const film::ZonePasses free = Free();
+  const film::ZonePasses& next = free.IsEmpty() ? left_ : free;
   return next.IsEmpty() ? base::quantity::PassCount()
-                        : next.zones().front().ranges.ranges().front().size();
+                        : next.zones().front().passes;
 }
 
 base::quantity::ImageTilePassTotal PassLedger::PassesLeft() const {

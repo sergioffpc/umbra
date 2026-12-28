@@ -15,13 +15,14 @@
 // 3. TakeFilms folds the films into the render buffers one after another, in
 //    the devices' order. It copies the first film as it is, counts included.
 // 4. TakeFilms reads a film's means and its passes, and empties the film, all
-//    under one hold of the film's lock. So the ranges it gives are exactly the
-//    passes that the merged means average.
+//    under one hold of the film's lock. So the zone passes it gives are
+//    exactly the passes that the merged means average.
 // 5. Release moves the film's two vectors out, and clears its passes. Reuse
 //    moves vectors in only when the film has no memory and holds no pass.
 //    Memory that is refused is freed as Reuse returns, after the lock.
-// 6. Every call that changes a film's ranges also stores how many passes they
-//    are in an atomic, before it releases the lock. passes() reads only that.
+// 6. Every call that changes a film's zone passes also stores how many passes
+//    they are in an atomic, before it releases the lock. passes() reads only
+//    that.
 
 #include "umbra/contract/film/host_film.h"
 
@@ -144,7 +145,7 @@ base::quantity::ImageTilePassTotal MergeFilm(
 
 FilmStorage HostFilm::Release() {
   const std::scoped_lock lock(mutex_);
-  ranges_ = ZonePasses();
+  zone_passes_ = ZonePasses();
   Publish();
   return {
       .means = std::exchange(means_, {}),
@@ -153,12 +154,13 @@ FilmStorage HostFilm::Release() {
 }
 
 void HostFilm::Publish() {
-  passes_.store(ImageTilePasses(ranges_), std::memory_order_release);
+  passes_.store(ImageTilePasses(zone_passes_), std::memory_order_release);
 }
 
 void HostFilm::Reuse(FilmStorage storage) {
   const std::scoped_lock lock(mutex_);
-  if (means_.capacity() != 0 || added_.capacity() != 0 || !ranges_.IsEmpty()) {
+  if (means_.capacity() != 0 || added_.capacity() != 0 ||
+      !zone_passes_.IsEmpty()) {
     return;
   }
   means_ = std::move(storage.means);
@@ -167,15 +169,15 @@ void HostFilm::Reuse(FilmStorage storage) {
 
 base::quantity::ImageTilePassTotal TakeFilms(
     std::span<HostFilm> films, const FilmLayout& layout,
-    const FilmBuffers& into, ZonePasses* UMBRA_NULLABLE ranges) {
+    const FilmBuffers& into, ZonePasses* UMBRA_NULLABLE passes) {
   base::quantity::ImageTilePassTotal merged;
   const auto merge = [&](const FilmView& view) {
     const base::quantity::ImageTilePassTotal taken =
         MergeFilm(view, merged, layout, into);
     merged += taken;
-    if (ranges != nullptr && taken > base::quantity::ImageTilePassTotal() &&
-        view.ranges != nullptr) {
-      ranges->Add(*view.ranges);
+    if (passes != nullptr && taken > base::quantity::ImageTilePassTotal() &&
+        view.zones != nullptr) {
+      passes->Add(*view.zones);
     }
   };
   for (HostFilm& film : films) {

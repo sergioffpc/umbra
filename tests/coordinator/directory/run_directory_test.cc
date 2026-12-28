@@ -290,13 +290,10 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .data_origin = {0, 0},
       .data_size = {1, 1},
       .samples_per_pixel = base::quantity::SampleCount(4),
-      .ranges = contract::film::ZonePasses(
+      .passes = contract::film::ZonePasses(
           {.first = base::quantity::ImageTileIndex(0),
            .end = base::quantity::ImageTileIndex(1)},
-          contract::film::PassRanges{{
-              .first = base::quantity::PassIndex(0),
-              .end = base::quantity::PassIndex(2),
-          }}),
+          base::quantity::PassCount(2)),
       .view = {},
       .samples = {2.0F},
       .vars = {{.name = "color",

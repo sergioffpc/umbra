@@ -100,7 +100,7 @@
 #include "umbra/contract/film/film_hand_off.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -228,10 +228,13 @@ std::expected<void, Error> RenderZone(contract::pass::PassCounter& counter,
        first < zone.passes.end;) {
     const contract::film::PassBatch step{
         .first = first, .end = std::min(zone.passes.end, first + kStep)};
-    hand_off.Rendering(step);
     std::this_thread::sleep_for(kPassTime * step.size().Value());
-    if (auto handed = hand_off.AfterBatch(step, copy); !handed.has_value()) {
-      return handed;
+    hand_off.Add(contract::film::ZonePasses(zone.zone, step.size()));
+    hand_off.Schedule();
+    if (hand_off.IsAsked()) {
+      if (auto handed = hand_off.Answer(copy); !handed.has_value()) {
+        return handed;
+      }
     }
     counter.Rendered({.zone = zone.zone, .passes = step}, zone.zone.size());
     first = step.end;
@@ -249,7 +252,7 @@ std::expected<void, Error> RenderOn(
                                        render.hosts.front());
   const auto copy = [&hand_off](std::span<float> into) {
     std::ranges::fill(into.first(kPixels),
-                      static_cast<float>(hand_off.passes().Value()));
+                      static_cast<float>(hand_off.held().In(kImage).Value()));
     std::ranges::fill(into.subspan(kPixels), 0.0F);
     return std::expected<void, Error>();
   };
@@ -262,6 +265,8 @@ std::expected<void, Error> RenderOn(
     } else if (zone.IsEmpty()) {
       break;
     } else {
+      hand_off.Taking(
+          contract::film::ZonePasses(zone.zone, zone.passes.size()));
       rendered = RenderZone(counter, zone, hand_off, copy);
     }
   }

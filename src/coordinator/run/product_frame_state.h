@@ -120,9 +120,8 @@ struct ProductFrameState {
   // The fewest passes that a pixel of the product film holds; 0 before the
   // film starts, or while a pixel holds none.
   [[nodiscard]] base::quantity::PassCount FoldedPasses() const {
-    return product_film != nullptr
-               ? contract::film::LeastPasses(product_film->folded(), zone)
-               : base::quantity::PassCount();
+    return product_film != nullptr ? product_film->folded().In(zone)
+                                   : base::quantity::PassCount();
   }
 
   // `passes` as passes of the whole image: its passes of image tiles over the

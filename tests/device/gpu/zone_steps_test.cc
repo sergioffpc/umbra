@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -26,7 +28,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
@@ -41,11 +42,12 @@
 namespace umbra::device::gpu::internal {
 namespace {
 
+using ::umbra::base::quantity::PassCount;
+
 using base::quantity::ImageTileIndex;
 using base::quantity::PassIndex;
 using base::quantity::SampleCount;
 using contract::film::PassBatch;
-using contract::film::PassRanges;
 using contract::film::ZonePasses;
 using contract::pass::Block;
 using contract::product::Zone;
@@ -165,8 +167,8 @@ class FakeGpu final : public GpuSteps {
 ZonePasses HeldBy(const contract::film::HostFilm& host) {
   ZonePasses held;
   host.Read([&held](const contract::film::FilmView& view) {
-    if (view.ranges != nullptr) {
-      held = *view.ranges;
+    if (view.zones != nullptr) {
+      held = *view.zones;
     }
   });
   return held;
@@ -184,7 +186,8 @@ std::vector<float> CountsOf(const contract::film::HostFilm& host) {
 
 // A feed that hands out its blocks, and takes back the passes that a GPU
 // loses as blocks of their own, as a render node's feed has the coordinator
-// node do. It never waits.
+// node do. The passes lost of a zone are the last ones of the block that
+// handed it out. It never waits.
 class TakingBackFeed final : public contract::pass::PassFeed {
  public:
   explicit TakingBackFeed(std::deque<Block> blocks)
@@ -201,21 +204,35 @@ class TakingBackFeed final : public contract::pass::PassFeed {
     }
     const Block block = blocks_.front();
     blocks_.pop_front();
+    ends_[block.zone.first.Value()] = block.passes.end;
     return block;
   }
 
   [[nodiscard]] bool CanTakeBack() const override { return true; }
 
   void Lost(const contract::film::LostPasses& lost) override {
-    for (const contract::film::ZoneRanges& zone : lost.ranges.zones()) {
-      for (const PassBatch& passes : zone.ranges.ranges()) {
-        blocks_.push_back({.zone = zone.zone, .passes = passes});
-      }
+    for (const contract::film::ZoneCount& zone : lost.passes.zones()) {
+      const base::quantity::PassIndex end = EndOf(zone.zone);
+      const base::quantity::PassIndex first =
+          base::quantity::PassIndex() +
+          ((end - base::quantity::PassIndex()) - zone.passes);
+      blocks_.push_back(
+          {.zone = zone.zone, .passes = {.first = first, .end = end}});
     }
   }
 
  private:
+  // The end of the passes of the block that handed out the image tiles of
+  // `zone`.
+  [[nodiscard]] base::quantity::PassIndex EndOf(Zone zone) const {
+    const auto after = ends_.upper_bound(zone.first.Value());
+    return after == ends_.begin() ? base::quantity::PassIndex()
+                                  : std::prev(after)->second;
+  }
+
   std::deque<Block> blocks_;
+  // The end of the passes of each block handed out, by its first image tile.
+  std::map<std::uint32_t, base::quantity::PassIndex> ends_;
 };
 
 // A GPU renders each zone it takes in steps of 16 passes, the last step to
@@ -239,7 +256,7 @@ TEST(ZoneStepsTest, RendersEachZoneInStepsOf16Passes) {
                 {0, 0}, {0, 16}, {0, 32}, {256, 0}, {256, 16}, {256, 32}}));
   EXPECT_EQ(gpu.steps.back().zone, kSecondZone);
   EXPECT_EQ(gpu.steps.back().passes.end, PassIndex(40));
-  EXPECT_EQ(HeldBy(host).In(kImage), (PassRanges{Passes(0, 40)}));
+  EXPECT_EQ(HeldBy(host).In(kImage), (PassCount(40)));
   EXPECT_EQ(CountsOf(host), std::vector<float>(kPixels, 40.0F));
   EXPECT_EQ(gpu.copied_after, (std::vector<std::size_t>{6}));
   EXPECT_EQ(log.passes(), base::quantity::PassCount(40));
@@ -347,10 +364,10 @@ TEST(ZoneStepsTest, AnotherGpuRendersThePassesOfOneThatFails) {
   ASSERT_TRUE(
       RenderZones(second, product.frame, passes, host, log).has_value());
 
-  EXPECT_EQ(HeldBy(failed_host).In(kFirstZone), (PassRanges{Passes(0, 16)}));
-  EXPECT_EQ(HeldBy(failed_host).In(kSecondZone), PassRanges());
-  EXPECT_EQ(HeldBy(host).In(kFirstZone), (PassRanges{Passes(16, 48)}));
-  EXPECT_EQ(HeldBy(host).In(kSecondZone), (PassRanges{Passes(0, 48)}));
+  EXPECT_EQ(HeldBy(failed_host).In(kFirstZone), (PassCount(16)));
+  EXPECT_EQ(HeldBy(failed_host).In(kSecondZone), PassCount(0));
+  EXPECT_EQ(HeldBy(host).In(kFirstZone), (PassCount(32)));
+  EXPECT_EQ(HeldBy(host).In(kSecondZone), (PassCount(48)));
   std::vector<float> counts = CountsOf(failed_host);
   const std::vector<float> more = CountsOf(host);
   for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
@@ -394,7 +411,7 @@ TEST(ZoneStepsTest, StopsAfterTheStepItRenders) {
       RenderZones(stopping, product.frame, passes, host, log).has_value());
 
   EXPECT_EQ(gpu.steps.size(), 1U);
-  EXPECT_EQ(HeldBy(host).In(kFirstZone), (PassRanges{Passes(0, 16)}));
+  EXPECT_EQ(HeldBy(host).In(kFirstZone), (PassCount(16)));
 }
 
 }  // namespace

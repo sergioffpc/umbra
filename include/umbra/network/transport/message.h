@@ -170,7 +170,7 @@ enum class MessageKind : std::uint32_t {
   // products.
   kFrame = 19,
   // The header of a render node's partial film of a product frame. It holds
-  // the film's pass ranges and its count of floats. kFilmChunk messages
+  // the film's zone passes and its count of floats. kFilmChunk messages
   // carry the floats after it.
   kFilmHeader = 20,
   // The next bytes of the planes of the partial film whose header came
@@ -203,7 +203,7 @@ enum class MessageKind : std::uint32_t {
   // kVerdictBytes exactly.
   kVerdict = 28,
   // A device of the render node failed as it rendered, and lost passes of a
-  // product frame. The message holds their ranges. The coordinator node
+  // product frame. The message holds them, zone by zone. The coordinator node
   // hands them out again.
   kPassesLost = 29,
   // The coordinator node asks its own render node to trace a round of a

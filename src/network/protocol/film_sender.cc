@@ -5,7 +5,8 @@
 // partial film. It sends one message per call, so that its caller may send
 // others in between:
 //
-// 1. The first call sends the header, with the product frame, the ranges and
+// 1. The first call sends the header, with the product frame, the zone passes
+// and
 //    the number of floats.
 // 2. Each later call sends a chunk of at most kFilmChunkBytes, as views of the
 //    film's planes. The planes go in order, the count plane first.
@@ -40,10 +41,10 @@ using internal::WireWriter;
 using ::umbra::base::core::Error;
 using ::umbra::network::transport::MessageKind;
 
-FilmSender::FilmSender(ProductFrame product, contract::film::ZonePasses ranges,
+FilmSender::FilmSender(ProductFrame product, contract::film::ZonePasses passes,
                        std::span<const float> counts,
                        std::span<const contract::product::FilmVar> vars)
-    : product_(product), ranges_(std::move(ranges)) {
+    : product_(product), passes_(std::move(passes)) {
   rest_.push_back({.rest = std::as_bytes(counts), .pixel = sizeof(float)});
   for (const contract::product::FilmVar& plane : vars) {
     rest_.push_back({
@@ -71,7 +72,7 @@ std::expected<void, Error> FilmSender::SendHeader(
   }
   WireWriter head;
   PutProduct(head, product_);
-  PutZonePasses(head, ranges_);
+  PutZonePasses(head, passes_);
   head.Put(bytes / sizeof(float));
   return SendWritten(connection, MessageKind::kFilmHeader, head);
 }

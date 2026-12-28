@@ -1417,10 +1417,9 @@ holds:
 - `umbra:resolution`: the size of the product's image;
 - `umbra:samplesPerPixel`: the samples per pixel that the product asks for;
 - `umbra:passes`: the fewest passes that a pixel holds;
-- `umbra:passRanges`: which passes, one line for each zone, a run of image tiles
-  numbered as the image tile order numbers them. `0 510: [0,36) [40,52)` means
-  the passes 0 to 35 and 40 to 51 of the image tiles 0 to 509, which are 48
-  passes;
+- `umbra:zonePasses`: how many passes each zone holds, one line for each zone,
+  a run of image tiles numbered as the image tile order numbers them.
+  `0 510: 48` means the first 48 passes of the image tiles 0 to 509;
 - `umbra:value`, on a part that holds light, such as `color`'s. It says
   `CIE XYZ`: the part's R, G and B channels then hold the three numbers of
   CIE XYZ, a standard way to write a color, and not red, green and blue.

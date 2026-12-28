@@ -3,8 +3,8 @@
 //
 // What the encoders and decoders of several messages share: sending a written
 // payload, checking that a payload was read whole, and writing a product frame
-// and pass ranges. src/network/protocol/wire.h
-// writes and reads the fields themselves.
+// and zone passes. src/network/protocol/wire.h writes and reads the fields
+// themselves.
 
 #pragma once
 
@@ -14,7 +14,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -38,25 +37,15 @@ inline void PutProduct(WireWriter& out, ProductFrame product) {
   out.Put(product.product);
 }
 
-// Writes `ranges`: their count, then each range's first pass and end.
-inline void PutRanges(WireWriter& out,
-                      const contract::film::PassRanges& ranges) {
-  out.Put<std::uint64_t>(ranges.ranges().size());
-  for (const contract::film::PassBatch& range : ranges.ranges()) {
-    out.Put(range.first);
-    out.Put(range.end);
-  }
-}
-
 // Writes `passes`: the count of their zones, then each zone's first image
-// tile and end, and its ranges as PutRanges writes them.
+// tile, its end and its count of passes.
 inline void PutZonePasses(WireWriter& out,
                           const contract::film::ZonePasses& passes) {
   out.Put<std::uint64_t>(passes.zones().size());
-  for (const contract::film::ZoneRanges& held : passes.zones()) {
+  for (const contract::film::ZoneCount& held : passes.zones()) {
     out.Put(held.zone.first);
     out.Put(held.zone.end);
-    PutRanges(out, held.ranges);
+    out.PutPasses(held.passes);
   }
 }
 

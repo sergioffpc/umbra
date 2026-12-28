@@ -27,7 +27,6 @@
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -39,8 +38,8 @@ namespace umbra::contract::film {
 // has asked through a new CopyRequest, and after its last pass.
 //
 // - On a render node, the frame has a FilmSchedule. The hand-off tells it of
-//   each batch, and gives the film by swap and zero. It also gives the film
-//   before the device waits for passes.
+//   the passes rendered, and gives the film by swap and zero. It also gives
+//   the film before the device waits for a zone.
 // - Without a FilmSchedule, as in the tests and benchmarks of a device, the
 //   hand-off copies the film (HostFilm::Write), and the device keeps it.
 //
@@ -51,34 +50,28 @@ namespace umbra::contract::film {
 //
 // Here `copy` copies the device film into the span it receives, as in
 // HostFilm::Write. Each copy goes with the passes it holds, in each zone.
+//
+// The passes of an image tile come in order. So the passes the host holds of
+// an image tile come before those the device film holds of it, and those
+// before the passes the device is rendering.
 class FilmHandOff {
  public:
   // Hands `host` the film of a product rendered with `frame` and laid out
-  // as `layout`. All three outlive the hand-off. A batch of passes is of the
-  // whole image of the frame's data window.
+  // as `layout`. All three outlive the hand-off.
   FilmHandOff(const product::FrameParameters& frame
                   UMBRA_LIFETIME_CAPTURE_BY_THIS,
               const FilmLayout& layout UMBRA_LIFETIME_CAPTURE_BY_THIS,
               HostFilm& host UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : frame_(&frame),
-        layout_(&layout),
-        host_(&host),
-        image_(product::WholeImageOf(frame.image.window)) {}
+      : frame_(&frame), layout_(&layout), host_(&host) {}
 
-  // The passes the device film holds in the whole image, 0 when it holds
-  // none. A pixel's own count is lower when the device dropped some of its
-  // samples.
-  [[nodiscard]] base::quantity::PassCount passes() const {
-    return held_.In(image_).passes();
+  // The passes the device film holds, in each zone. A pixel's own count is
+  // lower when the device dropped some of its samples.
+  [[nodiscard]] const ZonePasses& held() const UMBRA_LIFETIMEBOUND {
+    return held_;
   }
 
   // Whether the device film holds no pass.
   [[nodiscard]] bool IsEmpty() const { return held_.IsEmpty(); }
-
-  // Records that the device renders `batch` now, before AfterBatch records
-  // it. A device that fails before AfterBatch returns loses the batch
-  // (Lost).
-  void Rendering(PassBatch batch) { rendering_ = ZonePasses(image_, {batch}); }
 
   // Records that the device took the passes of `passes` to render, in
   // pieces, each of which Add records once rendered. A device that fails
@@ -90,27 +83,29 @@ class FilmHandOff {
   void Add(const ZonePasses& passes) {
     held_.Add(passes);
     rendering_ = Without(rendering_, passes);
-    last_ = LastBatch::kKept;
+    last_ = LastPasses::kKept;
   }
 
   // The passes lost with a device that fails: those of its device film, and
-  // of the batch it was rendering, less those the host has a copy of. Off the
-  // hot path: it allocates.
+  // those it was rendering, less those the host has a copy of. Swap and zero
+  // empties the device film as the host takes it in, so the host holds none
+  // of the passes of the device film. A copy leaves the device film whole, so
+  // the host holds the first passes of the device film. Off the hot path: it
+  // allocates.
   [[nodiscard]] LostPasses Lost() const {
     ZonePasses taken = held_;
     taken.Add(rendering_);
-    ZonePasses kept;
-    host_->Read([&kept](const FilmView& view) {
-      if (view.ranges != nullptr) {
-        kept = *view.ranges;
-      }
-    });
-    LostPasses lost{.ranges = Without(taken, kept), .finished = {}};
-    // The feed hears of a batch once it is rendered and handed off whole.
-    // So it heard of every lost pass but those of the batch in flight.
-    lost.finished = ImageTilePasses(lost.ranges) -
-                    ImageTilePasses(Without(rendering_, kept));
-    return lost;
+    if (frame_->partial_films == nullptr) {
+      host_->Read([&taken](const FilmView& view) {
+        taken = view.zones != nullptr ? Without(taken, *view.zones) : taken;
+      });
+    }
+    // The feed hears of passes once they are rendered. So it heard of every
+    // lost pass but those the device was rendering.
+    return {
+        .passes = taken,
+        .finished = ImageTilePasses(taken) - ImageTilePasses(rendering_),
+    };
   }
 
   // Tells the frame's FilmSchedule, if the frame has one, that the device
@@ -130,39 +125,14 @@ class FilmHandOff {
   [[nodiscard]] std::expected<void, base::core::Error> Answer(
       const Copier& copy) {
     served_ = Request();
-    last_ = LastBatch::kCopied;
+    last_ = LastPasses::kCopied;
     return frame_->partial_films != nullptr
                ? HandOver(copy)
                : host_->Write(*layout_, held_, copy);
   }
 
-  // Records `batch`, just rendered into the device film:
-  // 1. Counts the batch's passes.
-  // 2. Asks the frame's FilmSchedule, if the frame has one.
-  // 3. When a new copy request has been raised, copies the film with
-  //    `copy`, or hands it over. The copy answers the request.
-  // It runs between two batches, off the hot path. It allocates.
-  template <typename Copier>
-  [[nodiscard]] std::expected<void, base::core::Error> AfterBatch(
-      PassBatch batch, const Copier& copy) {
-    held_.Add(image_, {batch});
-    Schedule();
-    if (!IsAsked()) {
-      last_ = LastBatch::kKept;
-      rendering_ = ZonePasses();
-      return {};
-    }
-    // A batch whose film fails to go stays the batch rendering: its feed
-    // never heard of it.
-    std::expected<void, base::core::Error> answered = Answer(copy);
-    if (answered.has_value()) {
-      rendering_ = ZonePasses();
-    }
-    return answered;
-  }
-
   // Hands the film over with `copy` when the device is about to wait for
-  // passes (FeedIdle), so that its passes can go meanwhile. It does nothing
+  // a zone (FeedIdle), so that its passes can go meanwhile. It does nothing
   // when the film holds no pass, or without a FilmSchedule.
   template <typename Copier>
   [[nodiscard]] std::expected<void, base::core::Error> BeforeWait(
@@ -183,10 +153,10 @@ class FilmHandOff {
       return held_.IsEmpty() ? std::expected<void, base::core::Error>()
                              : HandOver(copy);
     }
-    if (last_ == LastBatch::kCopied || held_.IsEmpty()) {
+    if (last_ == LastPasses::kCopied || held_.IsEmpty()) {
       return {};
     }
-    last_ = LastBatch::kCopied;
+    last_ = LastPasses::kCopied;
     return host_->Write(*layout_, held_, copy);
   }
 
@@ -221,19 +191,16 @@ class FilmHandOff {
   const product::FrameParameters* frame_;
   const FilmLayout* layout_;
   HostFilm* host_;
-  // The zone of the whole image, of every batch of passes.
-  product::Zone image_;
   // The passes the device film holds, in each zone.
   ZonePasses held_;
-  // The passes the device took and has not rendered yet: the batch from
-  // Rendering until AfterBatch records it, or what Taking records until Add
-  // does.
+  // The passes the device took and has not rendered yet: what Taking records
+  // until Add does.
   ZonePasses rendering_;
   // The copy requests raised when the hand-off last answered.
   product::CopyRequestCount served_;
-  // Whether the film after the latest batch is copied to the host.
-  enum class LastBatch : std::uint8_t { kKept, kCopied };
-  LastBatch last_ = LastBatch::kKept;
+  // Whether the film after the latest passes added is copied to the host.
+  enum class LastPasses : std::uint8_t { kKept, kCopied };
+  LastPasses last_ = LastPasses::kKept;
 };
 
 }  // namespace umbra::contract::film

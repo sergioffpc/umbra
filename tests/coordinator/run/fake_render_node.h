@@ -68,7 +68,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
@@ -445,22 +444,22 @@ class FakeRenderNode {
 
   // Does what SendFilm does, for a partial film that holds `passes`.
   void SendFilm(std::uint32_t frame, contract::film::PassBatch passes) {
-    SendFilmOf(frame, contract::film::PassRanges{passes});
+    SendFilmOf(frame, passes.size());
   }
 
   // Does what SendFilm does, for product number `product` of the frame.
   void SendPartialFilm(std::uint32_t frame, std::uint32_t product,
                        std::uint32_t first, std::uint32_t end) {
-    SendFilmOf(frame, contract::film::PassRanges{BatchOf(first, end)}, product);
+    SendFilmOf(frame, BatchOf(first, end).size(), product);
   }
 
   // Announces a partial film of product number `index` of frame `frame`.
-  // The partial film holds the passes of `ranges`. Sends it once the
-  // coordinator node grants it.
-  void SendFilmOf(std::uint32_t frame, const contract::film::PassRanges& ranges,
+  // The partial film holds `passes` passes of each image tile of the render
+  // node's zone. Sends it once the coordinator node grants it.
+  void SendFilmOf(std::uint32_t frame, base::quantity::PassCount passes,
                   std::uint32_t index = 0) {
-    SendZonesFilm(frame, contract::film::ZonePasses(zone_, ranges),
-                  static_cast<float>(ranges.passes().Value()), index);
+    SendZonesFilm(frame, contract::film::ZonePasses(zone_, passes),
+                  static_cast<float>(passes.Value()), index);
   }
 
   // Does what SendFilmOf does, for a partial film that holds `passes`, in
@@ -510,7 +509,6 @@ class FakeRenderNode {
   void SendFilmCosting(std::uint32_t frame, contract::film::PassBatch passes,
                        ManualClock& clock, std::chrono::milliseconds cost) {
     const network::protocol::ProductFrame product = ProductFrameOf(frame);
-    const contract::film::PassRanges ranges{passes};
     EXPECT_TRUE(
         network::protocol::Send(
             *control(), network::protocol::FilmReady{.product = product})
@@ -523,18 +521,18 @@ class FakeRenderNode {
       Beat(frame);
     }
     std::vector<float> counts(pixels_,
-                              static_cast<float>(ranges.passes().Value()));
+                              static_cast<float>(passes.size().Value()));
     std::vector<float> means(pixels_ * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    EXPECT_TRUE(
-        network::protocol::SendFilm(*control(), product,
-                                    contract::film::ZonePasses(zone_, ranges),
-                                    {.counts = counts, .vars = planes})
-            .has_value());
+    EXPECT_TRUE(network::protocol::SendFilm(
+                    *control(), product,
+                    contract::film::ZonePasses(zone_, passes.size()),
+                    {.counts = counts, .vars = planes})
+                    .has_value());
   }
 
   // Announces a partial film of frame `frame` that holds passes
@@ -543,14 +541,13 @@ class FakeRenderNode {
   void SendFilmHead(std::uint32_t frame, std::uint32_t first,
                     std::uint32_t end) {
     const network::protocol::ProductFrame product = ProductFrameOf(frame);
-    const contract::film::PassRanges ranges{BatchOf(first, end)};
+    const base::quantity::PassCount passes = BatchOf(first, end).size();
     EXPECT_TRUE(
         network::protocol::Send(
             *control(), network::protocol::FilmReady{.product = product})
             .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
-    std::vector<float> counts(pixels_,
-                              static_cast<float>(ranges.passes().Value()));
+    std::vector<float> counts(pixels_, static_cast<float>(passes.Value()));
     std::vector<float> means(pixels_ * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
@@ -558,7 +555,7 @@ class FakeRenderNode {
         .channels = base::quantity::ChannelCount(4),
     }};
     network::protocol::FilmSender film(
-        product, contract::film::ZonePasses(zone_, ranges), counts, planes);
+        product, contract::film::ZonePasses(zone_, passes), counts, planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 
@@ -701,16 +698,17 @@ class FakeRenderNode {
                     .has_value());
   }
 
-  // Says that a device failed, and lost the passes `ranges` of frame `frame`'s
-  // first product (kPassesLost), of the render node's zone. The device had
-  // finished `finished` passes of them, of each image tile of the zone.
-  void Lose(std::uint32_t frame, const contract::film::PassRanges& ranges,
+  // Says that a device failed, and lost the last `passes` passes it held of
+  // each image tile of the render node's zone, of frame `frame`'s first
+  // product (kPassesLost). The device had finished `finished` passes of them,
+  // of each image tile of the zone.
+  void Lose(std::uint32_t frame, base::quantity::PassCount passes,
             std::uint32_t finished) {
     EXPECT_TRUE(network::protocol::Send(
                     *control(),
                     network::protocol::PassesLost{
                         .product = ProductFrameOf(frame, 0),
-                        .ranges = contract::film::ZonePasses(zone_, ranges),
+                        .passes = contract::film::ZonePasses(zone_, passes),
                         .finished = base::quantity::ImageTilePassTotal(
                             std::uint64_t{finished} * zone_.size().Value()),
                     })
@@ -859,13 +857,13 @@ class FakeRenderNode {
 
 // The passes of `folded`, which holds one zone. Fails the test when it holds
 // another number of zones.
-inline contract::film::PassRanges OneZone(
+inline base::quantity::PassCount OneZone(
     const contract::film::ZonePasses& folded) {
   if (folded.zones().size() != 1) {
     ADD_FAILURE() << folded.zones().size() << " zones, not one";
     return {};
   }
-  return folded.zones().front().ranges;
+  return folded.zones().front().passes;
 }
 
 // Changes a run's request before the run starts.
@@ -1038,14 +1036,15 @@ inline Passes PassesOf(const network::protocol::PassBlock& block) {
   return {block.passes.first.Value(), block.passes.end.Value()};
 }
 
-// The passes [first, end) of the image tiles [first_tile, end_tile).
+// The passes [first, end) of the image tiles [first_tile, end_tile): end −
+// first passes of each.
 inline contract::film::ZonePasses TilePasses(std::uint32_t first_tile,
                                              std::uint32_t end_tile,
                                              std::uint32_t first,
                                              std::uint32_t end) {
   return {{.first = base::quantity::ImageTileIndex(first_tile),
            .end = base::quantity::ImageTileIndex(end_tile)},
-          contract::film::PassRanges{BatchOf(first, end)}};
+          BatchOf(first, end).size()};
 }
 
 }  // namespace umbra::coordinator::run::scripted

@@ -369,7 +369,7 @@ struct FilmHead {
   ProductFrame product;
   // The passes the film holds, in each zone
   // (include/umbra/contract/film/zone_passes.h).
-  contract::film::ZonePasses ranges;
+  contract::film::ZonePasses passes;
   // How many floats the count plane and the vars' planes hold together. The
   // chunks that follow carry them, so the last chunk is the one that reaches
   // this number.
@@ -391,7 +391,7 @@ struct PassesLost {
   // The product frame.
   ProductFrame product;
   // The passes lost, in each zone.
-  contract::film::ZonePasses ranges;
+  contract::film::ZonePasses passes;
   // How many of the lost passes the device had finished, as passes of image
   // tiles. The heartbeats counted them, so the coordinator node takes them off
   // the progress.
