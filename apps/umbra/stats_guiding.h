@@ -12,8 +12,8 @@
 //     learning: 2.41 s (0.4%)
 //     render: 8 min 58 s (98.9%)
 //   Guiding: on
-//     trace: 2.18 s, 8 passes, 1 camera, render node 1 (render-01)
-//     train: 160 ms, 2 rounds, 4.1M samples
+//     trace: 2.18 s, 16 passes of 960 × 402, 1 camera, render node 1 (rn01)
+//     train: 320 ms, 4 rounds, 8.2M samples
 //     field: 214 regions, 616 KiB, sent to 3 render nodes in 70 ms
 //
 // An unguided frame shows one line, with the reason: "Guiding: off,

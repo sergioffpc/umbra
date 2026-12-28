@@ -13,6 +13,7 @@
 //          ◀── kField, kField, ... ───────  the field for round 1
 //          ◀── kLearn, round 1 ───────────
 //          ─── kSamples, kSamples, ... ──▶  trains
+//                     ...                   up to the last round
 //   every render node ◀── kField, kField, ... the field for the render
 //
 // In a run with a display, the own render node also sends each camera's

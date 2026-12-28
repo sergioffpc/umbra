@@ -115,9 +115,9 @@ Each frame starts with a **learning phase**. It renders a small image of the sam
 scene through the same camera, and keeps the samples of its bounces:
 
 ```text
- learning phase (960 × 540)                      image (3840 × 2160)
- trace ─▶ train ─▶ trace ─▶ train ─▶ field ─▶    passes 0 to N, guided
- └─ round 1 ────┘  └─ round 2 ────┘
+ learning phase (960 × 540)                               image (3840 × 2160)
+ trace ─▶ train ─▶ trace ─▶ train ─▶ … ─▶ field ─▶    passes 0 to N, guided
+ └─ round 1 ────┘  └─ round 2 ────┘  rounds 3 and 4
 ```
 
 - **The coordinator's own render node traces**, the one that `umbra render` starts
@@ -125,14 +125,24 @@ scene through the same camera, and keeps the samples of its bounces:
   that came from there, the density of the direction, and the distance.
 - **The coordinator trains the field** from those samples. It needs no scene for
   that, so docs/adr/0035-only-the-render-node-renders.md stands.
-- **Round 1 is not guided. Round 2 is guided by the field of round 1**, so it finds
-  more of the light that is hard to find.
+- **Round 1 is not guided. Each round after it is guided by the field of the
+  rounds before**, so it finds more of the light that is hard to find.
+- **The field reaches a little past its samples.** Its box is the box of round
+  1's samples, grown on every side by 1% of its diagonal. A sample lies a hair
+  off its surface, and a bounce asks the field at the surface itself. Without
+  the margin, the walls, the floor and the ceiling of a room, which bound the
+  samples, fall outside the field and are not guided.
 - **The field does not change during the frame.** The coordinator sends it to
   every render node, also to one that joins later. Every pass is guided, the first
   ones too.
 - **A small image is enough**, since the field describes regions of the scene, and
-  not pixels. It starts at 1 pixel in 16 and 4 passes a round. At 4K, both rounds
-  cost about half a pass of the full image.
+  not pixels. It has 1 pixel in 16, and each round traces it 4 times, in 4
+  rounds. At 4K, the phase takes 2 to 4 s, the time of 3 to 6 guided passes of
+  the full image.
+- **These numbers are fixed**, and not a share of the frame's passes. The phase
+  holds every render node of the frame, so a share would cost more the more
+  render nodes a frame has. And the field learns most of what it can from few
+  samples.
 - **The display shows the small image, enlarged, until the image tiles arrive.** So
   the whole frame is seen early. The small image goes nowhere else: not into the film,
   the checkpoint or a file.
@@ -332,6 +342,12 @@ tiles on demand.
   But the samples would cross the network, and have to be put in order. On 3 equal
   render nodes, the wait is about 0.15% of a render of 1024 passes, by estimate and
   without the training itself.
+- **A learning phase that is a share of the frame's passes**, 1% or 2% of them.
+  A frame of 1024 passes would learn on 10 to 20 passes of the full image, 10
+  to 20 times what it learns on now. In the room, that takes 40 to 80 s: 5% to
+  10% of the render on one render node, and a third to a half of it on 10,
+  which all wait. It lowers the noise of a pass by 2% more. Traced as more
+  passes a round, its samples hold 6 to 12 GiB on the coordinator node.
 - **A render node started for the learning phase alone, under `none`.** It would
   open the scene once more, on a machine that was asked not to render.
 - **More sweeps**, with stops at 16, 64 and 256 passes or at 16, 32, 64 and 128.
@@ -411,7 +427,26 @@ tiles on demand.
   and the noise of their images then differs, while the mean is the same.
 - A guided run may resume with `none,cpu`. The rest of its frame is then not
   guided.
-- #1448 measures the pixels, the passes and the rounds of the learning phase.
+- **Guiding pays in few scenes, at equal time.** #1448 measured it on a CPU of
+  32 cores, at 4K, against `umbra:pathGuiding = false`:
+
+  | scene                         | noise of a pass | time of a pass | noise at equal time, 64 / 256 / 1024 passes |
+  | ----------------------------- | --------------- | -------------- | ------------------------------------------- |
+  | the sunlit room of examples/  | 11% less        | 1.90 times     | 83% / 72% / 69% more                        |
+  | ALab                          | 10% less        | 1.07 times     | the same / 3% less / 3% less                |
+  | the Moana Island Scene, sunlit | 11% more       | 1.01 times     | 17% / 14% / 13% more                        |
+
+  A guided bounce asks the field at each bounce, and its time is what keeps the
+  room from gaining. In the Moana Island Scene, the sun lights almost every
+  surface directly, and the bounces that the field takes from the material find
+  less. Guiding is on unless a stage turns it off, and these figures leave that
+  default to be decided.
+- **A larger learning phase lowers the noise of a pass a little.** In the room,
+  16 times the samples lower it by 2% more, and take a minute and 12 GiB on the
+  coordinator node, which holds 60 to 155 bytes for each sample of a round. In
+  ALab, 8 rounds lower it by 3% more than 4 rounds, and take 2 s more. At equal
+  time, 8 rounds instead of 4 give the room 5% more noise at 64 passes and 1%
+  less at 1024, and give ALab the same noise at 64 passes and 4% less at 1024.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.
 - **The CPU of a machine with a GPU no longer helps a render on GPUs.** ADR 0078

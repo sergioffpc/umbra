@@ -18,8 +18,10 @@
 //
 //   awaiting  the own render node commits the frame ─▶ kLearn, round 0
 //   tracing   its round's last kSamples comes        ─▶ trains on a thread
-//   training  round 0 trained ─▶ kField for round 1, kLearn round 1: tracing
-//             round 1 trained ─▶ kField for the render, to every render node
+//   training  round r trained ─▶ kField for round r + 1, kLearn round r + 1:
+//             tracing
+//             the last round trained ─▶ kField for the render, to every
+//             render node
 //   done      the block requests are answered; a render node that joins
 //             later is sent the field after the frame
 //
@@ -237,7 +239,8 @@ class FrameLearning {
   GuidingReport report_;
   // When the round traced started.
   std::chrono::steady_clock::time_point tracing_;
-  // The field, made from round 0's samples, refined by round 1's. The
+  // The field, made from round 0's samples, refined by each round's after it.
+  // The
   // training thread alone uses it while it runs.
   std::optional<base::bridge::openpgl::Field> field_;
   // The field of the render, once it has gone out, for the render nodes that

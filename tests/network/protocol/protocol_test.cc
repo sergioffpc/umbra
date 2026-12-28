@@ -320,7 +320,8 @@ TEST(ProtocolTest, ARoundToLearnReadsBackAsSent) {
                   .has_value());
   ASSERT_TRUE(Send(*pair.coordinator_node,
                    LearnRound{.frame = FrameIndex(5),
-                              .round = contract::pass::RoundIndex(2),
+                              .round = contract::pass::RoundIndex(
+                                  contract::pass::kLearningRounds.Value()),
                               .products = {ProductIndex(0)}})
                   .has_value());
 

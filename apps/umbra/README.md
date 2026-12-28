@@ -514,7 +514,13 @@ A path picks the direction of each bounce from the material alone. In a room
 lit through a small window, few bounces find the window, and the image is
 grainy. **Path guiding** learns, at the start of each frame, from which
 directions light reaches each part of the scene, and sends more bounces that
-way. The image converges to the same result, with less noise.
+way. The image converges to the same result, with less noise in each pass.
+
+A guided pass takes longer than an unguided one, since each bounce asks the
+field, and each frame waits for its learning phase. So guiding pays where it
+saves more noise than that time would: compare a render with it and one
+without, at equal time, and turn it off where it does not pay. A scene lit
+mostly by the sun or the sky, directly, gains least.
 
 What a frame learns is its **guiding field**. Each frame learns it in a
 **learning phase**, before any pass of its image:
@@ -524,7 +530,7 @@ What a frame learns is its **guiding field**. Each frame learns it in a
    frame's products: 1 pixel in 16, 4 passes. Each bounce of its paths gives
    a light sample.
 2. The coordinator node trains the field from the samples.
-3. The two steps run again, the paths now guided by the first field.
+3. The two steps run 3 times more, the paths guided by the field so far.
 4. The coordinator node sends the field to every render node, also to one
    that joins later. Every pass of the frame renders with it.
 
@@ -1275,8 +1281,8 @@ enlarged to the size of the product: each of its pixels covers 4 × 4 pixels.
 It shows the whole frame, blocky and noisy, before any pass of the frame's own
 image. Each product shows the small image of its camera, in its color vars
 alone; the other vars stay black until the frame's own pixels arrive. The
-small image is shown after each round of the learning phase, the second time
-with less noise. The frame's own pixels then replace it as they arrive, and
+small image is shown after each round of the learning phase, with less noise
+each time. The frame's own pixels then replace it as they arrive, and
 none of it is left once every pixel has its samples. A frame without guiding
 has no such image, and a run without `--display` keeps no pixel of it.
 

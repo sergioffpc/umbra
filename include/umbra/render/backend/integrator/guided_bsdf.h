@@ -111,6 +111,8 @@ namespace umbra::render::backend::integrator {
 // then carries at most twice what it would carry with the BSDF alone, so a
 // field that points the wrong way costs some noise, and no more. It is the
 // share with which Müller, Gross and Novák start (see the file's description).
+// In the sunlit room of examples/, a quarter and three quarters give more
+// noise than one half.
 inline constexpr density::Probability kGuidedShare(0.5F);
 
 // The random numbers of a bounce that a guiding field may draw, each spread

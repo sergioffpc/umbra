@@ -1175,7 +1175,7 @@ _Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
 
 **Learning phase**:
 A learning phase starts each guided frame. The coordinator node's own render
-node traces small images of the frame through each camera, in two rounds, and
+node traces small images of the frame through each camera, in a few rounds, and
 the coordinator node trains the frame's guiding field on their light samples.
 Every render node then renders the frame with that field. A display shows the
 small images, enlarged, until the frame's own pixels replace them.

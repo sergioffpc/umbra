@@ -2181,6 +2181,7 @@ The two exchange few things:
                                   ◄────  kSamples … : light samples
    train; kField … ; kLearn: 1    ────►  trace again, guided
                                   ◄────  kSamples …
+   … up to the last round
    train; kField … to every
      render node                  ────►  hold the field
                                   ◄────  kBlockRequest: more passes

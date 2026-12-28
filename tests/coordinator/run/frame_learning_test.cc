@@ -9,7 +9,7 @@
 // above a floor, so that the field that the coordinator node trains has light
 // to learn. The checks:
 //
-// - The own render node traces two rounds, and every render node gets the
+// - The own render node traces four rounds, and every render node gets the
 //   field before any pass. A render node that joins later gets it too.
 // - Samples with no light render the frame unguided.
 // - Losing the own render node while it learns fails the run; a suspend or a
@@ -130,27 +130,30 @@ void RenderEveryPass(FakeRenderNode& node, std::uint32_t samples) {
   }
 }
 
-// Plays the own render node through both rounds of frame 0 with `samples`,
-// and returns the field of the render that it gets.
-std::optional<network::protocol::FieldMessage> LearnBothRounds(
+// Plays the own render node through every round of frame 0 with `samples`,
+// and returns the field of the render that it gets. Each round but the last
+// gets a field to learn with.
+std::optional<network::protocol::FieldMessage> LearnEveryRound(
     FakeRenderNode& own, const std::vector<LightSample>& samples) {
-  const auto round0 = own.AwaitLearn();
-  EXPECT_TRUE(round0.has_value());
-  if (!round0.has_value()) {
-    return std::nullopt;
+  for (std::uint32_t round = 0; round < contract::pass::kLearningRounds.Value();
+       ++round) {
+    const auto learn = own.AwaitLearn();
+    EXPECT_TRUE(learn.has_value());
+    if (!learn.has_value()) {
+      return std::nullopt;
+    }
+    EXPECT_EQ(learn->round, contract::pass::RoundIndex(round));
+    EXPECT_EQ(learn->products, std::vector{base::quantity::ProductIndex(0)});
+    // The run has no display, so the round sends no small image.
+    EXPECT_EQ(learn->images, contract::pass::ImageUse::kNone);
+    own.SendSamples(0, round, samples);
+    if (round + 1 == contract::pass::kLearningRounds.Value()) {
+      break;
+    }
+    const auto learning = own.AwaitField();
+    EXPECT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning &&
+                !learning->bytes.empty());
   }
-  EXPECT_EQ(round0->round, contract::pass::RoundIndex(0));
-  EXPECT_EQ(round0->products, std::vector{base::quantity::ProductIndex(0)});
-  // The run has no display, so the round sends no small image.
-  EXPECT_EQ(round0->images, contract::pass::ImageUse::kNone);
-  own.SendSamples(0, 0, samples);
-  const auto learning = own.AwaitField();
-  EXPECT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning &&
-              !learning->bytes.empty());
-  const auto round1 = own.AwaitLearn();
-  EXPECT_TRUE(round1.has_value() &&
-              round1->round == contract::pass::RoundIndex(1));
-  own.SendSamples(0, 1, samples);
   return own.AwaitField();
 }
 
@@ -172,10 +175,10 @@ class FrameLearningTest : public testing::Test {
   }
 };
 
-// The own render node traces two rounds, and both render nodes get the field
+// The own render node traces four rounds, and both render nodes get the field
 // of the render before a pass: the other render node's request waits until
 // then. The learning phase counts apart from the render phase, and shows in
-// the progress as a phase of eight passes, before the product's line.
+// the progress as a phase of sixteen passes, before the product's line.
 TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const ProgressCapture shown;
   CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
@@ -191,7 +194,7 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   other.AskOnly(0);
   EXPECT_TRUE(other.StaysQuiet());
 
-  const auto field = LearnBothRounds(own, FloorSamples(1.0F));
+  const auto field = LearnEveryRound(own, FloorSamples(1.0F));
 
   ASSERT_TRUE(field.has_value());
   EXPECT_EQ(field->use, FieldUse::kRendering);
@@ -210,11 +213,11 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   ASSERT_EQ(figures->frames.size(), 1U);
   const GuidingReport& guiding = figures->frames.front().guiding;
   EXPECT_EQ(guiding.outcome, GuidingOutcome::kGuided);
-  EXPECT_EQ(guiding.samples.Value(), 2 * kSamples);
+  EXPECT_EQ(guiding.samples.Value(), 4 * kSamples);
   EXPECT_EQ(guiding.render_node, base::identity::RenderNodeId{1});
   EXPECT_EQ(guiding.cameras.Value(), 1U);
-  EXPECT_EQ(guiding.rounds.Value(), 2U);
-  EXPECT_EQ(guiding.passes.Value(), 8U);
+  EXPECT_EQ(guiding.rounds.Value(), 4U);
+  EXPECT_EQ(guiding.passes.Value(), 16U);
   // The small image of the 2 × 2 image: 1 pixel in 4 across and down,
   // rounded up.
   ASSERT_EQ(guiding.images.size(), 1U);
@@ -231,9 +234,9 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   ASSERT_EQ(events.size(), 2U);
   EXPECT_EQ(events.front().kind, ProgressEvent::Kind::kBegan);
   EXPECT_EQ(events.back().kind, ProgressEvent::Kind::kFinished);
-  EXPECT_EQ(events.back().done, 8U);
+  EXPECT_EQ(events.back().done, 16U);
   ASSERT_EQ(events.back().sizes.size(), 3U);
-  EXPECT_EQ(events.back().sizes.front(), "8192 samples");
+  EXPECT_EQ(events.back().sizes.front(), "16384 samples");
   // The product's line begins after the learning phase's ends, so that its
   // time leaves the phase out.
   const std::vector<ProgressEvent> all = shown.Events();
@@ -259,7 +262,7 @@ TEST_F(FrameLearningTest, TheFieldAnswersOnTheSurfacesAtTheEdgeOfItsSamples) {
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
   ASSERT_EQ(own.AwaitFrame(), 0U);
-  const auto field = LearnBothRounds(own, FloorSamples(1.0F, 1e-4F));
+  const auto field = LearnEveryRound(own, FloorSamples(1.0F, 1e-4F));
   ASSERT_TRUE(field.has_value());
   const auto arrays = render::backend::guiding::FieldArrays::Read(
       field->bytes, base::bridge::openpgl::kLargestKappa);
@@ -288,7 +291,7 @@ TEST_F(FrameLearningTest, ARenderNodeThatJoinsLaterGetsTheField) {
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
   ASSERT_EQ(own.AwaitFrame(), 0U);
-  const auto field = LearnBothRounds(own, FloorSamples(1.0F));
+  const auto field = LearnEveryRound(own, FloorSamples(1.0F));
   ASSERT_TRUE(field.has_value());
 
   FakeRenderNode late(run, 1, 0, "render-02");
@@ -407,7 +410,7 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
   ASSERT_EQ(own.AwaitFrame(), 0U);
-  ASSERT_TRUE(LearnBothRounds(own, FloorSamples(1.0F)).has_value());
+  ASSERT_TRUE(LearnEveryRound(own, FloorSamples(1.0F)).has_value());
 
   RenderEveryPass(own, 2);
   EXPECT_TRUE(own.NextBlock().IsEmpty());
