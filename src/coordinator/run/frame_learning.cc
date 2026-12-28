@@ -185,6 +185,7 @@ FrameLearning::FrameLearning(base::quantity::FrameIndex frame,
                 : std::string("Learning light")),
       cameras_(std::move(cameras.products)),
       images_(cameras.images),
+      windows_(std::move(cameras.windows)),
       awaited_(&awaited) {
   report_.outcome = guiding;
   if (guiding == GuidingOutcome::kGuided && !cameras_.empty()) {
@@ -207,6 +208,7 @@ void FrameLearning::Committed(Member& member, Members& members) {
   report_.render_node = own_;
   report_.cameras =
       base::quantity::ProductCount(static_cast<std::uint32_t>(cameras_.size()));
+  report_.images = windows_;
   started_ = std::chrono::steady_clock::now();
   progress_ = std::make_unique<base::diagnostic::ProgressPhase>(
       name_, "passes",

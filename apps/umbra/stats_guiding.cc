@@ -6,12 +6,16 @@
 
 #include "stats_guiding.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "stats_fields.h"
 #include "stats_files.h"
@@ -44,13 +48,60 @@ bool IsGuided(const Value& guiding) {
   return value != nullptr && *value;
 }
 
+// `value` as a whole number that is not negative, or none.
+std::optional<std::uint64_t> WholeOf(const Value& value) {
+  const auto* const whole = std::get_if<std::uint64_t>(&value.data());
+  return whole != nullptr ? std::optional(*whole) : std::nullopt;
+}
+
+// The size of `image`, an array of its width and its height: "960 × 402".
+// None when it is not such an array.
+std::optional<std::string> SizeOf(const Value& image) {
+  const auto* const size =
+      std::get_if<base::bridge::json::Array>(&image.data());
+  if (size == nullptr || size->size() != 2) {
+    return std::nullopt;
+  }
+  const auto width = WholeOf(size->front());
+  const auto height = WholeOf(size->back());
+  if (!width.has_value() || !height.has_value()) {
+    return std::nullopt;
+  }
+  return std::format("{} × {}", *width, *height);
+}
+
+// The sizes of the small images of `guiding`: " of 960 × 402", or " of
+// 960 × 402 and 480 × 270" for two cameras. Empty for a stats file that does
+// not hold them.
+std::string ImagesText(const Value& guiding) {
+  std::vector<std::string> sizes;
+  for (const Value& image : Elements(guiding, "images")) {
+    std::optional<std::string> size = SizeOf(image);
+    if (!size.has_value()) {
+      return {};
+    }
+    sizes.push_back(*std::move(size));
+  }
+  if (sizes.empty()) {
+    return {};
+  }
+  std::string text = " of " + sizes.front();
+  for (std::size_t index = 1; index < sizes.size(); ++index) {
+    text += index + 1 == sizes.size() ? " and " : ", ";
+    text += sizes.at(index);
+  }
+  return text;
+}
+
 // The trace line of `guiding`, in the frame of `report`.
 std::string TraceLine(const Value& report, const Value& guiding) {
   const std::uint64_t node = Count(guiding, "render_node").value_or(0);
   const std::string_view host = HostOf(report, node);
+  const std::string passes =
+      CountPart(Count(guiding, "passes"), "pass", "passes");
   return Joined({
       DurationPart(TimeOf(guiding, "trace_seconds")),
-      CountPart(Count(guiding, "passes"), "pass", "passes"),
+      passes.empty() ? passes : passes + ImagesText(guiding),
       CountPart(Count(guiding, "cameras"), "camera", "cameras"),
       host.empty() ? std::format("render node {}", node)
                    : std::format("render node {} ({})", node, host),

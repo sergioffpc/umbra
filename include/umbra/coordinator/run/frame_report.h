@@ -91,6 +91,7 @@
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -253,6 +254,9 @@ struct GuidingReport {
   base::quantity::ProductCount cameras;
   contract::pass::RoundCount rounds;
   base::quantity::PassCount passes;
+  // The pixels of each camera's small image, its data window, in the order
+  // of the cameras.
+  std::vector<contract::product::PixelWindow> images;
   // The light samples that the coordinator node trained the field on, over
   // every round.
   contract::pass::LightSampleCount samples;

@@ -10,15 +10,18 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/contract/metric/report_json.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/coordinator/run/frame_report.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
+using ::umbra::base::bridge::json::Array;
 using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
 using ::umbra::contract::metric::SecondsOf;
@@ -27,6 +30,14 @@ using ::umbra::contract::metric::SecondsOf;
 bool HasLearned(const GuidingReport& guiding) {
   return guiding.outcome == GuidingOutcome::kGuided ||
          guiding.outcome == GuidingOutcome::kNoLight;
+}
+
+// The width and the height of each of `images`: [[960, 402]].
+Value SizesOf(const std::vector<contract::product::PixelWindow>& images) {
+  return contract::metric::ArrayOf(
+      images, [](const contract::product::PixelWindow& image) {
+        return Value(Array{Value(image.width()), Value(image.height())});
+      });
 }
 
 // `value` when the frame of `guiding` had a learning phase, and null
@@ -94,6 +105,7 @@ Object GuidingLineOf(const GuidingReport& guiding) {
       {.name = "cameras", .value = IfLearned(guiding, guiding.cameras)},
       {.name = "rounds", .value = IfLearned(guiding, guiding.rounds)},
       {.name = "passes", .value = IfLearned(guiding, guiding.passes)},
+      {.name = "images", .value = IfLearned(guiding, SizesOf(guiding.images))},
       {.name = "samples", .value = IfLearned(guiding, guiding.samples)},
       {.name = "regions", .value = IfLearned(guiding, guiding.regions)},
       {.name = "field_bytes", .value = IfLearned(guiding, guiding.field_bytes)},

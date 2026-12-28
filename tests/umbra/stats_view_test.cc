@@ -223,6 +223,7 @@ constexpr std::string_view kGuided =
     R"(,"guiding":{"guided":true,"off_reason":null,"seconds":0.5,)"
     R"("trace_seconds":0.375,"train_seconds":0.0625,"send_seconds":0.007,)"
     R"("render_node":1,"cameras":1,"rounds":2,"passes":8,)"
+    R"("images":[[960,402]],)"
     R"("samples":4100000,"regions":214,"field_bytes":629145,"sent_to":3})";
 
 // The "guiding" object of a frame whose run had no render node of its own.
@@ -247,7 +248,8 @@ TEST(StatsViewTest, AGuidedFrameShowsItsLearningPhase) {
       << *text;
   EXPECT_TRUE(text->contains(
       "Guiding: on\n"
-      "  trace: 375 ms, 8 passes, 1 camera, render node 1 (render-01)\n"
+      "  trace: 375 ms, 8 passes of 960 × 402, 1 camera, render node 1 "
+      "(render-01)\n"
       "  train: 63 ms, 2 rounds, 4,100,000 samples\n"
       "  field: 214 regions, 614 KiB, sent to 3 render nodes in 7 ms\n"))
       << *text;

@@ -29,6 +29,8 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -38,6 +40,7 @@
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 
@@ -268,6 +271,10 @@ TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
       .cameras = base::quantity::ProductCount(1),
       .rounds = contract::pass::RoundCount(2),
       .passes = base::quantity::PassCount(8),
+      .images = {contract::product::PixelWindow{
+          .first = base::math::Point2i<base::math::Raster>(0, 0),
+          .end = base::math::Point2i<base::math::Raster>(960, 402),
+      }},
       .samples = contract::pass::LightSampleCount(4'100'000),
       .regions = base::bridge::openpgl::RegionCount(214),
       .field_bytes = base::quantity::Bytes(629'145),
@@ -282,6 +289,7 @@ TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
                        R"("seconds":2.5,"trace_seconds":2.0,)"
                        R"("train_seconds":0.25,"send_seconds":0.125,)"
                        R"("render_node":1,"cameras":1,"rounds":2,"passes":8,)"
+                       R"("images":[[960,402]],)"
                        R"("samples":4100000,"regions":214,)"
                        R"("field_bytes":629145,"sent_to":3})"),
             std::string::npos)

@@ -215,6 +215,11 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   EXPECT_EQ(guiding.cameras.Value(), 1U);
   EXPECT_EQ(guiding.rounds.Value(), 2U);
   EXPECT_EQ(guiding.passes.Value(), 8U);
+  // The small image of the 2 × 2 image: 1 pixel in 4 across and down,
+  // rounded up.
+  ASSERT_EQ(guiding.images.size(), 1U);
+  EXPECT_EQ(guiding.images.front().width(), 1);
+  EXPECT_EQ(guiding.images.front().height(), 1);
   EXPECT_GT(guiding.regions.Value(), 0U);
   EXPECT_EQ(guiding.field_bytes.Value(), field->bytes.size());
   EXPECT_EQ(guiding.sent_to.Value(), 2U);

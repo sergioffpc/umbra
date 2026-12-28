@@ -74,6 +74,8 @@
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/metric/peak_rss.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/image.h"
+#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/cluster_map.h"
@@ -93,8 +95,23 @@ namespace {
 LearningCameras CamerasToLearn(
     const RunRequest& request,
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
+  std::vector<base::quantity::ProductIndex> products =
+      CamerasOf(product_frames);
+  std::vector<contract::product::PixelWindow> windows;
+  windows.reserve(products.size());
+  for (const base::quantity::ProductIndex index : products) {
+    const contract::product::RenderProduct& product =
+        product_frames.at(index.Position())->product;
+    windows.push_back(
+        contract::pass::LearningImage({
+                                          .resolution = product.resolution,
+                                          .window = product.window,
+                                      })
+            .window);
+  }
   return {
-      .products = CamerasOf(product_frames),
+      .products = std::move(products),
+      .windows = std::move(windows),
       .images = request.display != nullptr ? contract::pass::ImageUse::kDisplay
                                            : contract::pass::ImageUse::kNone,
   };

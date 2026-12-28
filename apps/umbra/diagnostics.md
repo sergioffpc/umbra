@@ -678,6 +678,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `guiding.trace_seconds`, `guiding.train_seconds`, `guiding.send_seconds` | Of `guiding.seconds`, the time that the own render node traced the small images, the time that the coordinator node trained the field, and the time it took to send the field to every render node, each over every round. The rest is the time that messages took between them. |
 | `guiding.render_node` | The number of the render node that traced: the coordinator node's own. |
 | `guiding.cameras`, `guiding.rounds`, `guiding.passes` | The cameras traced through, the rounds, and the passes of the small images over every round and camera. |
+| `guiding.images` | The width and the height in pixels of each camera's small image, the pixels it traced: `[[960, 402]]`. `umbra stats` shows the passes alone when it is absent. |
 | `guiding.samples` | The light samples the field trained on, over every round. |
 | `guiding.regions`, `guiding.field_bytes` | The regions of the field, and its size. |
 | `guiding.sent_to` | The render nodes the field went to as the phase ended. One that joined later got it too, and is not counted. |

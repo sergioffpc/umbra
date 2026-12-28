@@ -58,6 +58,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -93,6 +94,9 @@ void WarnIfNoneLearns(const RunRequest& request,
 struct LearningCameras {
   // Of the products of each camera prim, the one traced (CamerasOf).
   std::vector<base::quantity::ProductIndex> products;
+  // The data window of the small image of each of `products`, in their
+  // order (contract::pass::LearningImage).
+  std::vector<contract::product::PixelWindow> windows;
   // Whether the own render node sends the small images: in a run with a
   // display.
   contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
@@ -214,6 +218,8 @@ class FrameLearning {
   std::string name_;
   std::vector<base::quantity::ProductIndex> cameras_;
   contract::pass::ImageUse images_;
+  // The data window of the small image of each camera.
+  std::vector<contract::product::PixelWindow> windows_;
   const RenderNodeAwaited* awaited_;
   Stage stage_ = Stage::kOff;
   // The round traced or trained.
