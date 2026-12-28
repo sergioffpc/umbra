@@ -6,8 +6,8 @@
 // What the device renders. Every pixel is the mean of many samples, and each
 // sample is one path of light (src/render/backend/integrator/README.md). One
 // sample of every pixel is a sample pass. The devices of a render share the
-// work of a product in blocks: a zone, a run of the image's image tiles, and
-// some passes of each of them (include/umbra/contract/pass/zone_feed.h). The
+// work of a product in zones: runs of the image's image tiles, with the passes
+// left of each of them (include/umbra/contract/pass/zone_feed.h). The
 // device takes the mean of each image tile's samples into its device film,
 // which holds the mean of all the samples that it has rendered
 // (include/umbra/render/backend/pixel/accumulation.h). The device hands its
@@ -19,8 +19,8 @@
 // along the path that the frame parameters choose
 // (include/umbra/contract/product/image_tiles.h). A zone is a run of
 // consecutive numbers. Each thread of the device takes the next image tile of
-// the blocks the device holds, and renders it through all the passes of its
-// block. Then it takes the next one (src/device/cpu/zone_render.h). Along a
+// the zones the device holds, and renders it through all the passes of its
+// zone. Then it takes the next one (src/device/cpu/zone_render.h). Along a
 // Hilbert path, consecutive image tiles are neighbors, so the threads render a
 // compact patch of the image at a time:
 //
@@ -218,9 +218,9 @@ void StartProduct(RenderState& state,
                   const contract::product::FrameParameters& frame,
                   std::string_view name);
 
-// Where a device takes its blocks of passes from, and records them.
+// Where a device takes its zones from, and records them.
 struct BatchSource {
-  // The counter every device of the product takes blocks from.
+  // The counter every device of the product takes zones from.
   contract::pass::ImageTileCounter* counter;
   // The device's own log of what it renders.
   contract::pass::BatchLog* log;

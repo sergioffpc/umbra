@@ -43,24 +43,24 @@ product::Zone ImageOf(std::uint32_t image_tiles) {
 TEST(ImageTileCounterTest, HandsOutZonesOfTheSizeAsked) {
   ImageTileCounter passes(SampleCount(32));
   const product::Zone image = ImageOf(600);
-  std::vector<TakenZone> blocks;
+  std::vector<TakenZone> zones;
   EXPECT_FALSE(passes.HasHandedOutEveryImageTile());
-  for (TakenZone block = passes.TryTakeZone(
+  for (TakenZone taken = passes.TryTakeZone(
            image, {.image_tiles = product::kGpuZoneImageTiles});
-       !block.IsEmpty();
-       block = passes.TryTakeZone(
+       !taken.IsEmpty();
+       taken = passes.TryTakeZone(
            image, {.image_tiles = product::kGpuZoneImageTiles})) {
-    blocks.push_back(block);
+    zones.push_back(taken);
   }
 
   EXPECT_TRUE(passes.HasHandedOutEveryImageTile());
-  ASSERT_EQ(blocks.size(), 3U);
-  EXPECT_EQ(blocks.at(0).zone.end, ImageTileIndex(256));
-  EXPECT_EQ(blocks.at(1).zone.first, ImageTileIndex(256));
-  EXPECT_EQ(blocks.at(2).zone.first, ImageTileIndex(512));
-  EXPECT_EQ(blocks.at(2).zone.end, ImageTileIndex(600));
-  EXPECT_EQ(blocks.at(2).passes.first, PassIndex(0));
-  EXPECT_EQ(blocks.at(2).passes.end, PassIndex(32));
+  ASSERT_EQ(zones.size(), 3U);
+  EXPECT_EQ(zones.at(0).zone.end, ImageTileIndex(256));
+  EXPECT_EQ(zones.at(1).zone.first, ImageTileIndex(256));
+  EXPECT_EQ(zones.at(2).zone.first, ImageTileIndex(512));
+  EXPECT_EQ(zones.at(2).zone.end, ImageTileIndex(600));
+  EXPECT_EQ(zones.at(2).passes.first, PassIndex(0));
+  EXPECT_EQ(zones.at(2).passes.end, PassIndex(32));
 }
 
 // Devices that take at once take no image tile twice. Two devices that take
@@ -70,10 +70,10 @@ TEST(ImageTileCounterTest, HandsOutEachImageTileOnce) {
   const product::Zone image = ImageOf(4);
   const ZoneLimit one{.image_tiles = ImageTileCount(1)};
   std::vector<ImageTileIndex> firsts;
-  for (TakenZone block = passes.TryTakeZone(image, one); !block.IsEmpty();
-       block = passes.TryTakeZone(image, one)) {
-    EXPECT_EQ(block.zone.size(), ImageTileCount(1));
-    firsts.push_back(block.zone.first);
+  for (TakenZone taken = passes.TryTakeZone(image, one); !taken.IsEmpty();
+       taken = passes.TryTakeZone(image, one)) {
+    EXPECT_EQ(taken.zone.size(), ImageTileCount(1));
+    firsts.push_back(taken.zone.first);
   }
 
   EXPECT_EQ(firsts, (std::vector<ImageTileIndex>{
@@ -88,9 +88,9 @@ TEST(ImageTileCounterTest, SaysTheWorkLeftAtHand) {
   ImageTileCounter passes(SampleCount(8));
   const product::Zone image = ImageOf(10);
   EXPECT_EQ(passes.WorkAtHand(image), base::quantity::ImageTilePassTotal(80));
-  const TakenZone block =
+  const TakenZone taken =
       passes.TryTakeZone(image, {.image_tiles = ImageTileCount(3)});
-  EXPECT_EQ(block.zone.size(), ImageTileCount(3));
+  EXPECT_EQ(taken.zone.size(), ImageTileCount(3));
   EXPECT_EQ(passes.WorkAtHand(image), base::quantity::ImageTilePassTotal(56));
 }
 

@@ -125,16 +125,16 @@ bool EndsOn(FakeRenderNode& node) {
 }
 
 // Has `node` render every pass of frame 0, of `samples` passes, asking
-// for each block.
+// for each zone.
 void RenderEveryPass(FakeRenderNode& node, std::uint32_t samples) {
   for (std::uint32_t folded = 0; folded < samples;) {
-    const scripted::Passes block = node.Ask(0);
-    if (block.first >= block.second) {
-      ADD_FAILURE() << "no block";
+    const scripted::Passes taken = node.Ask(0);
+    if (taken.first >= taken.second) {
+      ADD_FAILURE() << "no taken";
       return;
     }
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
+    node.SendFilm(0, taken.first, taken.second);
+    folded += taken.second - taken.first;
   }
 }
 
@@ -210,10 +210,10 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const auto others = other.AwaitField();
   ASSERT_TRUE(others.has_value());
   EXPECT_EQ(others->bytes, field->bytes);
-  const contract::film::PassBatch block = other.NextZone();
-  ASSERT_FALSE(block.IsEmpty());
-  other.SendFilm(0, block);
-  RenderEveryPass(other, 2 - block.size().Value());
+  const contract::film::PassBatch taken = other.NextZone();
+  ASSERT_FALSE(taken.IsEmpty());
+  other.SendFilm(0, taken);
+  RenderEveryPass(other, 2 - taken.size().Value());
   EXPECT_TRUE(EndsOn(own));
   EXPECT_TRUE(EndsOn(other));
   const auto figures = run.Result();

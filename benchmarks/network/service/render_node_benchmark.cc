@@ -33,8 +33,8 @@
 //   partial film of 41 MB. The device renders nothing. It takes a batch of 4
 //   passes, sleeps 5 ms per pass, and hands its film over when it is asked.
 // - The coordinator node is played by the case, message by message: the run,
-//   the acceptance, frame 0, a block of 64 passes for each request, and a
-//   grant for each film, all at once. Every block brings T = 1 ms, the film
+//   the acceptance, frame 0, a zone of 64 passes for each request, and a
+//   grant for each film, all at once. Every zone brings T = 1 ms, the film
 //   interval, so a film is due as soon as the one before has gone. The films
 //   thus cross back to back, as fast as the link takes them. The coordinator
 //   node also sends its own heartbeat every second.
@@ -134,11 +134,11 @@ constexpr std::size_t kFloats = kPixels * (1 + kChannels);
 // The stage's one product, and its path in the settings.
 constexpr base::quantity::ProductIndex kProduct{0};
 constexpr std::string_view kProductPath = "/Render/product";
-// The passes of a block, of a step of its image tile, and the time the device
+// The passes of a zone, of a step of its image tile, and the time the device
 // sleeps per pass.
-constexpr std::uint32_t kBlockPasses = 64;
+constexpr std::uint32_t kZonePasses = 64;
 constexpr base::quantity::PassCount kStep{4};
-// The product's image: one image tile, that every block holds.
+// The product's image: one image tile, that every zone holds.
 constexpr contract::product::Zone kImage{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
@@ -146,7 +146,7 @@ constexpr contract::product::Zone kImage{
 constexpr std::chrono::milliseconds kPassTime{5};
 // The samples per pixel of the product: more passes than a session renders.
 constexpr base::quantity::SampleCount kSamples{std::uint32_t{1} << 30U};
-// T, the film interval, in every block.
+// T, the film interval, in every zone.
 constexpr std::chrono::milliseconds kFilmInterval{1};
 // How long the coordinator node waits for the handshake, and for a message
 // it expects.
@@ -508,18 +508,18 @@ class CoordinatorNode {
     last_message_ = now;
   }
 
-  // Hands out the next block of passes.
+  // Hands out the next zone.
   std::expected<void, Error> HandOut() {
-    const protocol::HandedZone block{
+    const protocol::HandedZone taken{
         .product = {.frame = base::quantity::FrameIndex(0),
                     .product = kProduct},
         .zone = kImage,
         .passes = {.first = base::quantity::PassIndex(next_pass_),
-                   .end = base::quantity::PassIndex(next_pass_ + kBlockPasses)},
+                   .end = base::quantity::PassIndex(next_pass_ + kZonePasses)},
         .film_interval = kFilmInterval,
     };
-    next_pass_ += kBlockPasses;
-    return protocol::Send(*connection_, block);
+    next_pass_ += kZonePasses;
+    return protocol::Send(*connection_, taken);
   }
 
   // Grants the film that `payload`, a kFilmReady, says is ready.
@@ -575,7 +575,7 @@ class CoordinatorNode {
   }
 
   transport::Connection* connection_;
-  // The first pass of the next block.
+  // The first pass of the next zone.
   std::uint32_t next_pass_ = 0;
   // When the first film's header, the last message and the last heartbeat
   // were read.

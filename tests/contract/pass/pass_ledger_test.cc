@@ -90,9 +90,9 @@ static_assert(
 // its last.
 using Passes = std::pair<std::uint32_t, std::uint32_t>;
 
-// Returns the range of passes of `block` as a pair, for comparison.
-Passes RangeOf(const TakenZone& block) {
-  return {block.passes.first.Value(), block.passes.end.Value()};
+// Returns the range of passes of `taken` as a pair, for comparison.
+Passes RangeOf(const TakenZone& taken) {
+  return {taken.passes.first.Value(), taken.passes.end.Value()};
 }
 
 // The render node of id `id`.
@@ -280,11 +280,11 @@ TEST(PassLedgerTest, FoldsEveryPassOfEveryImageTileOnceAcrossALoss) {
   FoldedTiles tiles;
   const auto take_and_fold = [&](RenderNodeId render_node,
                                  ImageTilePassTotal work) {
-    const TakenZone block = ledger.TakeZone(render_node, work);
-    ledger.Folded(render_node, ZonePasses(block.zone, block.passes.size()));
-    tiles.Fold(block.zone, block.passes.first.Value(),
-               block.passes.size().Value());
-    return block;
+    const TakenZone taken = ledger.TakeZone(render_node, work);
+    ledger.Folded(render_node, ZonePasses(taken.zone, taken.passes.size()));
+    tiles.Fold(taken.zone, taken.passes.first.Value(),
+               taken.passes.size().Value());
+    return taken;
   };
   EXPECT_EQ(ledger.TakeZone(RenderNode(1), Work(30)).zone, ZoneOf(0, 5));
   ledger.Folded(RenderNode(1), Held(ZoneOf(0, 2), 2));

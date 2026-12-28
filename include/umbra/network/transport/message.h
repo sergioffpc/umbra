@@ -105,7 +105,7 @@ inline constexpr std::uint64_t kAnswerBytes = 4 + kNonceBytes + kProofBytes;
 inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
 
 // The largest payload of every other message that has one: a render node's
-// join, a block of passes, a chunk of a partial film, a frame's figures. It
+// join, a zone, a chunk of a partial film, a frame's figures. It
 // is 1 MiB, far above any of them, since a film crosses in chunks. kEnd,
 // kAccepted and kStop carry no payload.
 inline constexpr std::uint64_t kSmallPayloadBytes =
@@ -141,10 +141,10 @@ enum class MessageKind : std::uint32_t {
   // A render node's devices have committed the announced frame, or sat it
   // out.
   kCommitted = 6,
-  // A render node's request for a block of passes of the frame.
+  // A render node's request for a zone of the frame.
   kZoneRequest = 8,
-  // A block of passes, the answer to a request, with the render node's film
-  // interval. An empty block says the product frame has no pass left to
+  // A zone, the answer to a request, with the render node's film
+  // interval. An empty zone says the product frame has no pass left to
   // hand out.
   kZone = 9,
   // The coordinator node's run is over. The coordinator node sends it before it

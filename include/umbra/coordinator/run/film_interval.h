@@ -7,7 +7,7 @@
 //
 // A partial film is what a render node has rendered since its last one
 // (include/umbra/network/service/render_node.h). T also sets the size of the
-// blocks of passes. Each block keeps the render node busy for about T
+// zones. Each zone keeps the render node busy for about T
 // (include/umbra/coordinator/run/coordinator_node.h).
 //
 // The problem. A short T is good for the user. The display, the checkpoint and
@@ -75,8 +75,8 @@
 // - a later film changes the cost of the render node;
 // - a render node joins or leaves the run, which changes N for all of them.
 //
-// Each block carries the T that it was sized with. The render node goes by the
-// T of the last block that it got (include/umbra/network/protocol/protocol.h).
+// Each zone carries the T that it was sized with. The render node goes by the
+// T of the last zone that it got (include/umbra/network/protocol/protocol.h).
 
 #pragma once
 

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node's feed hands the zones of its blocks to its devices.
-// include/umbra/contract/pass/zone_feed.h explains blocks.
+// How a render node's feed hands the image tiles of its zones to its devices.
+// include/umbra/contract/pass/zone_feed.h explains zones.
 //
 // 1. A device takes a zone (TakeZone). Under the feed's lock, it cuts the zone
-//    from the front of the first block, and drops the block once all its image
+//    from the front of the first zone, and drops the zone once all its image
 //    tiles are taken. When the feed holds nothing and has not ended, the device
 //    waits. Give, Stop, Leave and Nudge wake it, and it looks again.
 // 2. Before its first wait, the device hands its film over. It lets go of the
-//    lock for that. Then it looks again, since a block may have come
+//    lock for that. Then it looks again, since a zone may have come
 //    meanwhile.
 // 3. The feeds of a frame may share a board. Then:
 //    a. Each feed writes on the board how much work it holds, each time that
@@ -19,10 +19,10 @@
 //       to that product. It hands its film over first, as before a wait.
 //    c. Nudge wakes the devices that wait, so that they read the board again.
 // 4. A device that stepped aside waits in AwaitChange. It hands its film over
-//    first, as before any wait. It wakes when a block comes, when the devices
+//    first, as before any wait. It wakes when a zone comes, when the devices
 //    that take change, when the feed ends, and when the last work held is
 //    taken.
-// 5. Stop and Leave both end the feed at once. Stop drops the blocks, and Leave
+// 5. Stop and Leave both end the feed at once. Stop drops the zones, and Leave
 //    keeps them.
 
 #include "umbra/contract/pass/zone_feed.h"
@@ -80,7 +80,7 @@ void ZoneFeed::Nudge() {
 bool ZoneFeed::IsOver() const {
   const std::scoped_lock lock(mutex_);
   return state_ == State::kStopped || state_ == State::kLeaving ||
-         (state_ == State::kLast && blocks_.empty());
+         (state_ == State::kLast && held_.empty());
 }
 
 base::quantity::ImageTilePassTotal ZoneFeed::HandedOut() const {
@@ -89,14 +89,14 @@ base::quantity::ImageTilePassTotal ZoneFeed::HandedOut() const {
              : base::quantity::ImageTilePassTotal();
 }
 
-void ZoneFeed::Give(const TakenZone& block) {
+void ZoneFeed::Give(const TakenZone& taken) {
   {
     const std::scoped_lock lock(mutex_);
-    if (state_ == State::kOpen && block.IsEmpty()) {
+    if (state_ == State::kOpen && taken.IsEmpty()) {
       state_ = State::kLast;
     } else if (state_ == State::kOpen) {
-      blocks_.push_back(block);
-      work_ += block.ImageTilePasses();
+      held_.push_back(taken);
+      work_ += taken.ImageTilePasses();
     }
     changes_ += base::quantity::Count<FeedChangeTag>(1);
     Post();
@@ -121,7 +121,7 @@ void ZoneFeed::Stop() {
     const std::scoped_lock lock(mutex_);
     state_ = State::kStopped;
     stopping_.store(true, std::memory_order_relaxed);
-    blocks_.clear();
+    held_.clear();
     work_ = base::quantity::ImageTilePassTotal();
     Post();
   }
@@ -137,7 +137,7 @@ void ZoneFeed::OnTakersChanged() {
 }
 
 AfterRefusal ZoneFeed::AwaitChange(FeedIdle& idle) {
-  // Reads the changes before the hand-over. So a block that arrives during
+  // Reads the changes before the hand-over. So a zone that arrives during
   // the hand-over ends the wait at once.
   mutex_.lock();
   const base::quantity::Count<FeedChangeTag> seen = changes_;
@@ -185,7 +185,7 @@ TakenZone ZoneFeed::TryTakeZone(const ZoneLimit& limit) {
   if (state_ != State::kOpen && state_ != State::kLast) {
     return {};
   }
-  return blocks_.empty() ? TakenZone{} : TakeZoneFromFront(limit);
+  return held_.empty() ? TakenZone{} : TakeZoneFromFront(limit);
 }
 
 base::quantity::ImageTilePassTotal ZoneFeed::WorkAtHand() const {
@@ -199,7 +199,7 @@ ZoneFeed::Step ZoneFeed::Next(const ZoneLimit& limit) {
   if (state_ == State::kStopped || state_ == State::kLeaving) {
     return {.then = Then::kReturn, .zone = {}};
   }
-  if (!blocks_.empty()) {
+  if (!held_.empty()) {
     return {.then = Then::kReturn, .zone = TakeZoneFromFront(limit)};
   }
   if (state_ == State::kLast) {
@@ -217,7 +217,7 @@ base::quantity::ImageTileCount ZoneFeed::taken() const {
 }
 
 TakenZone ZoneFeed::TakeZoneFromFront(const ZoneLimit& limit) {
-  TakenZone& front = blocks_.front();
+  TakenZone& front = held_.front();
   const base::quantity::ImageTileCount image_tiles =
       limit.Of(front.zone.size(), front.passes.size());
   const TakenZone zone{
@@ -232,7 +232,7 @@ TakenZone ZoneFeed::TakeZoneFromFront(const ZoneLimit& limit) {
   work_ -= zone.ImageTilePasses();
   taken_ += image_tiles;
   if (front.zone.IsEmpty()) {
-    blocks_.pop_front();
+    held_.pop_front();
   }
   Post();
   // A device that refused the work held looks again once none is left.

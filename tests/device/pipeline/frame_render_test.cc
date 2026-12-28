@@ -106,8 +106,8 @@ contract::product::Zone TilesOf(std::uint32_t first, std::uint32_t end) {
 }
 
 // The image tiles from `first` up to, and not including, `end`, with their
-// one pass, as a block that a feed hands out.
-contract::pass::TakenZone BlockOf(std::uint32_t first, std::uint32_t end) {
+// one pass, as a zone that a feed hands out.
+contract::pass::TakenZone ZoneOf(std::uint32_t first, std::uint32_t end) {
   return {.zone = TilesOf(first, end), .passes = kOnePass};
 }
 
@@ -621,12 +621,12 @@ TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
   ExpectEveryImageTileOnce(products.at(1), 8);
 }
 
-// The feeds of a render node's products. The test hands blocks to them and
+// The feeds of a render node's products. The test hands zones to them and
 // ends them. They act as the feeds of include/umbra/contract/pass/zone_feed.h
 // do:
 // - A device whose feed holds nothing leaves the feed for now, while
 //   another feed holds work.
-// - Otherwise the device waits in its feed, until the feed gets a block or
+// - Otherwise the device waits in its feed, until the feed gets a zone or
 //   ends.
 class ScriptedFeeds {
  public:
@@ -667,11 +667,11 @@ class ScriptedFeeds {
   // Returns the `index`th product's feed.
   [[nodiscard]] Feed& feed(std::size_t index) { return *feeds_.at(index); }
 
-  // Hands `block` to the `index`th product's feed.
-  void Give(std::size_t index, const contract::pass::TakenZone& block) {
+  // Hands `taken` to the `index`th product's feed.
+  void Give(std::size_t index, const contract::pass::TakenZone& taken) {
     {
       const std::scoped_lock lock(mutex_);
-      held_.at(index).push_back(block);
+      held_.at(index).push_back(taken);
     }
     changed_.notify_all();
   }
@@ -687,7 +687,7 @@ class ScriptedFeeds {
   // whether one has in time.
   [[nodiscard]] bool HasLostInTime() { return took_back_.IsRaisedInTime(); }
 
-  // Ends every feed. No more blocks come.
+  // Ends every feed. No more zones come.
   void End() {
     {
       const std::scoped_lock lock(mutex_);
@@ -750,8 +750,8 @@ class ScriptedFeeds {
   ImageTilePassTotal WorkAtHand(std::size_t index) const {
     const std::scoped_lock lock(mutex_);
     ImageTilePassTotal work;
-    for (const contract::pass::TakenZone& block : held_.at(index)) {
-      work += block.ImageTilePasses();
+    for (const contract::pass::TakenZone& taken : held_.at(index)) {
+      work += taken.ImageTilePasses();
     }
     return work;
   }
@@ -834,13 +834,13 @@ TEST(FramePipelineTest,
   });
   RecordedEvents events(2);
   FramePipeline pipeline(devices);
-  feeds.Give(0, BlockOf(0, 1));
+  feeds.Give(0, ZoneOf(0, 1));
   pipeline.Add(renders, events);
 
   EXPECT_TRUE(rendered.at(0).IsRaisedInTime());
-  feeds.Give(1, BlockOf(0, 2));
+  feeds.Give(1, ZoneOf(0, 2));
   EXPECT_TRUE(rendered.at(1).IsRaisedInTime());
-  feeds.Give(0, BlockOf(1, 2));
+  feeds.Give(0, ZoneOf(1, 2));
   const bool went_back = rendered.at(2).IsRaisedInTime();
   feeds.End();
   ASSERT_TRUE(pipeline.Finish().has_value());
@@ -972,12 +972,12 @@ TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsImageTilesGoBack) {
   });
   FramePipeline pipeline(devices);
 
-  feeds.at(0).Give(0, BlockOf(0, 32));
+  feeds.at(0).Give(0, ZoneOf(0, 32));
   pipeline.Add(first.renders, first_events);
   ASSERT_TRUE(feeds.at(0).HasLostInTime());
   feeds.at(0).End();
   const auto first_finished = pipeline.Finish();
-  feeds.at(1).Give(0, BlockOf(0, 16));
+  feeds.at(1).Give(0, ZoneOf(0, 16));
   feeds.at(1).End();
   pipeline.Add(second.renders, second_events);
   const auto second_finished = pipeline.Finish();
@@ -1014,7 +1014,7 @@ TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   });
   FramePipeline pipeline(devices);
 
-  feeds.Give(0, BlockOf(0, 32));
+  feeds.Give(0, ZoneOf(0, 32));
   pipeline.Add(frame.renders, events);
   ASSERT_TRUE(feeds.HasLostInTime());
   feeds.End();
@@ -1045,7 +1045,7 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   });
   FramePipeline pipeline(devices);
 
-  feeds.Give(0, BlockOf(0, 32));
+  feeds.Give(0, ZoneOf(0, 32));
   pipeline.Add(frame.renders, events);
   ASSERT_TRUE(feeds.HasLostInTime());
   feeds.End();
@@ -1076,11 +1076,11 @@ TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
   second_events.SitOut("cpu0");
   FramePipeline pipeline(devices);
 
-  feeds.at(0).Give(0, BlockOf(0, 4));
+  feeds.at(0).Give(0, ZoneOf(0, 4));
   feeds.at(0).End();
   pipeline.Add(first.renders, first_events);
   const auto first_finished = pipeline.Finish();
-  feeds.at(1).Give(0, BlockOf(0, 32));
+  feeds.at(1).Give(0, ZoneOf(0, 32));
   pipeline.Add(second.renders, second_events);
   ASSERT_TRUE(feeds.at(1).HasLostInTime());
   feeds.at(1).End();

@@ -103,13 +103,13 @@ struct ProductFrameState {
   // the film comes from both (include/umbra/coordinator/run/film_interval.h).
   std::chrono::steady_clock::time_point granted;
   std::chrono::duration<double> folding{0.0};
-  // Whether every render node was sent the empty block that ends the product.
+  // Whether every render node was sent the empty zone that ends the product.
   // By then, every pass is folded.
   enum class Told : std::uint8_t { kNo, kYes };
   Told ended = Told::kNo;
   // From when on the next rate of each render node on the product is measured,
-  // by the number of the render node. It is the time of its first block, and
-  // then of its last film folded. A render node that got no block has no entry.
+  // by the number of the render node. It is the time of its first zone, and
+  // then of its last film folded. A render node that got no zone has no entry.
   std::map<base::identity::RenderNodeId, std::chrono::steady_clock::time_point>
       since;
   // The phase that shows the line "Rendering <file>", and the progress that
@@ -201,8 +201,8 @@ std::expected<void, base::core::Error> Resume(
     std::optional<base::quantity::PassCount> to_pass);
 
 // Decides which passes the run renders of `product_frame`, and makes the
-// ledger that hands them out. Call it after Resume. The blocks are those of a
-// run on devices of `kind` (ProductFrameState::blocks). The run
+// ledger that hands them out. Call it after Resume. The zones are those of a
+// run on devices of `kind` (ProductFrameState::zones). The run
 // renders the passes that the checkpoint lacks, image tile by image tile. With
 // `to_pass`, it renders none from that pass on, and none at all in an image
 // tile that holds that many already. For example, a product has 1024 passes,

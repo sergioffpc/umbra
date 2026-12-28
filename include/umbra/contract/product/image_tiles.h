@@ -55,7 +55,8 @@
 // reads the setting.
 //
 // Zones. The coordinator node hands out the work of a product as zones, each
-// with a range of passes (include/umbra/contract/pass/zone_feed.h). A zone is a
+// with the passes left of its image tiles
+// (include/umbra/contract/pass/zone_feed.h). A zone is a
 // run of image tiles with consecutive numbers, [first, end). Along the path,
 // consecutive image tiles lie side by side, so a zone is one patch of the
 // image, and its textures are those of that patch. On a window of 4 × 4 image

@@ -22,7 +22,7 @@
 //             tracing
 //             the last round trained ─▶ kField for the render, to every
 //             render node
-//   done      the block requests are answered; a render node that joins
+//   done      the zone requests are answered; a render node that joins
 //             later is sent the field after the frame
 //
 // In a run with a display, the own render node sends each camera's small
@@ -108,7 +108,7 @@ struct LearningCameras {
   contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
 };
 
-// Whether the field went out in a round, so that the block requests held
+// Whether the field went out in a round, so that the zone requests held
 // may be answered.
 enum class Released : std::uint8_t { kNo, kYes };
 
@@ -131,7 +131,7 @@ class FrameLearning {
   // Waits for a training under way.
   ~FrameLearning();
 
-  // Whether the block requests are held: the frame is guided, and its field
+  // Whether the zone requests are held: the frame is guided, and its field
   // has not gone out yet.
   [[nodiscard]] bool IsHolding() const;
 

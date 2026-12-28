@@ -24,7 +24,7 @@
 // 3. The rest. A connection can wait only for a message of its own, and not for
 //    one of any connection. So Next asks each of them without waiting, and
 //    sleeps kIdle, 1 ms, when none has anything. That delays an answer by about
-//    1 ms, which is little beside a block's T of 1 s or more.
+//    1 ms, which is little beside a zone's T of 1 s or more.
 // 4. Silence. A render node is lost when its connection has nothing waiting,
 //    and it was last heard more than kSilence ago. That counts from the moment
 //    when the run is posted to it
@@ -95,7 +95,7 @@ constexpr std::chrono::milliseconds kAcceptWait{250};
 // How long the listener rests when a wait ended at once without a
 // connection, as an in-memory listener's wait does.
 constexpr std::chrono::milliseconds kAcceptPause{5};
-// How long Next rests when no connection has anything. A request for a block
+// How long Next rests when no connection has anything. A request for a zone
 // waits that long at most for the round to start. The render node sends it
 // before its devices run out, so they do not notice.
 constexpr std::chrono::milliseconds kIdle{1};

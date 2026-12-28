@@ -5,7 +5,7 @@
 // src/coordinator/run/frame_measures.h for what it measures, and why.
 //
 // 1. When a film is folded whole, it gives a rate and a cost. The rate goes
-//    into the next blocks. The cost goes into the smoothed cost, from which T
+//    into the next zones. The cost goes into the smoothed cost, from which T
 //    is chosen again for every render node.
 // 2. A heartbeat says of each device whether it runs slowed down, and why. The
 //    time since the heartbeat before counts for that reason. A device that
@@ -118,7 +118,7 @@ void FrameMeasures::StartTaking(const Member& member) {
                           .rated_passes = {},
                           .rated = {},
                           .intervals = {},
-                          .blocks = 0,
+                          .zones = 0,
                           .film_costs = {},
                           .fold_costs = {},
                           .films_timed = 0,
@@ -146,9 +146,9 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
     measures.rate =
         static_cast<double>(taking.rated_passes.Value()) / taking.rated.count();
   }
-  if (taking.blocks > 0) {
+  if (taking.zones > 0) {
     measures.film_interval =
-        taking.intervals / static_cast<double>(taking.blocks);
+        taking.intervals / static_cast<double>(taking.zones);
   }
   if (taking.films_timed > 0) {
     const auto films = static_cast<double>(taking.films_timed);
@@ -196,7 +196,7 @@ void FrameMeasures::Heard(const Member& member,
 void FrameMeasures::CountInterval(Taking& taking,
                                   const FilmInterval& interval) {
   taking.intervals += interval.interval;
-  ++taking.blocks;
+  ++taking.zones;
   NoteHeld(taking, interval);
 }
 

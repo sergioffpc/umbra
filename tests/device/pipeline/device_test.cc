@@ -139,12 +139,12 @@ TEST(ImageTileCounterTest, CountsOnePassAtLeast) {
   contract::pass::ImageTileCounter passes(SampleCount(0));
 
   EXPECT_EQ(passes.count(), PassCount(1));
-  const contract::pass::TakenZone block =
+  const contract::pass::TakenZone taken =
       passes.TryTakeZone({.first = base::quantity::ImageTileIndex(0),
                           .end = base::quantity::ImageTileIndex(1)},
                          {});
-  EXPECT_EQ(block.passes.first, PassIndex(0));
-  EXPECT_EQ(block.passes.end, PassIndex(1));
+  EXPECT_EQ(taken.passes.first, PassIndex(0));
+  EXPECT_EQ(taken.passes.end, PassIndex(1));
 }
 
 // The pixels of TwoPixels, and the floats of its one render var's plane.

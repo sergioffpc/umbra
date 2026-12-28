@@ -36,7 +36,7 @@ It comes in two parts:
    scene. The device copies it into the GPU's memory, and builds the GASes and
    the IAS from it (`backend/device.h`).
 3. **Take a zone.** The device's host thread takes a zone, a run of image tiles,
-   with the sample passes it renders of it, from the counter that all devices
+   with every sample pass left of them, from the counter that all devices
    share. A pass is one sample of every pixel (`zone_steps.h`).
 4. **Queue a step.** The host renders the zone's passes in steps of 16. It
    splits a step into waves, and queues seven kinds of launch for each: start
@@ -60,9 +60,9 @@ Public headers (`include/umbra/device/gpu/`):
   - `DescribeGpus` gives what `umbra devices` lists.
   - `CreateDevice` makes the `pipeline::Device` of a GPU, `gpu<ordinal>`. The
     device commits and renders through the module.
-  - The device's host thread takes zones of `kGpuZoneImageTiles` image tiles,
-    and renders each in steps of `kStepPasses` passes. A step of a whole zone
-    fills one wave of paths. The host waits once per step, and records the
+  - The device's host thread takes zones of at most `kGpuZoneImageTiles` image
+    tiles, and renders each in steps of `kStepPasses` passes. A step of a whole
+    zone fills one wave of paths. The host waits once per step, and records the
     render into the device's `BatchLog`.
   - The module copies the film into host memory once after the last zone. It
     also copies the film after a step when a `CopyRequest` asks, and sets it to

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU device's host thread renders the blocks of a product: each zone
-// through all the passes of its block, in steps, then the next zone
+// How a GPU device's host thread renders the zones of a product: each zone
+// through all its passes, in steps, then the next zone
 // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 //
 // The problem. A GPU renders many paths at once, about a million
@@ -77,8 +77,8 @@ class GpuSteps {
   [[nodiscard]] virtual std::expected<void, base::core::Error> ClearFilm() = 0;
 };
 
-// Renders the blocks that `gpu` takes from `passes`, as the file description
-// says, until the counter has no block left or stops. `frame` is the product
+// Renders the zones that `gpu` takes from `passes`, as the file description
+// says, until the counter has no zone left or stops. `frame` is the product
 // that `gpu` is prepared for, whose film is laid out as
 // contract::film::PlanFilm plans it for `frame`. The film
 // goes to `film` when contract::film::FilmHandOff says so. The render is

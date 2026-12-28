@@ -21,7 +21,7 @@
 //   coordinator node                                render node
 //
 //       ─── the scene's path, the frames ───▶       opens the scene
-//       ─── blocks of passes ───────────────▶       renders them
+//       ─── zones ───────────────▶       renders them
 //       ◀── partial films ───────────────────       sends the results
 //   adds them up, writes the image
 //
@@ -30,9 +30,9 @@
 // - The scene does not cross. The render node gets the path of the scene's
 //   file, and opens it itself, from a file system that the machines share.
 // - The work crosses as a few numbers. A sample pass is one sample of every
-//   pixel (include/umbra/contract/pass/image_tile_counter.h). A block is a
-//   range of passes, such as passes 8 to 47
-//   (include/umbra/contract/pass/zone_feed.h).
+//   pixel (include/umbra/contract/pass/image_tile_counter.h). A zone is a
+//   run of image tiles with the passes left of them, such as image tiles 64
+//   to 127 through passes 0 to 255 (include/umbra/contract/pass/zone_feed.h).
 // - The results cross as partial films. A partial film is what all the devices
 //   of the render node have rendered since the last one, merged
 //   (include/umbra/contract/pass/product_passes.h).
@@ -78,8 +78,8 @@
 //    memory. A device without enough memory sits out this frame and the rest of
 //    the run (include/umbra/device/pipeline/frame_render.h). The render node
 //    says which devices fit (kCommitted).
-// 2. The render node asks for passes (kZoneRequest), and gets them in blocks
-//    (kBlock). A frame has one or more render products, the image files. The
+// 2. The render node asks for passes (kZoneRequest), and gets them in zones
+//    (kZone). A frame has one or more render products, the image files. The
 //    render node keeps one feed of passes per product.
 // 3. The devices take their passes from the feeds, a batch at a time, product
 //    after product.
@@ -121,13 +121,13 @@
 //
 // The coordinator node hands out the passes of the first product that has some
 // left. When a device's feed is empty and another feed holds passes, the device
-// goes on to that one, and may come back. An empty block says that a product
+// goes on to that one, and may come back. An empty zone says that a product
 // has no pass left for good (include/umbra/contract/pass/zone_feed.h).
 //
 // When a partial film is due. Each partial film costs time to send and to add
 // up. So the render node sends one only every T, the film interval. The
-// coordinator node chooses T, and each block brings it
-// (include/umbra/coordinator/run/film_interval.h). Before the first block, T is
+// coordinator node chooses T, and each zone brings it
+// (include/umbra/coordinator/run/film_interval.h). Before the first zone, T is
 // kFirstFilmInterval. Here one device renders passes 0 to 9 of a product, at
 // 0.4 s per pass, with T = 1 s. The coordinator node grants each film at once:
 //

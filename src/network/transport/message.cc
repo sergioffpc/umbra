@@ -70,9 +70,9 @@ std::string_view MessageKindName(MessageKind kind) {
     case MessageKind::kCommitted:
       return "committed";
     case MessageKind::kZoneRequest:
-      return "block request";
+      return "zone request";
     case MessageKind::kZone:
-      return "block";
+      return "zone";
     case MessageKind::kEnd:
       return "end";
     case MessageKind::kBye:

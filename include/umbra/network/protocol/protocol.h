@@ -13,7 +13,7 @@
 // what those bytes say, and on who speaks when.
 //
 // The solution. The two ends exchange messages. Each has a kind, such as
-// kBlock (include/umbra/network/transport/message.h), and most carry one
+// kZone (include/umbra/network/transport/message.h), and most carry one
 // struct of this file. The scene never crosses: each render node opens its
 // files itself. Orders go one way, and finished parts of the image come back.
 // The messages start once the handshake has opened the connection:
@@ -29,7 +29,7 @@
 //     kFrame: its products, the next  ────►  gives the frame to its devices
 //                                     ◄────  kCommitted: which devices fit it
 //                                     ◄────  kZoneRequest: more passes
-//     kBlock: passes to render, T     ────►  renders them
+//     kZone: passes to render, T     ────►  renders them
 //                                     ◄────  kFilmReady: a film is due
 //     kFilmSend: send that film       ────►
 //                                     ◄────  kFilmHeader, kFilmChunk...
@@ -58,16 +58,15 @@
 // - kBye, from a render node. It leaves, and says why (LeaveCause). A render
 //   node that was asked to leave first sends the films of what it rendered.
 //
-// Blocks. A product frame is one image file, or render product, of one frame.
-// Its work is cut into zones of the image and sample passes, and a block is a
-// zone and a range of passes (include/umbra/contract/pass/zone_feed.h). Every
-// zone of a run is the whole image. A partial film and the passes that a GPU
-// lost name their passes in each zone (include/umbra/contract/film/
-// zone_passes.h). An empty block says that every pass
-// of the product frame is in the image, so nothing is left to render. Each
-// block also brings T, the film interval: about how often the render node sends
+// Zones. A product frame is one image file, or render product, of one frame.
+// Its work is cut into zones: runs of the image's image tiles, each with the
+// passes left of them (include/umbra/contract/pass/zone_feed.h). A partial
+// film and the passes that a device lost count their passes in each zone
+// (include/umbra/contract/film/zone_passes.h). An empty zone says that every
+// pass of the product frame is in the image, so nothing is left to render. Each
+// zone also brings T, the film interval: about how often the render node sends
 // a film (include/umbra/coordinator/run/film_interval.h). The T of the last
-// block received counts, and kFirstFilmInterval before the first.
+// zone received counts, and kFirstFilmInterval before the first.
 //
 // Chunks. A partial film holds what a render node rendered of a product frame
 // since its last one (include/umbra/contract/pass/product_passes.h). It is
@@ -135,7 +134,7 @@ namespace umbra::network::protocol {
 inline constexpr std::uint64_t kFilmChunkBytes =
     (256U * base::quantity::kKiB).Value();
 
-// T before a render node's first block. It is the shortest T that the
+// T before a render node's first zone. It is the shortest T that the
 // coordinator node chooses (include/umbra/coordinator/run/film_interval.h), so
 // that the first film comes soon. The coordinator node measures that film to
 // choose the next T.
@@ -303,19 +302,19 @@ struct ZoneRequest {
   base::quantity::FrameIndex frame;
 };
 
-// kBlock: passes of a product frame for a render node to render. An empty
-// block says that every pass of the product frame is folded.
+// kZone: passes of a product frame for a render node to render. An empty
+// zone says that every pass of the product frame is folded.
 struct HandedZone {
   // The product frame.
   ProductFrame product;
-  // The image tiles of the block
+  // The image tiles of the zone
   // (include/umbra/contract/product/image_tiles.h); empty for none left.
   contract::product::Zone zone{};
-  // The block's passes, [first, end); empty for none left.
+  // The zone's passes, [first, end); empty for none left.
   contract::film::PassBatch passes{};
   // T, the render node's film interval, above 0. From now on, the render node
   // sends a partial film of each product frame about every T. T is in whole
-  // nanoseconds, as on the wire, so a block that is read and sent again
+  // nanoseconds, as on the wire, so a zone that is read and sent again
   // crosses as the same bytes.
   std::chrono::nanoseconds film_interval{kFirstFilmInterval};
 };
@@ -442,7 +441,7 @@ struct NodeBye {
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const ZoneRequest& request);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const HandedZone& block);
+    transport::Connection& connection, const HandedZone& taken);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const FilmReady& ready);
 [[nodiscard]] std::expected<void, base::core::Error> Send(

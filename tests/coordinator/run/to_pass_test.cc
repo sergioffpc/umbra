@@ -129,10 +129,10 @@ class ToPassTest : public testing::Test {
                      std::uint32_t passes) {
     std::uint32_t folded = 0;
     while (folded < passes) {
-      const Passes block = node.Ask(frame);
-      ASSERT_LT(block.first, block.second);
-      node.SendFilm(frame, block.first, block.second);
-      folded += block.second - block.first;
+      const Passes taken = node.Ask(frame);
+      ASSERT_LT(taken.first, taken.second);
+      node.SendFilm(frame, taken.first, taken.second);
+      folded += taken.second - taken.first;
     }
     EXPECT_EQ(folded, passes);
     EXPECT_TRUE(node.NextZone().IsEmpty());
@@ -353,18 +353,18 @@ TEST_F(ToPassTest, AProductOfFewerPassesStopsAtItsLast) {
   EXPECT_EQ(node.AwaitFrame(), 0U);
   std::uint32_t folded = 0;
   while (folded < 4 + 2) {
-    network::protocol::HandedZone block = node.AskProduct(0);
-    if (block.passes.IsEmpty()) {
+    network::protocol::HandedZone taken = node.AskProduct(0);
+    if (taken.passes.IsEmpty()) {
       // It says that the other product has no passes left. The answer follows.
-      block = node.NextProductBlock();
+      taken = node.NextProductZone();
     }
-    const std::uint32_t first = block.passes.first.Value();
-    const std::uint32_t end = block.passes.end.Value();
+    const std::uint32_t first = taken.passes.first.Value();
+    const std::uint32_t end = taken.passes.end.Value();
     ASSERT_LT(first, end);
-    node.SendPartialFilm(0, block.product.product.Value(), first, end);
+    node.SendPartialFilm(0, taken.product.product.Value(), first, end);
     folded += end - first;
   }
-  // It sends its figures once it reads the end, after the last empty block.
+  // It sends its figures once it reads the end, after the last empty zone.
   EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();

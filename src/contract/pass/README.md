@@ -13,18 +13,17 @@ The image tiles of a product are counted on the coordinator node, the process
 that directs the render. The devices that render them are on the render nodes,
 which are other processes. An image tile goes this way:
 
-1. The coordinator node's ledger gives a render node a block: a zone of the
-   image with every pass left of its image tiles, and writes down who holds
-   them (`PassLedger`). A zone holds the image tiles that the render node
-   renders in its share of the time, by its rate, on CPU devices and on GPUs
-   alike.
-2. The render node's feed holds the block (`ZoneFeed`).
-3. A device takes a zone of the block (`ImageTileCounter::TakeZone`). A CPU device
-   takes as many image tiles as its own share says (`ZoneSize`), and its
-   threads render each image tile of the zone through the block's passes. A
-   GPU takes the whole zone, and renders every pixel of it at once, 16 passes
-   at a time. Both count the passes of image tiles they render
-   (`ImageTileCounter::Rendered`).
+1. The coordinator node's ledger gives a render node a zone of the image with
+   every pass left of its image tiles, and writes down who holds them
+   (`PassLedger`). A zone holds the image tiles that the render node renders
+   in its share of the time, by its rate, on CPU devices and on GPUs alike.
+2. The render node's feed holds the zone (`ZoneFeed`).
+3. A device takes a smaller zone of it (`ImageTileCounter::TakeZone`). A CPU
+   device takes as many image tiles as its own share says (`ZoneSize`), and
+   its threads render each image tile of the zone through all its passes. A
+   GPU takes at most `kGpuZoneImageTiles` image tiles, and renders every pixel
+   of its zone at once, 16 passes at a time. Both count the passes of image
+   tiles they render (`ImageTileCounter::Rendered`).
 4. The render node merges what its devices rendered into a partial film, and
    sends it (`PartialFilms`).
 5. The coordinator node folds the partial film into the image. The ledger
@@ -49,14 +48,15 @@ Public headers (`include/umbra/contract/pass/`):
 - `image_tile_counter.h`: `ImageTileCounter`, the counter that every device takes a
   product's zones from.
   - `TakeZone` and `TryTakeZone` give a CPU device or a GPU its next zone,
-    of the first block at hand, no larger than the `ZoneLimit` it asks with.
+    of the first zone at hand, no larger than the `ZoneLimit` it asks with.
     Without a feed, the counter cuts the image into zones itself: a CPU device
     asks for its share, and a GPU for `kGpuZoneImageTiles` image tiles.
   - `Stop` ends the product early, for instance when a device fails.
     `IsStopping` also says when the feed stopped, so that a CPU thread gives
     its image tile back at the end of its step.
-  - `Lose` says which passes a failed device lost. A feed that can take them
-    back (`CanTakeBack`) sends them to the coordinator node. A GPU that fails
+  - `Lose` says how many passes a failed device lost in each zone: the last
+    ones of those image tiles. A feed that can take them back (`CanTakeBack`)
+    sends them to the coordinator node. A GPU that fails
     may then sit out the rest of the run, while the other devices render on.
 - `zone_size.h`: `ZoneSize`, how many image tiles a CPU device's next zone
   takes. This file owns the rule, and what the tail of a product is. A zone is
@@ -76,19 +76,22 @@ Public headers (`include/umbra/contract/pass/`):
   given time.
 - `pass_feed.h`: `PassFeed`, where a render node's devices take their zones,
   and `FeedIdle`, what a device does before it waits for one. It owns
-  `Block`, a zone and a range of passes, and the steps of 16 passes in which a
-  device renders a block (`kStepPasses`, `StepEnd`).
-- `blocks.h`: `ZoneFeed`, the feed that holds a render node's blocks; and
-  `FeedBoard`, which tells a device that finds its feed empty whether another
-  feed of the frame holds work. This file owns what a block is.
+  `TakenZone`, a zone with the passes that its image tiles hold, and the steps
+  of 16 passes in which a device renders a zone (`kStepPasses`, `StepEnd`).
+- `zone_feed.h`: `ZoneFeed`, the feed that holds the zones that the
+  coordinator node hands a render node; and `FeedBoard`, which tells a device
+  that finds its feed empty whether another feed of the frame holds work. This
+  file says how the zones reach a render node's devices.
 - `pass_ledger.h`: `PassLedger`, where each pass of each zone of a product
-  frame is: not handed out, held by a render node, returned, or folded.
+  frame is: not handed out, held by a render node, returned, or folded. It
+  counts the passes of each image tile in each place. Passes that a device
+  lost return once no render node holds earlier passes of those image tiles.
 - `product_passes.h`: `PartialFilms`, which merges the devices' films into the
   partial films that a render node sends, and `ProductPasses`, through which a
   render gets its feeds and sends its films. This file owns what a partial film
   is.
-- `batch_log.h`: `BatchLog`, what a device did for a product: its batches,
-  their passes and times, its waits, the rays it traced and the samples it
+- `batch_log.h`: `BatchLog`, what a device did for a product: one batch for
+  each render of it, with its passes and time, its waits, the rays it traced and the samples it
   dropped. The frame's statistics and `BM_Render` read it.
 - `ray_counts.h`: `RayCounts`, the rays a device traced, by kind: camera,
   bounce and shadow rays.

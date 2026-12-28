@@ -148,10 +148,10 @@ class ImageTileCounter {
   // passes, as a CPU device does
   // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md), as
   // large as `limit` lets. `image` is the zone of the product's whole image.
-  // - With a feed, a zone of the feed's next block (PassFeed::TakeZone). It
+  // - With a feed, a zone from the feed's next one (PassFeed::TakeZone). It
   //   calls `idle` before it waits.
   // - Without one, the next image tiles of `image` with every pass.
-  // An empty block once none is left, or once the counter is stopped.
+  // An empty zone once none is left, or once the counter is stopped.
   [[nodiscard]] TakenZone TakeZone(product::Zone image, const ZoneLimit& limit,
                                    FeedIdle& idle);
   // The next zone, as TakeZone gives it, when one is at hand. Never waits.
@@ -178,7 +178,7 @@ class ImageTileCounter {
   }
 
   // Says that a device rendered the passes of `step`, some passes of some
-  // image tiles of a block, of an image of `image_tiles`. Counts them into
+  // image tiles of a zone, of an image of `image_tiles`. Counts them into
   // the progress, as passes of the whole image, and tells the feed, if any
   // (PassFeed::Rendered). Callable from any thread. It takes no lock.
   void Rendered(const TakenZone& step,

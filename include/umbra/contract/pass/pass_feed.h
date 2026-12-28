@@ -56,20 +56,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// A block: the passes of a zone that the coordinator node hands one render
-// node (include/umbra/contract/pass/zone_feed.h owns it).
+// A zone taken: its image tiles, and the passes of them that its holder
+// renders. The coordinator node hands one to a render node, and a device takes
+// one from those of its render node (include/umbra/contract/pass/zone_feed.h).
 struct TakenZone {
-  // The image tiles of the block.
+  // The image tiles of the zone.
   product::Zone zone;
   // Its passes, [first, end).
   film::PassBatch passes{};
 
-  // Whether the block holds no pass of any image tile.
+  // Whether the zone holds no pass of any image tile.
   [[nodiscard]] bool IsEmpty() const {
     return zone.IsEmpty() || passes.IsEmpty();
   }
 
-  // The passes of every image tile of the block, added up.
+  // The passes of every image tile of the zone, added up.
   [[nodiscard]] base::quantity::ImageTilePassTotal ImageTilePasses() const {
     return IsEmpty() ? base::quantity::ImageTilePassTotal()
                      : base::quantity::ImageTilePassTotal(
@@ -78,7 +79,7 @@ struct TakenZone {
   }
 };
 
-// The passes a device renders of a block before it looks at what else it has
+// The passes a device renders of a zone before it looks at what else it has
 // to do: whether the host asks for its film, and whether the run stops. A CPU
 // thread renders an image tile, and a GPU a whole zone, in steps of 16 passes
 // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The
@@ -137,26 +138,26 @@ class PassFeed {
   PassFeed& operator=(PassFeed&&) = delete;
   virtual ~PassFeed() = default;
 
-  // Takes a zone of the next block: its first image tiles, as many as
-  // `limit` lets, with every pass of the block. A device renders each image
-  // tile of the zone through all the passes
+  // Takes a zone from the next one that the feed holds: its first image
+  // tiles, as many as `limit` lets, with every pass of them. A device renders
+  // each image tile of the zone through all the passes
   // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). It
-  // gives an empty block when the feed has no zone to give: for good, or for
-  // now (IsOver). It may wait for a block to arrive. Before it waits, it calls
+  // gives an empty zone when the feed has no zone to give: for good, or for
+  // now (IsOver). It may wait for a zone to arrive. Before it waits, it calls
   // `idle` on the calling thread, with no lock held, then looks again.
   // `image` is the zone of the product's whole image. Callable from any
   // thread: no two calls return the same image tile.
   [[nodiscard]] virtual TakenZone TakeZone(product::Zone image,
                                            const ZoneLimit& limit,
                                            FeedIdle& idle) = 0;
-  // Takes a zone of the next block, as TakeZone does, when the feed holds one
-  // at hand. Never waits, and gives an empty block otherwise. A feed that does
+  // Takes a zone from the next one, as TakeZone does, when the feed holds one
+  // at hand. Never waits, and gives an empty zone otherwise. A feed that does
   // not say gives none.
   [[nodiscard]] virtual TakenZone TryTakeZone(const ZoneLimit& /*limit*/) {
     return {};
   }
   // The work the feed holds, which TakeZone would give at once: the passes
-  // of the image tiles of its blocks. None for a feed that does not say.
+  // of the image tiles of its zones. None for a feed that does not say.
   [[nodiscard]] virtual base::quantity::ImageTilePassTotal WorkAtHand() const {
     return {};
   }
@@ -177,7 +178,7 @@ class PassFeed {
   // left the work at hand to faster devices
   // (include/umbra/contract/pass/takers.h). A feed that never waits gives
   // kLeave at once. Any other returns once one of these happens:
-  // - a block arrives;
+  // - a zone arrives;
   // - the work at hand runs out;
   // - the devices that take change (OnTakersChanged);
   // - the feed ends.
@@ -195,12 +196,12 @@ class PassFeed {
   // never waits ignores it.
   virtual void OnCounterStopped() {}
 
-  // Says that a device rendered the passes of `block`, taken from this feed,
+  // Says that a device rendered the passes of `taken`, taken from this feed,
   // into its film. On a render node, the heartbeats count these passes as
   // finished (include/umbra/network/protocol/protocol.h). Called from a
   // device's thread, between two steps of an image tile. A feed
   // that counts nothing ignores it.
-  virtual void Rendered(const TakenZone& /*block*/) {}
+  virtual void Rendered(const TakenZone& /*taken*/) {}
 
   // Whether the feed takes back the passes that a device loses (Lost), so that
   // they are handed out again. A render node's feed does: it sends them back to

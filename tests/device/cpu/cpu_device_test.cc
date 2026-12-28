@@ -17,7 +17,7 @@
 //   that it holds. Each kind that the scene uses is counted under its own name.
 // - The guiding field that the device holds for a frame counts with its films,
 //   until the next commit drops it.
-// - A device that waits for its next block has handed over every pass it
+// - A device that waits for its next zone has handed over every pass it
 //   rendered, once its threads have no image tile left.
 // - A device whose feed stops gives its image tiles back at the end of their
 //   step: it renders no pass more, and its film holds whole steps.
@@ -194,12 +194,12 @@ DepthFilm RenderDepthOn(CpuDevice& device, std::uint32_t samples = kSamples) {
   return film;
 }
 
-// A feed of one block: the whole image, through `passes`. Its next block
+// A feed of one zone: the whole image, through `passes`. Its next zone
 // makes the device wait, as a render node does while it asks for passes,
 // until Release. Then it has none.
-class OneBlockThenWait final : public contract::pass::PassFeed {
+class OneZoneThenWait final : public contract::pass::PassFeed {
  public:
-  explicit OneBlockThenWait(contract::film::PassBatch passes)
+  explicit OneZoneThenWait(contract::film::PassBatch passes)
       : passes_(passes) {}
 
   contract::pass::TakenZone TakeZone(contract::product::Zone image,
@@ -219,7 +219,7 @@ class OneBlockThenWait final : public contract::pass::PassFeed {
     return {};
   }
 
-  // Waits, at most 60 s, until the device waits for its second block.
+  // Waits, at most 60 s, until the device waits for its second zone.
   // Returns whether it does.
   bool AwaitWaiting() {
     std::unique_lock lock(mutex_);
@@ -227,7 +227,7 @@ class OneBlockThenWait final : public contract::pass::PassFeed {
                              [this] { return state_ == State::kWaiting; });
   }
 
-  // Ends the wait of the device: it has no block more.
+  // Ends the wait of the device: it has no zone more.
   void Release() {
     const std::scoped_lock lock(mutex_);
     state_ = State::kReleased;
@@ -242,7 +242,7 @@ class OneBlockThenWait final : public contract::pass::PassFeed {
   State state_ = State::kGiving;
 };
 
-// A feed of one block: the whole image, through `passes`. It stops once the
+// A feed of one zone: the whole image, through `passes`. It stops once the
 // device has rendered its first step of an image tile, as a render node's feed
 // does when the run suspends.
 class StopsAfterAStep final : public contract::pass::PassFeed {
@@ -261,7 +261,7 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
     return {.zone = image, .passes = passes_};
   }
 
-  void Rendered(const contract::pass::TakenZone& /*block*/) override {
+  void Rendered(const contract::pass::TakenZone& /*taken*/) override {
     stopping_.store(true, std::memory_order_relaxed);
   }
 
@@ -350,11 +350,11 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhenIdleThreadsSplitTheImageTilesLeft) {
               testing::Pointwise(testing::FloatNear(1e-5F), whole.depth));
 }
 
-// A device renders its one block, of 4 image tiles through 48 passes, three
-// steps each. A thread finds no block left as the others still render, and
+// A device renders its one zone, of 4 image tiles through 48 passes, three
+// steps each. A thread finds no zone left as the others still render, and
 // waits for the next one. Once every image tile has its 48 passes, the host
 // holds them all, while the device still waits: none waits in the device film
-// for a block that may come late.
+// for a zone that may come late.
 TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
@@ -378,8 +378,8 @@ TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
       .vars = vars,
       .partial_films = &schedule,
   };
-  OneBlockThenWait feed({.first = base::quantity::PassIndex(0),
-                         .end = base::quantity::PassIndex(kPasses)});
+  OneZoneThenWait feed({.first = base::quantity::PassIndex(0),
+                        .end = base::quantity::PassIndex(kPasses)});
   contract::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
   contract::film::HostFilm host;
   contract::pass::BatchLog unrecorded;
@@ -406,10 +406,10 @@ TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
 }
 
-// A device takes one block of 4 image tiles through 4,096 passes. Its feed
+// A device takes one zone of 4 image tiles through 4,096 passes. Its feed
 // stops as the first step of an image tile ends. Each thread gives its image
 // tile back at the end of its step, so the device renders a few steps, far
-// fewer than the block's passes, and its film holds whole steps of 16 passes.
+// fewer than the zone's passes, and its film holds whole steps of 16 passes.
 TEST(CpuDeviceRenderTest,
      GivesItsImageTilesBackAtTheEndOfTheirStepOnceStopped) {
   const auto embree = base::bridge::embree::Initialize();

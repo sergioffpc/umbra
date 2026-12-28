@@ -211,7 +211,7 @@ How the devices render:
 
 | Decision | How umbra realizes it |
 | --- | --- |
-| A frame renders in sample passes taken from one counter ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames render one after another ([ADR 0036](adr/0036-frames-render-one-after-another.md)) | Each device takes the next few passes, a batch, when it is done with the last ones. So devices of any speed share a product without a scheduler. A display shows the whole image early, and its noise fades as the passes add up. |
+| A frame renders in sample passes taken from one counter ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames render one after another ([ADR 0036](adr/0036-frames-render-one-after-another.md)) | Each device takes the next zone of image tiles, with every pass left of them, when it is done with the last one. So devices of any speed share a product without a scheduler. A display shows the whole image early, and its noise fades as the passes add up. |
 | An image tile renders all its passes in one go ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)) | On CPU devices, the coordinator node hands out zones of the image with all their passes, and a thread takes an image tile from its first pass to its last, in steps of 16. Its textures stay in the caches. The display fills along the image tile order. |
 | The path tracer is a wavefront of single-source stages ([ADR 0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | A device takes many paths at once through one step, a wavefront stage, before the next step. What a stage computes for a path is written once, for clang and nvcc (**The path tracer**, below). |
 | CPU and GPU devices run their own execution strategy, and share the math ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
@@ -225,7 +225,7 @@ How a run is directed:
 | --- | --- |
 | Only the render node renders ([ADR 0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | `umbra render` is the coordinator node. It reads the render settings without Hydra, hands out passes, and joins what comes back. It has no devices, and closes the stage before the run begins. The render nodes are the one that `umbra render` forks and those of its cluster. Each opens the stage itself, and renders on its own devices. |
 | A cluster runs one build of umbra ([ADR 0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), and the protocol has no version of its own ([ADR 0057](adr/0057-the-protocol-has-no-version-of-its-own.md)) | Two builds may compute a pass differently. So the handshake compares the builds, and refuses another. A change to the protocol takes nothing but a new build. A few formats are read by other builds or programs, and are kept still ([Formats that outlive a build](#formats-that-outlive-a-build)). |
-| The coordinator node chooses each render node's T ([ADR 0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | T, the film interval, is how often a render node sends what it rendered. The coordinator node takes the shortest T, from 1 s to 60 s, with which the films of all the render nodes cost at most a tenth of its time. Every block of passes carries T (**The film interval, T**, in [Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). |
+| The coordinator node chooses each render node's T ([ADR 0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | T, the film interval, is how often a render node sends what it rendered. The coordinator node takes the shortest T, from 1 s to 60 s, with which the films of all the render nodes cost at most a tenth of its time. Every zone that it hands out carries T (**The film interval, T**, in [Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). |
 | Render nodes and coordinator nodes prove a shared cluster token ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end proves that it holds it, by challenge and response, through libsodium's HMAC-SHA-256. It does so before any run crosses, and never sends the token. The messages are not encrypted: the network has to keep them private. |
 | Render nodes find their coordinator node by mDNS ([ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md)) | The coordinator node announces its cluster as a DNS-SD service, once it knows that the name is free. A render node browses for it. umbra speaks mDNS itself, with no daemon. |
 | A run directory's contents decide what a run does ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)) | A missing or empty run directory renders from the start. One with a checkpoint resumes. umbra refuses one that holds other files, and says to remove it. The coordinator node writes the checkpoint every 15 minutes, and a stats report for each frame. `--root` is the only option about the run directory. |
@@ -271,7 +271,7 @@ ways:
 | | A CPU device | A GPU device |
 | --- | --- | --- |
 | What is slow | Reading memory outside a core's caches | Threads of one group that do different things |
-| How the work is cut | The image is cut into image tiles, small squares of pixels, and the coordinator node hands out zones of them. One thread takes an image tile through every pass of its block, in steps of 16, then takes the next one. | The device takes larger zones of image tiles, and renders all their pixels at once, in steps of 16 passes, each cut into waves of at most 2²⁰ paths |
+| How the work is cut | The image is cut into image tiles, small squares of pixels, and the coordinator node hands out zones of them. One thread takes an image tile through every pass of its zone, in steps of 16, then takes the next one. | The device takes larger zones of image tiles, and renders all their pixels at once, in steps of 16 passes, each cut into waves of at most 2²⁰ paths |
 | Where the paths lie | In a buffer of each thread, small enough for its caches | In arrays of a fixed size, allocated at the first render |
 | What runs a stage | The thread that has the image tile | One OptiX launch, over all the paths that wait for the stage |
 | Owner | `src/device/cpu/zone_render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
@@ -280,17 +280,17 @@ Both kinds share out the image (`include/umbra/contract/pass/`). The
 coordinator node hands each render node zones of a product's image tiles
 ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)):
 
-- In a run on CPU devices, the coordinator node cuts a zone from the image as
-  it hands it out: the next image tiles of the product, with every pass left
-  of them. The zone holds the image tiles that the render node renders in its
-  share of the time, by its rate: half of its share of what is left, as for
-  factoring, and no more than it ends before the faster render nodes end the
-  rest. The first zone, before the rate is known, holds 64 image tiles. The
-  devices of the render node take zones of its blocks by the same rule, by
-  their own speed.
-- In a run on GPUs, the coordinator node cuts each product into zones of 256
-  image tiles, and a block holds as many passes of its zone as the render node
-  renders in its film interval.
+- On CPU devices and on GPUs alike, the coordinator node cuts a zone from the
+  image as it hands it out: the next image tiles of the product, with every
+  pass left of them. The zone holds the image tiles that the render node
+  renders in its film interval T, by its rate. Near the end of the product, it
+  holds at most half of the render node's share of what is left, as for
+  factoring, and a render node whose share is less than one image tile gets
+  none unless it is the fastest. The first zone, before the rate is known,
+  holds 64 image tiles on CPU devices and 256 on GPUs.
+- The devices of the render node take smaller zones from the zones that it
+  holds, by the same rule, by their own speed. A GPU takes at most 256 image
+  tiles at a time, so that 16 passes of its zone fill one wave.
 - A CPU device's threads take the image tiles of a zone one at a time. Between
   two steps of an image tile, a thread pauses while the device hands its film
   over, and gives the image tile back when the run stops. So a thread waits at
@@ -302,8 +302,9 @@ coordinator node hands each render node zones of a product's image tiles
   waits for it once (`src/device/gpu/zone_steps.h`). Between two steps it may
   hand its film over, or stop.
 - A GPU that fails as it renders sits out the rest of the run, while another
-  device is left. The passes that it lost go back to be rendered, and another
-  GPU takes them.
+  device is left. The passes that it lost are the last ones of its image
+  tiles. They go back to be rendered once no render node holds earlier passes
+  of those image tiles, and another GPU takes them.
 
 `BM_Render` measures a CPU device and a GPU device, each alone
 ([benchmarks/README.md](../benchmarks/README.md)).
@@ -618,7 +619,7 @@ its headers. In the order of the drawing:
 | Block | Responsibility | Detail |
 | --- | --- | --- |
 | `network/protocol` | What a coordinator node and its render nodes say to each other: the messages, their order and their bytes. It also holds how each end notices that the other is gone, by heartbeats. The coordinator node links it, so it includes nothing of `render` or `device`. | [src/network/protocol/README.md](../src/network/protocol/README.md) |
-| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for blocks of passes, feeds them to its devices, and sends back partial films and figures. It leaves when the run is for the other kind of device, when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it sends back the passes that the GPU lost ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
+| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for zones of image tiles, feeds them to its devices, and sends back partial films and figures. It leaves when the run is for the other kind of device, when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it says how many passes the GPU lost in each zone ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
 | `network/transport` | The connection between the two, over TCP. It puts each message in a frame with its length and kind. Its handshake refuses another build, and has each end prove the cluster token, through `bridge::sodium` ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). A coordinator node always listens on the loopback too. The tests run the transport in memory, with a double that no production target links. | [src/network/transport/README.md](../src/network/transport/README.md) |
 | `network/discovery` | How a render node finds its coordinator node by the cluster's name, over mDNS. Each side is a state machine with no network and no clock, and a driver that runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
 | `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
@@ -646,8 +647,8 @@ its headers. In the order of the drawing:
 | `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
-| `contract/film` | The film: its layout, the running mean, the ranges of passes that it holds, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
-| `contract/pass` | The sample passes of a product ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter that devices take batches from, the size of a batch, the blocks that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
+| `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
+| `contract/pass` | The sample passes of a product ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter of image tiles that devices take zones from, the size of a device's zone, the feed of the zones that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
 | `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
 | `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
 | `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
@@ -692,8 +693,9 @@ through two steps before the devices render it:
  render task ── per product ─► render pass ─► render buffers ─► partial films
                                (frame          (each partial    to the
                                 parameters,     film merged)    coordinator node
-                                pass counter,                   (ProductPasses)
-                                fed by blocks)
+                                image tile                      (ProductPasses)
+                                counter, fed
+                                by zones)
 ```
 
 **Host copies.** A host copy
@@ -741,10 +743,11 @@ thread of its own, for the whole render. Frames render one after another
 ([ADR 0036](adr/0036-frames-render-one-after-another.md)).
 
 **A render pass** gives every device the product's frame parameters and its
-pass counter. A sample pass is one sample of every pixel, and the devices take
-their passes from the counter. The passes come from the render node's
-`ProductPasses` (`include/umbra/contract/pass/product_passes.h`), which feeds
-the counter with the blocks of the coordinator node. The results go back the
+image tile counter. A sample pass is one sample of every pixel. The devices
+take zones of image tiles from the counter, each with every pass left of its
+image tiles. The zones come from the render node's `ProductPasses`
+(`include/umbra/contract/pass/product_passes.h`), which feeds the counter with
+the zones of the coordinator node. The results go back the
 same way. The devices' films are merged into the render buffers as a partial
 film, and `ProductPasses` sends it. The delegate denoises nothing and writes no
 file. The coordinator node does both.
@@ -780,8 +783,8 @@ image that it computes there too, in its **device film**:
  (views of     (ids      (in the       (per prototype, per       │
   host copies)  applied)  device's      light with a shape,      │
                           memory)       one top level)           ▼
- pass counter ─► render a step of a zone,   ─► hand the film over to the
-                 or of an image tile,        host, and start it again
+ image tile ───► render a step of a zone,   ─► hand the film over to the
+ counter         or of an image tile,        host, and start it again
                  into the film's running     from zero passes
                  means and each pixel's
                  count
@@ -791,9 +794,10 @@ image that it computes there too, in its **device film**:
   quickly what it meets. There is one per **prototype**, which is geometry held
   once for all of its instances. There is one per light with a shape. One more,
   the top level, holds all the instances.
-- A device takes a **block** from the counter: a zone of image tiles and its
-  passes. Each thread of a CPU device takes an image tile of the zone through
-  the block's passes, in **steps** of 16, then takes the next one. A GPU
+- A device takes a **zone** from the counter: a run of image tiles with
+  consecutive numbers, with every pass left of them. Each thread of a CPU
+  device takes an image tile of the zone through all those passes, in
+  **steps** of 16, then takes the next one. A GPU
   renders every pixel of the zone at once, in steps of 16 passes.
 - The device hands its film over between two steps of a GPU, or once every
   thread is at the end of a step, never within one. It does so when a partial film is
@@ -827,7 +831,7 @@ differ in how they trace rays and how they split the work
 | | CPU device | GPU device |
 | --- | --- | --- |
 | Acceleration structures | Embree's BVHs | OptiX's GAS and IAS |
-| How the work is split | Into square image tiles of the data window (`kImageTileSize`), numbered along the run's image tile order. The device takes zones of them, with their passes, and starts a task of its arena for each image tile. A thread renders every pass of the block in its image tile, step by step, then takes the next image tile. | Into the same image tiles, in zones of 256. The device renders a zone's pixels in steps of 16 passes, and each step in waves of paths. A path finds its pixel in a table of the image tiles (`src/device/gpu/backend/zone_pixels.h`) |
+| How the work is split | Into square image tiles of the data window (`kImageTileSize`), numbered along the run's image tile order. The device takes zones of them, with their passes, and starts a task of its arena for each image tile. A thread renders every pass of the zone in its image tile, step by step, then takes the next image tile. | Into the same image tiles, in zones of at most 256. The device renders a zone's pixels in steps of 16 passes, and each step in waves of paths. A path finds its pixel in a table of the image tiles (`src/device/gpu/backend/zone_pixels.h`) |
 | Paths carried at once | 1024 per thread, in a buffer that fits in the core's L2 cache | 2²⁰, in arrays of the GPU's memory, allocated at the first render |
 | One stage | A loop of the thread over its paths | An OptiX launch over the paths still going |
 | Owner | `src/device/cpu/zone_render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
@@ -888,8 +892,9 @@ machine. They work with these things:
 - A **product frame** is one render product, an image file, of one frame.
 - A **sample pass** is one sample of every pixel of it. A pass computes the
   same on any device.
-- A **block** is a zone of the image and a range of passes, which the
-  coordinator node hands to one render node.
+- A **zone** is a run of image tiles with consecutive numbers, a patch of the
+  image. The coordinator node hands a zone to one render node, with every pass
+  left of its image tiles.
 - A **partial film** is what the devices of a render node rendered of a product
   frame since its last one, merged. The render node sends one about every T,
   the film interval.
@@ -901,8 +906,8 @@ machine. They work with these things:
  bridge::usd: settings, stage identity;        ServeRun over a NodeStage,
    then the stage closes                         the session of the delegate
  per product frame:                            per product frame:
-   ledger: where each pass is ──── kBlock ───►   feed: the passes at hand
-                                                    │ batches
+   ledger: where each pass is ──── kZone ────►   feed: the zones at hand
+                                                    │ smaller zones
                                                     ▼
                                                  devices: a device film each
                                                     │ merge, about every T
@@ -930,8 +935,8 @@ The messages of a run, in their order
                                                commits N
                                  ◄──────────── kCommitted: which devices fit
                                                syncs N+1 meanwhile
-                                 ◄──────────── kZoneRequest ┐
-   kBlock: passes, T             ────────────► renders       │ until every
+                                 ◄──────────── kZoneRequest  ┐
+   kZone: a zone, T              ────────────► renders       │ until every
                                  ◄──────────── kFilmReady    │ pass is folded
    kFilmSend: the grant          ────────────►               │
                                  ◄──────────── kFilmHeader,  │
@@ -1031,32 +1036,33 @@ So no thread that has other work sends:
   another's film. Each render node has an outbox with a thread of its own
   (`src/coordinator/run/member_outbox.h`). Another thread posts the heartbeats.
 
-**The size of a block.** In a run on CPU devices, a block is a zone of 64
-image tiles with every pass left of it, and a render node asks for the next
-one as its devices take the last zone at hand. In a run on GPUs, a zone holds
-256 image tiles, and a block holds the passes of a zone that its render node
-renders in T. So a slow render node takes few passes, and the wait at the end of a
-frame stays within about T. The coordinator node measures the rate r of each
-render node on each product, in passes per second. It divides the passes of
-each partial film by the time since the one before, or since the first block
-for the first film. The rate stays from frame to frame. A block then holds
+**The size of a zone.** On CPU devices and on GPUs alike, a zone keeps its
+render node busy for about T. So a slow render node takes few image tiles, and
+the wait at the end of a frame stays within about T. The coordinator node
+measures the rate r of each render node on each product, in passes of the
+whole image per second. It divides the passes of each partial film by the time
+since the one before, or since the first zone for the first film. The rate
+stays from frame to frame. With I the image tiles of the image, a zone then
+holds image tiles whose passes left add up to
 
 ```text
-b = r · T
+w = r · T · I
 ```
 
-passes, rounded down. It holds at least 1, and at most the passes left. A
-render node without a rate gets one pass per device that fits the frame.
+passes of image tiles, and at least one image tile. Near the end of the
+product, a zone holds at most half of the render node's share of what is left
+(`src/coordinator/run/frame_passes.h`). A render node without a rate gets 64
+image tiles on CPU devices, and 256 on GPUs.
 
-**Asking for passes.** Requests and blocks follow these rules
+**Asking for passes.** Requests and zones follow these rules
 (`include/umbra/contract/pass/zone_feed.h`, `src/network/service/frame_feeds.h`):
 
-- A render node asks before its devices run out: when the passes at hand in its
-  feeds are fewer than its devices that fit the frame. It has one request out
-  at a time.
-- The coordinator node answers with passes of the first product, in the
-  products' order, that has some to hand out. Returned passes go first. No pass
-  is kept for anyone.
+- A render node asks before its devices run out: when the image tiles at hand
+  in its feeds that no device has taken are fewer than its devices that fit the
+  frame. It has one request out at a time.
+- The coordinator node answers with a zone of the first product, in the
+  products' order, that has passes to hand out. Returned passes go first. No
+  pass is kept for anyone.
 - When the frame has no pass to hand out, the request waits. A pass handed out
   may still come back. If the frame ends first, the request is dropped, and the
   render node asks anew in the next frame.
@@ -1068,7 +1074,7 @@ render node without a rate gets one pass per device that fits the frame.
   the last passes of a product fold without waiting for T.
 - A product's feed ends only once every pass of the product is folded, since
   none can come back after that. The coordinator node then sends every render
-  node an empty block of the product. A render node that joins later gets it at
+  node an empty zone of the product. A render node that joins later gets it at
   its first request.
 - The announcement of a frame ends the feeds of the frame before. So a render
   node still on the older frame, such as one that joined at its end, gives it
@@ -1099,16 +1105,16 @@ The 60 s hold even when the films then take more than a tenth of the time. The
 `film-interval` hint says so. Every render node starts at 1 s, and its first
 film sets its T. The coordinator node chooses T again when a film changes the
 cost, and for every render node when one joins or leaves. It logs each change
-at debug. T travels with each block (`HandedZone::film_interval`), and the
-render node goes by the T of the last block that it got.
+at debug. T travels with each zone (`HandedZone::film_interval`), and the
+render node goes by the T of the last zone that it got.
 
 **When a partial film is due.** T runs from the frame's commit, and then from
 the moment that the last film was taken. One film goes in these steps:
 
-1. The first device to end a batch, or a thread to end a step, after T asks
-   every device for its film (`product::FilmSchedule`). Each hands its film
-   over after its batch, or once its threads end their steps, and starts again
-   from zero passes. So each pass is in one partial film only.
+1. The first device to end a step after T, a GPU or a thread of a CPU device,
+   asks every device for its film (`product::FilmSchedule`). Each hands its
+   film over after its step, or once its threads end their steps, and starts
+   again from zero passes. So each pass is in one partial film only.
 2. Once the first device has handed over, the render node says that a film is
    ready (`kFilmReady`).
 3. The coordinator node grants the film (`kFilmSend`), when no other film of
@@ -1118,7 +1124,7 @@ the moment that the last film was taken. One film goes in these steps:
    runs again from the start of this step. The devices render on.
 
 A film holds whole passes of each image tile only. So a render node whose
-batches outlast T sends one film per batch. Once every device has left the product, what they handed
+steps outlast T sends one film per step. Once every device has left the product, what they handed
 over last goes at once, as the product's last film.
 
 A frame keeps its partial films and render buffers until no film of them is on
@@ -1206,7 +1212,7 @@ Sitting out is no error, and the other devices render its share. The device
 cannot come back: its commit stopped halfway, and the host copies that could
 make it whole again are freed. So the frames in progress retire it, and give it
 no change set and no pass again. Only the devices that fit count toward the
-render node's requests and blocks. When a frame fits no device of any render
+render node's requests and zones. When a frame fits no device of any render
 node in the run, and none is joining, nobody would ask for its passes. The
 coordinator node then fails the run with `kResourceExhausted`, and names the
 frame.
@@ -1214,18 +1220,19 @@ frame.
 **Losing a render node.** The **pass ledger** of a product frame
 (`include/umbra/contract/pass/pass_ledger.h`) says where each pass is, in each
 zone of the image: a run of image tiles, numbered as the image tile order
-numbers them (`include/umbra/contract/product/image_tiles.h`). A block is a
-zone and a range of passes. A run on CPU devices cuts zones from the image as
-it hands them out, sized by each render node's rate, and a run on GPUs cuts
-the image into zones of 256 image tiles. Films,
-losses and checkpoints name their passes by zone
-(`include/umbra/contract/film/zone_passes.h`). A render node holds a pass until
-a film with that pass has folded:
+numbers them (`include/umbra/contract/product/image_tiles.h`). The coordinator
+node cuts zones from the image as it hands them out, sized by each render
+node's rate, each with every pass left of its image tiles. A zone has one
+holder at a time, and the passes of a pixel render in order. So a count says
+which passes a film holds of an image tile: the first ones, or those after the
+passes of the films before. Films, losses and checkpoints name their passes by
+a count per zone (`include/umbra/contract/film/zone_passes.h`). A render node
+holds a pass until a film with that pass has folded:
 
 ```text
- not handed out ──block──► held by a render node ──film folds──► folded
+ not handed out ───zone──► held by a render node ──film folds──► folded
                               ▲            │
-                            block          │ the render node is lost or leaves,
+                             zone          │ the render node is lost or leaves,
                               │            ▼ or its GPU loses the pass
                               └── returned ┘
 ```
@@ -1247,10 +1254,9 @@ The coordinator node holds a render node lost in four cases:
 
 It then warns, naming the render node and the reason. It closes the connection,
 drops the film that was arriving, and grants the next one waiting. Every pass
-that the render node held returns, to be handed out before any new one. In a
-run on CPU devices, the image tiles of a zone may have reached other passes;
-the passes of each image tile that no folded film holds return, and another
-render node goes on from there. Its finished passes that reached no film leave
+that the render node held returns, to be handed out before any new one: the
+passes of each image tile that no folded film holds, and another render node
+goes on from there. Its finished passes that reached no film leave
 the progress. The films already folded stay.
 
 A render node that is only slow is never lost. It is heard, and the run waits,
@@ -1310,9 +1316,13 @@ another (`RunRequest::cluster`), and says so. A run without it fails.
 **A GPU that fails** as it renders does not halt the render while another
 device of its render node is left in the run. It sits out the rest of the run
 (`include/umbra/device/pipeline/frame_render.h`). The passes in its film since
-its last hand-over are lost, with the step that it was rendering. The render
-node says which they are (`kPassesLost`). The coordinator node hands them out
-again, and takes the finished ones off the progress. Other failures halt the
+its last hand-over are lost, with the step that it was rendering. They are the
+last passes that the render node held of those image tiles. The render node
+says how many it lost in each zone (`kPassesLost`). The coordinator node takes
+the finished ones off the progress, and hands the lost passes out again once
+no render node holds earlier passes of those image tiles: the film of the
+earlier passes folds first. A render node that says it lost passes of the
+partial film that it is sending is lost. Other failures halt the
 render, and make the render node leave. Two examples are a GPU that runs out
 of memory as it renders, and a CPU device that fails, which is a bug of umbra.
 
@@ -1353,7 +1363,7 @@ go once N is over: when N+1 is announced, or the run ends. They hold:
 - for each device, whether N fits, its commit with the memory held by kind, and
   its render of each product: its passes, batches, rays, time and waits, and
   the samples it dropped as not finite;
-- each device's whole time waiting for work: its waits for a block or for a
+- each device's whole time waiting for work: its waits for a zone or for a
   product's end, and the time from its last product to the next frame;
 - the time that the devices waited while a film went out;
 - the memory of the process, and the state of its machine over the frame;
@@ -1389,7 +1399,7 @@ each of its devices, it shows the passes rendered, their percentage of the
 whole render, the rate and the time waiting for work. The percentages are
 rounded together, so that they add up
 (`include/umbra/base/quantity/apportion.h`). The debug lines of the `cluster`
-component name each join, block, commit and leave. A block's line gives the
+component name each join, zone, commit and leave. A zone's line gives the
 rate that sized it and the passes left, and a leave's line the passes returned.
 
 ## 6. Runtime view
@@ -1408,8 +1418,9 @@ order, and why in that order. It uses these words:
 - A **render node** is a process that renders passes on the devices of its
   machine: its CPUs and its GPUs. The **host** is the part of umbra that runs
   outside the devices.
-- A **block** is a range of passes that the coordinator node hands to one
-  render node.
+- An **image tile** is a small square of pixels of a product, and a **zone** is
+  a run of image tiles with consecutive numbers. The coordinator node hands a
+  zone to one render node, with every pass left of its image tiles.
 - A **partial film** is what a render node sends back: for each pixel, the mean
   of the samples it rendered since the film before, and their count. The
   coordinator node **folds** it into the **product film**, which holds the mean
@@ -1484,8 +1495,8 @@ other. A word in brackets is a phase, a step that umbra times:
  announce it  ──── kFrame N ───────────►  sync N [sync], if it is its first
               ◄─── kCommitted ──────────  commit N on each device [commit]
                                           sync N+1 meanwhile [sync]
- hand out     ◄─── kZoneRequest ───────  devices render [render]
- the passes   ──── kBlock ─────────────►
+ hand out     ◄─── kZoneRequest ────────  devices render [render]
+ the passes   ──── kZone ──────────────►
  fold the     ◄─── kFilmReady ──────────  a partial film, about every T
  film         ──── kFilmSend ──────────►
               ◄─── kFilmHeader, chunks ─
@@ -1618,7 +1629,8 @@ keeps it for the run. Each frame takes four steps:
    one before.
 2. **Commit.** Once the coordinator node announces the frame, each device
    copies what changed into its own memory (see [A commit](#a-commit)).
-3. **Render.** The devices take passes from the blocks of each product, and
+3. **Render.** The devices take zones of image tiles from the zones that the
+   coordinator node hands out for each product, and
    the render node sends back partial films.
 4. **Finish.** Once every device is done, the session keeps the frame's
    figures and drops the rest of the frame.
@@ -1787,7 +1799,7 @@ still goes on ends first, before anything else is written:
 
 | What happens | What the coordinator node does | The run ends |
 |---|---|---|
-| Suspend | Hands out no more blocks, and sends `kStop` to every render node, and to each that joins. Each GPU finishes its step, and each thread of a CPU device its step. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint, and then the images of the passes so far. | exit status 75 |
+| Suspend | Hands out no more zones, and sends `kStop` to every render node, and to each that joins. Each GPU finishes its step, and each thread of a CPU device its step. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint, and then the images of the passes so far. | exit status 75 |
 | Cancel | Gives up the frame in progress and sends `kEnd`. It writes nothing of that frame, and deletes nothing. | exit status 130 |
 | The last render node is gone, without a cluster | Writes the checkpoint. | failed, resumable |
 | A frame cannot be denoised or written | Gives up the frame that renders, and writes the checkpoint of the frame that failed. | failed, resumable |
@@ -1950,23 +1962,23 @@ the checkpoint holds.
 
 **Only the missing passes.** The ledger is the coordinator node's record of
 where each pass is (`include/umbra/contract/pass/pass_ledger.h`). It starts
-with the checkpoint's passes as folded. Its counter, a `pass::ImageTileCounter`,
-hands out the others. For a product of 16 passes:
+with the checkpoint's passes as folded, and hands out the others. A checkpoint
+holds a count of passes for each zone (`umbra:zonePasses`). A zone has one
+holder at a time, and the passes of a pixel render in order, so the passes of
+each image tile are its first ones, up to the count. A resume hands out each
+zone's missing passes, those after its count. For a product of 16 passes:
 
 ```text
- pass     0       4       8       12      16
- held     ████████        ████████            the checkpoint
- missing          ░░░░░░░░        ░░░░░░░░    two gaps, so two blocks at least
+ image tile   0     1     2     3     4     5
+ held         16    16    6     6     0     0       the checkpoint: two zones
+ handed out   none  none  6–15  6–15  0–15  0–15    two zones at least
 ```
 
-- After a suspend, the missing passes are often one range up to the last pass.
-  The counter then starts at that range.
-- A periodic checkpoint may leave gaps, since the render nodes return their
-  passes in any order. The counter then ends each block where its gap ends. So
-  no block spans a pass that the checkpoint holds.
-- In a run on CPU devices, the image tiles of a zone may hold other passes.
-  The ledger then splits the zone where they differ, and hands out each part
-  with the passes that it lacks.
+- After a suspend, the checkpoint often holds every pass of the first image
+  tiles, some of the next, and none of the rest.
+- A zone handed out ends before an image tile that holds another count. So
+  every image tile of a zone goes on from the same pass, and no zone spans a
+  pass that the checkpoint holds.
 
 **The same image.** The checkpoint's film counts as one film already folded
 (`include/umbra/contract/film/product_film.h`). Each pass reaches the fold
@@ -2058,9 +2070,9 @@ often
 `include/umbra/contract/pass/image_tile_counter.h`):
 
 ```text
- coordinator node: each product's ledger hands out blocks of its passes
+ coordinator node: each product's ledger hands out zones of its image tiles
 
- render node: the product's counter, fed by the blocks (ZoneFeed)
+ render node: the product's counter, fed by the zones (ZoneFeed)
  gpu0 ── take a zone ─► render it into its device film ─► take a zone ─► …
  gpu1 ── take a zone ─► render it into its device film ─► …
  gpu2 ── take a zone ─► render it into its device film ─► …
@@ -2099,12 +2111,12 @@ tile, so an image tile's textures stay in the caches across its passes
  partial film: the passes of each image tile, by zone
 ```
 
-The device's own thread takes the blocks, and may wait for one; the threads
+The device's own thread takes the zones, and may wait for one; the threads
 of the arena never do. A thread that finds no image tile left ends, and the
-device starts another as soon as a block comes. The display fills along the
+device starts another as soon as a zone comes. The display fills along the
 image tile order, zone by zone.
 
-**Zones on GPUs.** A GPU takes zones of 256 image tiles, and renders every
+**Zones on GPUs.** A GPU takes zones of at most 256 image tiles, and renders every
 pixel of a zone at once, in steps of 16 passes. A step's samples fill the
 GPU's paths: 256 image tiles of 256 pixels, 16 times, are 2²⁰ samples, one
 wave. The host queues a step's launches and waits for them once. Between two
@@ -2120,9 +2132,9 @@ steps it may hand the film over, or stop
 ```
 
 A GPU keeps its film from zone to zone. Each pixel's count says how many
-samples its mean holds, so the zones of one film may hold different passes. A
-GPU that fails tells the counter the passes of each zone of its film, and
-those of its step, and another GPU renders them. The GPU's thread finds the
+samples its mean holds, so the zones of one film may hold different counts of
+passes. A GPU that fails tells the counter how many passes it lost in each
+zone, those of its film and of its step, and another GPU renders them. The GPU's thread finds the
 pixel of each sample in a table of the zone's image tiles, which the host
 numbers once per product (`src/device/gpu/backend/zone_pixels.h`).
 
@@ -2130,7 +2142,7 @@ The devices show each other their times through atomics, without a lock
 (`include/umbra/contract/pass/takers.h`).
 
 **Stepping aside.** A device that may take none steps aside. On a render node,
-it hands its film over and waits. It looks again when a block arrives, when the
+it hands its film over and waits. It looks again when a zone arrives, when the
 work at hand runs out, or when the devices that take change. On a counter
 without a feed, it leaves the product. The last device that takes never steps
 aside, so someone always renders the last image tiles.
@@ -2151,7 +2163,7 @@ itself. Each product has its own counter, and each device its own film of it:
   is empty for one whose feed holds passes.
 - An empty feed is not the end of its product. Another render node may be lost,
   and its passes may come here. The device then goes back to render them. An
-  empty block says that the product has every pass, and ends the feed for good.
+  empty zone says that the product has every pass, and ends the feed for good.
 - The render node finishes the products in order, each once every device has
   left it for good. The product's last partial film then goes.
 - A product's render phase runs from the first device that reaches it to the
@@ -2165,9 +2177,10 @@ names the device.
 
 A GPU that fails as it renders sits out the rest of the run instead ([ADR
 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)). It
-tells its counter which passes it lost: those of its film since its last
-hand-over, and those of its step. They go back to the coordinator node, which
-hands them out again (`kPassesLost`). The GPU commits no later frame. It halts
+tells its counter how many passes it lost in each zone: those of its film
+since its last hand-over, and those of its step, the last ones of those image
+tiles. They go back to the coordinator node, which hands them out again once
+no render node holds earlier passes of those image tiles (`kPassesLost`). The GPU commits no later frame. It halts
 the render as any other device does in these cases:
 
 - it ran out of memory as it rendered;
@@ -2218,8 +2231,8 @@ The two exchange few things:
   **stage**. Its **stage identity** tells whether both ends opened the same
   scene.
 - **The work** is cut into sample passes. A **sample pass** is one sample of
-  every pixel of a product, one image file of a frame. A **block** is a range
-  of passes.
+  every pixel of a product, one image file of a frame. A **zone** is a run of
+  image tiles, small squares of pixels, with every pass left of them.
 - **The results** come back as partial films. A **partial film** is the mean,
   for each pixel, of the passes that a render node rendered since its last
   one. A render node sends one about every **T**, its film interval.
@@ -2260,7 +2273,7 @@ The two exchange few things:
    train; kField … to every
      render node                  ────►  hold the field
                                   ◄────  kZoneRequest: more passes
-   kBlock: passes, and T          ────►  render them
+   kZone: a zone, and T           ────►  render them
                                   ◄────  kFilmReady: a partial film is due
    kFilmSend, once the product
      film is free                 ────►
@@ -2283,7 +2296,7 @@ A name such as `kRun` is a kind of message. The exchange from
 **A guided frame** starts with a learning phase
 (`include/umbra/contract/pass/learning.h`). The render node that `umbra render`
 forks joins marked as the coordinator node's own (`NodeOrigin::kForked`), and
-it alone traces. The coordinator node holds every block request of the frame
+it alone traces. The coordinator node holds every zone request of the frame
 until the field has gone out, so every pass renders with the same field. It
 trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
 through the Open PGL bridge), and needs no scene for it. Samples and fields
@@ -2298,7 +2311,7 @@ phase ends the run; a suspend or a cancel stops it as it stops a frame.
 `include/umbra/network/protocol/protocol.h` owns the messages. [Level 2: a
 coordinator node and its render
 nodes](#level-2-a-coordinator-node-and-its-render-nodes) tells what each side
-does with them: the identity check, the blocks, the films and their fold,
+does with them: the identity check, the zones, the films and their fold,
 losses and leaving, and the figures.
 
 **The cluster token.** Any machine that reaches the coordinator node can open
@@ -2349,7 +2362,7 @@ it takes these steps:
    coordinator node was lost.
 
 SIGINT or SIGTERM during a run asks the render node to leave cleanly. Its
-devices finish the batch that each renders, its partial films go out, and it
+devices finish the step that each renders, its partial films go out, and it
 says that it leaves, with its figures (`kBye`). Then it exits. The coordinator
 node hands out again the passes that no film held. A render node that is not
 accepted yet has rendered nothing, and only says that it leaves. If its stage is
@@ -2897,7 +2910,7 @@ what a machine gives it.
   each with memory of its own, which they read faster than the others'. umbra
   makes one CPU device per NUMA node. The device binds the memory policy of its
   oneTBB arena's threads to its node. So its copies, its BVHs, its film and
-  everything else its batches read live in the node's memory
+  everything else that it reads as it renders live in the node's memory
   (`include/umbra/device/cpu/cpu_device.h`). In a container, the default
   seccomp profile allows the binding only with `--cap-add SYS_NICE`. Without
   it, umbra warns once per device, and its memory lies where the kernel places
@@ -3091,12 +3104,12 @@ What a render needs is allocated off the hot path, at one of three times:
 - at a device's first render: the film, the paths and the sampler's tables,
   and on a GPU the table of the product's image tiles, which grows to the
   largest product;
-- between two steps: the list of the ranges of passes that a film holds,
-  which grows as the film gains them.
+- between two steps: the list of the zones of a film and their counts of
+  passes, which grows as the film gains zones.
 
 On a CPU device, the hot path is the render of an image tile, from its first
 pixel to its last. That function and every function that it calls are
-`[[clang::nonblocking]]` (`src/device/cpu/render.cc`). To hand a batch's image
+`[[clang::nonblocking]]` (`src/device/cpu/render.cc`). To hand a zone's image
 tiles out to the threads is outside the hot path
 ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)).
 

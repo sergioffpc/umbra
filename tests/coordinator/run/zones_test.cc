@@ -83,9 +83,9 @@ using ::umbra::coordinator::run::scripted::TilesOf;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
-// The tests of the blocks. The suite initializes StageRender once, before its
+// The tests of the zones. The suite initializes StageRender once, before its
 // first test.
-class BlocksTest : public testing::Test {
+class ZonesTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
     ASSERT_TRUE(StageRender::Initialize().has_value());
@@ -98,7 +98,7 @@ class BlocksTest : public testing::Test {
 // film comes after 1 s: 256 × 4 / 512 = 2 passes of the image per second. The
 // next zone holds 2 × 512 = 1024 passes of image tiles, the 256 image tiles
 // left.
-TEST_F(BlocksTest, AGpuRunSizesItsZonesByTheRate) {
+TEST_F(ZonesTest, AGpuRunSizesItsZonesByTheRate) {
   constexpr std::uint32_t kImageTiles = 512;
   const auto run = RowRun(4, kImageTiles, contract::metric::DeviceKind::kGpu);
   ASSERT_NE(run, nullptr);
@@ -124,7 +124,7 @@ TEST_F(BlocksTest, AGpuRunSizesItsZonesByTheRate) {
 // 64 / 2.5 = 25.6 passes of image tiles, less than the 64 of one image tile.
 // It gets zones of 1 image tile. The image tiles of its first zone, whose
 // other passes it still holds, are not handed out again.
-TEST_F(BlocksTest, HandsOutOneImageTileAtLeast) {
+TEST_F(ZonesTest, HandsOutOneImageTileAtLeast) {
   constexpr std::uint32_t kImageTiles = 66;
   const auto run = RowRun(64, kImageTiles);
   ASSERT_NE(run, nullptr);
@@ -152,7 +152,7 @@ TEST_F(BlocksTest, HandsOutOneImageTileAtLeast) {
 // holds 64 image tiles, whose film comes after 0.5 s: 1 pass of the image per
 // second, so 128 passes of image tiles in T = 1 s. At frame 1, the first zone
 // holds the whole image, not 64 image tiles.
-TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
+TEST_F(ZonesTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
   constexpr std::uint32_t kImageTiles = 128;
   const auto run =
       RowRun(1, kImageTiles, contract::metric::DeviceKind::kCpu, 2);
@@ -180,7 +180,7 @@ TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
 // gets the next 64 image tiles, with their 3 passes. Their partial films make
 // the frame whole. Once those films fold, the coordinator node tells both
 // that the product has no pass left.
-TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsAZoneWhileTheFrameHasImageTiles) {
+TEST_F(ZonesTest, AnyRenderNodeThatAsksGetsAZoneWhileTheFrameHasImageTiles) {
   constexpr std::uint32_t kImageTiles = 192;
   const auto run = RowRun(3, kImageTiles);
   ASSERT_NE(run, nullptr);
@@ -217,7 +217,7 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsAZoneWhileTheFrameHasImageTiles) {
 // 1. The coordinator node tells the render node that no pass is left.
 // 2. It announces the next frame, and drops the request of the frame before.
 // 3. The render node asks again, and gets passes of the next frame.
-TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
+TEST_F(ZonesTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
   CoordinatorNodeRun run(2, 2);
   FakeRenderNode node(run, 2);
   ASSERT_TRUE(node.Join().has_value());
@@ -242,7 +242,7 @@ TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
 // frame, and the coordinator node announces the frame once it accepts the
 // render node. The first render node already holds every pass, so the new one's
 // request waits. It gets no pass, only the empty zone that ends the product.
-TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
+TEST_F(ZonesTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   CoordinatorNodeRun run(4, 2);
   FakeRenderNode first(run, 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
@@ -278,7 +278,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
 // A render node that joins mid-frame, while image tiles are left, gets a zone
 // of the frame in progress at its first request. The image is 128 image tiles
 // of 4 passes.
-TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesTheImageTilesLeft) {
+TEST_F(ZonesTest, ARenderNodeJoiningMidFrameTakesTheImageTilesLeft) {
   constexpr std::uint32_t kImageTiles = 128;
   const auto run = RowRun(4, kImageTiles);
   ASSERT_NE(run, nullptr);
@@ -316,20 +316,20 @@ std::unique_ptr<CoordinatorNodeRun> TwoProductRun(std::uint32_t samples) {
   return std::make_unique<CoordinatorNodeRun>(*std::move(stage), 1);
 }
 
-// Returns the product and the passes of `block`, in a form a test can
+// Returns the product and the passes of `taken`, in a form a test can
 // compare.
 std::pair<std::uint32_t, Passes> Of(
-    const network::protocol::HandedZone& block) {
-  return {block.product.product.Value(),
-          {block.passes.first.Value(), block.passes.end.Value()}};
+    const network::protocol::HandedZone& taken) {
+  return {taken.product.product.Value(),
+          {taken.passes.first.Value(), taken.passes.end.Value()}};
 }
 
 // A product whose passes are all handed out, and not yet folded, holds up no
 // request. The next request takes the next product's passes at once. So a
 // render node's devices move on while the first product's partial films arrive.
-// Each product ends on its own, with an empty block, once its own partial films
+// Each product ends on its own, with an empty zone, once its own partial films
 // fold.
-TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
+TEST_F(ZonesTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
   const auto run = TwoProductRun(2);
   ASSERT_NE(run, nullptr);
   FakeRenderNode node(*run, 2);
@@ -339,9 +339,9 @@ TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{0, 2}}));
   EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{0, 2}}));
   node.SendPartialFilm(0, 0, 0, 2);
-  EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
+  EXPECT_EQ(Of(node.NextProductZone()), (std::pair{0U, Passes{0, 0}}));
   node.SendPartialFilm(0, 1, 0, 2);
-  EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(Of(node.NextProductZone()), (std::pair{1U, Passes{0, 0}}));
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
 }
@@ -351,7 +351,7 @@ TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
 // the first product. One of them moves on to the second product, and the other
 // is lost. The next request gets the first product's image tiles that the lost
 // render node held.
-TEST_F(BlocksTest, ImageTilesReturnedOfAProductLeftAreHandedOutFirst) {
+TEST_F(ZonesTest, ImageTilesReturnedOfAProductLeftAreHandedOutFirst) {
   constexpr std::uint32_t kImageTiles = 128;
   const auto run =
       RowRun(2, kImageTiles, contract::metric::DeviceKind::kCpu, 1, 2);
@@ -359,8 +359,8 @@ TEST_F(BlocksTest, ImageTilesReturnedOfAProductLeftAreHandedOutFirst) {
   const auto node = RowNode(*run, kImageTiles, "render-01");
   const auto lost = RowNode(*run, kImageTiles, "render-02");
 
-  const auto zone_of = [](const network::protocol::HandedZone& block) {
-    return std::pair{block.product.product.Value(), TilesOf(block)};
+  const auto zone_of = [](const network::protocol::HandedZone& taken) {
+    return std::pair{taken.product.product.Value(), TilesOf(taken)};
   };
   EXPECT_EQ(zone_of(node->AskProduct(0)), (std::pair{0U, ImageTiles{0, 64}}));
   EXPECT_EQ(zone_of(lost->AskProduct(0)), (std::pair{0U, ImageTiles{64, 128}}));
@@ -371,17 +371,17 @@ TEST_F(BlocksTest, ImageTilesReturnedOfAProductLeftAreHandedOutFirst) {
   lost->Vanish();
   EXPECT_EQ(zone_of(node->AskProduct(0)), (std::pair{0U, ImageTiles{64, 128}}));
   node->SendZonesFilm(0, TilePasses(0, kImageTiles, 0, 2), 2.0F, 0);
-  EXPECT_TRUE(node->NextProductBlock().passes.IsEmpty());
+  EXPECT_TRUE(node->NextProductZone().passes.IsEmpty());
   node->SendZonesFilm(0, TilePasses(0, kImageTiles, 0, 2), 2.0F, 1);
-  EXPECT_TRUE(node->NextProductBlock().passes.IsEmpty());
+  EXPECT_TRUE(node->NextProductZone().passes.IsEmpty());
   EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
 }
 
 // A render node that joins after a product ends learns of that end. It
-// missed the product's empty block. The coordinator node sends that empty block
-// before the render node's first block.
-TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
+// missed the product's empty zone. The coordinator node sends that empty zone
+// before the render node's first zone.
+TEST_F(ZonesTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   const auto run = TwoProductRun(1);
   ASSERT_NE(run, nullptr);
   FakeRenderNode first(*run, 1, 0, "render-01");
@@ -389,16 +389,16 @@ TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   ASSERT_EQ(first.AwaitFrame(), 0U);
   EXPECT_EQ(Of(first.AskProduct(0)), (std::pair{0U, Passes{0, 1}}));
   first.SendPartialFilm(0, 0, 0, 1);
-  EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
+  EXPECT_EQ(Of(first.NextProductZone()), (std::pair{0U, Passes{0, 0}}));
 
   FakeRenderNode late(*run, 1, 0, "render-02");
   ASSERT_TRUE(late.Join().has_value());
   ASSERT_EQ(late.AwaitFrame(), 0U);
   EXPECT_EQ(Of(late.AskProduct(0)), (std::pair{0U, Passes{0, 0}}));
-  EXPECT_EQ(Of(late.NextProductBlock()), (std::pair{1U, Passes{0, 1}}));
+  EXPECT_EQ(Of(late.NextProductZone()), (std::pair{1U, Passes{0, 1}}));
   late.SendPartialFilm(0, 1, 0, 1);
-  EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
-  EXPECT_EQ(Of(late.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(Of(first.NextProductZone()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(Of(late.NextProductZone()), (std::pair{1U, Passes{0, 0}}));
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(late.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
@@ -416,7 +416,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
 // 3. They are foliage, and their film comes after 4 s: 2.56 passes, so 0.64
 //    passes per second. The next zone holds 160 image tiles.
 // 4. The last zone holds the 136 image tiles left.
-TEST_F(BlocksTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
+TEST_F(ZonesTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
   constexpr std::uint32_t kImageTiles = 1000;
   const auto run = RowRun(4, kImageTiles);
   ASSERT_NE(run, nullptr);
@@ -462,7 +462,7 @@ TEST_F(BlocksTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
 //   fastest, gets none. Its request waits. Of 112 passes left, the slow one's
 //   share is 11.2 passes, less than 16, so the fast one renders the last 7
 //   image tiles. Its zones shrink to one image tile.
-TEST_F(BlocksTest, ZonesFollowTheRatesAndShrinkAndTheFastestEndsTheProduct) {
+TEST_F(ZonesTest, ZonesFollowTheRatesAndShrinkAndTheFastestEndsTheProduct) {
   constexpr std::uint32_t kImageTiles = 256;
   const auto run = RowRun(16, kImageTiles);
   ASSERT_NE(run, nullptr);

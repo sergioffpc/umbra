@@ -14,11 +14,13 @@ This module is the render node's side of their talk.
 2. It says that it is ready, and which scene it opened. The coordinator node
    accepts it, or refuses it when its own scene is another.
 3. For each frame announced, it commits the frame on its devices. It asks for
-   passes, in blocks, and the devices render them. Meanwhile the host syncs the
+   zones of image tiles, and the devices take smaller zones from them and
+   render them. Meanwhile the host syncs the
    next frame.
 4. Every film interval, it merges what the devices rendered into a partial film
-   per product, and sends it once the coordinator node grants it. The film names
-   its passes in each zone of the image that its devices rendered.
+   per product, and sends it once the coordinator node grants it. The film
+   names how many passes it holds in each zone of the image that its devices
+   rendered.
 5. Once a frame is over, it sends its figures of the frame.
 
 A guided frame starts with a learning phase. Its devices take no pass until
@@ -29,8 +31,9 @@ and in a run with a display each camera's small image
 6. It leaves when the run ends, when it is asked to stop, or when it has a
    problem and cannot go on. Its products differ from those announced, for
    example, or a device fails in a way that halts the render. A GPU that fails as it renders sits
-   out instead, while another device is left. The render node then sends back
-   the passes that the GPU lost. A render node that is asked to stop before the
+   out instead, while another device is left. The render node then says how
+   many passes the GPU lost in each zone: the last ones that it held of those
+   image tiles. A render node that is asked to stop before the
    coordinator node accepts it leaves without waiting for that. If its scene is
    opening, it leaves once the scene is open.
 
@@ -70,7 +73,7 @@ Private headers (`src/network/service/`):
   the stage opens too
   ([ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md)).
 - `frame_feeds.h`: `FrameFeeds`, the feeds of a frame, one per product. They
-  ask for passes before the devices run out, and send the partial films. They
+  ask for zones before the devices run out, and send the partial films. They
   also send back the passes that a failed GPU lost.
 - `node_guidance.h`: `NodeGuidance`, the steps of a frame's learning phase, as
   the coordinator node gives them: a round to trace, the field to render with,

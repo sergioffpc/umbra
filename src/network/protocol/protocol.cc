@@ -353,14 +353,14 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
-                                const HandedZone& block) {
+                                const HandedZone& taken) {
   WireWriter out;
-  PutProduct(out, block.product);
-  out.Put(block.zone.first);
-  out.Put(block.zone.end);
-  out.Put(block.passes.first);
-  out.Put(block.passes.end);
-  PutDuration(out, block.film_interval);
+  PutProduct(out, taken.product);
+  out.Put(taken.zone.first);
+  out.Put(taken.zone.end);
+  out.Put(taken.passes.first);
+  out.Put(taken.passes.end);
+  PutDuration(out, taken.film_interval);
   return SendWritten(connection, MessageKind::kZone, out);
 }
 
@@ -528,21 +528,21 @@ std::expected<ZoneRequest, Error> ReadZoneRequest(
 std::expected<HandedZone, Error> ReadHandedZone(
     std::span<const std::byte> payload) {
   WireReader wire(payload);
-  HandedZone block;
-  block.product = GetProduct(wire);
-  block.zone.first = wire.Get<base::quantity::ImageTileIndex>();
-  block.zone.end = wire.Get<base::quantity::ImageTileIndex>();
-  block.passes.first = wire.Get<base::quantity::PassIndex>();
-  block.passes.end = wire.Get<base::quantity::PassIndex>();
-  block.film_interval = GetDuration(wire);
+  HandedZone taken;
+  taken.product = GetProduct(wire);
+  taken.zone.first = wire.Get<base::quantity::ImageTileIndex>();
+  taken.zone.end = wire.Get<base::quantity::ImageTileIndex>();
+  taken.passes.first = wire.Get<base::quantity::PassIndex>();
+  taken.passes.end = wire.Get<base::quantity::PassIndex>();
+  taken.film_interval = GetDuration(wire);
   // T must be above 0. Otherwise the render node would send a film after
   // every batch.
-  if (block.zone.end < block.zone.first ||
-      block.passes.end < block.passes.first ||
-      block.film_interval <= std::chrono::nanoseconds::zero()) {
+  if (taken.zone.end < taken.zone.first ||
+      taken.passes.end < taken.passes.first ||
+      taken.film_interval <= std::chrono::nanoseconds::zero()) {
     wire.Fail();
   }
-  return Whole(wire, block, MessageKind::kZone);
+  return Whole(wire, taken, MessageKind::kZone);
 }
 
 std::expected<FilmReady, Error> ReadFilmReady(

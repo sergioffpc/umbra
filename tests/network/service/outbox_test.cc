@@ -90,7 +90,7 @@ void PostHeartbeat(Outbox& outbox) {
   });
 }
 
-// Posts a block request on `outbox`.
+// Posts a zone request on `outbox`.
 void PostRequest(Outbox& outbox) {
   outbox.Post([](transport::Connection& connection) {
     return protocol::Send(
@@ -100,7 +100,7 @@ void PostRequest(Outbox& outbox) {
 }
 
 // The outbox sends what is posted, in order, when no film is going out. A
-// heartbeat and a block request arrive in the order of their posts.
+// heartbeat and a zone request arrive in the order of their posts.
 TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   Outbox outbox(*pair.render_node);
@@ -112,7 +112,7 @@ TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
 }
 
 // Every message posted goes out on the outbox's thread, not the poster's.
-// A device posts its block requests from its own thread, between two
+// A device posts its zone requests from its own thread, between two
 // batches. A post that sent on that thread would leave the device waiting
 // on a stalled connection. The test checks that the send runs on a thread
 // other than the test's.
@@ -151,11 +151,11 @@ TEST(OutboxTest, APostReturnsWhileASendStalls) {
                                       MessageKind::kZoneRequest}));
 }
 
-// Heartbeats and block requests go out between a film's chunks, not
+// Heartbeats and zone requests go out between a film's chunks, not
 // behind the whole film. The film holds three chunks. A heartbeat and a
-// block request posted after the header go out before the first chunk. A
+// zone request posted after the header go out before the first chunk. A
 // heartbeat posted after the second chunk goes out before the third.
-TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
+TEST(OutboxTest, HeartbeatsAndZoneRequestsCrossBetweenAFilmsChunks) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   // Enough floats for three chunks.
   std::vector<float> color(3 * protocol::kFilmChunkBytes / sizeof(float), 0.5F);
@@ -171,7 +171,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   Outbox outbox(*pair.render_node);
   outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), passes, {}, planes));
 
-  // The header goes out, then a heartbeat and a block request posted
+  // The header goes out, then a heartbeat and a zone request posted
   // meanwhile, then the first chunk.
   auto sent = outbox.SendNext();
   ASSERT_TRUE(sent.has_value());
@@ -227,7 +227,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
 
 // What is posted goes out even when the outbox is destroyed right after.
 // A render node posts its leave last, just before its run ends. Here a
-// heartbeat and a block request still arrive after the outbox is gone.
+// heartbeat and a zone request still arrive after the outbox is gone.
 TEST(OutboxTest, SendsWhatIsPostedBeforeItIsDestroyed) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   {

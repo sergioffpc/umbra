@@ -20,7 +20,7 @@
 //
 // The words the tests use. A pass is one sample of every pixel of a product
 // (include/umbra/contract/pass/image_tile_counter.h). The coordinator node
-// hands a render node a block, a range of passes
+// hands a render node a zone, image tiles with the passes left of them
 // (include/umbra/contract/pass/zone_feed.h). The render node sends the passes
 // back in a partial film, the mean of their samples
 // (include/umbra/contract/pass/product_passes.h). The coordinator node folds
@@ -152,8 +152,8 @@ def Scope "Render"
 // The pixels of the stage's product, and the floats of its color plane.
 inline constexpr std::size_t kPixels = 2 * 2;
 inline constexpr std::size_t kFloats = kPixels * 4;
-// The zone of the blocks of the stage's product: its whole image, the one image
-// tile that its 2 × 2 pixels fit in.
+// The image tiles of every zone of the stage's product: its whole image, the
+// one image tile that its 2 × 2 pixels fit in.
 inline constexpr contract::product::Zone kZone{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
@@ -365,11 +365,11 @@ class FakeRenderNode {
     return number;
   }
 
-  // Asks for passes of frame `frame`, and returns the block that answers.
+  // Asks for passes of frame `frame`, and returns the zone that answers.
   Passes Ask(std::uint32_t frame) {
     AskOnly(frame);
-    const contract::film::PassBatch block = NextZone();
-    return {block.first.Value(), block.end.Value()};
+    const contract::film::PassBatch taken = NextZone();
+    return {taken.first.Value(), taken.end.Value()};
   }
 
   // Asks for passes of frame `frame`, and reads no answer.
@@ -405,22 +405,22 @@ class FakeRenderNode {
     return true;
   }
 
-  // Returns the next block the render node receives. An empty block says
+  // Returns the next zone the render node receives. An empty zone says
   // that the product has no pass left.
   contract::film::PassBatch NextZone() {
-    const Message block = Next();
-    EXPECT_EQ(block.kind, MessageKind::kZone);
-    const auto read = network::protocol::ReadHandedZone(block.payload);
+    const Message taken = Next();
+    EXPECT_EQ(taken.kind, MessageKind::kZone);
+    const auto read = network::protocol::ReadHandedZone(taken.payload);
     EXPECT_TRUE(read.has_value());
     return read.has_value() ? read->passes : contract::film::PassBatch{};
   }
 
-  // Returns the next block the render node receives, with its product
+  // Returns the next zone the render node receives, with its product
   // frame.
-  network::protocol::HandedZone NextProductBlock() {
-    const Message block = Next();
-    EXPECT_EQ(block.kind, MessageKind::kZone);
-    const auto read = network::protocol::ReadHandedZone(block.payload);
+  network::protocol::HandedZone NextProductZone() {
+    const Message taken = Next();
+    EXPECT_EQ(taken.kind, MessageKind::kZone);
+    const auto read = network::protocol::ReadHandedZone(taken.payload);
     EXPECT_TRUE(read.has_value());
     return read.value_or(network::protocol::HandedZone{
         .product = {},
@@ -429,11 +429,11 @@ class FakeRenderNode {
     });
   }
 
-  // Asks for passes of frame `frame`. Returns the block that answers, with
+  // Asks for passes of frame `frame`. Returns the zone that answers, with
   // its product frame.
   network::protocol::HandedZone AskProduct(std::uint32_t frame) {
     AskOnly(frame);
-    return NextProductBlock();
+    return NextProductZone();
   }
 
   // Announces a partial film of frame `frame` that holds passes
@@ -812,9 +812,9 @@ class FakeRenderNode {
       static_cast<void>(SendFigures(frame_));
     }
     if (message.kind == MessageKind::kZone) {
-      const auto block = network::protocol::ReadHandedZone(message.payload);
-      if (block.has_value() && !block->passes.IsEmpty()) {
-        zone_ = block->zone;
+      const auto taken = network::protocol::ReadHandedZone(message.payload);
+      if (taken.has_value() && !taken->passes.IsEmpty()) {
+        zone_ = taken->zone;
       }
     }
     return message;
@@ -848,7 +848,7 @@ class FakeRenderNode {
   network::transport::Link link_;
   // The number of the last frame announced that the render node read.
   std::uint32_t frame_ = 0;
-  // The zone of the last block of passes that the render node read, or kZone
+  // The image tiles of the last zone that the render node read, or kZone
   // before any. Its films and losses name their passes in it.
   contract::product::Zone zone_ = kZone;
   // The pixels of the stage's product (SetPixels).
@@ -1026,14 +1026,14 @@ inline std::unique_ptr<FakeRenderNode> RowNode(CoordinatorNodeRun& run,
 // The image tiles [first, end) of a zone, in a form a test can compare.
 using ImageTiles = std::pair<std::uint32_t, std::uint32_t>;
 
-// Returns the image tiles of the zone of `block`.
-inline ImageTiles TilesOf(const network::protocol::HandedZone& block) {
-  return {block.zone.first.Value(), block.zone.end.Value()};
+// Returns the image tiles of the zone of `taken`.
+inline ImageTiles TilesOf(const network::protocol::HandedZone& taken) {
+  return {taken.zone.first.Value(), taken.zone.end.Value()};
 }
 
-// Returns the passes of `block`.
-inline Passes PassesOf(const network::protocol::HandedZone& block) {
-  return {block.passes.first.Value(), block.passes.end.Value()};
+// Returns the passes of `taken`.
+inline Passes PassesOf(const network::protocol::HandedZone& taken) {
+  return {taken.passes.first.Value(), taken.passes.end.Value()};
 }
 
 // The passes [first, end) of the image tiles [first_tile, end_tile): end −

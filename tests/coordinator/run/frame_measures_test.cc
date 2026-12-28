@@ -78,7 +78,7 @@ TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
-  const network::protocol::HandedZone block = node.AskProduct(0);
+  const network::protocol::HandedZone taken = node.AskProduct(0);
   run.clock().Advance(milliseconds(3000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kThermal)});
   node.SendFilm(0, 0, 1);
@@ -90,7 +90,7 @@ TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
   node.SendFilm(0, 1, 2);
   run.clock().Advance(milliseconds(4000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kPower)});
-  node.SendFilm(0, 2, block.passes.end.Value());
+  node.SendFilm(0, 2, taken.passes.end.Value());
   EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 
@@ -116,10 +116,10 @@ TEST_F(FrameMeasuresTest, ADeviceThatCannotTellHasNoSlowdowns) {
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
-  const network::protocol::HandedZone block = node.AskProduct(0);
+  const network::protocol::HandedZone taken = node.AskProduct(0);
   run.clock().Advance(milliseconds(1000));
   node.BeatWith(0, {SlowedBy(std::nullopt)});
-  node.SendFilm(0, block.passes);
+  node.SendFilm(0, taken.passes);
   EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 

@@ -407,10 +407,10 @@ TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   ASSERT_EQ(node.AwaitFrame(), 0U);
   std::uint32_t folded = 0;
   while (folded < 2) {
-    const Passes block = node.Ask(0);
-    ASSERT_LT(block.first, block.second);
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
+    const Passes taken = node.Ask(0);
+    ASSERT_LT(taken.first, taken.second);
+    node.SendFilm(0, taken.first, taken.second);
+    folded += taken.second - taken.first;
   }
   EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);

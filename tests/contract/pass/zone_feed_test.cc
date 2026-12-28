@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the blocks of image tiles that a render node gets
+// Tests of the zones of image tiles that a render node gets
 // (include/umbra/contract/pass/zone_feed.h). An image has exactly the samples
 // it asks for only when each image tile goes, with every pass, to exactly one
 // device of one render node. An image tile goes through two hands: the
-// coordinator node's counter cuts it into a block, and the render node's feed
+// coordinator node's counter cuts it into a zone, and the render node's feed
 // cuts it into a device's zone. The tests check that neither drops an image
-// tile or gives it twice, and that a zone never joins two blocks. They also
+// tile or gives it twice, and that a zone never joins two zones. They also
 // check that a device leaves an empty feed for another, and can come back.
 
 #include "umbra/contract/pass/zone_feed.h"
@@ -43,14 +43,14 @@ using film::PassBatch;
 
 // The passes of every image tile.
 constexpr SampleCount kSamplesPerPixel{8};
-// A prime number of image tiles, so that no zone or block size divides it.
+// A prime number of image tiles, so that no zone or zone size divides it.
 constexpr std::uint32_t kImageTiles = 997;
-// The size of every device's zones. It is neither 1 nor a divisor of the block
+// The size of every device's zones. It is neither 1 nor a divisor of the zone
 // size.
 constexpr ImageTileCount kZoneSize{3};
-// The size of the blocks that the coordinator node hands out. It is neither 1
+// The size of the zones that the coordinator node hands out. It is neither 1
 // nor a multiple of the zone size.
-constexpr ImageTileCount kBlockSize{7};
+constexpr ImageTileCount kHandedZoneSize{7};
 // The number of devices on each machine.
 constexpr std::size_t kDevicesPerMachine = 2;
 
@@ -70,13 +70,13 @@ PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
 
-// The zone of a block of one image tile.
+// The image tiles of a zone of one image tile.
 constexpr product::Zone kZone{
     .first = ImageTileIndex(0),
     .end = ImageTileIndex(1),
 };
 
-// `passes` as a block of kZone.
+// `passes` as a zone of kZone.
 TakenZone TakenOf(PassBatch passes) {
   return {.zone = kZone, .passes = passes};
 }
@@ -103,9 +103,9 @@ std::vector<std::uint32_t> ImageTilesOf(std::span<const TakenZone> zones) {
 }
 
 // A render node without the network. When its feed holds no work, the render
-// node takes a block from the coordinator node's counter, and gives it straight
-// to the feed. It takes one block at a time, as a real one does. Once the
-// counter has no image tile left, the block is empty, and ends the feed.
+// node takes a zone from the coordinator node's counter, and gives it straight
+// to the feed. It takes one zone at a time, as a real one does. Once the
+// counter has no image tile left, the zone is empty, and ends the feed.
 class RenderNode {
  public:
   // A render node of the coordinator node whose counter is `passes`. The
@@ -115,7 +115,7 @@ class RenderNode {
 
   // Has its devices take every zone they can, each device on its own thread.
   // Each device records its zones in its vector of `zones`. Meanwhile the
-  // render node asks for blocks on the calling thread.
+  // render node asks for zones on the calling thread.
   void Render(std::span<std::vector<TakenZone>> zones) {
     std::vector<std::jthread> devices;
     for (std::vector<TakenZone>& taken : zones) {
@@ -133,18 +133,18 @@ class RenderNode {
         std::this_thread::yield();
         continue;
       }
-      const TakenZone block =
-          coordinator_node_->TryTakeZone(kImage, {.image_tiles = kBlockSize});
-      feed_.Give(block);
-      more = !block.IsEmpty();
+      const TakenZone taken = coordinator_node_->TryTakeZone(
+          kImage, {.image_tiles = kHandedZoneSize});
+      feed_.Give(taken);
+      more = !taken.IsEmpty();
     }
   }
 
  private:
-  // The coordinator node's counter, which the render node cuts its blocks
+  // The coordinator node's counter, which the render node cuts its zones
   // from.
   ImageTileCounter* coordinator_node_;
-  // Feeds the devices from the coordinator node's blocks.
+  // Feeds the devices from the coordinator node's zones.
   ZoneFeed feed_;
   // The counter that the devices take their zones from. feed_ feeds it.
   ImageTileCounter passes_;
@@ -152,7 +152,7 @@ class RenderNode {
 
 // Every image tile goes to exactly one device, across local devices and render
 // nodes. Two local devices take zones straight from the counter. Two render
-// nodes of two devices each take blocks from the same counter at the same
+// nodes of two devices each take zones from the same counter at the same
 // time. Together, the zones hold image tiles 0 to 996, each once, with every
 // pass.
 TEST(ZoneFeedTest, HandsOutEveryImageTileOnceAcrossLocalDevicesAndRenderNodes) {
@@ -200,10 +200,10 @@ Range RangeOf(PassBatch batch) {
   return {batch.first.Value(), batch.end.Value()};
 }
 
-// A zone never joins two blocks: the end of a block cuts it short. Of the
-// blocks [0, 3) and [3, 8), with no limit, the device takes the first block
-// whole, then the second.
-TEST(ZoneFeedTest, TheEndOfABlockCutsAZone) {
+// A device's zone never spans two zones that the coordinator node handed out:
+// the end of a handed zone cuts it short. Of the handed zones [0, 3) and
+// [3, 8), with no limit, the device takes the first whole, then the second.
+TEST(ZoneFeedTest, TheEndOfAHandedZoneCutsAZone) {
   ZoneFeed feed;
   feed.Give({.zone = TilesOf(0, 3), .passes = Passes(0, 8)});
   feed.Give({.zone = TilesOf(3, 8), .passes = Passes(0, 8)});
@@ -214,15 +214,15 @@ TEST(ZoneFeedTest, TheEndOfABlockCutsAZone) {
 }
 
 // A device leaves an empty feed while another feed of the frame holds work,
-// and comes back once its feed gets a block. The feeds of one frame's products
+// and comes back once its feed gets a zone. The feeds of one frame's products
 // share a board of the work that each feed holds. The test goes this way:
 //
 // 1. The first feed hands out its one image tile, and then holds none.
-// 2. A device waits on the first feed. The second feed gets a block, and a
+// 2. A device waits on the first feed. The second feed gets a zone, and a
 //    nudge wakes the device. The device takes nothing, without waiting, and
 //    the first feed is not over.
-// 3. The first feed gets a block again, and the device takes it.
-// 4. Only an empty block ends the first feed for good.
+// 3. The first feed gets a zone again, and the device takes it.
+// 4. Only an empty zone ends the first feed for good.
 TEST(ZoneFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   FeedBoard board;
   ZoneFeed first(&board, ProductIndex(0));
@@ -254,13 +254,13 @@ TEST(ZoneFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   EXPECT_TRUE(first.IsOver());
 }
 
-// The devices of a render node take zones of the blocks it holds: the first
-// image tiles of the first block, as many as each one's limit lets, with every
-// pass of the block. The rest of the block stays at hand for the others. A
-// block of 10 image tiles of 8 passes holds 80 passes of image tiles. Work of
+// The devices of a render node take zones of the zones it holds: the first
+// image tiles of the first zone, as many as each one's limit lets, with every
+// pass of the zone. The rest of the zone stays at hand for the others. A
+// zone of 10 image tiles of 8 passes holds 80 passes of image tiles. Work of
 // 24 covers 3 image tiles, a limit of 2 image tiles gives 2, and no limit the
 // 5 left. The feed counts each image tile as taken once a device takes it.
-TEST(ZoneFeedTest, ADeviceTakesTheZoneOfTheFirstBlockThatItsLimitLets) {
+TEST(ZoneFeedTest, ADeviceTakesTheZoneOfTheFirstZoneThatItsLimitLets) {
   ZoneFeed feed;
   feed.Give({.zone = TilesOf(0, 10), .passes = Passes(0, 8)});
   EXPECT_EQ(feed.WorkAtHand(), ImageTilePassTotal(80));

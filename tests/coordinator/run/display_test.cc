@@ -211,23 +211,23 @@ std::vector<std::byte> Expect(network::transport::Connection& connection,
   return {};
 }
 
-// Asks on `connection` for blocks of frame 0 until they hold `passes` passes,
+// Asks on `connection` for zones of frame 0 until they hold `passes` passes,
 // of any product. The coordinator node accepts a partial film only when its
 // render node holds the passes in it, so the test takes them first.
 void TakePasses(network::transport::Connection& connection,
                 std::uint32_t passes) {
-  std::uint32_t taken = 0;
-  while (taken < passes) {
+  std::uint32_t held = 0;
+  while (held < passes) {
     ASSERT_TRUE(
         network::protocol::Send(connection,
                                 network::protocol::ZoneRequest{
                                     .frame = base::quantity::FrameIndex(0)})
             .has_value());
-    const auto block = network::protocol::ReadHandedZone(
+    const auto taken = network::protocol::ReadHandedZone(
         Expect(connection, network::transport::MessageKind::kZone));
-    ASSERT_TRUE(block.has_value());
-    ASSERT_FALSE(block->passes.IsEmpty());
-    taken += block->passes.size().Value();
+    ASSERT_TRUE(taken.has_value());
+    ASSERT_FALSE(taken->passes.IsEmpty());
+    held += taken->passes.size().Value();
   }
 }
 

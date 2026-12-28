@@ -53,7 +53,8 @@ Public headers (`include/umbra/contract/product/`):
     stage chooses the order with `umbra:imageTileOrder`, which
     `settings_products.h` reads. The coordinator node and the devices both
     use it. It also owns the `Zone`, a run of image tiles with consecutive
-    numbers, which the coordinator node hands out with a range of passes.
+    numbers, which the coordinator node hands out with every pass left of
+    its image tiles.
   - `outputs.h`: the names of the files, with the frame's number in them, and
     the check that they can be written.
 - How a product is rendered:

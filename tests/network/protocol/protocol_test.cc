@@ -14,7 +14,7 @@
 //   order, wherever its chunks cut them. So each number lands in its pixel.
 // - A payload that is cut short, has bytes left over, or holds a value that
 //   makes no sense is refused. So a broken message is never taken for another.
-// - A block, a heartbeat and a leave cross as the bytes that the wire format
+// - A zone, a heartbeat and a leave cross as the bytes that the wire format
 //   gives (src/network/protocol/wire.h). The tests write those bytes by hand.
 //   A writer and a reader that shared one mistake would agree with each other,
 //   and these tests would still catch them.
@@ -92,7 +92,7 @@ static_assert(!NamesAProductFrame<PassIndex, ProductIndex>);
 static_assert(!std::is_constructible_v<ProductFrame, ProductIndex, FrameIndex>);
 static_assert(
     !std::is_constructible_v<ProductFrame, std::uint32_t, std::uint32_t>);
-// A heartbeat counts passes of image tiles, and a block names passes by their
+// A heartbeat counts passes of image tiles, and a zone names passes by their
 // indices.
 static_assert(std::is_same_v<decltype(NodeHeartbeat::finished),
                              std::vector<ImageTilePassTotal>>);
@@ -1254,10 +1254,10 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
   }
 }
 
-// A block carries the film interval T that the coordinator node sized it by.
-// The render node schedules its partial films by that T. A block with
+// A zone carries the film interval T that the coordinator node sized it by.
+// The render node schedules its partial films by that T. A zone with
 // T = 12.5 s reads back with its product frame, its passes and its T.
-TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
+TEST(ProtocolTest, AHandedZoneReadsBackWithItsFilmInterval) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.coordinator_node,
@@ -1265,18 +1265,18 @@ TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
                       .passes = Passes(4, 6),
                       .film_interval = std::chrono::milliseconds(12500)})
           .has_value());
-  const auto block =
+  const auto taken =
       ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->product, At(3, 1));
-  EXPECT_EQ(block->passes.first, PassIndex(4));
-  EXPECT_EQ(block->passes.end, PassIndex(6));
-  EXPECT_EQ(block->film_interval, std::chrono::duration<double>(12.5));
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->product, At(3, 1));
+  EXPECT_EQ(taken->passes.first, PassIndex(4));
+  EXPECT_EQ(taken->passes.end, PassIndex(6));
+  EXPECT_EQ(taken->film_interval, std::chrono::duration<double>(12.5));
 }
 
-// A block's T crosses as its nanoseconds, in 64 bits, the last field of
-// the block. A T of 1.000000001 s is 1 000 000 001 on the wire, and reads
-// back to the nanosecond. A block with a T of zero or below does not read.
+// A zone's T crosses as its nanoseconds, in 64 bits, the last field of
+// the zone. A T of 1.000000001 s is 1 000 000 001 on the wire, and reads
+// back to the nanosecond. A zone with a T of zero or below does not read.
 TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
@@ -1292,9 +1292,9 @@ TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   std::ranges::copy(std::span(payload).last(last.size()), last.begin());
   const auto on_the_wire = std::bit_cast<std::int64_t>(last);
   EXPECT_EQ(on_the_wire, 1'000'000'001);
-  const auto block = ReadHandedZone(payload);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->film_interval, std::chrono::nanoseconds(1'000'000'001));
+  const auto taken = ReadHandedZone(payload);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->film_interval, std::chrono::nanoseconds(1'000'000'001));
 
   for (const std::chrono::nanoseconds interval :
        {std::chrono::nanoseconds(0), std::chrono::nanoseconds(-1),
@@ -1311,13 +1311,13 @@ TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   }
 }
 
-// A block's payload is 32 bytes: its frame, its product, its zone's first
+// A zone's payload is 32 bytes: its frame, its product, its zone's first
 // image tile and the image tile after its last, its first pass and the pass
 // after its last, each a little-endian 32-bit number. Then comes its film
 // interval as nanoseconds, a little-endian signed 64-bit count. Every byte of
 // the six numbers differs, so a field out of place or of another width shows.
 // 12.5 s is 12 500 000 000 ns, 0x00000002e90edd00.
-TEST(ProtocolTest, ABlockCrossesAsSixNumbersAndItsFilmInterval) {
+TEST(ProtocolTest, AHandedZoneCrossesAsSixNumbersAndItsFilmInterval) {
   const std::vector<std::byte> bytes = BytesOf({
       0x01, 0x02, 0x03, 0x04,  // The frame, 0x04030201.
       0x05, 0x06, 0x07, 0x08,  // The product, 0x08070605.
@@ -1337,18 +1337,18 @@ TEST(ProtocolTest, ABlockCrossesAsSixNumbersAndItsFilmInterval) {
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
   EXPECT_EQ(Next(*pair.render_node, MessageKind::kZone), bytes);
 
-  const auto block = ReadHandedZone(bytes);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->product, sent.product);
-  EXPECT_EQ(block->zone, sent.zone);
-  EXPECT_EQ(block->passes.first, sent.passes.first);
-  EXPECT_EQ(block->passes.end, sent.passes.end);
-  EXPECT_EQ(block->film_interval, sent.film_interval);
+  const auto taken = ReadHandedZone(bytes);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->product, sent.product);
+  EXPECT_EQ(taken->zone, sent.zone);
+  EXPECT_EQ(taken->passes.first, sent.passes.first);
+  EXPECT_EQ(taken->passes.end, sent.passes.end);
+  EXPECT_EQ(taken->film_interval, sent.film_interval);
 }
 
-// A block's zone ends at or after its first image tile. A zone that ends
-// before it does not read.
-TEST(ProtocolTest, ABlockWhoseZoneEndsBeforeItStartsDoesNotRead) {
+// A handed zone ends at or after its first image tile. One that ends before it
+// does not read.
+TEST(ProtocolTest, AHandedZoneWhoseZoneEndsBeforeItStartsDoesNotRead) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.coordinator_node,
@@ -1364,10 +1364,10 @@ TEST(ProtocolTest, ABlockWhoseZoneEndsBeforeItStartsDoesNotRead) {
   EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
 }
 
-// A block keeps its T to the nanosecond, however long. A T of 2⁶³ − 17 ns
+// A zone keeps its T to the nanosecond, however long. A T of 2⁶³ − 17 ns
 // lies where a double of seconds rounds up to 2⁶³ ns, past the largest
-// count. The block reads, and sent again it crosses as the same bytes.
-TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
+// count. The zone reads, and sent again it crosses as the same bytes.
+TEST(ProtocolTest, AHandedZoneOfTheLongestFilmIntervalIsSentAsItWasRead) {
   const std::vector<std::byte> bytes = BytesOf({
       0x07, 0x00, 0x00, 0x00,                          // Frame 7.
       0x00, 0x00, 0x00, 0x00,                          // Product 0.
@@ -1377,17 +1377,17 @@ TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
       0x00, 0x00, 0x00, 0x00,                          // to 0.
       0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.
   });
-  const auto block = ReadHandedZone(bytes);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
+  const auto taken = ReadHandedZone(bytes);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
 
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.coordinator_node, *block).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node, *taken).has_value());
   const std::vector<std::byte> sent =
       Next(*pair.render_node, MessageKind::kZone);
   EXPECT_EQ(sent, bytes);
   const auto again = ReadHandedZone(sent);
   ASSERT_TRUE(again.has_value()) << again.error().message();
-  EXPECT_EQ(again->film_interval, block->film_interval);
+  EXPECT_EQ(again->film_interval, taken->film_interval);
 }
 
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then
@@ -1491,7 +1491,7 @@ TEST(ProtocolTest, ALeaveOfACauseOutOfRangeIsRefused) {
   }
 }
 
-// A payload of the wrong length is refused. A block's payload reads back
+// A payload of the wrong length is refused. A zone's payload reads back
 // whole. One byte more, or one byte less, does not read.
 TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
@@ -1501,10 +1501,10 @@ TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
                               .film_interval = kFirstFilmInterval})
                   .has_value());
   std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kZone);
-  const auto block = ReadHandedZone(payload);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->passes.first, PassIndex(4));
-  EXPECT_EQ(block->passes.end, PassIndex(6));
+  const auto taken = ReadHandedZone(payload);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->passes.first, PassIndex(4));
+  EXPECT_EQ(taken->passes.end, PassIndex(6));
 
   payload.push_back(std::byte{0});
   const auto longer = ReadHandedZone(payload);

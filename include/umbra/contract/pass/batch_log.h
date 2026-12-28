@@ -162,7 +162,7 @@ class BatchLog {
   }
 
   // The time the device waited for passes of the product. On a render node,
-  // the device waits for blocks from the coordinator node, or for the product's
+  // the device waits for zones from the coordinator node, or for the product's
   // end. None on a counter of its own, which never waits.
   [[nodiscard]] std::chrono::steady_clock::duration waited() const {
     return waited_;

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The state that the threads of a CPU device share while they render the
-// blocks of a product, as src/device/cpu/zone_render.h says. The threads take
+// zones of a product, as src/device/cpu/zone_render.h says. The threads take
 // image tiles from the zones the device holds, and parts of the image tiles
 // that they split at the end of a product. src/device/cpu/zone_render.cc takes
 // the zones and renders their image tiles, and
@@ -55,7 +55,7 @@ enum class Wanted : std::uint8_t {
   // They pause, and the film goes as the copy request asks
   // (FilmHandOff::Answer).
   kCopy,
-  // They pause, and the film goes before a worker waits for a block
+  // They pause, and the film goes before a worker waits for a zone
   // (FilmHandOff::BeforeWait).
   kIdle,
 };
@@ -154,7 +154,7 @@ inline std::uint64_t SamplesOf(const contract::product::PixelWindow& window,
          passes.size().Value();
 }
 
-// The render of one product's blocks on one device, as the file description
+// The render of one product's zones on one device, as the file description
 // says. It lives for one call of RenderZones.
 class ZoneRender {
  public:
@@ -229,8 +229,8 @@ class ZoneRender {
   // Folds the steps measured since the last call into the device's time,
   // and shows it to the other devices with the end of its queue.
   void Measure();
-  // Adds `block` to the queue.
-  void Queue(const contract::pass::TakenZone& block);
+  // Adds `taken` to the queue.
+  void Queue(const contract::pass::TakenZone& taken);
   // Starts a worker for each image tile and part of the queue that no worker
   // will take, up to one per thread of the arena.
   void Spawn();
@@ -326,7 +326,7 @@ class ZoneRender {
   // Wakes the workers that pause for a hand-over.
   std::condition_variable ready_;
   // The zones taken, and the image tiles of the first that are taken.
-  std::deque<contract::pass::TakenZone> blocks_;
+  std::deque<contract::pass::TakenZone> queue_;
   base::quantity::ImageTileCount started_;
   // One slot per thread of the arena, by the thread's index.
   std::vector<Slot> slots_;

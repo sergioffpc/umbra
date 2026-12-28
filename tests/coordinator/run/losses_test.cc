@@ -158,20 +158,20 @@ std::vector<std::string> SlowStages(
 // run. Returns the passes of the zones the render node got, in order.
 std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
                                   std::uint32_t folded) {
-  std::vector<Passes> blocks;
+  std::vector<Passes> zones;
   while (folded < samples) {
-    const Passes block = node.Ask(0);
-    if (block.first >= block.second) {
+    const Passes taken = node.Ask(0);
+    if (taken.first >= taken.second) {
       ADD_FAILURE() << "an empty zone with passes left";
       break;
     }
-    blocks.push_back(block);
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
+    zones.push_back(taken);
+    node.SendFilm(0, taken.first, taken.second);
+    folded += taken.second - taken.first;
   }
   EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
-  return blocks;
+  return zones;
 }
 
 // Expects `figures` to hold one product frame of `samples` passes, with
@@ -200,8 +200,8 @@ TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
   lost.SendFilmHead(0, 0, 2);
   lost.Vanish();
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 0);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -228,8 +228,8 @@ TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   const std::array<std::byte, 1> garbage{std::byte{0xFF}};
   malformed.SendRaw(MessageKind::kCommitted, garbage);
   EXPECT_EQ(malformed.Next().kind, MessageKind::kNone);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 0);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -257,8 +257,8 @@ void ExpectLostByChunk(std::size_t floats, std::string_view reason) {
   faulty.SendFilmHead(0, 0, 2);
   faulty.SendChunk(0, floats);
   EXPECT_EQ(faulty.Next().kind, MessageKind::kNone);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 0);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -315,8 +315,8 @@ TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
   taker.SendFilm(0, 0, 1);
   taker.SendFilmHead(0, 0, 2);
   EXPECT_EQ(taker.Next().kind, MessageKind::kNone);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 2}}));
   // A coordinator node that wrongly accepted the partial film would now wait
   // for the first render node. Closing the connection makes the test fail then,
   // rather than hang.
@@ -351,8 +351,8 @@ TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   loser.SendFilmHead(0, 0, 1);
   loser.Lose(0, PassCount(2), 0);
   EXPECT_EQ(loser.Next().kind, MessageKind::kNone);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 0);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
   // A coordinator node that wrongly kept the partial film would now wait for
   // its last chunk. Closing the connection makes the test fail then, rather
   // than hang.
@@ -383,8 +383,8 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesItSentNoFilmOf) {
   EXPECT_EQ(lost.Ask(0), (Passes{0, 3}));
   lost.SendFilm(0, 0, 1);
   lost.Vanish();
-  const std::vector<Passes> blocks = RenderTheRest(other, 3, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 3}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 3, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 3}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -581,8 +581,8 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   leaving.SendFilm(0, 0, 1);
   leaving.Leave("it was asked to stop");
   EXPECT_EQ(leaving.Next().kind, MessageKind::kNone);
-  const std::vector<Passes> blocks = RenderTheRest(other, 3, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 3}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 3, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 3}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -610,8 +610,8 @@ TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
   EXPECT_EQ(node.Ask(0), (Passes{0, 4}));
   node.SendFilm(0, 0, 1);
   node.Lose(0, PassCount(4), 1);
-  const std::vector<Passes> blocks = RenderTheRest(node, 4, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 4}}));
+  const std::vector<Passes> zones = RenderTheRest(node, 4, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 4}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -1117,10 +1117,10 @@ TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
     ASSERT_EQ(next.kind, MessageKind::kHeartbeat) << "at second " << second;
   }
   ASSERT_TRUE(answer.has_value());
-  const auto block = network::protocol::ReadHandedZone(answer->payload);
-  ASSERT_TRUE(block.has_value());
-  EXPECT_EQ(scripted::TilesOf(*block), (scripted::ImageTiles{64, 128}));
-  EXPECT_EQ(scripted::PassesOf(*block), (Passes{0, 2}));
+  const auto taken = network::protocol::ReadHandedZone(answer->payload);
+  ASSERT_TRUE(taken.has_value());
+  EXPECT_EQ(scripted::TilesOf(*taken), (scripted::ImageTiles{64, 128}));
+  EXPECT_EQ(scripted::PassesOf(*taken), (Passes{0, 2}));
   other.SendZonesFilm(0, scripted::TilePasses(64, 128, 0, 2), 2.0F);
   EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);

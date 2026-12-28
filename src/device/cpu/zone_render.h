@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders the blocks of a product: each image tile through all
-// the passes of its block, then the next image tile
+// How a CPU device renders the zones of a product: each image tile through all
+// the passes of its zone, then the next image tile
 // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 //
 // The problem. A thread that renders a batch of passes over the whole image
@@ -11,10 +11,10 @@
 // scene they no longer lie in its caches. And the threads wait for one another
 // at the end of each batch.
 //
-// The solution. The device takes blocks: a zone, a run of consecutive image
-// tiles, and the passes each of them renders
+// The solution. The device takes zones: runs of consecutive image tiles, with
+// the passes each of them renders
 // (include/umbra/contract/pass/zone_feed.h). Each thread takes the next image
-// tile of the blocks the device holds, and renders it from its first pass to
+// tile of the zones the device holds, and renders it from its first pass to
 // its last. Then it takes the next one. A thread never waits for another while
 // there is an image tile to take.
 //
@@ -35,7 +35,7 @@
 //   thread 1  │ tile 1: 0–15 │ 16–31 │ 32–47 │ tile 5: 0–15 │ ...
 //                                    ↑ copy asked: both pause here
 //
-// Zone sizes. The device takes zones of the blocks it holds, as many image
+// Zone sizes. The device takes zones from those it holds, as many image
 // tiles at a time as contract::pass::ZoneSize says. Its first zone of a run
 // holds an image tile for each thread. From then on, the device knows its time
 // per pass of an image tile, which its steps measure, and takes a zone of the
@@ -97,11 +97,11 @@ inline constexpr std::int32_t kPartSize = 8;
     const contract::product::PixelWindow& image_tile,
     base::quantity::ImageTileCount part);
 
-// Renders the blocks it takes from `passes`' counter into the device film of
-// `state`, as the file description says, until the counter has no block left
+// Renders the zones it takes from `passes`' counter into the device film of
+// `state`, as the file description says, until the counter has no zone left
 // or stops. It runs on the device's arena, after StartProduct has readied
 // `state` for `frame`. The device's image tiles are numbered as the zones of
-// the blocks number them: of kImageTileSize, on a render node.
+// the zones handed out number them: of kImageTileSize, on a render node.
 // - It gives the film to `host` when contract::film::FilmHandOff says so.
 // - It records the product's render in `passes`' log as one batch.
 //

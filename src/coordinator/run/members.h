@@ -125,7 +125,7 @@ struct Member {
   // has committed the frame.
   std::optional<std::uint32_t> fit;
   // What the films of the render node cost the coordinator node, and the T that
-  // was chosen from it. The next block of the render node carries T
+  // was chosen from it. The next zone of the render node carries T
   // (include/umbra/coordinator/run/film_interval.h).
   FilmCosts film_costs;
   FilmInterval film_interval;

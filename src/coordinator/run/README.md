@@ -81,7 +81,7 @@ They are in `src/coordinator/run/`.
   - `frame_run.h`: `FrameRun` runs one frame, in rounds. Each round acts on at
     most one event from the render nodes.
   - `frame_passes.h`: `FramePasses` hands out the passes of a frame, and adds up
-    the results. It holds the block requests of a guided frame until its field
+    the results. It holds the zone requests of a guided frame until its field
     has gone out. It shows the small images of the learning phase on the
     display until the frame's own pixels replace them.
   - `frame_learning.h`: `FrameLearning` runs a guided frame's learning phase:

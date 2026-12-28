@@ -90,7 +90,7 @@ TakenZone CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
       (std::min(front.zone.end, cut->end) - front.zone.first).Value();
   const base::quantity::PassIndex first =
       base::quantity::PassIndex(0) + (samples_per_pixel - front.passes);
-  const TakenZone block{
+  const TakenZone taken{
       .zone =
           {
               .first = front.zone.first,
@@ -100,8 +100,8 @@ TakenZone CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
           },
       .passes = {.first = first, .end = first + front.passes},
   };
-  from = film::Without(from, film::ZonePasses(block.zone, front.passes));
-  return block;
+  from = film::Without(from, film::ZonePasses(taken.zone, front.passes));
+  return taken;
 }
 
 }  // namespace
@@ -134,19 +134,19 @@ film::ZonePasses PassLedger::Free() const {
 TakenZone PassLedger::TakeZone(base::identity::RenderNodeId render_node,
                                base::quantity::ImageTilePassTotal work) {
   film::ZonePasses free = Free();
-  const TakenZone block = free.IsEmpty()
+  const TakenZone taken = free.IsEmpty()
                               ? CutZone(left_, zones_, samples_per_pixel_, work)
                               : CutZone(free, zones_, samples_per_pixel_, work);
-  if (block.IsEmpty()) {
-    return block;
+  if (taken.IsEmpty()) {
+    return taken;
   }
-  const film::ZonePasses taken(block.zone, block.passes.size());
-  UMBRA_ASSERT(film::OutsideOf(taken, Held()) == taken,
+  const film::ZonePasses passes(taken.zone, taken.passes.size());
+  UMBRA_ASSERT(film::OutsideOf(passes, Held()) == passes,
                "a pass is in one place at a time: no render node holds a "
                "pass of an image tile handed out");
-  returned_ = film::Without(returned_, taken);
-  held_[render_node].Add(taken);
-  return block;
+  returned_ = film::Without(returned_, passes);
+  held_[render_node].Add(passes);
+  return taken;
 }
 
 void PassLedger::Folded(base::identity::RenderNodeId render_node,

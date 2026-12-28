@@ -21,7 +21,7 @@
 //
 //   what crosses          who decides               who sends it
 //   a request for passes  a device, or the thread   the Outbox's thread
-//                         that takes in a block or
+//                         that takes in a zone or
 //                         sees the commit done
 //   "a film is ready"     a device, or the thread   the Outbox's thread
 //                         that ends a film or a
@@ -91,7 +91,7 @@ class NodeFeed final : public contract::pass::PassFeed,
       : owner_(&owner),
         index_(index),
         board_(std::move(board)),
-        blocks_(board_.get(), index) {}
+        zones_(board_.get(), index) {}
 
   // Has a device that stepped aside wait until something changes, as ZoneFeed
   // does. It marks the film due before the wait, as TakeZone does.
@@ -99,13 +99,13 @@ class NodeFeed final : public contract::pass::PassFeed,
       contract::pass::FeedIdle& idle) override;
 
   // See ZoneFeed.
-  void OnTakersChanged() override { blocks_.OnTakersChanged(); }
+  void OnTakersChanged() override { zones_.OnTakersChanged(); }
 
   // Halts the render, as a failing device does: the devices take no more.
-  void OnCounterStopped() override { blocks_.Leave(); }
+  void OnCounterStopped() override { zones_.Leave(); }
 
   // See ZoneFeed.
-  [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
+  [[nodiscard]] bool IsOver() const override { return zones_.IsOver(); }
   [[nodiscard]] bool IsStopping() const override;
   [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand() const override;
 
@@ -117,7 +117,7 @@ class NodeFeed final : public contract::pass::PassFeed,
   // since the devices were asked.
   void AfterHandOver() override;
 
-  // Asks for blocks when due, then takes a zone of the next block, as
+  // Asks for zones when due, then takes a zone from the next one, as
   // ZoneFeed does. It waits for one when none is at hand, and asks again when
   // due. Before it waits, it marks the product frame's next film due as soon
   // as it holds a pass. `idle` hands the device film over. TryTakeZone takes
@@ -128,8 +128,8 @@ class NodeFeed final : public contract::pass::PassFeed,
   [[nodiscard]] contract::pass::TakenZone TryTakeZone(
       const contract::pass::ZoneLimit& limit) override;
 
-  // Counts the passes of `block` as finished, as passes of image tiles.
-  void Rendered(const contract::pass::TakenZone& block) override;
+  // Counts the passes of `taken` as finished, as passes of image tiles.
+  void Rendered(const contract::pass::TakenZone& taken) override;
 
   // The feed takes the passes a device loses back: it sends them to the
   // coordinator node, which hands them out again.
@@ -138,9 +138,9 @@ class NodeFeed final : public contract::pass::PassFeed,
   // Sends `lost` to the coordinator node (kPassesLost).
   void Lost(const contract::film::LostPasses& lost) override;
 
-  // The blocks the feed holds.
-  [[nodiscard]] contract::pass::ZoneFeed& blocks() UMBRA_LIFETIMEBOUND {
-    return blocks_;
+  // The zones the feed holds.
+  [[nodiscard]] contract::pass::ZoneFeed& zones() UMBRA_LIFETIMEBOUND {
+    return zones_;
   }
 
   // The passes the feed's devices have finished so far, as passes of image
@@ -153,7 +153,7 @@ class NodeFeed final : public contract::pass::PassFeed,
   // Shared by the frame's feeds, and kept by each. The feeds may outlive
   // the frame.
   std::shared_ptr<contract::pass::FeedBoard> board_;
-  contract::pass::ZoneFeed blocks_;
+  contract::pass::ZoneFeed zones_;
   // See finished(), as the raw number an atomic adds to. The order is
   // relaxed: the count serves the heartbeat, which publishes nothing else.
   std::atomic<std::uint64_t> finished_{0};
@@ -166,7 +166,7 @@ class NodeFeed final : public contract::pass::PassFeed,
 class FrameFeeds final : public contract::pass::ProductPasses {
  public:
   // Feeds that ask and send through `outbox`. They send a partial film of
-  // each product frame every T of the last block, as `clock` tells the
+  // each product frame every T of the last zone, as `clock` tells the
   // time. `outbox` and `clock` outlive the feeds.
   FrameFeeds(Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
              const protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
@@ -196,18 +196,18 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // fits.
   void Committed(std::uint32_t fit) UMBRA_EXCLUDES(mutex_);
 
-  // Takes `block` from the coordinator node:
+  // Takes `taken` from the coordinator node:
   // - its T becomes the render node's T for every product frame, even when
   //   its passes are dropped;
   // - its passes join its product frame's feed, which reopens if its
   //   devices had left it;
   // - a device that waits in another feed, with none at hand, leaves that
   //   feed for this one;
-  // - an empty block ends its own feed alone.
-  // The passes are dropped when the block is of another frame or of no
+  // - an empty zone ends its own feed alone.
+  // The passes are dropped when the zone is of another frame or of no
   // product of the frame. They are dropped too when they take the product
   // frame's count past 32 bits (include/umbra/contract/film/film_layout.h).
-  void Give(const protocol::HandedZone& block) UMBRA_EXCLUDES(mutex_);
+  void Give(const protocol::HandedZone& taken) UMBRA_EXCLUDES(mutex_);
 
   // Now, on the clock of the films' sends.
   [[nodiscard]] FilmWaits::Mark SendMark() const UMBRA_EXCLUDES(mutex_);
@@ -313,7 +313,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
       UMBRA_EXCLUDES(mutex_);
 
  private:
-  // Whether a request waits for its block.
+  // Whether a request waits for its zone.
   enum class Asking : std::uint8_t { kNo, kWaiting };
   // Whether the devices were asked to hand their device films over since
   // the product frame's last partial film.
@@ -394,7 +394,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   void PostReady(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_);
 
   // A film the coordinator node granted: its product frame, the zone of its
-  // blocks, and what its devices hand their device films over to. Only
+  // zones, and what its devices hand their device films over to. Only
   // AwaitGranted makes one, whole, and `films` is never null, so no default.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): made whole
   struct Granted {
@@ -439,7 +439,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Guards everything below.
   mutable std::mutex mutex_;
   // T: how often a partial film of each product frame goes, as the last
-  // block received gave it.
+  // zone received gave it.
   std::chrono::duration<double> film_interval_ UMBRA_GUARDED_BY(mutex_) =
       protocol::kFirstFilmInterval;
   // The frame rendering.
@@ -462,7 +462,7 @@ class FrameFeeds final : public contract::pass::ProductPasses {
       UMBRA_GUARDED_BY(mutex_);
   std::vector<std::unique_ptr<NodeFeed>> next_ UMBRA_GUARDED_BY(mutex_);
   std::vector<PartialFilmFeed> next_film_feeds_ UMBRA_GUARDED_BY(mutex_);
-  // The devices that fit the frame. The feeds ask for a block when fewer
+  // The devices that fit the frame. The feeds ask for a zone when fewer
   // image tiles are at hand.
   std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The image tiles received for each product of the frame, in their order.

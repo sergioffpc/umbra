@@ -6,9 +6,9 @@
 //
 // 1. RenderZones sets the device film to zero: no pixel holds a sample of the
 //    product yet.
-// 2. It takes a block from the counter (TakeZone), and may wait for it. Before
-//    it waits, it has the film handed over. A block of no pass ends the loop.
-// 3. It renders the block's zone a step at a time. After each step, it records
+// 2. It takes a zone from the counter (TakeZone), and may wait for it. Before
+//    it waits, it has the film handed over. A zone of no pass ends the loop.
+// 3. It renders the zone a step at a time. After each step, it records
 //    the step's passes in the hand-off and in the counter, and asks the film
 //    schedule whether a film is due.
 // 4. When a copy is asked, the film goes. When it went by swap and zero, the
@@ -54,7 +54,7 @@ struct Copier {
   }
 };
 
-// The render of one product's blocks on one GPU. It lives for one call of
+// The render of one product's zones on one GPU. It lives for one call of
 // RenderZones.
 class ZoneSteps {
  public:
@@ -70,26 +70,26 @@ class ZoneSteps {
             contract::film::FilmLayout())),
         hand_off_(frame, layout_, film) {}
 
-  // Takes blocks and renders them, steps 1 to 5. Fails when a step or a
+  // Takes zones and renders them, steps 1 to 5. Fails when a step or a
   // hand-over fails.
   [[nodiscard]] Status Run() {
     if (Status cleared = gpu_->ClearFilm(); !cleared.has_value()) {
       return cleared;
     }
     while (true) {
-      const contract::pass::TakenZone block = Take();
-      // A block taken after a failed hand-over is lost with the film, as
-      // every block the device took.
-      if (!block.IsEmpty()) {
-        hand_off_.Taking(Of(block));
+      const contract::pass::TakenZone taken = Take();
+      // A zone taken after a failed hand-over is lost with the film, as
+      // every zone the device took.
+      if (!taken.IsEmpty()) {
+        hand_off_.Taking(Of(taken));
       }
       if (failed_.has_value()) {
         return std::unexpected(*failed_);
       }
-      if (block.IsEmpty()) {
+      if (taken.IsEmpty()) {
         return {};
       }
-      if (Status rendered = Render(block); !rendered.has_value()) {
+      if (Status rendered = Render(taken); !rendered.has_value()) {
         return rendered;
       }
     }
@@ -108,7 +108,7 @@ class ZoneSteps {
   }
 
  private:
-  // What the host thread does before it waits for a block: it has the film
+  // What the host thread does before it waits for a zone: it has the film
   // handed over, and sets the device film to zero once it went.
   class Idle final : public contract::pass::FeedIdle {
    public:
@@ -133,28 +133,28 @@ class ZoneSteps {
     std::optional<std::chrono::steady_clock::time_point> began_;
   };
 
-  // The next block, which may wait, and the wait in the log.
+  // The next zone, which may wait, and the wait in the log.
   [[nodiscard]] contract::pass::TakenZone Take() {
     Idle idle(*this);
-    const contract::pass::TakenZone block = passes_->TakeZone(
+    const contract::pass::TakenZone taken = passes_->TakeZone(
         image_, {.image_tiles = contract::product::kGpuZoneImageTiles}, idle);
     if (const auto began = idle.began(); began.has_value()) {
       log_->Waited(std::chrono::steady_clock::now() - *began);
     }
-    return block;
+    return taken;
   }
 
-  // Renders `block` a step at a time, until its last pass or until the
+  // Renders `taken` a step at a time, until its last pass or until the
   // counter stops.
-  [[nodiscard]] Status Render(const contract::pass::TakenZone& block) {
-    for (base::quantity::PassIndex pass = block.passes.first;
-         pass < block.passes.end && !passes_->IsStopping();) {
+  [[nodiscard]] Status Render(const contract::pass::TakenZone& taken) {
+    for (base::quantity::PassIndex pass = taken.passes.first;
+         pass < taken.passes.end && !passes_->IsStopping();) {
       const contract::pass::TakenZone step{
-          .zone = block.zone,
+          .zone = taken.zone,
           .passes =
               {
                   .first = pass,
-                  .end = contract::pass::StepEnd(pass, block.passes.end),
+                  .end = contract::pass::StepEnd(pass, taken.passes.end),
               },
       };
       if (Status rendered = RenderStep(step); !rendered.has_value()) {
@@ -196,10 +196,10 @@ class ZoneSteps {
   // Copies the device film into the span it is given.
   [[nodiscard]] Copier Copy() const { return {.gpu = gpu_}; }
 
-  // The passes of `block`, as the hand-off counts them.
+  // The passes of `taken`, as the hand-off counts them.
   [[nodiscard]] static contract::film::ZonePasses Of(
-      const contract::pass::TakenZone& block) {
-    return {block.zone, block.passes.size()};
+      const contract::pass::TakenZone& taken) {
+    return {taken.zone, taken.passes.size()};
   }
 
   GpuSteps* gpu_;

@@ -138,8 +138,8 @@ _Owner:_ `include/umbra/contract/product/frame_parameters.h`
 A sample pass is one sample of every pixel of a render product's data window.
 Pass s draws sample s of each pixel's sequence at the frame. Sample passes are
 the unit of work of the devices. While a product renders, the devices take
-its passes in batches, from a counter they share. They stop once the
-product's samples per pixel are taken
+zones of its image tiles, with every pass left of them, from a counter they
+share. They stop once every image tile is taken
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 _Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
 
@@ -153,7 +153,7 @@ an image tile at a time
 
 **Image tile**:
 An image tile is a square of pixels of a product's data window. One thread of a
-CPU device renders an image tile through every pass of its block, in steps,
+CPU device renders an image tile through every pass of its zone, in steps,
 then takes another. The image tiles of a window are numbered along the image
 tile order. The devices share the image tiles of a product, a zone each at a
 time. A GPU renders all the image tiles of its zone at once
@@ -171,7 +171,8 @@ stops. A GPU waits once per step, and a step of a whole zone of a GPU fills one
 wave
 (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/pass/pass_feed.h`
-_Avoid:_ batch, which is passes of the whole data window
+_Avoid:_ batch, which is what a device's log records of one render of a
+product
 
 **Image tile order**:
 The image tile order is the path along which the image tiles of a data window
@@ -187,15 +188,19 @@ _Avoid:_ tile order, bucket order, scan order
 **Zone**:
 A zone is a run of a product's image tiles with consecutive numbers in its
 image tile order, so a patch of the image. The coordinator node hands out the
-work of a product as zones, each with a range of passes, and a film says which
-passes it holds in each zone. In a run on CPU devices, a zone holds the image
-tiles that a render node, then a device, renders in its share of the time, by
-its speed, and its block holds every pass left of them. In a run on GPUs, a
-zone holds 256 image tiles, so that 16 passes of its pixels fill a GPU's wave,
-and its blocks hold passes by rate
-(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+work of a product as zones, each with every pass left of its image tiles, and
+a film says how many passes it holds in each zone. A zone handed to a render
+node holds the image tiles that it renders in its film interval, by its rate,
+and near the end of a product a share of what is left. A render node with no
+rate yet gets 64 image tiles on CPU devices, and 256 on GPUs. The render
+node's devices take smaller zones from those that it holds, each by its own
+speed. A GPU takes at most 256 image tiles, so that 16 passes of its pixels
+fill its wave. The render node asks for the next zone before its devices run
+out (docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
-_Avoid:_ region, which is a region of a guiding field; bucket
+_Avoid:_ region, which is a region of a guiding field; bucket; block, which
+is 8 × 8 pixels of adaptive sampling
 
 **Texture tile**:
 A texture tile is a block of neighboring texels that a texture cache reads from
@@ -208,9 +213,9 @@ _Avoid:_ tile alone, which may be an image tile or a UDIM tile
 The hot path is the integrator: what a device repeats for every sample. It
 runs from generating a pixel's camera ray to returning the sample's color into
 the device film. Nothing on the hot path waits: it allocates no memory, takes
-no lock and does no IO. How a device divides a batch of sample passes among
-its threads is not on the hot path. Neither is what the device does between
-two batches (docs/adr/0003-no-allocations-on-the-hot-path.md,
+no lock and does no IO. How a device divides a zone of image tiles among its
+threads is not on the hot path. Neither is what the device does between two
+steps (docs/adr/0003-no-allocations-on-the-hot-path.md,
 docs/adr/0086-nothing-on-the-hot-path-waits.md).
 _Owner:_ `include/umbra/base/core/single_source.h`
 
@@ -316,7 +321,8 @@ _Owner:_ `include/umbra/contract/film/film_layout.h`
 
 **Device film**:
 A device film holds the samples that one device has rendered of a render
-product since its last hand-over. It records the ranges of passes it holds.
+product since its last hand-over. It records how many passes it holds in each
+zone.
 The device film lives in the device's own memory, and the host holds a copy of
 it (`film::HostFilm`, include/umbra/contract/film/host_film.h).
 _Owner:_ `include/umbra/contract/film/host_film.h`
@@ -366,10 +372,14 @@ The display shows the render products while they render: tev, with
 fold (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 _Owner:_ `include/umbra/coordinator/image/display.h`
 
-**Shared pass counter**:
-The shared pass counter holds the number of the next sample pass that no
-device has taken.
+**Image tile counter**:
+The image tile counter holds the number of the next image tile of a product
+that no device has taken. The devices of one process share it, and each takes
+a zone from it, the next image tiles with every pass left of them. On a render
+node, a feed of the zones that the coordinator node hands out stands in for
+its number.
 _Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
+_Avoid:_ pass counter, shared pass counter
 
 **Smoothed average**:
 A smoothed average moves only part of the way to each new measure, so one odd
@@ -397,7 +407,7 @@ _Owner:_ `include/umbra/contract/film/film_carry.h`
 
 **Film schedule**:
 The film schedule says when a partial film falls due. Each device then hands
-its film over after its current batch.
+its film over after its current step.
 _Owner:_ `include/umbra/contract/product/film_schedule.h`
 
 **Double-buffered fold**:
@@ -497,16 +507,17 @@ _Owner:_ `include/umbra/base/core/build.h`
 
 **Coordinator node**:
 The coordinator node orchestrates a render: it is `umbra render`. It reads the
-render settings and hands out blocks of sample passes. It folds the partial
-films into product films, denoises them and writes them. While the run
-renders, the coordinator node has no devices, runs no sync and holds no scene
+render settings and hands out zones of image tiles, with their sample passes.
+It folds the partial films into product films, denoises them and writes them.
+While the run renders, the coordinator node has no devices, runs no sync and
+holds no scene
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 _Owner:_ `include/umbra/coordinator/run/coordinator_node.h`
 
 **Render node**:
 A render node is a process of umbra that renders on its machine's devices. It
-opens the stage itself. It renders the blocks of sample passes that its
+opens the stage itself. It renders the zones of image tiles that its
 coordinator node hands it, and sends back partial films. A render node is
 either `umbra join` or the child that `umbra render` forks. `umbra join` lives
 on from one coordinator node of its cluster to the next. The forked child
@@ -530,25 +541,14 @@ records it too, and a run resumes only under the same one
 docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Owner:_ `include/umbra/contract/provenance/stage_identity.h`
 
-**Block of passes**:
-A block of passes is a range of sample passes of one zone of a product frame.
-The coordinator node hands it to one render node at once. In a run on GPUs, a
-block holds as many passes as the render node renders in its film interval,
-and the coordinator node measures that rate from the render node's partial
-films. In a run on CPU devices, a block holds every pass left of its zone. The
-render node's devices take their zones from its blocks. The render node asks for the next block before they run out
-(docs/adr/0035-only-the-render-node-renders.md,
-docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
-_Owner:_ `include/umbra/contract/pass/zone_feed.h`
-
 **Film interval**:
 The film interval, T, is how often a render node sends a partial film of each
-product frame it renders. So T is also how long each block keeps the render
+product frame it renders. So T is also how long each zone keeps the render
 node busy. The coordinator node chooses T per render node, from what the
 render node's partial films cost the coordinator node. It picks the shortest T
 that keeps the partial films of every render node within a tenth of the
 coordinator node's time. T stays from 1 s to 60 s. The coordinator node sends
-T with each block
+T with each zone
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Owner:_ `include/umbra/coordinator/run/film_interval.h`
 _Avoid:_ partial-film interval
@@ -1029,7 +1029,7 @@ _Avoid:_ restart (a run that starts over from its first frame)
 **Suspend**:
 To suspend is to stop a running run so that it can be resumed. The
 coordinator node asks every render node to stop. The devices of each render
-node finish the batch each renders, and the render node sends its partial
+node finish the step each renders, and the render node sends its partial
 films. Then the coordinator node writes the checkpoint of the frame in progress
 from its product films, and after it the images of the passes so far
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
@@ -1038,7 +1038,7 @@ _Owner:_ `include/umbra/coordinator/run/coordinator_node.h`
 _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
-To cancel is to stop a running run at once. Its devices finish the batch each
+To cancel is to stop a running run at once. Its devices finish the step each
 renders. The coordinator node writes nothing more of the frame in progress, and
 deletes nothing, so what rendered since the last checkpoint is lost
 (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).

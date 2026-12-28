@@ -132,7 +132,7 @@ void ZoneRender::SplitImageTile(Slot& slot) {
   const auto free = std::ranges::find(splits_, Split::Use::kFree, &Split::use);
   // A split needs a thread idle with nothing in the queue, and more than one
   // part. Otherwise the worker goes on with its image tile whole.
-  if (parts < 2 || free == splits_.end() || !blocks_.empty() ||
+  if (parts < 2 || free == splits_.end() || !queue_.empty() ||
       active_ >= slots_.size() || failed_.has_value()) {
     starving_.store(false, std::memory_order_relaxed);
     return;

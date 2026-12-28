@@ -25,8 +25,8 @@
 //       (include/umbra/contract/product/image_tiles.h). The calling thread
 //       writes them, so they lie on the device's node.
 //    It logs on which node each thing that it allocates lies.
-// 3. RenderZones renders the product's blocks, each image tile through all
-//    the passes of its block (src/device/cpu/zone_render.h).
+// 3. RenderZones renders the product's zones, each image tile through all
+//    the passes of its zone (src/device/cpu/zone_render.h).
 // 4. TraceToLearn renders the passes of a learning render over the whole
 //    image. oneTBB hands the image tiles of the window out to the threads of
 //    the arena, in runs of consecutive numbers. A thread that has none left

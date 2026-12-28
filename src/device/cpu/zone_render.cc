@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the threads of a CPU device share the blocks it takes.
-// src/device/cpu/zone_render.h explains blocks, image tiles, steps and parts.
+// How the threads of a CPU device share the zones it takes.
+// src/device/cpu/zone_render.h explains zones, image tiles, steps and parts.
 //
 // How the device renders:
 //
@@ -23,7 +23,7 @@
 //    feed has one at hand (TryTakeZone), and starts workers for it. So the
 //    threads find the next image tile there when they finish theirs. When
 //    nothing is left to take, the worker ends, and the device has an idle
-//    thread. No thread of the arena waits for a block, so other work of the
+//    thread. No thread of the arena waits for a zone, so other work of the
 //    process can run on it.
 // 5. The worker renders its image tile step by step, without the lock. Each
 //    step adds to the mean of the image tile's pixels, weighed by the samples
@@ -163,10 +163,10 @@ ZoneRender::ZoneRender(RenderState& state,
 std::expected<void, base::core::Error> ZoneRender::Run() {
   std::unique_lock lock(mutex_);
   while (!failed_.has_value() && !counter_->IsStopping()) {
-    if (blocks_.empty() && fetching_ == Fetching::kOver) {
+    if (queue_.empty() && fetching_ == Fetching::kOver) {
       break;
     }
-    if (blocks_.empty()) {
+    if (queue_.empty()) {
       Fetch(lock);
       continue;
     }
@@ -206,7 +206,7 @@ void ZoneRender::Work() {
     }
   }
   if (!failed_.has_value() && !counter_->IsStopping() &&
-      wanted_ == Wanted::kNothing && blocks_.empty()) {
+      wanted_ == Wanted::kNothing && queue_.empty()) {
     starving_.store(true, std::memory_order_relaxed);
   }
   --active_;
@@ -241,15 +241,15 @@ Took ZoneRender::TakeWork(Slot& slot) {
   if (counter_->IsStopping() || wanted_ != Wanted::kNothing) {
     return Took::kNothing;
   }
-  if (blocks_.empty() && fetching_ == Fetching::kNo) {
+  if (queue_.empty() && fetching_ == Fetching::kNo) {
     TryTakeZone();
   }
-  return blocks_.empty() ? Took::kNothing : StartImageTile(slot);
+  return queue_.empty() ? Took::kNothing : StartImageTile(slot);
 }
 
 Took ZoneRender::StartImageTile(Slot& slot) {
-  const contract::pass::TakenZone& block = blocks_.front();
-  const base::quantity::ImageTileIndex tile = block.zone.first + started_;
+  const contract::pass::TakenZone& taken = queue_.front();
+  const base::quantity::ImageTileIndex tile = taken.zone.first + started_;
   std::uint8_t& busy = busy_.at(tile.Position());
   if (busy != 0) {
     return Took::kNothing;
@@ -258,26 +258,26 @@ Took ZoneRender::StartImageTile(Slot& slot) {
   ++holding_;
   slot = {
       .tile = tile,
-      .passes = block.passes,
-      .told = block.passes.first,
-      .reached = block.passes.first,
+      .passes = taken.passes,
+      .told = taken.passes.first,
+      .reached = taken.passes.first,
       .split = kNoSplit,
       .part = {},
       .step = {},
   };
   started_ += base::quantity::ImageTileCount(1);
-  if (started_ == block.zone.size()) {
-    blocks_.pop_front();
+  if (started_ == taken.zone.size()) {
+    queue_.pop_front();
     started_ = {};
   }
   // The last image tile of the queue: the next zone comes now, when the
   // feed has one at hand, so that the threads find it as they finish.
-  if (blocks_.empty() && fetching_ == Fetching::kNo) {
+  if (queue_.empty() && fetching_ == Fetching::kNo) {
     TryTakeZone();
   }
   // Nothing is left in the queue for the threads that are idle: the image
   // tiles that threads hold split at the end of their step.
-  if (blocks_.empty() && active_ < slots_.size()) {
+  if (queue_.empty() && active_ < slots_.size()) {
     starving_.store(true, std::memory_order_relaxed);
   }
   Spawn();
@@ -287,12 +287,12 @@ Took ZoneRender::StartImageTile(Slot& slot) {
 void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
   fetching_ = Fetching::kYes;
   Idle idle(*this);
-  const contract::pass::TakenZone block = TakeZone(lock, idle);
+  const contract::pass::TakenZone taken = TakeZone(lock, idle);
   if (const auto began = idle.began(); began.has_value()) {
     log_->Waited(std::chrono::steady_clock::now() - *began);
   }
-  fetching_ = block.IsEmpty() ? Fetching::kOver : Fetching::kNo;
-  Queue(block);
+  fetching_ = taken.IsEmpty() ? Fetching::kOver : Fetching::kNo;
+  Queue(taken);
 }
 
 contract::pass::TakenZone ZoneRender::TakeZone(
@@ -306,10 +306,10 @@ contract::pass::TakenZone ZoneRender::TakeZone(
     }
     lock.unlock();
     if (!limit.IsNone()) {
-      const contract::pass::TakenZone block =
+      const contract::pass::TakenZone taken =
           counter_->TakeZone(image_, limit, idle);
       lock.lock();
-      return block;
+      return taken;
     }
     const contract::pass::AfterRefusal after = counter_->AwaitChange(idle);
     lock.lock();
@@ -361,8 +361,8 @@ void ZoneRender::Measure() {
   Taking().Publish(time);
   if (time.has_value()) {
     std::uint64_t queued = 0;
-    for (const contract::pass::TakenZone& block : blocks_) {
-      queued += block.ImageTilePasses().Value();
+    for (const contract::pass::TakenZone& taken : queue_) {
+      queued += taken.ImageTilePasses().Value();
     }
     Taking().RendersUntil(
         std::chrono::steady_clock::now() +
@@ -371,15 +371,15 @@ void ZoneRender::Measure() {
   }
 }
 
-void ZoneRender::Queue(const contract::pass::TakenZone& block) {
-  if (block.IsEmpty()) {
+void ZoneRender::Queue(const contract::pass::TakenZone& taken) {
+  if (taken.IsEmpty()) {
     return;
   }
-  UMBRA_ASSERT(block.zone.end <= image_.end,
-               "a block's zone lies in the image: the coordinator node cuts "
+  UMBRA_ASSERT(taken.zone.end <= image_.end,
+               "a taken's zone lies in the image: the coordinator node cuts "
                "the zones of the image of kImageTileSize, as the device does");
-  hand_off_.Taking(contract::film::ZonePasses(block.zone, block.passes.size()));
-  blocks_.push_back(block);
+  hand_off_.Taking(contract::film::ZonePasses(taken.zone, taken.passes.size()));
+  queue_.push_back(taken);
   starving_.store(false, std::memory_order_relaxed);
 }
 
@@ -399,8 +399,8 @@ void ZoneRender::Spawn() {
 
 std::uint64_t ZoneRender::ImageTilesLeft() const {
   std::uint64_t left = 0;
-  for (const contract::pass::TakenZone& block : blocks_) {
-    left += block.zone.size().Value();
+  for (const contract::pass::TakenZone& taken : queue_) {
+    left += taken.zone.size().Value();
   }
   return left - started_.Value();
 }

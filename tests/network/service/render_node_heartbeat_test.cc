@@ -235,7 +235,7 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
 }
 
 // A heartbeat says the passes that the devices have finished so far. The
-// render node gets all 4 passes of its product in one block. The counts
+// render node gets all 4 passes of its product in one zone. The counts
 // it sends never fall, and the last one holds all 4 passes.
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
@@ -271,8 +271,8 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
           .has_value());
 
   // The coordinator node accepts the render node's join and announces the
-  // frame. At the first block request, the coordinator node sends every pass of
-  // the product in one block. Then it sends the empty block that ends the
+  // frame. At the first zone request, the coordinator node sends every pass of
+  // the product in one zone. Then it sends the empty zone that ends the
   // feed.
   std::vector<std::uint64_t> heard;
   bool joined = false;

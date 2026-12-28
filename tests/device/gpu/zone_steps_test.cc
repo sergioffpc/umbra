@@ -184,14 +184,14 @@ std::vector<float> CountsOf(const contract::film::HostFilm& host) {
   return counts;
 }
 
-// A feed that hands out its blocks, and takes back the passes that a GPU
-// loses as blocks of their own, as a render node's feed has the coordinator
-// node do. The passes lost of a zone are the last ones of the block that
+// A feed that hands out its zones, and takes back the passes that a GPU
+// loses as zones of their own, as a render node's feed has the coordinator
+// node do. The passes lost of a zone are the last ones of the zone that
 // handed it out. It never waits.
 class TakingBackFeed final : public contract::pass::PassFeed {
  public:
-  explicit TakingBackFeed(std::deque<TakenZone> blocks)
-      : blocks_(std::move(blocks)) {}
+  explicit TakingBackFeed(std::deque<TakenZone> zones)
+      : held_(std::move(zones)) {}
 
   TakenZone TakeZone(Zone /*image*/, const contract::pass::ZoneLimit& limit,
                      contract::pass::FeedIdle& /*idle*/) override {
@@ -199,13 +199,13 @@ class TakingBackFeed final : public contract::pass::PassFeed {
   }
 
   TakenZone TryTakeZone(const contract::pass::ZoneLimit& /*limit*/) override {
-    if (blocks_.empty()) {
+    if (held_.empty()) {
       return {};
     }
-    const TakenZone block = blocks_.front();
-    blocks_.pop_front();
-    ends_[block.zone.first.Value()] = block.passes.end;
-    return block;
+    const TakenZone taken = held_.front();
+    held_.pop_front();
+    ends_[taken.zone.first.Value()] = taken.passes.end;
+    return taken;
   }
 
   [[nodiscard]] bool CanTakeBack() const override { return true; }
@@ -216,13 +216,13 @@ class TakingBackFeed final : public contract::pass::PassFeed {
       const base::quantity::PassIndex first =
           base::quantity::PassIndex() +
           ((end - base::quantity::PassIndex()) - zone.passes);
-      blocks_.push_back(
+      held_.push_back(
           {.zone = zone.zone, .passes = {.first = first, .end = end}});
     }
   }
 
  private:
-  // The end of the passes of the block that handed out the image tiles of
+  // The end of the passes of the zone that handed out the image tiles of
   // `zone`.
   [[nodiscard]] base::quantity::PassIndex EndOf(Zone zone) const {
     const auto after = ends_.upper_bound(zone.first.Value());
@@ -230,8 +230,8 @@ class TakingBackFeed final : public contract::pass::PassFeed {
                                   : std::prev(after)->second;
   }
 
-  std::deque<TakenZone> blocks_;
-  // The end of the passes of each block handed out, by its first image tile.
+  std::deque<TakenZone> held_;
+  // The end of the passes of each zone handed out, by its first image tile.
   std::map<std::uint32_t, base::quantity::PassIndex> ends_;
 };
 

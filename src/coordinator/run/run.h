@@ -358,7 +358,7 @@ class Run {
   // The product film of each product, by product index, reserved for the
   // run.
   std::vector<contract::film::ProductFilm> product_films_;
-  // What sizes the blocks, from frame to frame.
+  // What sizes the zones, from frame to frame.
   Pace pace_;
   // What is left to do of each frame, and the checkpoints to go on from.
   RunStartAt from_;

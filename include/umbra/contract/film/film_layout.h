@@ -293,7 +293,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::PixelIndex PixelIndexOf(
 // covers every pass number and every count of a product's passes. A product
 // has as many passes as samples per pixel. 32 bits suffice for two reasons:
 // - a film counts at most kMostSamplesCounted samples per pixel;
-// - a block of passes crosses the network as two 32-bit numbers
+// - a zone crosses the network as two 32-bit numbers
 //   (include/umbra/network/protocol/protocol.h).
 // A message that holds a count in 64 bits has the count checked as it is
 // read (src/network/protocol/wire.h). A sum of passes over several products or

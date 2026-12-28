@@ -151,33 +151,33 @@ void FrameFeeds::StartFilmClocks() {
   }
 }
 
-void FrameFeeds::Give(const protocol::HandedZone& block) {
+void FrameFeeds::Give(const protocol::HandedZone& taken) {
   {
     const std::scoped_lock lock(mutex_);
-    film_interval_ = block.film_interval;
-    if (block.product.frame != frame_ ||
-        block.product.product.Position() >= feeds_.size()) {
-      UMBRA_LOG_DEBUG(kCluster, "a block of frame {}, product {} dropped",
-                      block.product.frame, block.product.product);
+    film_interval_ = taken.film_interval;
+    if (taken.product.frame != frame_ ||
+        taken.product.product.Position() >= feeds_.size()) {
+      UMBRA_LOG_DEBUG(kCluster, "a taken of frame {}, product {} dropped",
+                      taken.product.frame, taken.product.product);
       return;
     }
-    if (block.passes.IsEmpty()) {
-      feeds_.at(block.product.product.Position())->blocks().Give({});
+    if (taken.passes.IsEmpty()) {
+      feeds_.at(taken.product.product.Position())->zones().Give({});
       return;
     }
-    // A guided frame's first block comes once its learning phase is over,
+    // A guided frame's first zone comes once its learning phase is over,
     // after the commit. The devices render from then, so T runs from here.
     if (std::ranges::all_of(given_, [](base::quantity::ImageTileCount given) {
           return given == base::quantity::ImageTileCount();
         })) {
       StartFilmClocks();
     }
-    given_.at(block.product.product.Position()) += block.zone.size();
+    given_.at(taken.product.product.Position()) += taken.zone.size();
     asking_ = Asking::kNo;
-    feeds_.at(block.product.product.Position())
-        ->blocks()
-        .Give({.zone = block.zone, .passes = block.passes});
-    NudgeBesides(block.product.product);
+    feeds_.at(taken.product.product.Position())
+        ->zones()
+        .Give({.zone = taken.zone, .passes = taken.passes});
+    NudgeBesides(taken.product.product);
   }
   AskIfDue();
 }
@@ -227,7 +227,7 @@ void FrameFeeds::Announced(base::quantity::FrameIndex frame,
     return;
   }
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-    feed->blocks().Give({});
+    feed->zones().Give({});
   }
 }
 
@@ -271,10 +271,10 @@ void FrameFeeds::Leave() {
     guidance->Stop();
   }
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-    feed->blocks().Leave();
+    feed->zones().Leave();
   }
   for (const std::unique_ptr<NodeFeed>& feed : next_) {
-    feed->blocks().Leave();
+    feed->zones().Leave();
   }
   leaving_ = Leaving::kYes;
 }
@@ -332,10 +332,10 @@ void FrameFeeds::Stop() {
       guidance->Stop();
     }
     for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-      feed->blocks().Stop();
+      feed->zones().Stop();
     }
     for (const std::unique_ptr<NodeFeed>& feed : next_) {
-      feed->blocks().Stop();
+      feed->zones().Stop();
     }
     stopped_ = Stopped::kYes;
   }
@@ -453,7 +453,7 @@ bool FrameFeeds::IsLastFilmDue(base::quantity::ProductIndex index) {
 void FrameFeeds::NudgeBesides(base::quantity::ProductIndex index) {
   for (std::size_t other = 0; other < feeds_.size(); ++other) {
     if (other != index.Position()) {
-      feeds_.at(other)->blocks().Nudge();
+      feeds_.at(other)->zones().Nudge();
     }
   }
 }
@@ -474,9 +474,9 @@ std::unique_ptr<NodeFeed> FrameFeeds::NewFeed(
     const std::shared_ptr<contract::pass::FeedBoard>& board) {
   auto feed = std::make_unique<NodeFeed>(*this, index, board);
   if (stopped_ == Stopped::kYes) {
-    feed->blocks().Stop();
+    feed->zones().Stop();
   } else if (leaving_ == Leaving::kYes) {
-    feed->blocks().Leave();
+    feed->zones().Leave();
   }
   return feed;
 }
@@ -595,7 +595,7 @@ base::quantity::ImageTileCount FrameFeeds::AtHand() const {
   base::quantity::ImageTileCount at_hand;
   for (std::size_t feed = 0; feed < feeds_.size(); ++feed) {
     const base::quantity::ImageTileCount taken =
-        feeds_.at(feed)->blocks().taken();
+        feeds_.at(feed)->zones().taken();
     const base::quantity::ImageTileCount given = given_.at(feed);
     if (given > taken) {
       at_hand += given - taken;
@@ -653,17 +653,17 @@ contract::pass::TakenZone NodeFeed::TakeZone(
     contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle, WaitKind::kForPasses);
-  const contract::pass::TakenZone block =
-      blocks_.TakeZone(image, limit, waiting);
+  const contract::pass::TakenZone taken =
+      zones_.TakeZone(image, limit, waiting);
   waiting.Done();
   owner_->AskIfDue();
-  return block;
+  return taken;
 }
 
-bool NodeFeed::IsStopping() const { return blocks_.IsStopping(); }
+bool NodeFeed::IsStopping() const { return zones_.IsStopping(); }
 
-void NodeFeed::Rendered(const contract::pass::TakenZone& block) {
-  finished_.fetch_add(block.ImageTilePasses().Value(),
+void NodeFeed::Rendered(const contract::pass::TakenZone& taken) {
+  finished_.fetch_add(taken.ImageTilePasses().Value(),
                       std::memory_order_relaxed);
 }
 
@@ -673,21 +673,21 @@ base::quantity::ImageTilePassTotal NodeFeed::finished() const {
 }
 
 base::quantity::ImageTilePassTotal NodeFeed::WorkAtHand() const {
-  return blocks_.WorkAtHand();
+  return zones_.WorkAtHand();
 }
 
 contract::pass::TakenZone NodeFeed::TryTakeZone(
     const contract::pass::ZoneLimit& limit) {
-  const contract::pass::TakenZone block = blocks_.TryTakeZone(limit);
+  const contract::pass::TakenZone taken = zones_.TryTakeZone(limit);
   owner_->AskIfDue();
-  return block;
+  return taken;
 }
 
 contract::pass::AfterRefusal NodeFeed::AwaitChange(
     contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle, WaitKind::kAside);
-  const contract::pass::AfterRefusal after = blocks_.AwaitChange(waiting);
+  const contract::pass::AfterRefusal after = zones_.AwaitChange(waiting);
   waiting.Done();
   owner_->AskIfDue();
   return after;

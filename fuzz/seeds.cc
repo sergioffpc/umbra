@@ -34,7 +34,7 @@
 // 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
 //    it, behind the number of its kind:
 //    - the run, a kReady, a refusal and a frame;
-//    - a commit with a product's view, a request and a block;
+//    - a commit with a product's view, a request and a zone;
 //    - a film's readiness and grant, its header and a chunk;
 //    - a heartbeat with its sampled waits, one without them, and one of a
 //      render node not ready yet, with its sampled waits alone;

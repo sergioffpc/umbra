@@ -54,7 +54,7 @@
 // whole passes of the image they make: the count over the image's image tiles,
 // rounded down.
 //
-// The progress is for the user alone. The sizes of the blocks come from the
+// The progress is for the user alone. The sizes of the zones come from the
 // films. A heartbeat says that a pass is finished, and not that it arrived.
 
 #pragma once

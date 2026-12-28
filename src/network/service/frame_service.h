@@ -9,13 +9,13 @@
 //
 // The problem. A render node has to do several things at once. The sync, the
 // commit and the render of a frame take long. Meanwhile the coordinator node
-// sends more blocks and grants films, and the devices need the blocks soon. The
+// sends more zones and grants films, and the devices need the zones soon. The
 // coordinator node also has to hear that the render node is alive.
 //
 // The solution. Three threads, each with one job:
 //
 // - The calling thread receives the coordinator node's messages, and hands them
-//   on at once. The blocks and the grants of films go to the frame's feeds
+//   on at once. The zones and the grants of films go to the frame's feeds
 //   (src/network/service/frame_feeds.h). The frames announced go to the frame's
 //   thread.
 // - The frame's thread takes the frames one after another. It syncs, commits

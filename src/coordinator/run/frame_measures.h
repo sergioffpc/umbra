@@ -4,7 +4,7 @@
 // What the coordinator node measures of each render node over one frame. It
 // needs the measures for two things:
 //
-// - the size of the blocks, and the film interval T
+// - the size of the zones, and the film interval T
 //   (include/umbra/coordinator/run/film_interval.h);
 // - the render node's part of the frame's report
 //   (include/umbra/coordinator/run/frame_report.h).
@@ -14,7 +14,7 @@
 // 1. The rate: how many passes per second the render node renders of a product.
 //    It comes from the films. Say that a film with 32 passes is folded 4 s
 //    after the one before. The rate is 32 / 4 = 8 passes per second. For the
-//    first film, the time counts from the first block.
+//    first film, the time counts from the first zone.
 // 2. The cost of each film to the coordinator node, from which T is chosen.
 // 3. What crossed the connection: the bytes received, and the pieces of data
 //    that TCP had to send again.
@@ -59,7 +59,7 @@ using Rates = std::map<
     std::pair<base::identity::RenderNodeId, base::quantity::ProductIndex>,
     double>;
 
-// What sizes the blocks: the rates, and the clock that times the films. T is in
+// What sizes the zones: the rates, and the clock that times the films. T is in
 // each Member.
 struct Pace {
   // See Rates.
@@ -95,11 +95,11 @@ class FrameMeasures {
     NodeMeasures measures;
     base::quantity::PassTotal rated_passes;
     std::chrono::duration<double> rated{};
-    // Sums, for the means of the report: the T of the blocks handed to the
-    // render node, with the number of blocks; the costs of its films, and the
+    // Sums, for the means of the report: the T of the zones handed to the
+    // render node, with the number of zones; the costs of its films, and the
     // part of them spent folding, with the number of films.
     std::chrono::duration<double> intervals{};
-    std::uint64_t blocks = 0;
+    std::uint64_t zones = 0;
     std::chrono::duration<double> film_costs{};
     std::chrono::duration<double> fold_costs{};
     std::uint64_t films_timed = 0;
@@ -132,7 +132,7 @@ class FrameMeasures {
   // started.
   [[nodiscard]] Taking& TakingOf(const Member& member);
 
-  // Counts `interval`, the T of a block just handed out, into `taking`, for the
+  // Counts `interval`, the T of a zone just handed out, into `taking`, for the
   // mean T of the report. Notes it too when it is held (NoteHeld).
   static void CountInterval(Taking& taking, const FilmInterval& interval);
 
@@ -157,7 +157,7 @@ class FrameMeasures {
   // Chooses T again for each render node in the run that has sent a film
   // (include/umbra/coordinator/run/film_interval.h). It is called when a film
   // changes a cost, and when a render node joins or is gone. Logs each T that
-  // changes, at debug. The next block of the render node carries its new T.
+  // changes, at debug. The next zone of the render node carries its new T.
   void Retime();
 
   // The render nodes that took part in the frame, in the order they

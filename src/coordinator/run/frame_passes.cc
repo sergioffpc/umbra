@@ -4,7 +4,7 @@
 // How the coordinator node hands out the passes of a frame, and folds the films
 // that bring them back. See src/coordinator/run/frame_passes.h.
 //
-// 1. A block request:
+// 1. A zone request:
 //    a. Go through the products in order, and ask each ledger for a zone of as
 //       much work as ZoneWork says, with every pass left of its image tiles.
 //       Image tiles that came back go first.
@@ -109,9 +109,9 @@ void PostDevicesOf(const Member& member,
       std::chrono::steady_clock::now());
 }
 
-// The T that a block carries for the chosen `interval`: its T, to the
+// The T that a zone carries for the chosen `interval`: its T, to the
 // nanosecond, as the protocol holds it.
-std::chrono::nanoseconds BlockIntervalOf(const FilmInterval& interval) {
+std::chrono::nanoseconds ZoneIntervalOf(const FilmInterval& interval) {
   return std::chrono::round<std::chrono::nanoseconds>(interval.interval);
 }
 
@@ -261,7 +261,7 @@ void FramePasses::Serve(Member& member) {
     return;
   }
   TellEnded(member);
-  if (held_ == Held::kNo && HandBlock(member) != nullptr) {
+  if (held_ == Held::kNo && HandZone(member) != nullptr) {
     return;
   }
   const base::identity::RenderNodeId number = member.figures.number;
@@ -285,15 +285,15 @@ void FramePasses::TellEnded(Member& member) {
   }
 }
 
-ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
+ProductFrameState* UMBRA_NULLABLE FramePasses::HandZone(Member& member) {
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::pass::TakenZone block = TakeZone(member, *product_frame);
-    if (!block.IsEmpty()) {
-      Hand(member, *product_frame, block);
+    const contract::pass::TakenZone taken = TakeZone(member, *product_frame);
+    if (!taken.IsEmpty()) {
+      Hand(member, *product_frame, taken);
       return product_frame.get();
     }
   }
@@ -303,7 +303,7 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
 void FramePasses::SendEnd(Member& member,
                           const ProductFrameState& product_frame) {
   const std::chrono::nanoseconds interval =
-      BlockIntervalOf(member.film_interval);
+      ZoneIntervalOf(member.film_interval);
   members_->Send(member, network::protocol::HandedZone{
                              .product =
                                  {
@@ -396,7 +396,7 @@ FramePasses::OtherRates FramePasses::OtherRatesOf(
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
-                       const contract::pass::TakenZone& block) {
+                       const contract::pass::TakenZone& taken) {
   const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
@@ -406,8 +406,8 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
       kCluster,
       "assign: {}, frame {}, product {}, image tiles {} to {}, passes {} to "
       "{}, {}, T {:.3g} s; {} left",
-      member.Name(), frame_, product_frame.figures.product, block.zone.first,
-      block.zone.end, block.passes.first, block.passes.end,
+      member.Name(), frame_, product_frame.figures.product, taken.zone.first,
+      taken.zone.end, taken.passes.first, taken.passes.end,
       rate == pace_->rates.end()
           ? std::string("no rate yet")
           : std::format("at {:.3g} passes/s", rate->second),
@@ -419,9 +419,9 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
                                      .frame = frame_,
                                      .product = product_frame.figures.product,
                                  },
-                             .zone = block.zone,
-                             .passes = block.passes,
-                             .film_interval = BlockIntervalOf(interval),
+                             .zone = taken.zone,
+                             .passes = taken.passes,
+                             .film_interval = ZoneIntervalOf(interval),
                          });
 }
 

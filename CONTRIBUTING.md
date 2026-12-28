@@ -804,7 +804,7 @@ Review checks these rules; no tool does
      `FrameFeeds`' `Due` and `FilmRelease`;
   3. what a caller owes a module that the compiler cannot see, such as
      `Members::Begin` before the first `Next`;
-  4. the arithmetic of passes and films: ranges sorted and disjoint, a
+  4. the arithmetic of passes and films: zones sorted and disjoint, a
      chunk within its film, counts that add up.
 - Assertions are not for input or failures of the system (bytes from the
   network, files, OpenUSD), which stay `std::expected`. They are not for
@@ -1463,7 +1463,7 @@ One step of an algorithm, compressed into one sentence of about 70 words:
 //    chunks fold into it, and once whole its passes are no more its render
 //    node's to hold, the render node is measured from it, the next film is
 //    let go, and the product frame ends once every pass of it is folded,
-//    which an empty block tells every render node.
+//    which an empty zone tells every render node.
 ```
 
 and the same step, plain:
@@ -1479,7 +1479,7 @@ and the same step, plain:
 //       passes. The coordinator node measures the render node's rate from the
 //       film, and grants the next film.
 //    d. When every pass of the product is folded, the product frame ends.
-//       The coordinator node sends every render node an empty block to say so.
+//       The coordinator node sends every render node an empty zone to say so.
 ```
 
 ### Testing policy

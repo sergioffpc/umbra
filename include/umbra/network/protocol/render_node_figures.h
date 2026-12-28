@@ -40,7 +40,7 @@
 // Waiting for work. A device waits for work while a frame is current and the
 // device has no pass to render. That happens in two cases:
 //
-// - The device has rendered all the passes at hand. It waits for a block from
+// - The device has rendered all the passes at hand. It waits for a zone from
 //   the coordinator node, or for the product frame to end
 //   (include/umbra/coordinator/run/coordinator_node.h).
 // - The device has finished the last product of the frame, and waits for the

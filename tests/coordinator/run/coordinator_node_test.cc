@@ -235,7 +235,7 @@ class SteppedClock {
 // sanitizer's slowdown could make it lose a render node that is only slow. On a
 // clock that stands still, it loses none for time.
 //
-// Two more things follow. The coordinator node measures no rate, so each block
+// Two more things follow. The coordinator node measures no rate, so each zone
 // is one pass per device. And no heartbeat of its own ever falls due.
 // tests/coordinator/run/losses_test.cc moves a clock through the rules of time.
 network::protocol::Clock StillClock() {
@@ -1212,8 +1212,8 @@ void SendChunks(network::transport::Connection& connection,
   }
 }
 
-// The whole image of kStage, the zone of each of its blocks: its 24 × 16 pixels
-// are 2 × 1 image tiles of 16 × 16.
+// The whole image of kStage, the image tiles of each of its zones: its 24 × 16
+// pixels are 2 × 1 image tiles of 16 × 16.
 constexpr contract::product::Zone kImage{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(2),
@@ -1240,35 +1240,35 @@ void SendHead(network::transport::Connection& connection,
           .has_value());
 }
 
-// Asks on `connection` for blocks of `product`'s frame until they hold `passes`
-// passes. Each block must be of `product`. The coordinator node accepts a
+// Asks on `connection` for zones of `product`'s frame until they hold `passes`
+// passes. Each zone must be of `product`. The coordinator node accepts a
 // partial film only when its render node holds the passes in it, so the test
 // takes them first.
 //
 // A render node played by hand may ask before it has committed the frame. The
 // coordinator node tells such a render node of an ended product a second time,
-// with an empty block at its next request. The function reads past such a
-// block.
+// with an empty zone at its next request. The function reads past such a
+// zone.
 void TakePasses(network::transport::Connection& connection,
                 network::protocol::ProductFrame product, std::uint32_t passes) {
-  std::uint32_t taken = 0;
-  while (taken < passes) {
+  std::uint32_t held = 0;
+  while (held < passes) {
     ASSERT_TRUE(
         network::protocol::Send(
             connection, network::protocol::ZoneRequest{.frame = product.frame})
             .has_value());
-    auto block = network::protocol::ReadHandedZone(
+    auto taken = network::protocol::ReadHandedZone(
         Expect(connection, network::transport::MessageKind::kZone));
-    while (block.has_value() && block->passes.IsEmpty() &&
-           block->product != product) {
-      block = network::protocol::ReadHandedZone(
+    while (taken.has_value() && taken->passes.IsEmpty() &&
+           taken->product != product) {
+      taken = network::protocol::ReadHandedZone(
           Expect(connection, network::transport::MessageKind::kZone));
     }
-    ASSERT_TRUE(block.has_value());
-    ASSERT_EQ(block->product, product);
-    ASSERT_FALSE(block->passes.IsEmpty());
-    EXPECT_EQ(block->zone, kImage);
-    taken += block->passes.size().Value();
+    ASSERT_TRUE(taken.has_value());
+    ASSERT_EQ(taken->product, product);
+    ASSERT_FALSE(taken->passes.IsEmpty());
+    EXPECT_EQ(taken->zone, kImage);
+    held += taken->passes.size().Value();
   }
 }
 
@@ -1334,11 +1334,11 @@ TEST_F(CoordinatorNodeTest,
                               network::protocol::ZoneRequest{
                                   .frame = base::quantity::FrameIndex(0)})
           .has_value());
-  const auto block = network::protocol::ReadHandedZone(
+  const auto taken = network::protocol::ReadHandedZone(
       Expect(connection, network::transport::MessageKind::kZone));
-  ASSERT_TRUE(block.has_value());
-  EXPECT_EQ(block->zone, kImage);
-  EXPECT_EQ(block->passes.size().Value(), 6U);
+  ASSERT_TRUE(taken.has_value());
+  EXPECT_EQ(taken->zone, kImage);
+  EXPECT_EQ(taken->passes.size().Value(), 6U);
 
   // The render node sends half of the beauty's first partial film, then says
   // that a second is ready. The second one's grant waits until the first has
@@ -1363,7 +1363,7 @@ TEST_F(CoordinatorNodeTest,
   EXPECT_EQ(granted->product, beauty);
   SendHead(connection, beauty, {BatchOf(3, 6)}, kFloats);
   SendChunks(connection, beauty, kFloats, 3);
-  // Every pass of the beauty is folded. An empty block says none is left.
+  // Every pass of the beauty is folded. An empty zone says none is left.
   EXPECT_TRUE(network::protocol::ReadHandedZone(
                   Expect(connection, network::transport::MessageKind::kZone))
                   ->passes.IsEmpty());
@@ -1694,7 +1694,7 @@ class BeautyDisplay final : public image::Display {
 
 // A guided run with a display shows the small image of the learning phase
 // first. The beauty is 24 × 16 pixels, and its small image 6 × 4: its first
-// picture holds each pixel of the small image over a block of 4 × 4 pixels,
+// picture holds each pixel of the small image over a zone of 4 × 4 pixels,
 // with light in it. The small image reaches no file: the run writes the image
 // that a run without a display writes, up to float rounding.
 TEST_F(CoordinatorNodeTest,
@@ -1735,7 +1735,7 @@ TEST_F(CoordinatorNodeTest,
 // The device chooses the moment, so the moment is the same on a fast machine
 // and on a slow one. By then, the render node has rendered every pass of the
 // first product. It renders the second only once the render node stops, which
-// a run asked to suspend makes it do: the second product's block holds every
+// a run asked to suspend makes it do: the second product's zone holds every
 // pass of it, and a device that rendered it at once could end the frame before
 // the suspend comes. So the checkpoint holds a part of the frame.
 //

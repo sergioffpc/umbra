@@ -57,7 +57,7 @@ depends on these modules:
 
 - `prim`, for the change set a device commits;
 - `product`, for the frame parameters of each render product;
-- `pass`, for the counter a device takes its sample passes from;
+- `pass`, for the counter a device takes its zones of image tiles from;
 - `film`, for the host film a device hands its device film to;
 - `guiding`, for the guiding field a device takes for a frame;
 - `metric`, for the kinds of device and the figures of a commit;

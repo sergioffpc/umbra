@@ -62,7 +62,7 @@
 // Going back to a product. A product's passes come from a counter of its own
 // (include/umbra/contract/pass/image_tile_counter.h). On a render node, the
 // coordinator node, the process that directs the render, hands out the passes
-// in blocks. A feed holds the blocks for the counter
+// in zones. A feed holds the zones for the counter
 // (include/umbra/contract/pass/zone_feed.h). So a counter may have no pass for
 // now, and get more later. For example:
 //

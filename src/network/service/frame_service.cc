@@ -285,9 +285,9 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
                                            std::span<const std::byte> payload) {
   switch (kind) {
     case MessageKind::kZone:
-      if (const auto block = protocol::ReadHandedZone(payload);
-          block.has_value()) {
-        feeds_->Give(*block);
+      if (const auto taken = protocol::ReadHandedZone(payload);
+          taken.has_value()) {
+        feeds_->Give(*taken);
       }
       return std::nullopt;
     case MessageKind::kFilmSend:

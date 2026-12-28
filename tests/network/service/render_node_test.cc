@@ -9,11 +9,11 @@
 // Asking for passes. The render node asks while the passes at hand, received
 // and not yet taken by a device, are fewer than its devices that fit the frame.
 // It has one request on its way at most. So the test counts the requests as it
-// hands out blocks and as the device takes passes.
+// hands out zones and as the device takes passes.
 //
 // Partial films. A partial film is due once both hold:
 //
-// - T has passed since the last partial film, where T comes from the last block
+// - T has passed since the last partial film, where T comes from the last zone
 //   received;
 // - a pass has finished since.
 //
@@ -180,8 +180,8 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
 constexpr std::size_t kPixels = 2;
 constexpr std::size_t kMeans = 4;
 constexpr std::size_t kFloats = kPixels + kMeans;
-// The zone of every block: the one image tile of the stage's image. The render
-// node names the passes of its films and losses in it.
+// The image tiles of every zone: the one image tile of the stage's image. The
+// render node names the passes of its films and losses in it.
 constexpr contract::product::Zone kZone{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
@@ -688,7 +688,7 @@ struct Message {
 
 // The coordinator node that the test plays, and the render node that serves
 // it. The render node has `devices` devices and runs on its own thread.
-// Its stage renders as `rendering` says. Every block has T =
+// Its stage renders as `rendering` says. Every zone has T =
 // `film_interval`, unless the test says otherwise. The two talk over
 // `pair`, in memory.
 class RenderNodeRun {
@@ -800,7 +800,7 @@ class RenderNodeRun {
   }
 
   // Hands passes [first, end) of the product frame to the render node. The
-  // block has T = `film_interval`, or the run's T by default.
+  // zone has T = `film_interval`, or the run's T by default.
   void Hand(std::uint32_t first, std::uint32_t end,
             std::optional<std::chrono::milliseconds> film_interval = {}) {
     ASSERT_TRUE(protocol::Send(
@@ -816,7 +816,7 @@ class RenderNodeRun {
   }
 
   // Receives the partial films until they hold `passes` passes. Counts the
-  // block requests that come meanwhile.
+  // zone requests that come meanwhile.
   std::vector<Film> FilmsOf(std::uint64_t passes) {
     std::vector<Film> films;
     std::uint64_t received = 0;
@@ -1023,7 +1023,7 @@ class RenderNodeRun {
     return false;
   }
 
-  // The block requests that FilmsOf received.
+  // The zone requests that FilmsOf received.
   [[nodiscard]] std::uint32_t requests() const { return requests_; }
   // The losses that FilmsOf received, in order.
   [[nodiscard]] const std::vector<protocol::PassesLost>& lost() const {
@@ -1090,9 +1090,9 @@ void ExpectMeansOfTheirPasses(const std::vector<Film>& films) {
 // requests go this way:
 //
 // 1. The render node asks once its frame is committed. It waits for that
-//    request's block before it asks again.
-// 2. A block of 1 pass leaves it below its 2 devices, so it asks again.
-// 3. A block of 2 more passes leaves it at 3, so it does not ask.
+//    request's zone before it asks again.
+// 2. A zone of 1 pass leaves it below its 2 devices, so it asks again.
+// 3. A zone of 2 more passes leaves it at 3, so it does not ask.
 // 4. Once the device takes passes, the passes at hand fall below 2. The
 //    render node asks again, once, since nothing answers.
 TEST(RenderNodeTest, AsksBelowItsDevicesWithOneRequestOutstanding) {
@@ -1107,7 +1107,7 @@ TEST(RenderNodeTest, AsksBelowItsDevicesWithOneRequestOutstanding) {
   run.Hand(1, 3);
   EXPECT_EQ(run.Next(kQuiet).kind, MessageKind::kNone);
 
-  // The product has 3 passes for this render node. An empty block ends
+  // The product has 3 passes for this render node. An empty zone ends
   // its feed once they are taken.
   run.Hand(0, 0);
   run.gate().Open();
@@ -1161,13 +1161,13 @@ TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// A render node sends its partial films every T of the last block. A pass
-// takes 0.4 s. The coordinator node hands a block with T = 1 s, then one with
+// A render node sends its partial films every T of the last zone. A pass
+// takes 0.4 s. The coordinator node hands a zone with T = 1 s, then one with
 // T = 2 s, before the device starts. So each partial film holds the 5
 // passes of 2 s, where T = 1 s would give partial films of 3. The render
 // node receives on its own thread. So the device starts only once the
-// render node has taken the block with T = 2 s.
-TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
+// render node has taken the zone with T = 2 s.
+TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastZone) {
   RenderNodeRun run(
       1,
       {.samples = 10, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
@@ -1187,11 +1187,11 @@ TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
-// A render node sends the last block's partial film at once. A batch holds
+// A render node sends the last zone's partial film at once. A batch holds
 // 2 passes of 0.2 s, and T = 1 s. No partial film goes before T, and each
 // holds whole batches. The 4 passes take 0.8 s. They go at once, in one
 // partial film, as the device leaves the product frame.
-TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
+TEST(RenderNodeTest, SendsTheLastZonesFilmAtOnce) {
   RenderNodeRun run(
       1,
       {.samples = 4, .batch = 2, .pass_time = std::chrono::milliseconds(200)},
@@ -1808,7 +1808,7 @@ TEST(RenderNodeTest, LeavesForAProblemWhenItsDeviceFails) {
 
 // A device that waits for passes hands its film over first, and the
 // partial film goes at once, whatever T says. The device's feed is still
-// open. With T = 10 s, the 2 passes of its block go as soon as the device
+// open. With T = 10 s, the 2 passes of its zone go as soon as the device
 // has rendered them.
 TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
   RenderNodeRun run(
@@ -1860,8 +1860,8 @@ TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
   run.Start();
   ASSERT_EQ(run.NextOf(MessageKind::kZoneRequest, kPatience).kind,
             MessageKind::kZoneRequest);
-  // The device waits before pass 0 only if no block is at hand yet. So the
-  // block goes once the device waits.
+  // The device waits before pass 0 only if no zone is at hand yet. So the
+  // zone goes once the device waits.
   run.AwaitWaits(1);
   run.Hand(0, 1);
   // The device hands pass 0 over as it waits, and the partial film is
