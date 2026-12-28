@@ -38,6 +38,13 @@ file, which CMake writes in the build tree. By default, that is the tree of
 the debug preset, and ``run`` configures it (``cmake --preset debug``) to keep
 it current. Another build tree given with -p must already have the database.
 
+The build loads precompiled headers (cmake/UmbraPrecompiledHeaders.cmake),
+and its commands say so. The linters read a copy of the database without
+those flags, in ``lint/`` under the build tree. They then parse each header
+that a file includes, as the file names it: the precompiled headers need not
+be built first, and misc-include-cleaner sees only the file's own #include
+lines.
+
 The caches. clang-tidy is slow, and most files are the same from one lint to
 the next. When the image provides ctcache, clang-tidy runs through it, by way
 of ``checks/clang_tidy_cache.py``. ctcache skips a translation unit whose
@@ -68,10 +75,12 @@ Usage: python3 -m checks.lint [-p BUILD_DIR] [--kind KIND] [--json FILE]
 
 import argparse
 from collections.abc import Sequence
+import json
 import os
 import pathlib
 import posixpath
 import re
+import shlex
 import shutil
 import sys
 from typing import NamedTuple
@@ -84,6 +93,14 @@ from checks import git
 from checks import report
 from checks import sources
 from checks import tool_cache
+
+# The flag of a compile that loads a precompiled header, which checks it.
+PCH_CHECK_FLAG = "-Winvalid-pch"
+# The flags, each passed through -Xclang, that load a precompiled header: the
+# precompiled header, and the header that stands for it.
+PCH_LOAD_FLAGS = ("-include-pch", "-include")
+# The header that stands for a precompiled header, as CMake names it.
+PCH_HEADER = "cmake_pch.hxx"
 
 # ctcache's client, which the image installs.
 CTCACHE_CLIENT = pathlib.Path("/opt/ctcache/clang_tidy_cache.py")
@@ -315,6 +332,63 @@ def ensure_compile_database(build_dir: pathlib.Path) -> int:
     )
 
 
+def without_precompiled_headers(arguments: Sequence[str]) -> list[str]:
+    """Returns a compile command without the flags of a precompiled header.
+
+    Args:
+        arguments: The compiler and its arguments.
+
+    Returns:
+        The arguments without -Winvalid-pch, and without the four arguments
+        "-Xclang <flag> -Xclang <file>" of each flag of PCH_LOAD_FLAGS whose
+        file is the precompiled header or the header that stands for it.
+    """
+    kept: list[str] = []
+    index = 0
+    while index < len(arguments):
+        window = arguments[index : index + 4]
+        if (
+            len(window) == 4
+            and window[0] == window[2] == "-Xclang"
+            and window[1] in PCH_LOAD_FLAGS
+            and PCH_HEADER in pathlib.PurePath(window[3]).name
+        ):
+            index += 4
+            continue
+        if arguments[index] != PCH_CHECK_FLAG:
+            kept.append(arguments[index])
+        index += 1
+    return kept
+
+
+def lint_database(build_dir: pathlib.Path) -> pathlib.Path:
+    """Writes the compilation database that the C++ linters read.
+
+    Args:
+        build_dir: The build tree holding compile_commands.json.
+
+    Returns:
+        The directory of the copy: lint/ under the build tree. Its commands
+        load no precompiled header.
+    """
+    database = json.loads(
+        (build_dir / "compile_commands.json").read_text(encoding="utf-8")
+    )
+    for entry in database:
+        if "arguments" in entry:
+            entry["arguments"] = without_precompiled_headers(entry["arguments"])
+        else:
+            entry["command"] = shlex.join(
+                without_precompiled_headers(shlex.split(entry["command"]))
+            )
+    directory = build_dir / "lint"
+    directory.mkdir(exist_ok=True)
+    (directory / "compile_commands.json").write_text(
+        json.dumps(database, indent=2) + "\n", encoding="utf-8"
+    )
+    return directory
+
+
 def clang_tidy(
     translation_units: Sequence[str], build_dir: pathlib.Path
 ) -> int:
@@ -488,10 +562,11 @@ def lint_cpp(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
         units = affected.translation_units(paths, build_dir)
     if not units:
         return 0
-    status = clang_tidy(units, build_dir)
+    database = lint_database(build_dir)
+    status = clang_tidy(units, database)
     # The rules print nothing until the last translation unit is done.
     print(f"Running clang-query for {len(units)} files ...", flush=True)
-    return clang_query.run(units, build_dir) or status
+    return clang_query.run(units, database) or status
 
 
 def main(argv: Sequence[str] | None = None) -> int:

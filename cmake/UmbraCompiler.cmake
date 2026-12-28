@@ -93,13 +93,32 @@ option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
 # sanitizers/ubsan_ignorelist.txt would leave the cached objects, compiled
 # without it, in use. extra_files_to_hash puts the file's content in every
 # object's key.
+#
+# ccache caches a compile that loads a precompiled header
+# (UmbraPrecompiledHeaders.cmake) only with the sloppiness pch_defines and
+# time_macros. Its key then holds the precompiled header's content, which
+# holds every macro the header defines and no time of its build. A
+# sloppiness on the command line replaces the one of the environment, so the
+# launcher adds the environment's at configure time: CI's
+# (.github/workflows/ci.yml) lets ccache look a compile up by its direct key
+# after a checkout, the only key a compile that loads a precompiled header
+# has.
+set(umbra_ccache_sloppiness pch_defines time_macros)
+if(DEFINED ENV{CCACHE_SLOPPINESS})
+  string(REPLACE "," ";" umbra_environment_sloppiness
+         "$ENV{CCACHE_SLOPPINESS}")
+  list(APPEND umbra_ccache_sloppiness ${umbra_environment_sloppiness})
+endif()
+list(REMOVE_DUPLICATES umbra_ccache_sloppiness)
+list(JOIN umbra_ccache_sloppiness "," umbra_ccache_sloppiness)
 find_program(UMBRA_CCACHE ccache)
 if(UMBRA_CCACHE)
   foreach(language IN ITEMS CXX CUDA)
     if(NOT DEFINED CMAKE_${language}_COMPILER_LAUNCHER)
       set(CMAKE_${language}_COMPILER_LAUNCHER
           "${UMBRA_CCACHE}"
-          "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
+          "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt"
+          "sloppiness=${umbra_ccache_sloppiness}")
     endif()
   endforeach()
 endif()

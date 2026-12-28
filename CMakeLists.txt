@@ -38,6 +38,7 @@ if(UMBRA_FUZZ)
 endif()
 
 include(UmbraModules)
+include(UmbraPrecompiledHeaders)
 include(UmbraCuda)
 
 enable_testing()

@@ -61,7 +61,12 @@
     // ccache keys an object by paths relative to its build tree, so the
     // worktrees under /workspaces share objects (cmake/UmbraCompiler.cmake
     // maps the paths the compiler then sees).
-    "CCACHE_BASEDIR": "/workspaces"
+    "CCACHE_BASEDIR": "/workspaces",
+    // A debug build of umbra takes about 200 MB of the cache, and each
+    // worktree, branch and preset adds builds of its own. ccache's default
+    // of 5 GB holds too few of them, and evicts the objects of one preset
+    // while another builds.
+    "CCACHE_MAXSIZE": "30G"
   },
   "remoteEnv": {
     // Claude Code's native installer puts its launcher first. The command

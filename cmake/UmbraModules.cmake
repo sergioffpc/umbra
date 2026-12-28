@@ -122,6 +122,7 @@ function(umbra_apply_settings target)
   umbra_apply_sanitizers(${target})
   umbra_apply_hardening(${target})
   umbra_apply_coverage(${target})
+  umbra_record_precompiled_headers(${target})
 endfunction()
 
 # Converts module names to their targets.

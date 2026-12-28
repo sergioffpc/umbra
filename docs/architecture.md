@@ -3537,7 +3537,9 @@ A full check takes long, so three things cut the work of a small change:
 - **Less work per job.** Every CMake preset compiles through ccache, so a build
   recompiles only the files whose source, flags or compiler changed. CI keeps
   that cache between runs, and clang-tidy's results too
-  (`checks/clang_tidy_cache.py`).
+  (`checks/clang_tidy_cache.py`). Each compile loads the standard library's
+  headers precompiled, parsed once per build
+  (`cmake/UmbraPrecompiledHeaders.cmake`).
 
 CI runs in the deps image, which holds the toolchain and the dependencies. It
 checks more as a change moves on:

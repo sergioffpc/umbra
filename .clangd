@@ -15,6 +15,11 @@ CompileFlags:
   # Exported by the debug CMake preset, which the devcontainer configures
   # when it is created.
   CompilationDatabase: build/debug
+  # The build loads precompiled headers (cmake/UmbraPrecompiledHeaders.cmake)
+  # through -Xclang, which its commands use for nothing else. clangd makes
+  # a preamble of its own, and so needs neither the precompiled headers nor
+  # their build.
+  Remove: [-Xclang, -Winvalid-pch]
 
 Index:
   External:
