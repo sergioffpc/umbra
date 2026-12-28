@@ -441,8 +441,7 @@ tiles on demand.
   A guided bounce asks the field at each bounce, and its time is what keeps the
   room from gaining. In the Moana Island Scene, the sun lights almost every
   surface directly, and the bounces that the field takes from the material find
-  less. Guiding is on unless a stage turns it off, and these figures leave that
-  default to be decided.
+  less.
 - **#1460 found where the time and the noise went, and fixed it.** Russian
   roulette judged a guided bounce by a β that the mix's large density makes
   small, and ended most of the paths that the field sent toward the light. The
@@ -458,6 +457,8 @@ tiles on demand.
   | the sunlit room of examples/   | 70% less        | 1.76 times     | 42% / 46% / 47% less                        |
   | ALab                           | 29% less        | 1.10 times     | 19% / 21% / 22% less                        |
   | the island scene, sunlit       | 1% more         | 1.01 times     | 8% / 4% / 3% more                           |
+
+  So guiding is on unless a stage turns it off.
 - **A larger learning phase lowers the noise of a pass a little.** In the room,
   16 times the samples lower it by 2% more, and take a minute and 12 GiB on the
   coordinator node, which holds 60 to 155 bytes for each sample of a round. In
