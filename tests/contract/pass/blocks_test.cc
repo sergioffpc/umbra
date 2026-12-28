@@ -27,9 +27,12 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
@@ -248,6 +251,72 @@ TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   first.Give(BlockOf(Passes(0, 0)));
   EXPECT_TRUE(first.Take(PassCount(4)).IsEmpty());
   EXPECT_TRUE(first.IsOver());
+}
+
+// A device that does nothing before it waits.
+class NoIdle final : public FeedIdle {
+ public:
+  void BeforeWait() override {}
+};
+
+// The image tiles [first, end), as a zone.
+product::Zone TilesOf(std::uint32_t first, std::uint32_t end) {
+  return {.first = base::quantity::ImageTileIndex(first),
+          .end = base::quantity::ImageTileIndex(end)};
+}
+
+// The devices of a render node take zones of the blocks it holds: the first
+// image tiles of the first block, as many as each one's limit lets, with every
+// pass of the block. The rest of the block stays at hand for the others. A
+// block of 10 image tiles of 8 passes holds 80 passes of image tiles. Work of
+// 24 covers 3 image tiles, a limit of 2 image tiles gives 2, and no limit the
+// 5 left. The feed counts the block's 8 passes as taken once its last image
+// tile is.
+TEST(BlockFeedTest, ADeviceTakesTheZoneOfTheFirstBlockThatItsLimitLets) {
+  BlockFeed feed;
+  feed.Give({.zone = TilesOf(0, 10), .passes = Passes(0, 8)});
+  EXPECT_EQ(feed.WorkAtHand(), base::quantity::ImageTilePassTotal(80));
+  NoIdle idle;
+
+  const Block first = feed.TakeBlock(
+      TilesOf(0, 10), {.work = base::quantity::ImageTilePassTotal(24)}, idle);
+  EXPECT_EQ(first.zone, TilesOf(0, 3));
+  EXPECT_EQ(first.passes.end, PassIndex(8));
+  EXPECT_EQ(feed.WorkAtHand(), base::quantity::ImageTilePassTotal(56));
+  EXPECT_EQ(feed.AtHand(), PassCount(8));
+  EXPECT_EQ(
+      feed.TryTakeBlock({.image_tiles = base::quantity::ImageTileCount(2)})
+          .zone,
+      TilesOf(3, 5));
+  EXPECT_EQ(feed.TryTakeBlock({}).zone, TilesOf(5, 10));
+  EXPECT_EQ(feed.WorkAtHand(), base::quantity::ImageTilePassTotal());
+  EXPECT_EQ(feed.AtHand(), PassCount());
+  EXPECT_EQ(feed.taken(), base::quantity::PassTotal(8));
+  EXPECT_TRUE(feed.TryTakeBlock({}).IsEmpty());
+}
+
+// A counter without a feed hands out the image tiles of the image in zones as
+// large as each limit lets, with every pass. A resumed counter with gaps hands
+// out the image tiles once per missing range. Of 4 image tiles of passes 0 and
+// 3, missing from a product of 4 passes that holds 1 and 2, a limit of 3 image
+// tiles gives 3 image tiles of pass 0, then the last image tile of pass 0, and
+// the work at hand counts what is left.
+TEST(PassCounterZoneTest, HandsOutTheImageTilesInZonesAsLargeAsTheLimitLets) {
+  PassCounter counter(SampleCount(4), film::PassRanges{Passes(1, 3)}, nullptr);
+  const product::Zone image = TilesOf(0, 4);
+  EXPECT_EQ(counter.WorkAtHand(image), base::quantity::ImageTilePassTotal(8));
+  const ZoneLimit three{.image_tiles = base::quantity::ImageTileCount(3)};
+  const Block first = counter.TryTakeBlock(image, three);
+  EXPECT_EQ(first.zone, TilesOf(0, 3));
+  EXPECT_EQ(first.passes.first, PassIndex(0));
+  EXPECT_EQ(first.passes.end, PassIndex(1));
+  EXPECT_EQ(counter.WorkAtHand(image), base::quantity::ImageTilePassTotal(5));
+  EXPECT_EQ(counter.TryTakeBlock(image, three).zone, TilesOf(3, 4));
+  const Block last = counter.TryTakeBlock(image, {});
+  EXPECT_EQ(last.zone, TilesOf(0, 4));
+  EXPECT_EQ(last.passes.first, PassIndex(3));
+  EXPECT_TRUE(counter.TryTakeBlock(image, {}).IsEmpty());
+  EXPECT_EQ(counter.WorkAtHand(image), base::quantity::ImageTilePassTotal());
 }
 
 }  // namespace

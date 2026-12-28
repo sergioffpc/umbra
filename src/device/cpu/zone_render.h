@@ -35,6 +35,25 @@
 //   thread 1  │ tile 1: 0–15 │ 16–31 │ 32–47 │ tile 5: 0–15 │ ...
 //                                    ↑ copy asked: both pause here
 //
+// Zone sizes. The device takes zones of the blocks it holds, as many image
+// tiles at a time as contract::pass::ZoneSize says. Its first zone of a run
+// holds an image tile for each thread. From then on, the device knows its time
+// per pass of an image tile, which its steps measure, and takes a zone of the
+// image tiles it renders in its share of the time that the work left takes the
+// devices together: a device twice as fast as the others takes twice as many.
+// Near the end, a zone is no larger than the device can render before the
+// faster devices end the rest, and a device that cannot end even one image tile
+// in time steps aside, as
+// docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md
+// says. A device alone takes every image tile at hand.
+//
+// Splits. At the end of a product, threads run out of image tiles while others
+// still render theirs, maybe through many passes. A thread that ends a step,
+// with passes left of its image tile, splits the image tile when a thread is
+// idle and no image tile is left to take. The image tile's next steps are then
+// rendered by parts of kPartSize × kPartSize pixels, a part per thread, and the
+// threads end the image tile together (src/device/cpu/split_image_tiles.cc).
+//
 // What the film holds. Each image tile's pixels hold the mean of the passes
 // the thread rendered of it since the film last went to the host. The film
 // goes with those passes, image tile by image tile
@@ -43,17 +62,40 @@
 
 #pragma once
 
+#include <cstdint>
 #include <expected>
 
 #include "render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
+
+// The side of a part of a split image tile, in pixels. At the end of a
+// product, a thread with no image tile left helps another to finish its image
+// tile: the image tile is split into parts of kPartSize × kPartSize pixels,
+// and each thread renders a part through the image tile's step. The split is
+// by pixels, and never by passes, so a pixel's passes stay in order. An image
+// tile of 16 × 16 pixels has 4 parts. A part still holds 1,024 paths per
+// step of 16 passes.
+inline constexpr std::int32_t kPartSize = 8;
+
+// How many parts an image tile of the pixels of `image_tile` splits into:
+// those of kPartSize a side, the last column and row of them cut at its edge.
+[[nodiscard]] base::quantity::ImageTileCount SplitParts(
+    const contract::product::PixelWindow& image_tile);
+
+// The pixels of part number `part` of `image_tile`, counted row by row from
+// its top left. `part` is less than SplitParts.
+[[nodiscard]] contract::product::PixelWindow SplitPart(
+    const contract::product::PixelWindow& image_tile,
+    base::quantity::ImageTileCount part);
 
 // Renders the blocks it takes from `passes`' counter into the device film of
 // `state`, as the file description says, until the counter has no block left

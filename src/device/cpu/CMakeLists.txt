@@ -12,6 +12,7 @@ umbra_add_module(
   cpu_device.cc
   embree_memory.cc
   render.cc
+  split_image_tiles.cc
   stages.cc
   trace.cc
   zone_render.cc

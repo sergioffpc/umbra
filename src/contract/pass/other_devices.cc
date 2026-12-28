@@ -65,7 +65,17 @@ std::chrono::duration<double> OtherDevices::PassTimeTogether() const {
 
 bool OtherDevices::CanFinishBefore(base::quantity::PassCount passes,
                                    std::chrono::duration<double> time) const {
-  const auto wanted = static_cast<double>(passes.Value());
+  return CanFinish(base::quantity::ImageTilePassTotal(passes.Value()), time);
+}
+
+bool OtherDevices::CanFinishBefore(base::quantity::ImageTilePassTotal work,
+                                   std::chrono::duration<double> time) const {
+  return CanFinish(work, time);
+}
+
+bool OtherDevices::CanFinish(base::quantity::ImageTilePassTotal work,
+                             std::chrono::duration<double> time) const {
+  const auto wanted = static_cast<double>(work.Value());
   double finished = 0.0;
   for (std::size_t device = 0; device < timed_.Value(); ++device) {
     // (T − e) / t: how many passes long the time is that the device has left

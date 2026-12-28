@@ -157,9 +157,9 @@ struct DepthFilm {
 constexpr std::uint32_t kSamples = 10;
 
 // Returns the depth of the triangle, which `device` holds, rendered with
-// camera 0. The data window is 67 × 45 pixels, and starts above and left of
-// the image.
-DepthFilm RenderDepthOn(CpuDevice& device) {
+// camera 0 through `samples` samples per pixel. The data window is 67 × 45
+// pixels, and starts above and left of the image.
+DepthFilm RenderDepthOn(CpuDevice& device, std::uint32_t samples = kSamples) {
   const contract::product::PixelWindow window{.first = {-5, -3},
                                               .end = {62, 42}};
   const auto pixels = static_cast<std::size_t>(window.width()) *
@@ -174,7 +174,7 @@ DepthFilm RenderDepthOn(CpuDevice& device) {
       .shutter = {},
       .camera = contract::prim::CameraId{0},
       .image = {.resolution = {60, 40}, .window = window},
-      .samples_per_pixel = base::quantity::SampleCount(kSamples),
+      .samples_per_pixel = base::quantity::SampleCount(samples),
       .vars = vars,
   };
   contract::pass::PassCounter passes(frame.samples_per_pixel);
@@ -190,7 +190,7 @@ DepthFilm RenderDepthOn(CpuDevice& device) {
                                       {.counts = film.counts, .vars = vars}),
             base::quantity::ImageTilePassTotal());
   EXPECT_THAT(film.counts,
-              testing::Each(testing::Eq(static_cast<float>(kSamples))));
+              testing::Each(testing::Eq(static_cast<float>(samples))));
   return film;
 }
 
@@ -207,6 +207,7 @@ class OneBlockThenWait final : public contract::pass::PassFeed {
   }
 
   contract::pass::Block TakeBlock(contract::product::Zone image,
+                                  const contract::pass::ZoneLimit& /*limit*/,
                                   contract::pass::FeedIdle& idle) override {
     std::unique_lock lock(mutex_);
     if (state_ == State::kGiving) {
@@ -258,6 +259,7 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
   }
 
   contract::pass::Block TakeBlock(contract::product::Zone image,
+                                  const contract::pass::ZoneLimit& /*limit*/,
                                   contract::pass::FeedIdle& /*idle*/) override {
     const std::scoped_lock lock(mutex_);
     if (given_ == Given::kYes || IsStopping()) {
@@ -302,14 +304,16 @@ base::quantity::ImageTilePassTotal PassesIn(
 }
 
 // Returns the depth of the triangle, rendered alone by a device with image
-// tiles of `image_tile_size` pixels a side.
-DepthFilm RenderDepth(std::int32_t image_tile_size) {
+// tiles of `image_tile_size` pixels a side, through `samples` samples per
+// pixel.
+DepthFilm RenderDepth(std::int32_t image_tile_size,
+                      std::uint32_t samples = kSamples) {
   const LeaningTriangle scene;
   CpuDevice device(base::identity::NumaNode{0},
                    {image_tile_size, image_tile_size});
   const auto committed = device.Commit(scene.changes());
   EXPECT_TRUE(committed.has_value()) << committed.error().message();
-  return RenderDepthOn(device);
+  return RenderDepthOn(device, samples);
 }
 
 // Image tiles of any side render every pixel of the data window, with every
@@ -335,6 +339,23 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheImageTileSize) {
     EXPECT_THAT(rendered.depth,
                 testing::Pointwise(testing::FloatNear(1e-5F), whole.depth));
   }
+}
+
+// Threads with no image tile left split the image tiles left into parts, and
+// the image stays the same, up to rounding. One image tile of 128 pixels a
+// side holds the whole window, of 67 × 45 pixels: after its first step of 16
+// passes, the other threads of the device are idle, and the image tile splits
+// into 54 parts of 8 × 8 pixels or less, which render the next steps. Image
+// tiles of one pixel never split. Both give every pixel its 50 samples, in
+// order, and the same depths.
+TEST(CpuDeviceRenderTest, IsTheSameImageWhenIdleThreadsSplitTheImageTilesLeft) {
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  constexpr std::uint32_t kStepsAndMore = 50;
+  const DepthFilm split = RenderDepth(128, kStepsAndMore);
+  const DepthFilm whole = RenderDepth(1, kStepsAndMore);
+  EXPECT_THAT(split.depth,
+              testing::Pointwise(testing::FloatNear(1e-5F), whole.depth));
 }
 
 // A device renders its one block, of 4 image tiles through 48 passes, three

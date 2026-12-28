@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The state that the threads of a CPU device share while they render the
+// blocks of a product, as src/device/cpu/zone_render.h says. The threads take
+// image tiles from the zones the device holds, and parts of the image tiles
+// that they split at the end of a product. src/device/cpu/zone_render.cc takes
+// the zones and renders their image tiles, and
+// src/device/cpu/split_image_tiles.cc splits image tiles and renders their
+// parts.
+
+#pragma once
+
+#include <oneapi/tbb/task_group.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "paths.h"
+#include "render.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/film_hand_off.h"
+#include "umbra/contract/film/host_film.h"
+#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/takers.h"
+#include "umbra/contract/pass/zone_size.h"
+#include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::device::cpu::internal {
+
+// What the workers do at the end of their step, besides rendering.
+enum class Wanted : std::uint8_t {
+  // Nothing.
+  kNothing,
+  // They pause, and the film goes as the copy request asks
+  // (FilmHandOff::Answer).
+  kCopy,
+  // They pause, and the film goes before a worker waits for a block
+  // (FilmHandOff::BeforeWait).
+  kIdle,
+};
+
+// What a worker does after its image tile, or after a step.
+enum class Then : std::uint8_t {
+  // It goes on.
+  kGoOn,
+  // It splits its image tile: a thread is idle.
+  kSplit,
+  // It leaves: the counter stopped, or the film failed to go.
+  kLeave,
+};
+
+// What a worker took.
+enum class Took : std::uint8_t {
+  // Nothing: nothing is left, or the worker has to end.
+  kNothing,
+  // An image tile, whole.
+  kImageTile,
+  // A part of a split image tile, for one step.
+  kPart,
+};
+
+// No split image tile.
+inline constexpr std::size_t kNoSplit = static_cast<std::size_t>(-1);
+
+// The image tile a worker renders, and how far it is.
+struct Slot {
+  // The image tile's number in the image tile order.
+  base::quantity::ImageTileIndex tile;
+  // The passes its zone asks of it.
+  contract::film::PassBatch passes{};
+  // The first pass that the hand-off does not know of yet.
+  base::quantity::PassIndex told;
+  // The next pass to render.
+  base::quantity::PassIndex reached;
+  // The split image tile whose part the worker renders, by its place in
+  // ZoneRender::splits_, or kNoSplit for a whole image tile.
+  std::size_t split = kNoSplit;
+  // The pixels of the part, and its step, when `split` names one.
+  contract::product::PixelWindow part;
+  contract::film::PassBatch step{};
+};
+
+// An image tile split into parts, which threads render a step at a time. Its
+// passes are told and reached for all of its parts: a part's step starts once
+// every part has ended the step before.
+struct Split {
+  // Whether a split image tile holds the entry.
+  enum class Use : std::uint8_t { kFree, kUsed };
+  Use use = Use::kFree;
+  // The image tile, and the passes its zone asks of it.
+  base::quantity::ImageTileIndex tile;
+  contract::film::PassBatch passes{};
+  // The first pass that the hand-off does not know of yet, and the first pass
+  // that not every part has rendered: the step's first.
+  base::quantity::PassIndex told;
+  base::quantity::PassIndex reached;
+  // The passes of the step that the parts render now. Empty between steps.
+  contract::film::PassBatch step{};
+  // The parts of the image tile, the next part of the step that no thread
+  // took, and those that threads render now.
+  std::uint32_t parts = 0;
+  std::uint32_t next = 0;
+  std::uint32_t running = 0;
+};
+
+// The passes of an image tile that the hand-off does not know of yet.
+struct Piece {
+  // The image tile's number.
+  base::quantity::ImageTileIndex tile;
+  // The passes.
+  contract::film::PassBatch passes{};
+};
+
+// Copies the device film of `state` into the span it is given. The span is
+// no larger than the film.
+struct FilmCopy {
+  // The render state whose film it copies.
+  const RenderState* state;
+
+  std::expected<void, base::core::Error> operator()(
+      std::span<float> into) const {
+    std::ranges::copy(std::span(state->film.planes).first(into.size()),
+                      into.begin());
+    return {};
+  }
+};
+
+// The samples of `passes` over the pixels of `window`.
+inline std::uint64_t SamplesOf(const contract::product::PixelWindow& window,
+                               contract::film::PassBatch passes) {
+  return static_cast<std::uint64_t>(std::max(window.width(), 0)) *
+         static_cast<std::uint64_t>(std::max(window.height(), 0)) *
+         passes.size().Value();
+}
+
+// The render of one product's blocks on one device, as the file description
+// says. It lives for one call of RenderZones.
+class ZoneRender {
+ public:
+  ZoneRender(RenderState& state,
+             const contract::product::FrameParameters& frame,
+             const BatchSource& passes, contract::film::HostFilm& host);
+
+  // Takes zones and runs workers on the arena, as steps 2 and 3 say, until
+  // the counter has no zone left or stops. Fails when the film fails to go.
+  [[nodiscard]] std::expected<void, base::core::Error> Run();
+  // Gives the film to the host a last time. Called once Run returns.
+  [[nodiscard]] std::expected<void, base::core::Error> End();
+  // Tells the counter which passes the device lost. Called when Run or End
+  // fails.
+  void Lose();
+
+  // The passes of image tiles the workers rendered.
+  [[nodiscard]] base::quantity::ImageTilePassTotal rendered() const {
+    return base::quantity::ImageTilePassTotal(
+        rendered_.load(std::memory_order_relaxed));
+  }
+
+ private:
+  // What the device's thread does before it waits for a zone: it has the
+  // film handed over. No worker runs then.
+  class Idle final : public contract::pass::FeedIdle {
+   public:
+    explicit Idle(ZoneRender& render) : render_(&render) {}
+    void BeforeWait() override;
+    // When the thread began to wait, if it did.
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> began()
+        const {
+      return began_;
+    }
+
+   private:
+    ZoneRender* render_;
+    std::optional<std::chrono::steady_clock::time_point> began_;
+  };
+
+  // One worker, on the calling thread, as steps 4 to 8 say.
+  void Work();
+  // Renders what `slot` holds, and what it takes on from there, until it
+  // holds nothing. Returns kLeave when the worker has to leave.
+  [[nodiscard]] Then Hold(std::unique_lock<std::mutex>& lock, Slot& slot,
+                          PathBuffer& paths);
+  // Takes a part, or else the next image tile, into `slot`, as step 4 says.
+  [[nodiscard]] Took TakeWork(Slot& slot);
+  // Takes the next image tile of the queue's first zone into `slot`, if no
+  // thread holds it.
+  [[nodiscard]] Took StartImageTile(Slot& slot);
+  // Takes a part of a split image tile that no thread took into `slot`.
+  [[nodiscard]] Took TakeOpenPart(Slot& slot);
+  // Takes the next part of the step of split `split` that no thread took, if
+  // one is left, into `slot`.
+  [[nodiscard]] Took TakeNextPart(Slot& slot, std::size_t split);
+  // Takes part `part` of the step of split `split` into `slot`.
+  void TakePart(Slot& slot, std::size_t split, std::uint32_t part);
+  // Takes the next zone from the counter, which may wait, as step 2 says.
+  void Fetch(std::unique_lock<std::mutex>& lock);
+  // The zone that the device takes next, from the counter, which may wait.
+  // Steps aside while the size gives none.
+  [[nodiscard]] contract::pass::Block TakeZone(
+      std::unique_lock<std::mutex>& lock, Idle& idle);
+  // Takes the next zone, when one is at hand and the size gives one.
+  void TryTakeZone();
+  // The size of the next zone, from the device's time, which the steps
+  // measured, and what the counter and the other devices show.
+  [[nodiscard]] contract::pass::ZoneLimit Limit();
+  // The device among those that take zones of the product, while Run runs.
+  [[nodiscard]] contract::pass::Taker& Taking();
+  // Folds the steps measured since the last call into the device's time,
+  // and shows it to the other devices with the end of its queue.
+  void Measure();
+  // Adds `block` to the queue.
+  void Queue(const contract::pass::Block& block);
+  // Starts a worker for each image tile and part of the queue that no worker
+  // will take, up to one per thread of the arena.
+  void Spawn();
+  // The image tiles of the queue that no worker took yet.
+  [[nodiscard]] std::uint64_t ImageTilesLeft() const;
+  // The parts of split image tiles that no worker took yet.
+  [[nodiscard]] std::uint64_t OpenParts() const;
+  // Renders the image tile of `slot` to its last pass, step by step, as step
+  // 5 says. Returns kLeave when the worker has to leave first, and kSplit
+  // when it is to split the image tile.
+  [[nodiscard]] Then Render(Slot& slot, PathBuffer& paths);
+  // Renders the next step of the image tile of `slot`.
+  void RenderStep(Slot& slot, PathBuffer& paths);
+  // Renders the part of `slot`, and the parts it takes on from there, until
+  // it holds none. Returns kLeave when the worker has to leave.
+  [[nodiscard]] Then RenderParts(std::unique_lock<std::mutex>& lock, Slot& slot,
+                                 PathBuffer& paths);
+  // Renders the step of the part of `slot`.
+  void RenderPart(const Slot& slot, PathBuffer& paths);
+  // Counts `samples` rendered in the time since `start`, which sizes the
+  // zones.
+  void Measured(std::uint64_t samples,
+                std::chrono::steady_clock::time_point start);
+  // Whether a thread is idle while the queue is empty, read without the lock.
+  [[nodiscard]] bool IsStarving() const {
+    return starving_.load(std::memory_order_relaxed);
+  }
+  // Splits the image tile of `slot`, which has passes left, as step 6 says,
+  // when a thread is idle and the image tile has more than one part. The
+  // slot then holds the image tile's first part.
+  void SplitImageTile(Slot& slot);
+  // What the worker of `slot` does once it ended its part, as steps 6 to 8
+  // say. Returns kPart when the slot holds a part again.
+  [[nodiscard]] Took EndPart(std::unique_lock<std::mutex>& lock, Slot& slot);
+  // What the worker that ended the step of the split at `place` does next: it
+  // lets the image tile go, or pauses for a hand-over, and opens the next step.
+  // Returns kPart when `slot` then holds the step's first part.
+  [[nodiscard]] Took AfterStep(std::unique_lock<std::mutex>& lock, Slot& slot,
+                               std::size_t place);
+  // Counts the step of `split` as rendered by every part.
+  void EndStep(Split& split);
+  // Opens the next step of `split`, and takes its first part into `slot`.
+  void OpenStep(Slot& slot, std::size_t split);
+  // Lets go of split `split`, whose passes the hand-off then learns of.
+  void FreeSplit(Split& split);
+  // Whether a worker has to look at more than its image tile after its step.
+  [[nodiscard]] bool IsCalled() const;
+  // What a worker does at the end of a step, when it is called.
+  [[nodiscard]] Then AtStepEnd();
+  // Pauses the calling worker until the film has gone, as step 7 says.
+  void Pause(std::unique_lock<std::mutex>& lock);
+  // Hands the film over when every worker that holds an image tile has
+  // paused.
+  void HandOverIfAllPaused();
+  // Hands the film over, as `wanted_` asks.
+  void HandOver();
+  // The passes rendered that the hand-off does not know of yet. Each slot of
+  // an image tile, and each split image tile, counts them as told after.
+  [[nodiscard]] contract::film::ZonePasses TakePieces();
+  // Lets go of the image tile or the part of `slot`.
+  void Release(Slot& slot);
+  // Asks the film schedule, at most once each kScheduleInterval.
+  void Schedule();
+  // Whether the host asked for a copy that no hand-over answered yet.
+  [[nodiscard]] bool IsCopyAsked() const;
+  // Records `error`, and has every worker leave.
+  void Fail(const base::core::Error& error);
+  // Sets the count plane to 0, and each image tile's passes held.
+  void Restart();
+
+  // What the render reads and writes.
+  RenderState* state_;
+  const contract::product::FrameParameters* frame_;
+  contract::pass::PassCounter* counter_;
+  contract::pass::BatchLog* log_;
+  contract::pass::ZoneSize* size_;
+  // The device among those that take zones of the product, until it leaves
+  // them as Run ends.
+  std::optional<contract::pass::Taker> taking_;
+  // The zone of the whole image: every image tile of the device.
+  contract::product::Zone image_;
+  // The device film's planes.
+  std::span<float> film_;
+  // The hand-off, and how it copies the film.
+  contract::film::FilmHandOff hand_off_;
+  FilmCopy copy_;
+
+  // The workers, as tasks of the device's arena.
+  tbb::task_group workers_;
+
+  // The lock of the fields below, up to the atomics.
+  std::mutex mutex_;
+  // Wakes the workers that pause for a hand-over.
+  std::condition_variable ready_;
+  // The zones taken, and the image tiles of the first that are taken.
+  std::deque<contract::pass::Block> blocks_;
+  base::quantity::ImageTileCount started_;
+  // One slot per thread of the arena, by the thread's index.
+  std::vector<Slot> slots_;
+  // The split image tiles, at most one per thread of the arena.
+  std::vector<Split> splits_;
+  // The passes rendered that the hand-off does not know of yet, of image
+  // tiles that no worker holds any more.
+  std::vector<Piece> pieces_;
+  // For each image tile, the passes its pixels hold in the device film.
+  std::vector<base::quantity::PassCount> held_;
+  // For each image tile, whether a worker holds it, or it is split.
+  std::vector<std::uint8_t> busy_;
+  // The workers started and not ended yet.
+  std::size_t active_ = 0;
+  // The workers that hold an image tile or a part, and those of them that
+  // pause.
+  std::size_t holding_ = 0;
+  std::size_t paused_ = 0;
+  // The hand-overs done.
+  std::uint64_t round_ = 0;
+  // What the workers do at the end of their step.
+  Wanted wanted_ = Wanted::kNothing;
+  // Whether the device's thread takes a zone from the counter, and whether
+  // the counter has none left.
+  enum class Fetching : std::uint8_t { kNo, kYes, kOver };
+  Fetching fetching_ = Fetching::kNo;
+  // The failure of a hand-over, if one failed.
+  std::optional<base::core::Error> failed_;
+
+  // Whether wanted_ or failed_ calls the workers: read without the lock after
+  // every step.
+  std::atomic<bool> called_{false};
+  // Whether a worker ended with nothing to take, since the last zone queued.
+  std::atomic<bool> starving_{false};
+  // The copy request a hand-over answered last.
+  std::atomic<std::uint64_t> answered_{0};
+  // When the film schedule may be asked next, in the steady clock's ticks.
+  std::atomic<std::int64_t> next_schedule_{0};
+  // See rendered().
+  std::atomic<std::uint64_t> rendered_{0};
+  // The samples the steps rendered, and the time of the threads that rendered
+  // them, in the steady clock's ticks, since Measure last took them.
+  std::atomic<std::uint64_t> measured_samples_{0};
+  std::atomic<std::int64_t> measured_ticks_{0};
+};
+
+}  // namespace umbra::device::cpu::internal
+
+UMBRA_ASSUME_NONNULL_END

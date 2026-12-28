@@ -2,61 +2,74 @@
 // Copyright The Umbra Authors
 //
 // How the threads of a CPU device share the blocks it takes.
-// src/device/cpu/zone_render.h explains blocks, image tiles and steps.
+// src/device/cpu/zone_render.h explains blocks, image tiles, steps and parts.
 //
 // How the device renders:
 //
 // 1. RenderZones sets the count plane of the device film to 0: no pixel holds a
-//    sample of the product yet.
-// 2. The device's own thread takes a block from the counter (TakeBlock), and
-//    may wait for it. Before it waits, it has the film handed over. The blocks
-//    lie in a queue, in the order the device took them.
-// 3. It starts a worker, a task of the device's arena, for each image tile of
-//    the queue, up to one per thread of the arena. Then it runs workers too,
-//    until none is left. Back to step 2.
-// 4. A worker takes the next image tile of the queue, under the device's lock.
-//    When it takes the last image tile of the queue, it takes the next block,
-//    if the feed has one at hand (TryTakeBlock), and starts workers for it. So
-//    the threads find the next image tile there when they finish theirs. When
-//    no image tile is left to take, the worker ends. No thread of the arena
-//    waits for a block, so other work of the process can run on it.
+//    sample of the product yet. The device joins the devices that take zones
+//    of the product (contract::pass::Taker).
+// 2. The device's own thread takes a zone from the counter (TakeBlock), as
+//    large as contract::pass::ZoneSize says, and may wait for it. Before it
+//    waits, it has the film handed over. When the size gives no zone, the
+//    device steps aside, and leaves the zones at hand to faster devices. The
+//    zones lie in a queue, in the order the device took them.
+// 3. It starts a worker, a task of the device's arena, for each image tile and
+//    part of the queue, up to one per thread of the arena. Then it runs
+//    workers too, until none is left. Back to step 2.
+// 4. A worker takes, under the device's lock, a part of a split image tile
+//    that no thread took, or else the next image tile of the queue. When it
+//    takes the last image tile of the queue, it takes the next zone, if the
+//    feed has one at hand (TryTakeBlock), and starts workers for it. So the
+//    threads find the next image tile there when they finish theirs. When
+//    nothing is left to take, the worker ends, and the device has an idle
+//    thread. No thread of the arena waits for a block, so other work of the
+//    process can run on it.
 // 5. The worker renders its image tile step by step, without the lock. Each
 //    step adds to the mean of the image tile's pixels, weighed by the samples
 //    they held before. After each step, it counts the passes rendered, and
-//    asks the film schedule, at most once each kScheduleInterval.
-// 6. When a copy of the film is asked, each worker that renders an image tile
+//    asks the film schedule, at most once each kScheduleInterval. The device
+//    times its steps, and sizes its next zones by that time.
+// 6. A worker whose image tile has passes left, and that finds a thread idle
+//    with nothing in the queue, splits its image tile into parts. Its next
+//    step is then rendered part by part, by every thread that takes a part.
+//    The thread that ends the last part of a step opens the next step, and
+//    renders its first part. So the step of each part starts once every part
+//    has ended the step before, and every pixel takes its passes in order.
+// 7. When a copy of the film is asked, each worker that renders an image tile
 //    pauses at the end of its step. The last one to pause hands the film over,
 //    with every pass rendered since the film last went. When the film went by
 //    swap and zero, the count plane is set to 0 again. Then the workers go on.
 //    No worker starts an image tile while a hand-over is pending: it ends, and
-//    the hand-over starts workers again.
-// 7. When the counter stops, a worker gives its image tile back at the end of
-//    its step. Once the counter has no block left, the workers end as they
-//    finish their image tiles.
-// 8. RenderZones gives the film to the host a last time
+//    the hand-over starts workers again. A worker that ends a part takes the
+//    other parts of its step first, and the worker that ends the step pauses.
+//    So every part of a split image tile holds the same passes when the film
+//    goes.
+// 8. When the counter stops, a worker gives its image tile back at the end of
+//    its step, and the parts of a split image tile end their step first. Once
+//    the counter has no zone left, the workers end as they finish their image
+//    tiles.
+// 9. RenderZones gives the film to the host a last time
 //    (contract::film::FilmHandOff::AtTheEnd).
 //
-// Two blocks of one zone may hold different passes, as a resumed product does.
-// An image tile is rendered by one thread at a time, so its pixels and its
-// count of passes have one writer. A worker whose next image tile is in a
-// thread's hands ends, and a worker starts again once that thread lets it go.
+// Two zones of one image tile may hold different passes, as a resumed product
+// does. An image tile is rendered by one thread at a time, or part by part, so
+// each pixel and the count of passes of each image tile have one writer at a
+// time. A worker whose next image tile is in a thread's hands ends, and a
+// worker starts again once that thread lets it go.
 
 #include "zone_render.h"
 
 #include <oneapi/tbb/task_arena.h>
-#include <oneapi/tbb/task_group.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <expected>
 #include <mutex>
 #include <optional>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -67,16 +80,19 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_hand_off.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/takers.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
+#include "zone_work.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -87,54 +103,6 @@ namespace {
 // film is due. The schedule takes a lock, which every thread would otherwise
 // take after every step.
 constexpr std::chrono::milliseconds kScheduleInterval(10);
-
-// What the workers do at the end of their step, besides rendering.
-enum class Wanted : std::uint8_t {
-  // Nothing.
-  kNothing,
-  // They pause, and the film goes as the copy request asks
-  // (FilmHandOff::Answer).
-  kCopy,
-  // They pause, and the film goes before a worker waits for a block
-  // (FilmHandOff::BeforeWait).
-  kIdle,
-};
-
-// What a worker does after its image tile, or after a step.
-enum class Then : std::uint8_t {
-  // It goes on.
-  kGoOn,
-  // It leaves: the counter stopped, or the film failed to go.
-  kLeave,
-};
-
-// Whether a worker took an image tile.
-enum class Took : std::uint8_t {
-  // It took none: none is left, or the worker has to end.
-  kNothing,
-  // It took one.
-  kImageTile,
-};
-
-// The image tile a worker renders, and how far it is.
-struct Slot {
-  // The image tile's number in the image tile order.
-  base::quantity::ImageTileIndex tile;
-  // The passes its block asks of it.
-  contract::film::PassBatch passes{};
-  // The first pass that the hand-off does not know of yet.
-  base::quantity::PassIndex told;
-  // The next pass to render.
-  base::quantity::PassIndex reached;
-};
-
-// The passes of an image tile that the hand-off does not know of yet.
-struct Piece {
-  // The image tile's number.
-  base::quantity::ImageTileIndex tile;
-  // The passes.
-  contract::film::PassBatch passes{};
-};
 
 // The passes of `pieces`, image tile by image tile. Image tiles in a row that
 // hold the same passes make one zone. Sorts `pieces`.
@@ -163,162 +131,7 @@ contract::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
   return passes;
 }
 
-// Copies the device film of `state` into the span it is given. The span is
-// no larger than the film.
-auto CopyOf(const RenderState& state) {
-  return [&state](std::span<float> into) {
-    std::ranges::copy(std::span(state.film.planes).first(into.size()),
-                      into.begin());
-    return std::expected<void, base::core::Error>();
-  };
-}
-
-// The render of one product's blocks on one device, as the file description
-// says. It lives for one call of RenderZones.
-class ZoneRender {
- public:
-  ZoneRender(RenderState& state,
-             const contract::product::FrameParameters& frame,
-             const BatchSource& passes, contract::film::HostFilm& host);
-
-  // Takes blocks and runs workers on the arena, as steps 2 and 3 say, until
-  // the counter has no block left or stops. Fails when the film fails to go.
-  [[nodiscard]] std::expected<void, base::core::Error> Run();
-  // Gives the film to the host a last time. Called once Run returns.
-  [[nodiscard]] std::expected<void, base::core::Error> End();
-  // Tells the counter which passes the device lost. Called when Run or End
-  // fails.
-  void Lose();
-
-  // The passes of image tiles the workers rendered.
-  [[nodiscard]] base::quantity::ImageTilePassTotal rendered() const {
-    return base::quantity::ImageTilePassTotal(
-        rendered_.load(std::memory_order_relaxed));
-  }
-
- private:
-  // What the device's thread does before it waits for a block: it has the
-  // film handed over. No worker runs then.
-  class Idle final : public contract::pass::FeedIdle {
-   public:
-    explicit Idle(ZoneRender& render) : render_(&render) {}
-    void BeforeWait() override;
-    // When the thread began to wait, if it did.
-    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> began()
-        const {
-      return began_;
-    }
-
-   private:
-    ZoneRender* render_;
-    std::optional<std::chrono::steady_clock::time_point> began_;
-  };
-
-  // One worker, on the calling thread, as steps 4 to 7 say.
-  void Work();
-  // Takes the next image tile into `slot`, as step 4 says. It takes none once
-  // none is left, or while the worker has to end.
-  [[nodiscard]] Took TakeImageTile(Slot& slot);
-  // Takes the next image tile of the queue's first block into `slot`, if no
-  // thread holds it.
-  [[nodiscard]] Took StartImageTile(Slot& slot);
-  // Takes the next block from the counter, which may wait, as step 2 says.
-  void Fetch(std::unique_lock<std::mutex>& lock);
-  // Adds `block` to the queue.
-  void Queue(const contract::pass::Block& block);
-  // Starts a worker for each image tile of the queue that no worker will
-  // take, up to one per thread of the arena.
-  void Spawn();
-  // The image tiles of the queue that no worker took yet.
-  [[nodiscard]] std::uint64_t ImageTilesLeft() const;
-  // Renders the image tile of `slot` to its last pass, step by step, as step
-  // 4 says. Returns kLeave when the worker has to leave first.
-  [[nodiscard]] Then Render(Slot& slot, PathBuffer& paths);
-  // Renders the next step of the image tile of `slot`.
-  void RenderStep(Slot& slot, PathBuffer& paths);
-  // Whether a worker has to look at more than its image tile after its step.
-  [[nodiscard]] bool IsCalled() const;
-  // What a worker does at the end of a step, when it is called.
-  [[nodiscard]] Then AtStepEnd();
-  // Pauses the calling worker until the film has gone, as step 5 says.
-  void Pause(std::unique_lock<std::mutex>& lock);
-  // Hands the film over when every worker that holds an image tile has
-  // paused.
-  void HandOverIfAllPaused();
-  // Hands the film over, as `wanted_` asks.
-  void HandOver();
-  // The passes rendered that the hand-off does not know of yet. Each slot of
-  // an image tile counts them as told after.
-  [[nodiscard]] contract::film::ZonePasses TakePieces();
-  // Lets go of the image tile of `slot`.
-  void LeaveImageTile(Slot& slot);
-  // Asks the film schedule, at most once each kScheduleInterval.
-  void Schedule();
-  // Whether the host asked for a copy that no hand-over answered yet.
-  [[nodiscard]] bool IsCopyAsked() const;
-  // Records `error`, and has every worker leave.
-  void Fail(const base::core::Error& error);
-  // Sets the count plane to 0, and each image tile's passes held.
-  void Restart();
-
-  // What the render reads and writes.
-  RenderState* state_;
-  const contract::product::FrameParameters* frame_;
-  contract::pass::PassCounter* counter_;
-  contract::pass::BatchLog* log_;
-  // The zone of the whole image: every image tile of the device.
-  contract::product::Zone image_;
-  // The device film's planes.
-  std::span<float> film_;
-  // The hand-off, and how it copies the film.
-  contract::film::FilmHandOff hand_off_;
-  decltype(CopyOf(std::declval<const RenderState&>())) copy_;
-
-  // The workers, as tasks of the device's arena.
-  tbb::task_group workers_;
-
-  // The lock of the fields below, up to the atomics.
-  std::mutex mutex_;
-  // Wakes the workers that pause for a hand-over.
-  std::condition_variable ready_;
-  // The blocks taken, and the image tiles of the first that are taken.
-  std::deque<contract::pass::Block> blocks_;
-  base::quantity::ImageTileCount started_;
-  // One slot per thread of the arena, by the thread's index.
-  std::vector<Slot> slots_;
-  // The passes rendered that the hand-off does not know of yet, of image
-  // tiles that no worker holds any more.
-  std::vector<Piece> pieces_;
-  // For each image tile, the passes its pixels hold in the device film.
-  std::vector<base::quantity::PassCount> held_;
-  // For each image tile, whether a worker holds it.
-  std::vector<std::uint8_t> busy_;
-  // The workers started and not ended yet.
-  std::size_t active_ = 0;
-  // The workers that hold an image tile, and those of them that pause.
-  std::size_t holding_ = 0;
-  std::size_t paused_ = 0;
-  // The hand-overs done.
-  std::uint64_t round_ = 0;
-  // What the workers do at the end of their step.
-  Wanted wanted_ = Wanted::kNothing;
-  // Whether the device's thread takes a block from the counter, and whether
-  // the counter has none left.
-  enum class Taking : std::uint8_t { kNo, kYes, kOver };
-  Taking taking_ = Taking::kNo;
-  // The failure of a hand-over, if one failed.
-  std::optional<base::core::Error> failed_;
-
-  // Whether wanted_ or failed_ calls the workers: read without the lock after
-  // every step.
-  std::atomic<bool> called_{false};
-  // The copy request a hand-over answered last.
-  std::atomic<std::uint64_t> answered_{0};
-  // When the film schedule may be asked next, in the steady clock's ticks.
-  std::atomic<std::int64_t> next_schedule_{0};
-  // See rendered().
-  std::atomic<std::uint64_t> rendered_{0};
-};
+}  // namespace
 
 ZoneRender::ZoneRender(RenderState& state,
                        const contract::product::FrameParameters& frame,
@@ -328,6 +141,7 @@ ZoneRender::ZoneRender(RenderState& state,
       frame_(&frame),
       counter_(passes.counter),
       log_(passes.log),
+      size_(&state.zone_size),
       image_{
           .first = base::quantity::ImageTileIndex(0),
           .end = base::quantity::ImageTileIndex(0) +
@@ -336,18 +150,21 @@ ZoneRender::ZoneRender(RenderState& state,
       },
       film_(state.film.planes),
       hand_off_(frame, state.inputs.layout, host),
-      copy_(CopyOf(state)),
+      copy_{&state},
       slots_(static_cast<std::size_t>(tbb::this_task_arena::max_concurrency())),
+      splits_(slots_.size()),
       held_(state.inputs.image_tiles.size()),
       busy_(state.inputs.image_tiles.size()) {
-  pieces_.reserve(state.inputs.image_tiles.size());
+  pieces_.reserve(state.inputs.image_tiles.size() + slots_.size());
+  size_->Begin();
+  counter_->Join(taking_, size_->ImageTilePassTime());
   Restart();
 }
 
 std::expected<void, base::core::Error> ZoneRender::Run() {
   std::unique_lock lock(mutex_);
   while (!failed_.has_value() && !counter_->IsStopping()) {
-    if (blocks_.empty() && taking_ == Taking::kOver) {
+    if (blocks_.empty() && fetching_ == Fetching::kOver) {
       break;
     }
     if (blocks_.empty()) {
@@ -359,6 +176,8 @@ std::expected<void, base::core::Error> ZoneRender::Run() {
     workers_.wait();
     lock.lock();
   }
+  // The device leaves the takers: the others may now take what it left.
+  taking_.reset();
   if (failed_.has_value()) {
     return std::unexpected(*failed_);
   }
@@ -382,26 +201,49 @@ void ZoneRender::Work() {
       static_cast<std::size_t>(tbb::this_task_arena::current_thread_index()));
   PathBuffer& paths = PathsOfThisThread(*state_);
   std::unique_lock lock(mutex_);
-  while (TakeImageTile(slot) == Took::kImageTile) {
-    lock.unlock();
-    const Then then = Render(slot, paths);
-    lock.lock();
-    LeaveImageTile(slot);
-    if (then == Then::kLeave) {
+  while (TakeWork(slot) != Took::kNothing) {
+    if (Hold(lock, slot, paths) == Then::kLeave) {
       break;
     }
+  }
+  if (!failed_.has_value() && !counter_->IsStopping() &&
+      wanted_ == Wanted::kNothing && blocks_.empty()) {
+    starving_.store(true, std::memory_order_relaxed);
   }
   --active_;
 }
 
-Took ZoneRender::TakeImageTile(Slot& slot) {
-  if (failed_.has_value() || counter_->IsStopping() ||
-      wanted_ != Wanted::kNothing) {
+Then ZoneRender::Hold(std::unique_lock<std::mutex>& lock, Slot& slot,
+                      PathBuffer& paths) {
+  while (slot.split == kNoSplit) {
+    lock.unlock();
+    const Then then = Render(slot, paths);
+    lock.lock();
+    if (then != Then::kSplit) {
+      Release(slot);
+      return then;
+    }
+    // The slot holds the image tile's first part once it splits, and the
+    // whole image tile still when it does not.
+    SplitImageTile(slot);
+  }
+  return RenderParts(lock, slot, paths);
+}
+
+Took ZoneRender::TakeWork(Slot& slot) {
+  if (failed_.has_value()) {
     return Took::kNothing;
   }
-  if (blocks_.empty() && taking_ == Taking::kNo) {
-    Queue(
-        counter_->TryTakeBlock(image_, contract::product::kCpuZoneImageTiles));
+  // The parts of a step go first, even while the workers are called: a
+  // split image tile ends its step before the film goes, or the run stops.
+  if (TakeOpenPart(slot) == Took::kPart) {
+    return Took::kPart;
+  }
+  if (counter_->IsStopping() || wanted_ != Wanted::kNothing) {
+    return Took::kNothing;
+  }
+  if (blocks_.empty() && fetching_ == Fetching::kNo) {
+    TryTakeZone();
   }
   return blocks_.empty() ? Took::kNothing : StartImageTile(slot);
 }
@@ -420,34 +262,114 @@ Took ZoneRender::StartImageTile(Slot& slot) {
       .passes = block.passes,
       .told = block.passes.first,
       .reached = block.passes.first,
+      .split = kNoSplit,
+      .part = {},
+      .step = {},
   };
   started_ += base::quantity::ImageTileCount(1);
   if (started_ == block.zone.size()) {
     blocks_.pop_front();
     started_ = {};
   }
-  // The last image tile of the queue: the next block comes now, when the
+  // The last image tile of the queue: the next zone comes now, when the
   // feed has one at hand, so that the threads find it as they finish.
-  if (blocks_.empty() && taking_ == Taking::kNo) {
-    Queue(
-        counter_->TryTakeBlock(image_, contract::product::kCpuZoneImageTiles));
+  if (blocks_.empty() && fetching_ == Fetching::kNo) {
+    TryTakeZone();
+  }
+  // Nothing is left in the queue for the threads that are idle: the image
+  // tiles that threads hold split at the end of their step.
+  if (blocks_.empty() && active_ < slots_.size()) {
+    starving_.store(true, std::memory_order_relaxed);
   }
   Spawn();
   return Took::kImageTile;
 }
 
 void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
-  taking_ = Taking::kYes;
-  lock.unlock();
+  fetching_ = Fetching::kYes;
   Idle idle(*this);
-  const contract::pass::Block block =
-      counter_->TakeBlock(image_, contract::product::kCpuZoneImageTiles, idle);
+  const contract::pass::Block block = TakeZone(lock, idle);
   if (const auto began = idle.began(); began.has_value()) {
     log_->Waited(std::chrono::steady_clock::now() - *began);
   }
-  lock.lock();
-  taking_ = block.IsEmpty() ? Taking::kOver : Taking::kNo;
+  fetching_ = block.IsEmpty() ? Fetching::kOver : Fetching::kNo;
   Queue(block);
+}
+
+contract::pass::Block ZoneRender::TakeZone(std::unique_lock<std::mutex>& lock,
+                                           Idle& idle) {
+  while (true) {
+    contract::pass::ZoneLimit limit = Limit();
+    if (limit.IsNone() &&
+        Taking().StepAside() == contract::pass::Aside::kLast) {
+      // The last device that takes has no other to leave the zones to.
+      limit = {};
+    }
+    lock.unlock();
+    if (!limit.IsNone()) {
+      const contract::pass::Block block =
+          counter_->TakeBlock(image_, limit, idle);
+      lock.lock();
+      return block;
+    }
+    const contract::pass::AfterRefusal after = counter_->AwaitChange(idle);
+    lock.lock();
+    if (after == contract::pass::AfterRefusal::kLeave || failed_.has_value()) {
+      return {};
+    }
+    Taking().StepBack(size_->ImageTilePassTime());
+  }
+}
+
+void ZoneRender::TryTakeZone() {
+  const contract::pass::ZoneLimit limit = Limit();
+  if (!limit.IsNone()) {
+    Queue(counter_->TryTakeBlock(image_, limit));
+  }
+}
+
+contract::pass::Taker& ZoneRender::Taking() {
+  UMBRA_ASSERT(taking_.has_value(),
+               "the device takes zones from its construction until Run ends, "
+               "and only Run and its workers ask for its Taker");
+  return *taking_;
+}
+
+contract::pass::ZoneLimit ZoneRender::Limit() {
+  Measure();
+  return size_->Next({
+      .left = counter_->WorkAtHand(image_),
+      .devices = counter_->takers(),
+      .others = Taking().Others(),
+  });
+}
+
+void ZoneRender::Measure() {
+  const std::uint64_t samples =
+      measured_samples_.exchange(0, std::memory_order_relaxed);
+  const std::int64_t ticks =
+      measured_ticks_.exchange(0, std::memory_order_relaxed);
+  if (samples > 0) {
+    // The threads render side by side: the device renders the samples in
+    // the time of its threads over their number.
+    size_->Rendered(base::quantity::SampleTotal(samples),
+                    std::chrono::duration<double>(
+                        std::chrono::steady_clock::duration(ticks)) /
+                        static_cast<double>(slots_.size()));
+  }
+  const std::optional<std::chrono::duration<double>> time =
+      size_->ImageTilePassTime();
+  Taking().Publish(time);
+  if (time.has_value()) {
+    std::uint64_t queued = 0;
+    for (const contract::pass::Block& block : blocks_) {
+      queued += block.ImageTilePasses().Value();
+    }
+    Taking().RendersUntil(
+        std::chrono::steady_clock::now() +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            *time * static_cast<double>(queued)));
+  }
 }
 
 void ZoneRender::Queue(const contract::pass::Block& block) {
@@ -460,13 +382,17 @@ void ZoneRender::Queue(const contract::pass::Block& block) {
   hand_off_.Taking(contract::film::ZonePasses(
       block.zone, contract::film::PassRanges{block.passes}));
   blocks_.push_back(block);
+  starving_.store(false, std::memory_order_relaxed);
 }
 
 void ZoneRender::Spawn() {
-  if (failed_.has_value() || wanted_ != Wanted::kNothing) {
+  if (failed_.has_value()) {
     return;
   }
-  for (std::uint64_t left = ImageTilesLeft();
+  const std::uint64_t parts = OpenParts();
+  const std::uint64_t image_tiles =
+      wanted_ == Wanted::kNothing ? ImageTilesLeft() : 0;
+  for (std::uint64_t left = parts + image_tiles;
        left > 0 && active_ < slots_.size(); --left) {
     ++active_;
     workers_.run([this] { Work(); });
@@ -500,28 +426,33 @@ Then ZoneRender::Render(Slot& slot, PathBuffer& paths) {
     if (IsCalled() && AtStepEnd() == Then::kLeave) {
       return Then::kLeave;
     }
+    if (slot.reached < slot.passes.end && IsStarving()) {
+      return Then::kSplit;
+    }
   }
   return Then::kGoOn;
 }
 
 void ZoneRender::RenderStep(Slot& slot, PathBuffer& paths) {
+  const auto start = std::chrono::steady_clock::now();
   const contract::film::PassBatch passes{
       .first = slot.reached,
       .end = contract::pass::StepEnd(slot.reached, slot.passes.end),
   };
   base::quantity::PassCount& held = held_.at(slot.tile.Position());
-  RenderImageTile(
-      *state_, paths,
-      {
-          .image_tile = state_->inputs.image_tiles.at(slot.tile.Position()),
-          .passes = passes,
-          .counts =
-              {
-                  .before = base::quantity::SamplesIn(held),
-                  .batch = base::quantity::SamplesIn(passes.size()),
-              },
-      },
-      film_);
+  const contract::product::PixelWindow& image_tile =
+      state_->inputs.image_tiles.at(slot.tile.Position());
+  RenderImageTile(*state_, paths,
+                  {
+                      .image_tile = image_tile,
+                      .passes = passes,
+                      .counts =
+                          {
+                              .before = base::quantity::SamplesIn(held),
+                              .batch = base::quantity::SamplesIn(passes.size()),
+                          },
+                  },
+                  film_);
   held += passes.size();
   slot.reached = passes.end;
   rendered_.fetch_add(passes.size().Value(), std::memory_order_relaxed);
@@ -535,6 +466,14 @@ void ZoneRender::RenderStep(Slot& slot, PathBuffer& paths) {
           .passes = passes,
       },
       image_.size());
+  Measured(SamplesOf(image_tile, passes), start);
+}
+
+void ZoneRender::Measured(std::uint64_t samples,
+                          std::chrono::steady_clock::time_point start) {
+  measured_samples_.fetch_add(samples, std::memory_order_relaxed);
+  measured_ticks_.fetch_add((std::chrono::steady_clock::now() - start).count(),
+                            std::memory_order_relaxed);
 }
 
 bool ZoneRender::IsCalled() const {
@@ -597,7 +536,7 @@ void ZoneRender::HandOver() {
 
 contract::film::ZonePasses ZoneRender::TakePieces() {
   for (Slot& slot : slots_) {
-    if (slot.reached > slot.told) {
+    if (slot.split == kNoSplit && slot.reached > slot.told) {
       pieces_.push_back({
           .tile = slot.tile,
           .passes = {.first = slot.told, .end = slot.reached},
@@ -605,12 +544,22 @@ contract::film::ZonePasses ZoneRender::TakePieces() {
       slot.told = slot.reached;
     }
   }
+  // Every part of a split image tile has ended its step when the film goes.
+  for (Split& split : splits_) {
+    if (split.use == Split::Use::kUsed && split.reached > split.told) {
+      pieces_.push_back({
+          .tile = split.tile,
+          .passes = {.first = split.told, .end = split.reached},
+      });
+      split.told = split.reached;
+    }
+  }
   contract::film::ZonePasses passes = PassesOf(pieces_);
   pieces_.clear();
   return passes;
 }
 
-void ZoneRender::LeaveImageTile(Slot& slot) {
+void ZoneRender::Release(Slot& slot) {
   if (slot.reached > slot.told) {
     pieces_.push_back({
         .tile = slot.tile,
@@ -665,8 +614,6 @@ void ZoneRender::Restart() {
   std::ranges::fill(film_.first(std::min(pixels, film_.size())), 0.0F);
   std::ranges::fill(held_, base::quantity::PassCount());
 }
-
-}  // namespace
 
 std::expected<void, base::core::Error> RenderZones(
     RenderState& state, const contract::product::FrameParameters& frame,

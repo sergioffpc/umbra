@@ -63,6 +63,7 @@
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
@@ -109,16 +110,14 @@ class NodeFeed final : public contract::pass::PassFeed,
   // See BlockFeed.
   void OnTakersChanged() override { blocks_.OnTakersChanged(); }
 
-  // Halts the render, as a failing device does. The devices take nothing
-  // more.
+  // Halts the render, as a failing device does: the devices take no more.
   void OnCounterStopped() override { blocks_.Leave(); }
 
   // See BlockFeed.
   [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
   [[nodiscard]] bool IsStopping() const override;
-  [[nodiscard]] base::quantity::PassCount AtHand() const override {
-    return blocks_.AtHand();
-  }
+  [[nodiscard]] base::quantity::PassCount AtHand() const override;
+  [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand() const override;
 
   // Asks the devices for their device films once T has passed since the last
   // partial film was taken.
@@ -128,11 +127,13 @@ class NodeFeed final : public contract::pass::PassFeed,
   // since the devices were asked.
   void AfterHandOver() override;
 
-  // Take the next block whole, as BlockFeed does, and ask for passes as
+  // Take a zone of the next block, as BlockFeed does, and ask for passes as
   // TakeOrIdle does. TryTakeBlock takes none unless one is at hand.
   [[nodiscard]] contract::pass::Block TakeBlock(
-      contract::product::Zone image, contract::pass::FeedIdle& idle) override;
-  [[nodiscard]] contract::pass::Block TryTakeBlock() override;
+      contract::product::Zone image, const contract::pass::ZoneLimit& limit,
+      contract::pass::FeedIdle& idle) override;
+  [[nodiscard]] contract::pass::Block TryTakeBlock(
+      const contract::pass::ZoneLimit& limit) override;
 
   // Counts the passes of `block` as finished, as passes of image tiles.
   void Rendered(const contract::pass::Block& block) override;

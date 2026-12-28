@@ -75,6 +75,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -664,11 +665,12 @@ contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
   return batch;
 }
 
-contract::pass::Block NodeFeed::TakeBlock(contract::product::Zone image,
-                                          contract::pass::FeedIdle& idle) {
+contract::pass::Block NodeFeed::TakeBlock(
+    contract::product::Zone image, const contract::pass::ZoneLimit& limit,
+    contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle, WaitKind::kForPasses);
-  const contract::pass::Block block = blocks_.TakeBlock(image, waiting);
+  const contract::pass::Block block = blocks_.TakeBlock(image, limit, waiting);
   waiting.Done();
   owner_->AskIfDue();
   return block;
@@ -686,8 +688,15 @@ base::quantity::ImageTilePassTotal NodeFeed::finished() const {
       finished_.load(std::memory_order_relaxed));
 }
 
-contract::pass::Block NodeFeed::TryTakeBlock() {
-  const contract::pass::Block block = blocks_.TryTakeBlock();
+base::quantity::PassCount NodeFeed::AtHand() const { return blocks_.AtHand(); }
+
+base::quantity::ImageTilePassTotal NodeFeed::WorkAtHand() const {
+  return blocks_.WorkAtHand();
+}
+
+contract::pass::Block NodeFeed::TryTakeBlock(
+    const contract::pass::ZoneLimit& limit) {
+  const contract::pass::Block block = blocks_.TryTakeBlock(limit);
   owner_->AskIfDue();
   return block;
 }

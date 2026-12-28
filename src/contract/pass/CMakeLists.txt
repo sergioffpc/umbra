@@ -11,6 +11,7 @@ umbra_add_module(
   pass_ledger.cc
   product_passes.cc
   takers.cc
+  zone_size.cc
   DEPENDS
   base::core
   base::diagnostic

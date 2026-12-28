@@ -31,6 +31,7 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -191,11 +192,12 @@ class TakingBackFeed final : public contract::pass::PassFeed {
 
   PassBatch Take(base::quantity::PassCount /*size*/) override { return {}; }
 
-  Block TakeBlock(Zone /*image*/, contract::pass::FeedIdle& /*idle*/) override {
-    return TryTakeBlock();
+  Block TakeBlock(Zone /*image*/, const contract::pass::ZoneLimit& limit,
+                  contract::pass::FeedIdle& /*idle*/) override {
+    return TryTakeBlock(limit);
   }
 
-  Block TryTakeBlock() override {
+  Block TryTakeBlock(const contract::pass::ZoneLimit& /*limit*/) override {
     if (blocks_.empty()) {
       return {};
     }

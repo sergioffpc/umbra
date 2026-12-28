@@ -95,6 +95,7 @@
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -181,6 +182,10 @@ struct RenderState {
   // it may keep (render::backend::integrator::LightSampleRoom). It is made as
   // the first learning render starts, and again only for a larger one.
   std::vector<contract::pass::LightSample> learned;
+  // The size of the device's zones (src/device/cpu/zone_render.h). Its time
+  // lasts the run. MakeRenderState sets its first zone and its image tiles.
+  contract::pass::ZoneSize zone_size{base::quantity::ImageTileCount(1),
+                                     base::quantity::PixelCount(1)};
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> image_tile_size =

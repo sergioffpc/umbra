@@ -253,6 +253,13 @@ std::unique_ptr<RenderState> MakeRenderState(
       "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
   state->image_tile_size = image_tile_size;
+  // The first zone holds an image tile for each thread of the arena.
+  state->zone_size = contract::pass::ZoneSize(
+      base::quantity::ImageTileCount(
+          static_cast<std::uint32_t>(tbb::this_task_arena::max_concurrency())),
+      base::quantity::PixelCount(
+          static_cast<std::uint64_t>(image_tile_size.x()) *
+          static_cast<std::uint64_t>(image_tile_size.y())));
   LogNode(name, "render state", state.get());
   return state;
 }

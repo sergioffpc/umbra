@@ -40,6 +40,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
@@ -115,6 +116,7 @@ void BlockFeed::Give(const Block& block) {
     } else if (state_ == State::kOpen) {
       blocks_.push_back(block);
       held_ += base::quantity::TotalOf(block.passes.size());
+      work_ += block.ImageTilePasses();
     }
     changes_ += base::quantity::Count<FeedChangeTag>(1);
     Post();
@@ -141,6 +143,7 @@ void BlockFeed::Stop() {
     stopping_.store(true, std::memory_order_relaxed);
     blocks_.clear();
     held_ = base::quantity::PassTotal();
+    work_ = base::quantity::ImageTilePassTotal();
     Post();
   }
   arrived_.notify_all();
@@ -170,28 +173,35 @@ AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
 }
 
 film::PassBatch BlockFeed::Take(base::quantity::PassCount size) {
-  return Taken(size, nullptr).passes;
+  return Taken({.passes = size}, nullptr).passes;
 }
 
 film::PassBatch BlockFeed::TakeOrIdle(base::quantity::PassCount size,
                                       FeedIdle& idle) {
-  return Taken(size, &idle).passes;
+  return Taken({.passes = size}, &idle).passes;
 }
 
-Block BlockFeed::TakeBlock(product::Zone /*image*/, FeedIdle& idle) {
-  return Taken(kWhole, &idle);
+Block BlockFeed::TakeBlock(product::Zone /*image*/, const ZoneLimit& limit,
+                           FeedIdle& idle) {
+  return Taken({.passes = kWhole, .zone = &limit}, &idle);
 }
 
-Block BlockFeed::TryTakeBlock() {
+Block BlockFeed::TryTakeBlock(const ZoneLimit& limit) {
   const std::scoped_lock lock(mutex_);
   if (state_ != State::kOpen && state_ != State::kLast) {
     return {};
   }
-  return blocks_.empty() ? Block{} : TakeFromFront(kWhole);
+  return blocks_.empty() ? Block{} : TakeZoneFromFront(limit);
 }
 
-Block BlockFeed::Taken(base::quantity::PassCount size,
-                       FeedIdle* UMBRA_NULLABLE idle) {
+base::quantity::ImageTilePassTotal BlockFeed::WorkAtHand() const {
+  const std::scoped_lock lock(mutex_);
+  return state_ == State::kOpen || state_ == State::kLast
+             ? work_
+             : base::quantity::ImageTilePassTotal();
+}
+
+Block BlockFeed::Taken(Cut cut, FeedIdle* UMBRA_NULLABLE idle) {
   // Taken locks and unlocks the mutex by hand, around the wait and the idle
   // call. So the analysis of the lock can follow it. The condition variable
   // waits on the mutex itself.
@@ -200,7 +210,7 @@ Block BlockFeed::Taken(base::quantity::PassCount size,
   // hands its film over, it holds nothing more until its next batch.
   bool idled = idle == nullptr;
   while (true) {
-    const Step step = Next(size);
+    const Step step = Next(cut);
     if (step.then != Then::kReturn && !idled) {
       idled = true;
       mutex_.unlock();
@@ -218,12 +228,16 @@ Block BlockFeed::Taken(base::quantity::PassCount size,
   }
 }
 
-BlockFeed::Step BlockFeed::Next(base::quantity::PassCount size) {
+BlockFeed::Step BlockFeed::Next(Cut cut) {
   if (state_ == State::kStopped || state_ == State::kLeaving) {
     return {.then = Then::kReturn, .batch = {}};
   }
   if (!blocks_.empty()) {
-    return {.then = Then::kReturn, .batch = TakeFromFront(size)};
+    return {
+        .then = Then::kReturn,
+        .batch = cut.zone != nullptr ? TakeZoneFromFront(*cut.zone)
+                                     : TakeFromFront(cut.passes),
+    };
   }
   if (state_ == State::kLast) {
     return {.then = Then::kReturn, .batch = {}};
@@ -252,6 +266,7 @@ Block BlockFeed::TakeFromFront(base::quantity::PassCount size) {
           },
   };
   front.passes.first += passes;
+  work_ -= batch.ImageTilePasses();
   if (front.passes.IsEmpty()) {
     blocks_.pop_front();
   }
@@ -263,6 +278,38 @@ Block BlockFeed::TakeFromFront(base::quantity::PassCount size) {
     arrived_.notify_all();
   }
   return batch;
+}
+
+Block BlockFeed::TakeZoneFromFront(const ZoneLimit& limit) {
+  Block& front = blocks_.front();
+  const base::quantity::ImageTileCount image_tiles =
+      limit.Of(front.zone.size(), front.passes.size());
+  const Block zone{
+      .zone =
+          {
+              .first = front.zone.first,
+              .end = front.zone.first + image_tiles,
+          },
+      .passes = front.passes,
+  };
+  front.zone.first = zone.zone.end;
+  work_ -= zone.ImageTilePasses();
+  if (front.zone.IsEmpty()) {
+    UsedUp();
+  }
+  Post();
+  return zone;
+}
+
+void BlockFeed::UsedUp() {
+  const base::quantity::PassCount passes = blocks_.front().passes.size();
+  blocks_.pop_front();
+  held_ -= base::quantity::TotalOf(passes);
+  taken_ += base::quantity::TotalOf(passes);
+  // A device that refused the passes held looks again once none is left.
+  if (held_ == base::quantity::PassTotal()) {
+    arrived_.notify_all();
+  }
 }
 
 }  // namespace umbra::contract::pass

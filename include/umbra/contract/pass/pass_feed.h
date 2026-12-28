@@ -47,6 +47,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -150,13 +151,15 @@ class PassFeed {
     return Take(size);
   }
 
-  // Takes the next block whole: a zone, and every pass of it that the feed
-  // holds in one range. A device of image tiles takes its work so, and
-  // renders each image tile of the zone through all the passes
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). It
-  // gives an empty block, and waits, as TakeOrIdle does. A feed that holds no
-  // zones gives its passes as passes of `image`, the whole image.
-  [[nodiscard]] virtual Block TakeBlock(product::Zone image, FeedIdle& idle) {
+  // Takes a zone of the next block: its first image tiles, as many as
+  // `limit` lets, with every pass of the block. A device of image tiles takes
+  // its work so, and renders each image tile of the zone through all the
+  // passes (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+  // It gives an empty block, and waits, as TakeOrIdle does. A feed that holds
+  // no zones gives its passes as passes of `image`, the whole image.
+  [[nodiscard]] virtual Block TakeBlock(product::Zone image,
+                                        const ZoneLimit& /*limit*/,
+                                        FeedIdle& idle) {
     return {
         .zone = image,
         .passes = TakeOrIdle(base::quantity::PassCount(
@@ -164,12 +167,17 @@ class PassFeed {
                              idle),
     };
   }
-
-  // Takes the next block whole, as TakeBlock does, when the feed holds one at
-  // hand. Never waits, and gives an empty block otherwise. A feed that does
+  // Takes a zone of the next block, as TakeBlock does, when the feed holds one
+  // at hand. Never waits, and gives an empty block otherwise. A feed that does
   // not say gives none.
-  [[nodiscard]] virtual Block TryTakeBlock() { return {}; }
-
+  [[nodiscard]] virtual Block TryTakeBlock(const ZoneLimit& /*limit*/) {
+    return {};
+  }
+  // The work the feed holds, which TakeBlock would give at once: the passes
+  // of the image tiles of its blocks. None for a feed that does not say.
+  [[nodiscard]] virtual base::quantity::ImageTilePassTotal WorkAtHand() const {
+    return {};
+  }
   // Whether no pass will ever come from the feed again, once a Take gave none.
   // A render node's feed may give none for now, and give passes later
   // (include/umbra/contract/pass/blocks.h). Its device renders another product

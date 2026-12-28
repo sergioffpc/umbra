@@ -88,6 +88,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -181,12 +182,19 @@ class BlockFeed final : public PassFeed {
                                            FeedIdle& idle) override
       UMBRA_EXCLUDES(mutex_);
 
-  // See PassFeed. Takes the first block held whole, with its own zone, and
-  // gives, waits or moves on as TakeOrIdle does.
-  [[nodiscard]] Block TakeBlock(product::Zone image, FeedIdle& idle) override
+  // See PassFeed. Takes the first image tiles of the first block held, as
+  // many as `limit` lets, with its passes, and gives, waits or moves on as
+  // TakeOrIdle does. The rest of the block stays at hand.
+  [[nodiscard]] Block TakeBlock(product::Zone image, const ZoneLimit& limit,
+                                FeedIdle& idle) override UMBRA_EXCLUDES(mutex_);
+  // See PassFeed. The first image tiles of the first block held, as TakeBlock
+  // takes them, or none.
+  [[nodiscard]] Block TryTakeBlock(const ZoneLimit& limit) override
       UMBRA_EXCLUDES(mutex_);
-  // See PassFeed. The first block held whole, or none.
-  [[nodiscard]] Block TryTakeBlock() override UMBRA_EXCLUDES(mutex_);
+  // See PassFeed. The passes of image tiles of the blocks held; none after
+  // Stop or Leave.
+  [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand() const override
+      UMBRA_EXCLUDES(mutex_);
 
   // See PassFeed. Waits until a block arrives, the passes at hand run out, the
   // devices that take change, or the feed ends. The device waits here even when
@@ -237,15 +245,27 @@ class BlockFeed final : public PassFeed {
     Block batch{};
   };
 
-  // Take, which calls `idle`, if any, before its first wait. A `size` of the
-  // largest count takes the first block whole.
-  [[nodiscard]] Block Taken(base::quantity::PassCount size,
-                            FeedIdle* UMBRA_NULLABLE idle)
+  // What Taken cuts from the first block: a batch of `passes` passes of its
+  // whole zone, or, with `zone`, a zone of its first image tiles with all its
+  // passes.
+  struct Cut {
+    base::quantity::PassCount passes;
+    const ZoneLimit* UMBRA_NULLABLE zone = nullptr;
+  };
+  // Take, which calls `idle`, if any, before its first wait, and cuts as `cut`
+  // says.
+  [[nodiscard]] Block Taken(Cut cut, FeedIdle* UMBRA_NULLABLE idle)
       UMBRA_EXCLUDES(mutex_);
-  // Looks at the blocks for a batch of `size` passes. Cuts the batch from
-  // the first block when there is one. Otherwise says whether to wait.
-  [[nodiscard]] Step Next(base::quantity::PassCount size)
+  // Looks at the blocks for what `cut` asks. Cuts it from the first block when
+  // there is one. Otherwise says whether to wait.
+  [[nodiscard]] Step Next(Cut cut) UMBRA_REQUIRES(mutex_);
+  // Takes a zone of the first block, which must exist: its first image tiles,
+  // as many as `limit` lets, with all the block's passes.
+  [[nodiscard]] Block TakeZoneFromFront(const ZoneLimit& limit)
       UMBRA_REQUIRES(mutex_);
+  // Takes the passes that the first block holds from the counts of what the
+  // feed holds, once its last image tile is taken.
+  void UsedUp() UMBRA_REQUIRES(mutex_);
   // Takes a batch of `size` passes from the first block, which must exist,
   // with the block's zone. The batch holds at least one pass, and no more
   // than the block holds.
@@ -271,6 +291,8 @@ class BlockFeed final : public PassFeed {
   std::deque<Block> blocks_ UMBRA_GUARDED_BY(mutex_);
   // The passes of blocks_.
   base::quantity::PassTotal held_ UMBRA_GUARDED_BY(mutex_);
+  // The passes of image tiles of blocks_.
+  base::quantity::ImageTilePassTotal work_ UMBRA_GUARDED_BY(mutex_);
   // See State.
   State state_ UMBRA_GUARDED_BY(mutex_) = State::kOpen;
   // Whether state_ is kLeaving or kStopped, read without the lock.

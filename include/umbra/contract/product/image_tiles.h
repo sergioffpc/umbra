@@ -157,13 +157,13 @@ struct Zone {
 // kImageTileSize, from 0.
 [[nodiscard]] Zone WholeImageOf(const PixelWindow& window);
 
-// How many image tiles a zone of a CPU run holds, the last zone of an image
-// excepted. A device renders a zone with all its threads, one image tile each,
-// and takes the next zone as the last image tile of this one begins. So a zone
-// needs no more image tiles than a device has threads, and the zones of an
-// image are many: a window of 1920 × 1080 pixels has 8160 image tiles, and 128
-// zones, which spread over the render nodes. A zone of 64 image tiles of 16 ×
-// 16 is a square of 128 × 128 pixels along the Hilbert path.
+// How many image tiles the first zone of a render node holds, in a run on CPU
+// devices, for each pass of it, before the coordinator node knows the render
+// node's rate. A device renders a zone with all its threads, one image tile
+// each, so 64 image tiles keep a device of 64 threads busy. Once the render
+// node sends its first film, the coordinator node sizes its zones by its rate
+// (src/coordinator/run/frame_passes.h). A zone of 64 image tiles of 16 × 16 is
+// a square of 128 × 128 pixels along the Hilbert path.
 inline constexpr base::quantity::ImageTileCount kCpuZoneImageTiles(64);
 
 // How many image tiles a zone of a GPU run holds, the last zone of an image

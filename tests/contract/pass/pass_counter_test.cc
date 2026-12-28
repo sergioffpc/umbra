@@ -39,6 +39,7 @@
 #include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
@@ -292,9 +293,11 @@ TEST(PassCounterTest, HandsOutZonesOfTheSizeAsked) {
       .end = base::quantity::ImageTileIndex(600),
   };
   std::vector<Block> blocks;
-  for (Block block = passes.TryTakeBlock(image, product::kGpuZoneImageTiles);
+  for (Block block = passes.TryTakeBlock(
+           image, {.image_tiles = product::kGpuZoneImageTiles});
        !block.IsEmpty();
-       block = passes.TryTakeBlock(image, product::kGpuZoneImageTiles)) {
+       block = passes.TryTakeBlock(
+           image, {.image_tiles = product::kGpuZoneImageTiles})) {
     blocks.push_back(block);
   }
 

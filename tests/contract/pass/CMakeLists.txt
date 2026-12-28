@@ -13,6 +13,7 @@ umbra_add_test(
   pass_ledger_test.cc
   product_passes_test.cc
   takers_test.cc
+  zone_size_test.cc
   DEPENDS
   base::core
   base::identity

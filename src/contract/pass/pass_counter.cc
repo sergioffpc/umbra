@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -31,6 +32,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::pass {
@@ -99,6 +101,46 @@ void PassCounter::Stop() {
   }
 }
 
+film::PassBatch PassCounter::Take(base::quantity::PassCount size) {
+  // A stopped counter hands out nothing. The devices finish the batch
+  // they hold, and take no other.
+  if (stopped_.load(std::memory_order_relaxed)) {
+    return None();
+  }
+  if (!missing_.empty()) {
+    return TakeMissing(size);
+  }
+  // Relaxed: the counter only hands out pass numbers, and publishes no
+  // data another thread reads. A call adds only while it reads a pass
+  // left, and at most the passes left. So the counter goes past count()
+  // only by what the calls that race for the last passes add, one batch
+  // each. There are at most kMostSamplesCounted passes, 2²⁴. So 254 calls
+  // at once fit 32 bits, whatever their batches. A machine makes one call
+  // at a time per device.
+  UMBRA_DEBUG_ASSERT(
+      count_ <= base::quantity::PassesOf(film::kMostSamplesCounted),
+      "a device and the coordinator node plan their films "
+      "before any pass is taken, and PlanFilm refuses more "
+      "samples per pixel than a film counts");
+  // The atomic holds the next pass as its raw number, and the batch is
+  // cut on raw numbers.
+  const std::uint32_t count = count_.Value();
+  const std::uint32_t next = next_.load(std::memory_order_relaxed);
+  if (next >= count) {
+    return None();
+  }
+  const std::uint32_t batch = std::min(size.Value(), count - next);
+  const std::uint32_t first = next_.fetch_add(batch, std::memory_order_relaxed);
+  if (first >= count) {
+    return None();
+  }
+  const std::uint32_t end = first + std::min(batch, count - first);
+  return {
+      .first = base::quantity::PassIndex(first),
+      .end = base::quantity::PassIndex(end),
+  };
+}
+
 film::PassBatch PassCounter::TakeMissing(base::quantity::PassCount size) {
   std::uint32_t next = next_.load(std::memory_order_relaxed);
   while (true) {
@@ -125,25 +167,23 @@ film::PassBatch PassCounter::TakeMissing(base::quantity::PassCount size) {
   }
 }
 
-Block PassCounter::TakeBlock(product::Zone image,
-                             base::quantity::ImageTileCount size,
+Block PassCounter::TakeBlock(product::Zone image, const ZoneLimit& limit,
                              FeedIdle& idle) {
   if (IsStopped()) {
     return {};
   }
   if (feed_ != nullptr) {
-    return feed_->TakeBlock(image, idle);
+    return feed_->TakeBlock(image, limit, idle);
   }
-  return TryTakeBlock(image, size);
+  return TryTakeBlock(image, limit);
 }
 
-Block PassCounter::TryTakeBlock(product::Zone image,
-                                base::quantity::ImageTileCount size) {
+Block PassCounter::TryTakeBlock(product::Zone image, const ZoneLimit& limit) {
   if (IsStopped()) {
     return {};
   }
   if (feed_ != nullptr) {
-    return feed_->TryTakeBlock();
+    return feed_->TryTakeBlock(limit);
   }
   const film::PassBatch all{
       .first = first_,
@@ -151,27 +191,58 @@ Block PassCounter::TryTakeBlock(product::Zone image,
   };
   const std::span<const film::PassBatch> ranges =
       missing_.empty() ? std::span(&all, 1) : std::span(missing_);
-  const std::uint32_t block =
-      next_block_.fetch_add(1, std::memory_order_relaxed);
-  const std::uint64_t zone = block / ranges.size();
-  const std::uint64_t first = image.first.Value() + (zone * size.Value());
-  if (first >= image.end.Value()) {
-    // Every block is handed out: every pass is taken.
-    next_.store(count_.Value(), std::memory_order_relaxed);
-    return {};
+  const std::uint64_t tiles = image.size().Value();
+  // The image tiles of each range of passes, one range after the other.
+  const std::uint64_t positions = tiles * ranges.size();
+  std::uint64_t next = next_block_.load(std::memory_order_relaxed);
+  while (next < positions) {
+    const film::PassBatch passes = ranges.subspan(next / tiles).front();
+    const std::uint64_t tile = next % tiles;
+    const base::quantity::ImageTileCount size =
+        limit.Of(base::quantity::ImageTileCount(
+                     static_cast<std::uint32_t>(tiles - tile)),
+                 passes.size());
+    // On failure, the exchange reloads `next`, and the loop cuts the zone
+    // again from there.
+    if (next_block_.compare_exchange_weak(next, next + size.Value(),
+                                          std::memory_order_relaxed)) {
+      const base::quantity::ImageTileIndex first =
+          image.first +
+          base::quantity::ImageTileCount(static_cast<std::uint32_t>(tile));
+      return {.zone = {.first = first, .end = first + size}, .passes = passes};
+    }
   }
-  return {
-      .zone =
-          {
-              .first = base::quantity::ImageTileIndex(
-                  static_cast<std::uint32_t>(first)),
-              .end = std::min(base::quantity::ImageTileIndex(
-                                  static_cast<std::uint32_t>(first)) +
-                                  size,
-                              image.end),
-          },
-      .passes = ranges.subspan(block % ranges.size()).front(),
+  // Every zone is handed out: every pass is taken.
+  next_.store(count_.Value(), std::memory_order_relaxed);
+  return {};
+}
+
+base::quantity::ImageTilePassTotal PassCounter::WorkAtHand(
+    product::Zone image) const {
+  if (feed_ != nullptr) {
+    return feed_->WorkAtHand();
+  }
+  const film::PassBatch all{
+      .first = first_,
+      .end = base::quantity::PassIndex() + count_,
   };
+  const std::span<const film::PassBatch> ranges =
+      missing_.empty() ? std::span(&all, 1) : std::span(missing_);
+  const std::uint64_t tiles = image.size().Value();
+  const std::uint64_t next = std::min<std::uint64_t>(
+      next_block_.load(std::memory_order_relaxed), tiles * ranges.size());
+  std::uint64_t work = 0;
+  for (std::size_t range = 0; range < ranges.size(); ++range) {
+    const std::uint64_t from =
+        std::clamp<std::uint64_t>(next, range * tiles, (range + 1) * tiles);
+    work += (((range + 1) * tiles) - from) *
+            ranges.subspan(range).front().size().Value();
+  }
+  return base::quantity::ImageTilePassTotal(work);
+}
+
+AfterRefusal PassCounter::AwaitChange(FeedIdle& idle) {
+  return feed_ != nullptr ? feed_->AwaitChange(idle) : AfterRefusal::kLeave;
 }
 
 void PassCounter::Rendered(const Block& step,

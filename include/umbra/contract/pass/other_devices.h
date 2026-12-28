@@ -110,8 +110,18 @@ class OtherDevices {
   // shows a time, they finish none.
   [[nodiscard]] bool CanFinishBefore(base::quantity::PassCount passes,
                                      std::chrono::duration<double> time) const;
+  // Does what CanFinishBefore does for the `work` of devices that render
+  // zones, whose times are per pass of an image tile
+  // (include/umbra/contract/pass/zone_size.h).
+  [[nodiscard]] bool CanFinishBefore(base::quantity::ImageTilePassTotal work,
+                                     std::chrono::duration<double> time) const;
 
  private:
+  // CanFinishBefore for `work` units of work, each a pass, or a pass of an
+  // image tile: the devices' times are per unit, so both count alike.
+  [[nodiscard]] bool CanFinish(base::quantity::ImageTilePassTotal work,
+                               std::chrono::duration<double> time) const;
+
   // The other devices that show a time, in the first timed_ places of both
   // arrays: each one's time per pass, and the time until it ends the batch it
   // renders.

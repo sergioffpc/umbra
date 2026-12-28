@@ -137,8 +137,8 @@ class ZoneSteps {
   // The next block, which may wait, and the wait in the log.
   [[nodiscard]] contract::pass::Block Take() {
     Idle idle(*this);
-    const contract::pass::Block block =
-        passes_->TakeBlock(image_, contract::product::kGpuZoneImageTiles, idle);
+    const contract::pass::Block block = passes_->TakeBlock(
+        image_, {.image_tiles = contract::product::kGpuZoneImageTiles}, idle);
     if (const auto began = idle.began(); began.has_value()) {
       log_->Waited(std::chrono::steady_clock::now() - *began);
     }

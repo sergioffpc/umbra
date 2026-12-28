@@ -110,6 +110,13 @@ void Taker::Renders(std::chrono::steady_clock::time_point start,
                                   std::memory_order_relaxed);
 }
 
+void Taker::RendersUntil(std::chrono::steady_clock::time_point end) {
+  if (seat_.has_value()) {
+    takers_->ends_.at(*seat_).store(end.time_since_epoch().count(),
+                                    std::memory_order_relaxed);
+  }
+}
+
 void Taker::Publish(std::optional<std::chrono::duration<double>> pass_time) {
   if (state_ == State::kTaking) {
     Show(pass_time);

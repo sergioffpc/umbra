@@ -137,6 +137,9 @@ class Taker {
                base::quantity::PassCount passes,
                std::optional<std::chrono::duration<double>> pass_time);
 
+  // Shows the other devices that the device renders until `end`, as a device
+  // of zones does: it holds zones, and renders their image tiles side by side.
+  void RendersUntil(std::chrono::steady_clock::time_point end);
   // Shows `pass_time` to the other devices, while the device takes, and
   // that it renders no batch.
   void Publish(std::optional<std::chrono::duration<double>> pass_time);

@@ -83,6 +83,7 @@
 #include "umbra/contract/pass/idle_call.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/takers.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -148,46 +149,7 @@ class PassCounter {
   // every pass is taken. Callable from any thread: no two calls return the
   // same pass.
   [[nodiscard]] film::PassBatch Take(base::quantity::PassCount size)
-      [[clang::nonblocking]] {
-    // A stopped counter hands out nothing. The devices finish the batch
-    // they hold, and take no other.
-    if (stopped_.load(std::memory_order_relaxed)) {
-      return None();
-    }
-    if (!missing_.empty()) {
-      return TakeMissing(size);
-    }
-    // Relaxed: the counter only hands out pass numbers, and publishes no
-    // data another thread reads. A call adds only while it reads a pass
-    // left, and at most the passes left. So the counter goes past count()
-    // only by what the calls that race for the last passes add, one batch
-    // each. There are at most kMostSamplesCounted passes, 2²⁴. So 254 calls
-    // at once fit 32 bits, whatever their batches. A machine makes one call
-    // at a time per device.
-    UMBRA_DEBUG_ASSERT(
-        count_ <= base::quantity::PassesOf(film::kMostSamplesCounted),
-        "a device and the coordinator node plan their films "
-        "before any pass is taken, and PlanFilm refuses more "
-        "samples per pixel than a film counts");
-    // The atomic holds the next pass as its raw number, and the batch is
-    // cut on raw numbers.
-    const std::uint32_t count = count_.Value();
-    const std::uint32_t next = next_.load(std::memory_order_relaxed);
-    if (next >= count) {
-      return None();
-    }
-    const std::uint32_t batch = std::min(size.Value(), count - next);
-    const std::uint32_t first =
-        next_.fetch_add(batch, std::memory_order_relaxed);
-    if (first >= count) {
-      return None();
-    }
-    const std::uint32_t end = first + std::min(batch, count - first);
-    return {
-        .first = base::quantity::PassIndex(first),
-        .end = base::quantity::PassIndex(end),
-    };
-  }
+      [[clang::nonblocking]];
 
   // Has the counter count its devices' passes into `progress`, which outlives
   // it. The passes that a checkpoint holds count at once. It serves a counter
@@ -248,18 +210,39 @@ class PassCounter {
   // of ForEachBatch is. Called once, before any device takes a pass.
   void SetImage(product::Zone image) { image_ = image; }
 
-  // The next block of `image`, the product's whole image, for a CPU device or
-  // a GPU. With a feed, the feed's next block (PassFeed::TakeBlock), which
-  // calls `idle` before it waits. Without one, its next zone of `size` image
-  // tiles (product::ZonesOf), with every pass the counter hands out. A resumed
-  // counter with gaps gives each zone once per missing range. An empty block
-  // once none is left, or once the counter is stopped.
-  [[nodiscard]] Block TakeBlock(product::Zone image,
-                                base::quantity::ImageTileCount size,
+  // The next zone for a device that renders each image tile through all its
+  // passes, as a CPU device does
+  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md), as
+  // large as `limit` lets. `image` is the zone of the product's whole image.
+  // - With a feed, a zone of the feed's next block (PassFeed::TakeBlock). It
+  //   calls `idle` before it waits.
+  // - Without one, the next image tiles of `image` with every pass the counter
+  //   hands out. A resumed counter with gaps hands out the image tiles once
+  //   per missing range.
+  // An empty block once none is left, or once the counter is stopped.
+  [[nodiscard]] Block TakeBlock(product::Zone image, const ZoneLimit& limit,
                                 FeedIdle& idle);
-  // The next block, as TakeBlock gives it, when one is at hand. Never waits.
-  [[nodiscard]] Block TryTakeBlock(product::Zone image,
-                                   base::quantity::ImageTileCount size);
+  // The next zone, as TakeBlock gives it, when one is at hand. Never waits.
+  [[nodiscard]] Block TryTakeBlock(product::Zone image, const ZoneLimit& limit);
+  // The work at hand for TakeBlock, in passes of image tiles: the feed's, or
+  // what is left of `image` without one.
+  [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand(
+      product::Zone image) const;
+  // Waits as PassFeed::AwaitChange does, for a device that stepped aside
+  // from the zones at hand. Without a feed, gives kLeave at once.
+  [[nodiscard]] AfterRefusal AwaitChange(FeedIdle& idle);
+  // Has a device that renders zones join the devices that take from the
+  // counter, as `taker`, with `time`, its time per pass of an image tile, if
+  // it has one. It wakes the devices that wait on the feed, if any, as it
+  // leaves.
+  void Join(std::optional<Taker>& taker,
+            std::optional<std::chrono::duration<double>> time) {
+    taker.emplace(takers_, time, feed_);
+  }
+  // The devices that take now (Takers::count).
+  [[nodiscard]] base::quantity::DeviceCount takers() const {
+    return takers_.count();
+  }
 
   // Says that a device rendered the passes of `step`, some passes of some
   // image tiles of a block, of an image of `image_tiles`. Counts them into
@@ -455,10 +438,11 @@ class PassCounter {
   // sharing). So next_ has a line of its own.
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint32_t> next_{0};
-  // The next block TakeBlock hands out without a feed, as its raw number:
-  // the zone's index times the missing ranges, plus the range's. The devices
-  // write it as they write next_, so it shares next_'s line.
-  std::atomic<std::uint32_t> next_block_{0};
+  // The next image tile TakeBlock hands out without a feed, as its raw
+  // number: the image tiles of the image times the missing range, plus the
+  // image tile. The devices write it as they write next_, so it shares
+  // next_'s line.
+  std::atomic<std::uint64_t> next_block_{0};
   // The passes of image tiles that Rendered counted, written after each step
   // of an image tile, on next_'s line too.
   std::atomic<std::uint64_t> rendered_{0};
