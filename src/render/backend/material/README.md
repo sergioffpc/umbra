@@ -36,4 +36,5 @@ Public headers (`include/umbra/render/backend/material/`):
 - `lambert.h`: `Lambert` is the BSDF of a matte surface, at the four wavelengths
   of a path. `Sample` draws a direction, more often near the normal than near
   the surface. `Density` gives the density with which `Sample` draws a
-  direction. This file owns what a matte surface is.
+  direction. `HasDeltaLobe` says that it has no delta lobe, so a guiding field
+  may guide its bounces. This file owns what a matte surface is.

@@ -14,7 +14,8 @@
 // 2. describe_devices reads each GPU's properties from the CUDA runtime, and
 //    marks the GPUs older than sm_120. Then, if a GPU is left, it loads OptiX
 //    once. If OptiX cannot load, it marks those GPUs unusable.
-// 3. The other functions create a device, commit to it, prepare and render with
+// 3. The other functions create a device, commit to it, hand it a guiding
+//    field, prepare and render with it, trace a learning phase's passes with
 //    it, hand back its last commit's figures and its live figures, and destroy
 //    it.
 
@@ -51,9 +52,11 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
@@ -266,6 +269,25 @@ ModuleStatus RenderPasses(ModuleDevice* const gpu,
   return {};
 }
 
+// See ModuleDevice::Guide.
+ModuleStatus Guide(
+    ModuleDevice* const gpu,
+    const render::backend::guiding::GuidingField* UMBRA_NULLABLE const field) {
+  return StatusOf(gpu->Guide(field));
+}
+
+// See ModuleDevice::Learn.
+ModuleStatus Learn(ModuleDevice* const gpu, contract::film::PassBatch batch,
+                   std::span<contract::pass::LightSample> samples,
+                   LearnedBatch* const learned) {
+  const auto learned_batch = gpu->Learn(batch, samples);
+  if (!learned_batch.has_value()) {
+    return FailedStatus(learned_batch.error());
+  }
+  *learned = *learned_batch;
+  return {};
+}
+
 // See ModuleDevice::CopyFilm.
 ModuleStatus CopyFilm(ModuleDevice* const gpu, std::span<float> film) {
   return StatusOf(gpu->CopyFilm(film));
@@ -328,6 +350,8 @@ constexpr ModuleApi kApi{
     .commit = Commit,
     .prepare_render = PrepareRender,
     .render_passes = RenderPasses,
+    .guide = Guide,
+    .learn = Learn,
     .copy_film = CopyFilm,
     .commit_figures = LastCommit,
     .live_figures = LiveFigures,

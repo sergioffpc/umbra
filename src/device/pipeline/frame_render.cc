@@ -177,7 +177,9 @@ class FramePipeline::Schedule {
   [[nodiscard]] FrameSchedule* UMBRA_NULLABLE AwaitFrame(std::uint64_t number)
       UMBRA_EXCLUDES(mutex_);
   // Has `device`, the `index`th, commit `frame` unless the render is halted.
-  // Then it counts the commit, whether the device committed or not.
+  // Then it counts the commit, whether the device committed or not. A device
+  // that committed a frame of products then takes the frame's guiding field
+  // (ProductEvents::Guide).
   void CommitTo(FrameSchedule& frame, DeviceIndex index, Device& device)
       UMBRA_EXCLUDES(mutex_);
   // Has `device`, the `index`th, enter `frame` once its commit is counted.
@@ -264,9 +266,16 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, DeviceIndex index,
     return;
   }
   // The count comes before the render, so the host waits on the commit alone.
-  frame.CountCommitted(index, frame.HasProducts()
-                                  ? FrameSchedule::Entry::kRenders
-                                  : FrameSchedule::Entry::kNothing);
+  // The guiding field comes after the count, for the same reason: a device may
+  // wait for it while the host syncs the next frame.
+  if (!frame.HasProducts()) {
+    frame.CountCommitted(index, FrameSchedule::Entry::kNothing);
+    return;
+  }
+  frame.CountCommitted(index, FrameSchedule::Entry::kRenders);
+  if (auto guided = frame.events().Guide(device); !guided.has_value()) {
+    Fail(index, std::move(guided.error()));
+  }
 }
 
 void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, DeviceIndex index,

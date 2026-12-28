@@ -47,6 +47,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -119,6 +120,11 @@ class StageRender {
 
   // The session, for what the methods above do not reach.
   [[nodiscard]] Session& session() UMBRA_LIFETIMEBOUND;
+
+  // Has each frame synced from now on take its learning phase from
+  // `guidance`, which outlives the frames' render, or from none when null
+  // (contract::pass::ProductPasses::Guidance). None by default.
+  void Guide(contract::pass::FrameGuidance* UMBRA_NULLABLE guidance);
 
   // The .usda file that holds the stage's root layer.
   [[nodiscard]] const std::filesystem::path& scene() const UMBRA_LIFETIMEBOUND;

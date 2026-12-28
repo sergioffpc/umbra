@@ -29,6 +29,8 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -36,7 +38,9 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 
@@ -238,6 +242,72 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
       << line;
   EXPECT_NE(line.find("\n  lost: render node 3 (render-03)"), std::string::npos)
       << line;
+}
+
+// A frame left unguided because the run renders on GPUs says so in its line.
+TEST(FrameReportTest, AFrameUnguidedOnGpusSaysWhy) {
+  FrameReport report =
+      ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0))});
+  report.guiding.outcome = GuidingOutcome::kOffOnGpus;
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("guiding":{"guided":false,)"
+                       R"("off_reason":"umbra:pathGuiding is not authored, )"
+                       R"(and a run on GPU devices is unguided by default",)"),
+            std::string::npos)
+      << *line;
+}
+
+// A guided frame's summary says how long its learning phase took, and its
+// line holds the phase's figures in a "guiding" object. An unguided frame's
+// summary says nothing of guiding, and its object says why.
+TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
+  FrameReport report =
+      ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0))});
+  report.guiding.outcome = GuidingOutcome::kNoOwnRenderNode;
+  const std::string unguided = SummaryLine(report);
+  EXPECT_EQ(unguided.find("learning"), std::string::npos) << unguided;
+  const auto plain = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_NE(plain->find(R"("guiding":{"guided":false,)"
+                        R"("off_reason":"the coordinator node has no render )"
+                        R"(node of its own","seconds":null,)"),
+            std::string::npos)
+      << *plain;
+
+  report.guiding = {
+      .outcome = GuidingOutcome::kGuided,
+      .learning = PhaseTime(2.5),
+      .trace = PhaseTime(2.0),
+      .train = PhaseTime(0.25),
+      .send = PhaseTime(0.125),
+      .render_node = base::identity::RenderNodeId{1},
+      .cameras = base::quantity::ProductCount(1),
+      .rounds = contract::pass::RoundCount(2),
+      .passes = base::quantity::PassCount(8),
+      .images = {contract::product::PixelWindow{
+          .first = base::math::Point2i<base::math::Raster>(0, 0),
+          .end = base::math::Point2i<base::math::Raster>(960, 402),
+      }},
+      .samples = contract::pass::LightSampleCount(4'100'000),
+      .regions = base::bridge::openpgl::RegionCount(214),
+      .field_bytes = base::quantity::Bytes(629'145),
+      .sent_to = base::quantity::RenderNodeCount(3),
+  };
+  const std::string guided = SummaryLine(report);
+  EXPECT_NE(guided.find("\n  learning: 2.50 s, guided\n"), std::string::npos)
+      << guided;
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("guiding":{"guided":true,"off_reason":null,)"
+                       R"("seconds":2.5,"trace_seconds":2.0,)"
+                       R"("train_seconds":0.25,"send_seconds":0.125,)"
+                       R"("render_node":1,"cameras":1,"rounds":2,"passes":8,)"
+                       R"("images":[[960,402]],)"
+                       R"("samples":4100000,"regions":214,)"
+                       R"("field_bytes":629145,"sent_to":3})"),
+            std::string::npos)
+      << *line;
 }
 
 // The frame's line holds the frame's figures, then one entry per render

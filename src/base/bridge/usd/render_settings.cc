@@ -192,6 +192,28 @@ AuthoredValue<std::int32_t> SamplesOf(const pxr::UsdPrim& prim,
   return {.authored = Authored::kValue, .value = value.UncheckedGet<int>()};
 }
 
+// The switch of `prim` at `time`, from its attribute `name`. A bool value is
+// kValue, a value of another type kOtherType. An empty name reads nothing.
+AuthoredValue<Toggle> ToggleOf(const pxr::UsdPrim& prim, std::string_view name,
+                               pxr::UsdTimeCode time) {
+  if (name.empty()) {
+    return {};
+  }
+  const pxr::UsdAttribute attribute =
+      prim.GetAttribute(pxr::TfToken(std::string(name)));
+  pxr::VtValue value;
+  if (!attribute || !attribute.Get(&value, time) || value.IsEmpty()) {
+    return {};
+  }
+  if (!value.IsHolding<bool>()) {
+    return {.authored = Authored::kOtherType, .value = Toggle::kOff};
+  }
+  return {
+      .authored = Authored::kValue,
+      .value = value.UncheckedGet<bool>() ? Toggle::kOn : Toggle::kOff,
+  };
+}
+
 // The var read from the RenderVar `var` at `time`.
 SettingsVar VarOf(const pxr::UsdRenderVar& var, pxr::UsdTimeCode time) {
   const pxr::UsdAttribute data_type = var.GetDataTypeAttr();
@@ -338,8 +360,8 @@ std::expected<std::optional<std::string>, Error> SettingsPathNamed(
 
 std::expected<SettingsPrim, Error> ReadRenderSettings(
     const pxr::UsdStage& stage, std::string_view path,
-    std::optional<quantity::TimeCode> time_code,
-    std::string_view samples_name) {
+    std::optional<quantity::TimeCode> time_code, std::string_view samples_name,
+    std::string_view guiding_name) {
   const pxr::SdfPath prim_path = PrimPathOf(path);
   if (prim_path.IsEmpty()) {
     return std::unexpected(Error(
@@ -366,6 +388,7 @@ std::expected<SettingsPrim, Error> ReadRenderSettings(
       .camera = FirstTarget(settings.GetCameraRel()),
       .framing = FramingOf(settings, time, Framing{}, Unauthored::kFallback),
       .samples_per_pixel = SamplesOf(prim, samples, time),
+      .path_guiding = ToggleOf(prim, guiding_name, time),
       .products = {},
   };
   for (const pxr::SdfPath& target : Targets(settings.GetProductsRel())) {

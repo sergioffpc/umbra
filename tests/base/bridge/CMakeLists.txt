@@ -3,4 +3,5 @@
 
 add_subdirectory(ffmpeg)
 add_subdirectory(json)
+add_subdirectory(openpgl)
 add_subdirectory(usd)

@@ -148,7 +148,10 @@ set(umbra_fuzz_cluster_sources
 # send through the connection of src/network/transport.
 set(umbra_fuzz_remote_sources
   "${PROJECT_SOURCE_DIR}/src/contract/film/pass_ranges.cc"
+  "${PROJECT_SOURCE_DIR}/src/contract/pass/learning.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/figures_wire.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/protocol/film_sender.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/protocol/learning_messages.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/protocol.cc")
 set(umbra_fuzz_ies_profile_sources
   "${PROJECT_SOURCE_DIR}/src/render/frontend/ies/ies_photometry.cc")

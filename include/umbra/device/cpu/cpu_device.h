@@ -41,8 +41,10 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -54,9 +56,11 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prim_id.h"
@@ -64,6 +68,8 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -191,6 +197,13 @@ inline constexpr base::math::Vector2i<base::math::Raster> kImageTileSize(16,
 // - the normal is that of the first thing, in world space, facing the ray, and
 //   0 where there is none.
 //
+// Guiding. Between the commit and the first product of a frame, the device may
+// get the frame's guiding field (Guide). It copies the field into the node's
+// memory, and each bounce then draws its direction from the material and the
+// field together (include/umbra/render/backend/integrator/guided_bsdf.h).
+// Without a field, the device draws the same random numbers, and renders the
+// same image, as a device that knows nothing of guiding.
+//
 // Memory. The first render makes the tables of the random numbers and of the
 // spectra, and one buffer of paths per thread (src/device/cpu/paths.h). The
 // device film, where the means are kept, holds at most kMaxFilmPlanes vars, and
@@ -237,6 +250,28 @@ class CpuDevice final : public pipeline::Device {
   [[nodiscard]] std::expected<void, base::core::Error> Commit(
       const contract::prim::ChangeSet& changes) override;
 
+  // Copies `field`, the guiding field of the frame committed last, into the
+  // node's memory, or drops the field the device holds when `field` is null.
+  // The bounces of the frame's products follow it
+  // (include/umbra/render/backend/integrator/guided_bsdf.h). The next commit
+  // drops it. The last commit's figures count its bytes from then on, under
+  // MemoryKind::kGuiding. It does not fail: a CPU device that runs out of
+  // memory ends the process.
+  [[nodiscard]] std::expected<void, base::core::Error> Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+          field) override;
+
+  // Traces `passes` of the small image of a learning phase that `frame`
+  // describes, on the node's threads, and returns the light samples of the
+  // paths' bounces (src/device/cpu/learning.h). It copies its device film
+  // into `film` when `frame` has vars. It fails with kInternal when the
+  // device holds no camera of `frame`'s id.
+  [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>,
+                              base::core::Error>
+  Learn(const contract::product::FrameParameters& frame,
+        const contract::film::PassBatch& passes,
+        std::span<float> film) override;
+
   // Returns the last commit's figures. The bytes held are counted after a
   // failed commit too.
   [[nodiscard]] contract::metric::CommitFigures last_commit() const override;
@@ -260,6 +295,12 @@ class CpuDevice final : public pipeline::Device {
   [[nodiscard]] base::machine::LiveFigures HardwareFigures() const override;
 
  private:
+  // The camera model of `frame`'s camera, from the device's copy of the
+  // camera. Fails with kInternal when the device holds no such camera.
+  [[nodiscard]] std::expected<render::backend::camera::CameraModel,
+                              base::core::Error>
+  CameraOf(const contract::product::FrameParameters& frame) const;
+
   // The device's state. It is never null: the constructor makes it.
   std::unique_ptr<State> state_;
 };

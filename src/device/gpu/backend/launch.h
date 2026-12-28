@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The parameters that every launch of a batch reads: the camera, where the
-// tables of the scene lie in the GPU's memory, and which passes to render.
+// tables of the scene and the frame's guiding field lie in the GPU's memory,
+// and which passes to render.
 // pipeline.h says what a launch is.
 //
 // A thread of a launch gets no arguments. It knows its own number, and it can
@@ -25,6 +26,7 @@
 
 #include <cstdint>
 
+#include "learning.h"
 #include "paths.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
@@ -119,6 +121,11 @@ struct LaunchParams {
   CUdeviceptr instance_emitters = 0;
   // The emitters that the lights sample.
   EmitterAddresses emitters;
+  // The frame's guiding field, a render::backend::guiding::GuidingField whose
+  // arrays lie in the GPU's memory (field.h), or 0 for none. With a field,
+  // each bounce draws its direction from the BSDF and the field together
+  // (include/umbra/render/backend/integrator/guided_bsdf.h).
+  CUdeviceptr field = 0;
   // The device film, the image that this device averages: `layout.floats`
   // floats. Each plane is laid out as its render buffer.
   CUdeviceptr film = 0;
@@ -138,6 +145,9 @@ struct LaunchParams {
   base::quantity::PassCount rendered;
   // The paths and their queues.
   PathArrays paths;
+  // Where a learning render keeps its records and its light samples, or
+  // nothing in the render of an image (learning.h).
+  LearningArrays learning;
 };
 
 }  // namespace umbra::device::gpu::backend

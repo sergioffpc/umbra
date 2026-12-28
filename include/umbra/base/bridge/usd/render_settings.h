@@ -110,13 +110,16 @@ SettingsPathNamed(const PXR_NS::UsdStage& stage, std::string_view name);
 // The RenderSettings prim at `path` of `stage`. Its attributes are read at
 // `time_code`, or at the default time when `time_code` is empty. The samples
 // per pixel of the settings and of each product come from the attribute
-// named `samples_name`. Only the prims the stage has loaded are read, so a
-// product or var in an unloaded payload is left out. Fails with kNotFound
-// when no RenderSettings prim is at `path`. Fails with kInvalidArgument when
-// `path` is not the absolute path of a prim.
+// named `samples_name`. The settings' switch of path guiding comes from the
+// bool attribute named `guiding_name`, and is not read when the name is
+// empty. Only the prims the stage has loaded are read, so a product or var in
+// an unloaded payload is left out. Fails with kNotFound when no
+// RenderSettings prim is at `path`. Fails with kInvalidArgument when `path`
+// is not the absolute path of a prim.
 [[nodiscard]] std::expected<SettingsPrim, core::Error> ReadRenderSettings(
     const PXR_NS::UsdStage& stage, std::string_view path,
-    std::optional<quantity::TimeCode> time_code, std::string_view samples_name);
+    std::optional<quantity::TimeCode> time_code, std::string_view samples_name,
+    std::string_view guiding_name = {});
 
 }  // namespace umbra::base::bridge::usd
 

@@ -481,6 +481,7 @@ MemberEvent Members::Join(std::size_t position,
                "not accepted yet, and Look skips one gone");
   member.figures.devices = std::move(ready.devices);
   member.figures.load_time = ready.load_time;
+  member.origin = ready.origin;
   if (auto differs =
           contract::provenance::IdentityDifference(identity_, ready.identity)) {
     Refuse(position, *std::move(differs));
@@ -569,6 +570,12 @@ Members::Find(base::identity::RenderNodeId number) const {
 bool Members::HasLive() const {
   return std::ranges::any_of(
       accepted_, [](const Member* member) { return member->IsLive(); });
+}
+
+const Member* UMBRA_NULLABLE Members::Own() const {
+  const auto own = std::ranges::find(
+      accepted_, network::protocol::NodeOrigin::kForked, &Member::origin);
+  return own != accepted_.end() ? *own : nullptr;
 }
 
 bool Members::HasJoining() {

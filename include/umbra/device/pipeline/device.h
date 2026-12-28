@@ -62,6 +62,12 @@
 //    which quantities to write
 //    (include/umbra/contract/product/frame_parameters.h).
 //
+// Between the two, a device may get the frame's guiding field: where light
+// comes from in each part of the scene, which the bounces of its paths follow
+// (include/umbra/render/backend/integrator/guided_bsdf.h). The field is a part
+// of what the device holds for the frame. It copies it into its own memory, and
+// it stays fixed while the frame renders.
+//
 // How devices share a product. A pixel's color is the mean of many samples. A
 // sample pass is one sample of every pixel. The devices split the passes, not
 // the image. Each device takes a few passes, a batch, from a counter that they
@@ -94,19 +100,23 @@
 #pragma once
 
 #include <expected>
+#include <span>
 #include <string_view>
 #include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"  // IWYU pragma: export
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -153,6 +163,39 @@ class Device {
   // Fails with the cause on any other failure, and the render then stops.
   [[nodiscard]] virtual std::expected<void, base::core::Error> Commit(
       const contract::prim::ChangeSet& changes) = 0;
+
+  // Holds `field`, the guiding field of the frame that the device committed
+  // last, for every product of the frame, or no field when `field` is null.
+  // The device copies the field into its own memory, and reads `field` only
+  // during the call. The field stays fixed until the next commit, which drops
+  // it. The frame pipeline calls Guide after Commit and before the frame's
+  // first Render (ProductEvents::Guide, in
+  // include/umbra/device/pipeline/frame_render.h). By default the device
+  // ignores the field, and renders as without one. Fails with the cause when
+  // the device cannot copy the field, as a GPU without the memory for it. The
+  // device then holds no field, and the render stops, as for a learning phase
+  // that fails (ProductEvents::Guide).
+  [[nodiscard]] virtual std::expected<void, base::core::Error> Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field);
+
+  // Traces the passes `passes` of the small image of a learning phase, which
+  // `frame` describes, and returns a light sample of each of the first
+  // contract::pass::kMostSampledBounces bounces of each path
+  // (include/umbra/contract/pass/learning.h). The paths follow the field that
+  // the device holds (Guide), or the materials alone without one. When
+  // `frame` has vars, the device also writes its film of the passes into
+  // `film`: the counts, then each var's plane, as contract::film::PlanFilm
+  // lays them out for `frame`. `film` holds at least that many floats then,
+  // and is empty for a frame with no vars. Nothing goes into a host film. The
+  // frame pipeline's caller calls Learn on the device's thread, after Commit
+  // and before the frame's first Render. The device traces into an array of
+  // samples that it keeps from one call to the next, and makes again only for
+  // a larger call, and returns a copy of the samples kept. Fails with
+  // kFailedPrecondition by default, for a device that keeps no light sample.
+  [[nodiscard]] virtual std::expected<std::vector<contract::pass::LightSample>,
+                                      base::core::Error>
+  Learn(const contract::product::FrameParameters& frame,
+        const contract::film::PassBatch& passes, std::span<float> film);
 
   // What the device's last commit did, as the device counted it while it
   // committed (see include/umbra/contract/metric/commit_figures.h). The caller

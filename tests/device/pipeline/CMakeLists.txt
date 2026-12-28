@@ -16,6 +16,7 @@ umbra_add_test(
   contract::prim
   contract::product
   device::cpu
-  device::pipeline)
+  device::pipeline
+  render::backend::guiding)
 target_link_libraries(umbra_device_pipeline_tests PRIVATE
                       umbra_base_diagnostic_test_support)

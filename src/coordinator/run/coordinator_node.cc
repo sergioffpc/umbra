@@ -85,24 +85,44 @@ std::expected<std::string, Error> RunSettingsPath(
       });
 }
 
-// The products of frame `frame` of `request`, at that frame's time code.
-// The RenderSettings prim is at `settings` on `stage`. Fails as reading the
-// settings or ProductsOf does.
-std::expected<std::vector<contract::product::RenderProduct>, Error>
-FrameProductsOf(const base::bridge::usd::Scene& stage,
-                const std::string& settings, const RunRequest& request,
-                base::quantity::FrameIndex frame) {
+// What the settings of one frame give the run: its products, and whether it is
+// guided.
+struct FrameSettings {
+  std::vector<contract::product::RenderProduct> products;
+  contract::product::PathGuiding guiding =
+      contract::product::PathGuiding::kByDevice;
+};
+
+// The products of frame `frame` of `request`, at that frame's time code, and
+// whether it is guided. The RenderSettings prim is at `settings` on `stage`.
+// Fails as reading the settings, ProductsOf or PathGuidingOf does.
+std::expected<FrameSettings, Error> FrameProductsOf(
+    const base::bridge::usd::Scene& stage, const std::string& settings,
+    const RunRequest& request, base::quantity::FrameIndex frame) {
   const std::optional<base::quantity::TimeCode> time_code =
       request.time_codes.at(frame.Position());
   return stage
       .ReadSettings(settings, time_code,
-                    contract::product::kSamplesPerPixelName)
-      .and_then([&](const base::bridge::usd::SettingsPrim& read) {
-        return ProductsOf(read, {
-                                    .scene = request.scene,
-                                    .directory = request.directory,
-                                    .time_code = time_code,
-                                });
+                    contract::product::kSamplesPerPixelName,
+                    contract::product::kPathGuidingName)
+      .and_then([&](const base::bridge::usd::SettingsPrim& read)
+                    -> std::expected<FrameSettings, Error> {
+        auto products = ProductsOf(read, {
+                                             .scene = request.scene,
+                                             .directory = request.directory,
+                                             .time_code = time_code,
+                                         });
+        if (!products.has_value()) {
+          return std::unexpected(products.error());
+        }
+        const auto guiding = PathGuidingOf(read);
+        if (!guiding.has_value()) {
+          return std::unexpected(guiding.error());
+        }
+        return FrameSettings{
+            .products = *std::move(products),
+            .guiding = *guiding,
+        };
       });
 }
 
@@ -182,7 +202,8 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
     if (!products.has_value()) {
       return std::unexpected(products.error());
     }
-    read.products.push_back(*std::move(products));
+    read.products.push_back(std::move(products->products));
+    read.guiding.push_back(products->guiding);
   }
   read.time_codes_per_second = stage->time_codes_per_second();
   auto identity = IdentityOfStage(*stage);

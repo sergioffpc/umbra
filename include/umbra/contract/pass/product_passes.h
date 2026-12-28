@@ -54,6 +54,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -159,6 +160,15 @@ class ProductPasses {
   // It is called once per product that Rendering was called for, on the thread
   // that finishes the frame.
   virtual void Finished(base::quantity::ProductIndex product) = 0;
+
+  // What the devices ask in the learning phase of the frame being prepared
+  // (include/umbra/contract/pass/learning.h), before they render any of its
+  // products. It outlives the frame's render. Null when whoever hands the
+  // passes out guides no frame: the devices then render at once, with no
+  // field. Null by default.
+  [[nodiscard]] virtual FrameGuidance* UMBRA_NULLABLE Guidance() {
+    return nullptr;
+  }
 };
 
 }  // namespace umbra::contract::pass

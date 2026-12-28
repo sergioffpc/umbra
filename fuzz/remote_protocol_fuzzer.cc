@@ -43,6 +43,7 @@
 #include "fuzz.h"
 #include "replay_connection.h"
 #include "umbra/base/core/error.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -152,6 +153,15 @@ constexpr std::array kDecoders = {
         MessageKind::kFilmHeader,
         Check<network::protocol::FilmHead, network::protocol::ReadFilmHead>},
     Decoder{MessageKind::kFilmChunk, CheckChunk},
+    Decoder{MessageKind::kLearn,
+            Check<network::protocol::LearnRound, network::protocol::ReadLearn>},
+    Decoder{MessageKind::kField,
+            Check<network::protocol::FieldChunk, network::protocol::ReadField>},
+    Decoder{
+        MessageKind::kSamples,
+        Check<network::protocol::SampleChunk, network::protocol::ReadSamples>},
+    Decoder{MessageKind::kSmallImage, Check<network::protocol::SmallImageChunk,
+                                            network::protocol::ReadSmallImage>},
 };
 
 }  // namespace

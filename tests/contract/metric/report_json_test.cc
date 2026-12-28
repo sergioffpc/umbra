@@ -49,14 +49,15 @@ TEST(ReportJsonTest, ADeviceCommitGivesItsHeldBytesByKind) {
   commit.figures.held_by_kind.at(MemoryKind::kPaths) =
       base::quantity::Bytes(100);
   const std::string text = Text(DeviceCommitOf(commit));
-  EXPECT_NE(text.find(R"("held_bytes":1600,"held_by_kind":{)"
-                      R"("points_bytes":1000,"indices_bytes":0,)"
-                      R"("primvars_bytes":0,"instances_bytes":0,)"
-                      R"("materials_bytes":0,"lights_bytes":0,)"
-                      R"("cameras_bytes":0,"textures_bytes":0,)"
-                      R"("structures_bytes":500,"films_bytes":0,)"
-                      R"("paths_bytes":100},"copied_bytes":0,)"),
-            std::string::npos)
+  EXPECT_NE(
+      text.find(R"("held_bytes":1600,"held_by_kind":{)"
+                R"("points_bytes":1000,"indices_bytes":0,)"
+                R"("primvars_bytes":0,"instances_bytes":0,)"
+                R"("materials_bytes":0,"lights_bytes":0,)"
+                R"("cameras_bytes":0,"textures_bytes":0,)"
+                R"("structures_bytes":500,"films_bytes":0,)"
+                R"("paths_bytes":100,"guiding_bytes":0},"copied_bytes":0,)"),
+      std::string::npos)
       << text;
 }
 

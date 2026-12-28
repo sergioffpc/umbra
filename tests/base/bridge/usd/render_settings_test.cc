@@ -306,6 +306,41 @@ def RenderSettings "settings"
   EXPECT_EQ(settings->samples_per_pixel.value, 7);
 }
 
+// The reader reads the switch of path guiding from the attribute the caller
+// names: a bool, false here, is kValue with kOff; a float is kOtherType; no
+// attribute is kNo; and an empty name reads none.
+TEST(RenderSettingsTest, PathGuidingIsReadByTheNameGiven) {
+  const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
+def RenderSettings "off"
+{
+    bool umbra:pathGuiding = false
+}
+def RenderSettings "on"
+{
+    bool umbra:pathGuiding = true
+}
+def RenderSettings "float"
+{
+    float umbra:pathGuiding = 1
+}
+def RenderSettings "none"
+{
+}
+)usda");
+  constexpr std::string_view kGuiding = "umbra:pathGuiding";
+  const auto read = [&](std::string_view path, std::string_view name) {
+    return ReadRenderSettings(*stage, path, std::nullopt, kSamples, name)
+        .value()
+        .path_guiding;
+  };
+  EXPECT_EQ(read("/off", kGuiding).authored, Authored::kValue);
+  EXPECT_EQ(read("/off", kGuiding).value, Toggle::kOff);
+  EXPECT_EQ(read("/on", kGuiding).value, Toggle::kOn);
+  EXPECT_EQ(read("/float", kGuiding).authored, Authored::kOtherType);
+  EXPECT_EQ(read("/none", kGuiding).authored, Authored::kNo);
+  EXPECT_EQ(read("/off", "").authored, Authored::kNo);
+}
+
 // The time codes are the stage's startTimeCode and endTimeCode. kStage
 // authors 1 and 3.
 TEST(RenderSettingsTest, TimeCodesAreTheStagesStartAndEnd) {

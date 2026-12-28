@@ -19,6 +19,12 @@ This module is the render node's side of their talk.
 4. Every film interval, it merges what the devices rendered into a partial film
    per product, and sends it once the coordinator node grants it.
 5. Once a frame is over, it sends its figures of the frame.
+
+A guided frame starts with a learning phase. Its devices take no pass until
+the frame's field comes. The coordinator node's own render node first traces
+the rounds that the coordinator node asks for, and sends their light samples,
+and in a run with a display each camera's small image
+(`include/umbra/contract/pass/learning.h`).
 6. It leaves when the run ends, when it is asked to stop, or when it has a
    problem and cannot go on. Its products differ from those announced, for
    example, or a device fails in a way that halts the render. A GPU that fails as it renders sits
@@ -65,6 +71,10 @@ Private headers (`src/network/service/`):
 - `frame_feeds.h`: `FrameFeeds`, the feeds of a frame, one per product. They
   ask for passes before the devices run out, and send the partial films. They
   also send back the passes that a failed GPU lost.
+- `node_guidance.h`: `NodeGuidance`, the steps of a frame's learning phase, as
+  the coordinator node gives them: a round to trace, the field to render with,
+  or a stop. The devices wait on it, and send their samples and small images
+  through it.
 - `outbox.h`: `Outbox`, the queue of what the render node sends, with a thread
   of its own that sends it. This file owns why no device waits for the network,
   and why small messages go between the pieces of a film.

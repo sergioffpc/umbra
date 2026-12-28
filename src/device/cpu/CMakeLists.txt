@@ -33,6 +33,7 @@ umbra_add_module(
   device::pipeline
   render::backend::camera
   render::backend::density
+  render::backend::guiding
   render::backend::integrator
   render::backend::light
   render::backend::material

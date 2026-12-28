@@ -239,6 +239,14 @@ class Lambert {
     };
   }
 
+  // Whether the BSDF has a delta lobe, which sends light from one direction
+  // only. Lambert's has none: it sends light from every direction above the
+  // surface.
+  UMBRA_HOST_DEVICE [[nodiscard]] static constexpr bool HasDeltaLobe()
+      UMBRA_NONBLOCKING {
+    return false;
+  }
+
   // The normal that the BSDF is about. See normal_.
   UMBRA_HOST_DEVICE [[nodiscard]] const base::math::Normalf<Space>& normal()
       const UMBRA_NONBLOCKING UMBRA_LIFETIMEBOUND {

@@ -146,4 +146,25 @@ std::expected<std::vector<RenderProduct>, Error> ProductsOf(
   return std::move(converted->products);
 }
 
+std::expected<contract::product::PathGuiding, Error> PathGuidingOf(
+    const base::bridge::usd::SettingsPrim& settings) {
+  contract::product::AuthoredGuiding authored;
+  switch (settings.path_guiding.authored) {
+    case base::bridge::usd::Authored::kNo:
+      break;
+    case base::bridge::usd::Authored::kValue:
+      authored = {
+          .authored = contract::product::GuidingAuthored::kBool,
+          .value = settings.path_guiding.value == base::bridge::usd::Toggle::kOn
+                       ? contract::product::PathGuiding::kOn
+                       : contract::product::PathGuiding::kOff,
+      };
+      break;
+    case base::bridge::usd::Authored::kOtherType:
+      authored.authored = contract::product::GuidingAuthored::kOtherType;
+      break;
+  }
+  return contract::product::PathGuidingOf(authored, settings.path);
+}
+
 }  // namespace umbra::coordinator::run

@@ -56,6 +56,7 @@
 #include <vector>
 
 #include "checkpoints.h"
+#include "frame_learning.h"
 #include "frame_run.h"
 #include "frame_write.h"
 #include "members.h"
@@ -72,12 +73,14 @@
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/metric/peak_rss.h"
+#include "umbra/contract/pass/learning.h"
+#include "umbra/contract/product/image.h"
+#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/cluster_map.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
-#include "umbra/coordinator/run/product_progress.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -86,6 +89,33 @@
 
 namespace umbra::coordinator::run {
 namespace {
+
+// The cameras that a frame of `product_frames` learns through in the run of
+// `request`, and whether its display shows their small images.
+LearningCameras CamerasToLearn(
+    const RunRequest& request,
+    const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
+  std::vector<base::quantity::ProductIndex> products =
+      CamerasOf(product_frames);
+  std::vector<contract::product::PixelWindow> windows;
+  windows.reserve(products.size());
+  for (const base::quantity::ProductIndex index : products) {
+    const contract::product::RenderProduct& product =
+        product_frames.at(index.Position())->product;
+    windows.push_back(
+        contract::pass::LearningImage({
+                                          .resolution = product.resolution,
+                                          .window = product.window,
+                                      })
+            .window);
+  }
+  return {
+      .products = std::move(products),
+      .windows = std::move(windows),
+      .images = request.display != nullptr ? contract::pass::ImageUse::kDisplay
+                                           : contract::pass::ImageUse::kNone,
+  };
+}
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
@@ -129,6 +159,7 @@ void StopPhases(
 }  // namespace
 
 std::expected<RunFigures, Error> Run::Render() {
+  WarnIfNoneLearns(*request_, read_->guiding);
   RunFigures figures;
   for (const contract::film::ProductFilm& product_film : product_films_) {
     figures.film_bytes.push_back(product_film.reserved_bytes());
@@ -635,42 +666,58 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
     std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
     const FilmRelease& previous) {
   PendingReport pending = PendingOf(frame, product_frames);
-  BeginProgress(product_frames);
-  const network::protocol::FrameAnnouncement announced =
+  network::protocol::FrameAnnouncement announced =
       AnnouncementOf(frame, next, product_frames);
+  const GuidingOutcome guiding =
+      GuidingOf(*request_, read_->guiding.at(frame.Position()));
+  announced.guiding = guiding == GuidingOutcome::kGuided
+                          ? network::protocol::FrameGuiding::kGuided
+                          : network::protocol::FrameGuiding::kUnguided;
+  FrameLearning learning(frame, announced.time_code, guiding,
+                         CamerasToLearn(*request_, product_frames),
+                         request_->awaited);
   members_->SetCurrentFrame(frame);
   Announce(announced);
   FrameRun run(announced, *members_, product_frames,
-               {
-                   .product_films = &product_films_,
-                   .previous = &previous,
-                   .pace = &pace_,
-                   .cluster = request_->cluster,
-                   .awaited = &request_->awaited,
-                   .control = request_->control,
-                   .confirmation = confirmation_,
-                   .checkpoints = checkpoints_.get(),
-                   .book = &book_,
-                   .settle = &settle_,
-               },
-               request_->display);
+               SharesOf(previous, learning), request_->display);
   const auto ended = run.Run();
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
-  // The render phase starts at the frame's first commit, so that what comes
-  // before it, such as a render node's start, counts in the frame's time
-  // alone. A frame that no render node committed rendered nothing.
+  // The render phase starts at the frame's first commit, or once the
+  // learning phase has sent the field, so that what comes before it, such as
+  // a render node's start, counts in the frame's time alone. A frame that no
+  // render node committed rendered nothing.
   const std::optional<std::chrono::steady_clock::time_point> committed =
       run.first_committed();
-  pending.report.render = committed.has_value()
-                              ? std::chrono::steady_clock::now() - *committed
-                              : contract::metric::PhaseTime::zero();
+  pending.report.render =
+      committed.has_value()
+          ? std::chrono::steady_clock::now() -
+                std::max(*committed, learning.ended().value_or(*committed))
+          : contract::metric::PhaseTime::zero();
+  pending.report.guiding = learning.report();
   pending.report.render_nodes = run.Result();
   return FrameRan{
       .end = *ended,
       .why = run.abandoned(),
       .pending = std::move(pending),
+  };
+}
+
+FrameShares Run::SharesOf(const FilmRelease& previous,
+                          FrameLearning& learning) {
+  return {
+      .product_films = &product_films_,
+      .previous = &previous,
+      .pace = &pace_,
+      .cluster = request_->cluster,
+      .awaited = &request_->awaited,
+      .control = request_->control,
+      .confirmation = confirmation_,
+      .checkpoints = checkpoints_.get(),
+      .book = &book_,
+      .settle = &settle_,
+      .learning = &learning,
   };
 }
 
@@ -715,21 +762,6 @@ std::expected<void, Error> Run::Joined(RunFigures& figures) {
   figures.products.insert(figures.products.end(), written->begin(),
                           written->end());
   return {};
-}
-
-void Run::BeginProgress(
-    std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
-  for (const std::unique_ptr<ProductFrameState>& product_frame :
-       product_frames) {
-    product_frame->phase = std::make_unique<base::diagnostic::ProgressPhase>(
-        std::format("Rendering {}", product_frame->product.file), "spp",
-        product_frame->wanted.Value(), base::diagnostic::ProgressRate::kShown,
-        base::diagnostic::ProgressLine::kLater);
-    product_frame->progress = ProductProgress(product_frame->phase.get());
-    if (product_frame->resumed != nullptr) {
-      product_frame->progress.Resumed(product_frame->resumed->ranges.passes());
-    }
-  }
 }
 
 network::protocol::FrameAnnouncement Run::AnnouncementOf(

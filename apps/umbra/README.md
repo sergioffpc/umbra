@@ -23,6 +23,7 @@ first.
 - [Preparing a scene](#preparing-a-scene)
 - [Where a render writes](#where-a-render-writes)
 - [Choosing the devices](#choosing-the-devices)
+- [Path guiding](#path-guiding)
 - [Rendering a range of frames](#rendering-a-range-of-frames)
 - [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
@@ -305,6 +306,14 @@ The scene says what to render in prims of the types that OpenUSD's
   triangles. It is the longest that a triangle's edge may look from the
   camera, in pixels. umbra reads it on the render settings. The default is
   1.
+- **`umbra:pathGuiding`**: a `bool` that turns path guiding on or off.
+  umbra reads it on the render settings. When it is not authored, guiding is
+  on in a run on CPU devices, and off in a run on GPU devices, where a guided
+  pass costs more than it gains. Any other type is an error that names the
+  prim. A scene lit
+  straight by its lights gains little from guiding, and a scene whose light
+  comes in through a gap gains much (see
+  [Path guiding](#path-guiding)).
 
 What umbra renders:
 
@@ -500,6 +509,59 @@ progress lines. So the coordinator node writes for both, and shows each line
 of the render node above the progress lines. When stderr is not a terminal,
 and with `-q`, there are no progress lines to spoil, and both processes write
 on the same stderr.
+
+## Path guiding
+
+A path picks the direction of each bounce from the material alone. In a room
+lit through a small window, few bounces find the window, and the image is
+grainy. **Path guiding** learns, at the start of each frame, from which
+directions light reaches each part of the scene, and sends more bounces that
+way. The image converges to the same result, with less noise in each pass.
+
+A guided pass takes longer than an unguided one, since each bounce asks the
+field, and each frame waits for its learning phase. So guiding pays where it
+saves more noise than that time would: compare a render with it and one
+without, at equal time, and turn it off where it does not pay. A scene lit
+mostly by the sun or the sky, directly, gains least.
+
+What a frame learns is its **guiding field**. Each frame learns it in a
+**learning phase**, before any pass of its image:
+
+1. The coordinator node's own render node, the one that `umbra render`
+   starts on its machine, renders a small image through each camera of the
+   frame's products: 1 pixel in 16, 4 passes. Each bounce of its paths gives
+   a light sample.
+2. The coordinator node trains the field from the samples.
+3. The two steps run 3 times more, the paths guided by the field so far.
+4. The coordinator node sends the field to every render node, also to one
+   that joins later. Every pass of the frame renders with it.
+
+The phase has a progress line of its own, before those of the products, and
+its time is not in the render's. With `--display`, the viewer shows the small
+images first (see [Watching a render](#watching-a-render)). They go nowhere
+else: not into the images, the checkpoint or a file. `--to-pass` counts the passes of the image
+alone.
+
+A frame renders unguided:
+
+- when `umbra:pathGuiding` is false;
+- in a run on GPU devices, when `umbra:pathGuiding` is not authored. A guided
+  pass costs about 5 times an unguided one on a GPU, so a guided render has
+  more noise at equal time. umbra does not warn: the frame's report says why;
+- in a run with `--devices=none,cpu` or `--devices=none,gpu`, which has no
+  render node of its own to learn on. umbra warns once;
+- when the samples of the learning phase carry no light, as in a scene with no
+  light. umbra warns.
+
+A learning phase that fails ends the run with an error, as when the
+coordinator node's own render node is lost before the field is trained. The
+frames before keep their checkpoints and images, and `--resume` goes on from
+that frame. A suspend or a cancel during the phase works as it does during a
+frame, and the resumed frame learns again.
+
+Two runs of a stage on one machine give the same image, up to the rounding of
+floats, whatever their numbers of threads and of render nodes. On machines of
+other processors, the mean is the same, and the noise may differ.
 
 ## Rendering a range of frames
 
@@ -927,6 +989,16 @@ measured of it. The words of the lines are these:
   the start of a run make the target smaller than the time that later films
   took. Last comes the coordinator node's time for each film. The product's own
   `films` line counts the films of all the render nodes.
+- `learning`, and the `Guiding` block under the frame's phases: a guided
+  frame's learning phase (see [Path guiding](#path-guiding)). Its time is not
+  in the render's, so the passes per second of a guided frame compare with
+  those of an unguided one. The block says who traced the small images, how
+  long, and how many passes over every round and camera; how long the
+  training took, its rounds and its samples; and the field's regions, its
+  bytes, and the render nodes it went to. An unguided frame has one line,
+  with the reason: `Guiding: off, umbra:pathGuiding is false`. A run's
+  totals add a `learning` line, and say how many frames were guided:
+  `guided: 23 of 24 frames`.
 - `film wait` and `aside wait`: the time that the render node's devices
   waited for passes while a partial film of theirs was being sent. In a film
   wait, they had nothing to do. In an aside wait, a slow device had left the
@@ -1205,6 +1277,17 @@ instead.
 Each render product of each frame opens as an image in tev. The image takes
 the name of the product's file and the channels of its OpenEXR file, one
 layer per render var (`color`, `albedo`, `normal`, …).
+
+The first image of a guided frame is its small image, the one that the
+learning phase rendered at 1 pixel in 16 (see [Path guiding](#path-guiding)),
+enlarged to the size of the product: each of its pixels covers 4 × 4 pixels.
+It shows the whole frame, blocky and noisy, before any pass of the frame's own
+image. Each product shows the small image of its camera, in its color vars
+alone; the other vars stay black until the frame's own pixels arrive. The
+small image is shown after each round of the learning phase, with less noise
+each time. The frame's own pixels then replace it as they arrive, and
+none of it is left once every pixel has its samples. A frame without guiding
+has no such image, and a run without `--display` keeps no pixel of it.
 
 Each render node sends what it has rendered to the coordinator node from time
 to time, as a partial film. tev shows the image anew each time one arrives.

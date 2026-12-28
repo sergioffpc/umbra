@@ -26,13 +26,14 @@
 
 #include <optix.h>
 
-#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
 
 #include "launch.h"
+#include "learning_records.cuh"
+#include "optix_values.cuh"
 #include "paths.h"
 #include "umbra/base/bridge/optix/programs.h"
 #include "umbra/base/colorimetry/color.h"
@@ -46,6 +47,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
@@ -75,22 +77,6 @@ namespace integrator = render::backend::integrator;
 namespace light = render::backend::light;
 namespace spectrum = render::backend::spectrum;
 using base::math::World;
-
-// The components of `value`, a point, a vector or a direction, as CUDA's
-// float3, which OptiX's intrinsics take. Here a value leaves its type for
-// OptiX.
-template <typename Value>
-__device__ float3 Float3Of(const Value& value) {
-  return make_float3(value.x(), value.y(), value.z());
-}
-
-// `numbers`, from OptiX's intrinsics, as the point or vector Value of the
-// space that OptiX gives them in. Here a value comes back from OptiX into its
-// type.
-template <typename Value>
-__device__ Value ValueOf(float3 numbers) {
-  return Value(numbers.x, numbers.y, numbers.z);
-}
 
 // The array of T at `address` in the GPU's memory.
 template <typename T>
@@ -130,6 +116,17 @@ __device__ light::EmitterTable Emitters() {
                    arrays.infinite_count},
       .scene = arrays.scene,
   };
+}
+
+// The frame's guiding field, in the GPU's memory, or null for none.
+__device__ const render::backend::guiding::GuidingField* Field() {
+  return ArrayAt<const render::backend::guiding::GuidingField>(params.field);
+}
+
+// What a vertex reads of the scene: the lights, the spectral tables and the
+// frame's guiding field, if the device holds one.
+__device__ integrator::ShadingScene SceneOf() {
+  return {.lights = Emitters(), .tables = &Tables(), .field = Field()};
 }
 
 // The pixels of the data window.
@@ -243,7 +240,7 @@ enum class RayFate : std::uint8_t {
 // light of the infinite emitters it sees to its path. The ray carries its
 // time, so it meets a moving instance where it is at that time. It sees
 // every instance, and runs no any-hit program.
-__device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
+__device__ RayFate TraceRay(std::uint32_t path, std::uint32_t bounces) {
   const PathRay& ray = params.paths.rays[path];
   unsigned int slot = path;
   unsigned int met = 0;
@@ -274,6 +271,23 @@ __device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
                      Emitters(), ArrivingOf(path, bounces),
                      {.direction = ray.direction, .time = ray.time}, Tables()));
   return RayFate::kLeft;
+}
+
+// Traces the ray of `path`, after `bounces` bounces, as TraceRay does, and
+// tells where it ended. In a learning render, the record of the bounce
+// before the ray keeps the path's light before it, and how far the ray went.
+__device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
+  // The ray of a path that meets nothing adds the light it sees, so the
+  // record keeps the light from before the trace.
+  const spectrum::SampledSpectrum before = params.paths.light[path];
+  const RayFate fate = TraceRay(path, bounces);
+  EndRecord(params.learning, path, bounces, before,
+            integrator::LightDistance(
+                params.paths.rays[path].direction,
+                fate == RayFate::kMet
+                    ? std::optional(params.paths.hits[path].parameter)
+                    : std::nullopt));
+  return fate;
 }
 
 // What a path does at the hit its ray met.
@@ -342,7 +356,9 @@ __device__ void GoOn(std::uint32_t path, const integrator::Continuation& next) {
 // - A light adds its light to the path, which ends there.
 // - A surface writes the light of a point drawn on a light into the path's
 //   PendingLight, unless it is black. It draws the ray along which the path
-//   goes on, if it does.
+//   goes on, if it does. With a guiding field, the BSDF and the field draw
+//   that ray together (include/umbra/render/backend/integrator/guided_bsdf.h).
+//   In a learning render, the path keeps a record of the bounce.
 __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
   const PathArrays& paths = params.paths;
   const PathRay& ray = paths.rays[path];
@@ -361,8 +377,7 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
                   .ratios = integrator::RatiosAfter(paths.scatterings[path]),
               },
       },
-      paths.samplers[path], Emitters(), Tables(),
-      integrator::BounceCount(bounces));
+      paths.samplers[path], SceneOf(), integrator::BounceCount(bounces));
   Shaded shaded;
   if (!integrator::IsBlack(shading.direct.light)) {
     paths.pending[path] = {.ray = shading.direct.shadow_ray,
@@ -371,6 +386,7 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
   }
   if (shading.next.has_value()) {
     GoOn(path, *shading.next);
+    KeepBounce(params.learning, path, bounces, *shading.next);
     shaded.fate = PathFate::kGoesOn;
   }
   return shaded;
@@ -405,27 +421,6 @@ __device__ void TraceShadow(std::uint32_t path) {
   if (blocked == 0) {
     AddLight(path, pending.light);
   }
-}
-
-// The transform that carries what OptiX traverses to the world at the ray's
-// time. OptiX gives its 3×4 rows for column vectors. umbra's transform is
-// for row vectors, so its matrix is their transpose (rows.h).
-template <typename Space>
-__device__ base::math::Transformf<Space, World> ObjectToWorld() {
-  float rows[12];
-  optixGetObjectToWorldTransformMatrix(rows);
-  const std::array<float, 16> numbers{
-      rows[0], rows[4], rows[8],  0.0F,  //
-      rows[1], rows[5], rows[9],  0.0F,  //
-      rows[2], rows[6], rows[10], 0.0F,  //
-      rows[3], rows[7], rows[11], 1.0F,
-  };
-  return base::math::Transformf<Space, World>::FromRows(numbers);
-}
-
-// The world's direction of the current ray.
-__device__ base::math::Vectorf<World> RayDirection() {
-  return ValueOf<base::math::Vectorf<World>>(optixGetWorldRayDirection());
 }
 
 // Writes `hit` into the slot of the path whose ray met it, and tells the
@@ -557,6 +552,7 @@ extern "C" __global__ void __raygen__camera() {
       umbra::render::backend::spectrum::SampledSpectrum(1.0F);
   paths.scatterings[path] = {};
   paths.going[0][path] = path;
+  backend::StartRecords(params.learning, path);
 }
 
 // Stage 3: traces the ray of each path that goes on. Queues each path whose
@@ -670,6 +666,9 @@ extern "C" __global__ void __raygen__gather() {
     sums.Add(integrator::PathSampleOf(paths.light[path],
                                       paths.wavelengths[path],
                                       paths.first[path], backend::Tables()));
+    backend::KeepSamples(params.learning, static_cast<std::uint32_t>(path),
+                         paths.light[path],
+                         backend::Control().tally.light_samples);
   }
   backend::FoldIntoFilm(sums, control.first + lead);
 }

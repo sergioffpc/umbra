@@ -1260,14 +1260,16 @@ void AwaitReceived(const transport::Link& link,
 class OpenedBy {
  public:
   OpenedBy(transport::Link& link, StageOpener open, std::stop_token leave = {},
-           protocol::Clock silence = protocol::SteadyClock())
+           protocol::Clock silence = protocol::SteadyClock(),
+           protocol::NodeOrigin origin = protocol::NodeOrigin::kJoined)
       : thread_([this, &link, open = std::move(open), leave = std::move(leave),
-                 silence = std::move(silence)] {
+                 silence = std::move(silence), origin] {
           end_ =
               ServeRun(link,
                        {.devices = {{.name = "cpu0",
                                      .kind = contract::metric::DeviceKind::kCpu,
-                                     .memory_bytes = base::quantity::Bytes()}}},
+                                     .memory_bytes = base::quantity::Bytes()}},
+                        .origin = origin},
                        open, protocol::SteadyClock(), leave, silence);
         }) {}
 
@@ -1358,6 +1360,43 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
                              protocol::Refusal{.reason = "another $OCIO"})
                   .has_value());
   EXPECT_EQ(node.End(), RunEnd::kRefused);
+}
+
+// A render node says in its join how it came to the run. The render node that
+// the coordinator node's command started joins as forked, and one that
+// joined from the cluster as joined.
+TEST(RenderNodeTest, JoinsSayingHowItCameToTheRun) {
+  for (const protocol::NodeOrigin origin :
+       {protocol::NodeOrigin::kJoined, protocol::NodeOrigin::kForked}) {
+    transport::ConnectionPair pair = transport::MakeConnectionPair();
+    transport::Link link{
+        .render_node = base::identity::RenderNodeId{2},
+        .peer = {},
+        .host = base::identity::HostName("render-02"),
+        .control = std::move(pair.render_node),
+    };
+    OpenedBy node(
+        link,
+        [](std::string_view, std::string_view, contract::pass::ProductPasses&)
+            -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+          return std::make_unique<IdentifiedStage>(
+              contract::provenance::StageIdentity{});
+        },
+        {}, protocol::SteadyClock(), origin);
+    ASSERT_TRUE(
+        protocol::Send(*pair.coordinator_node, OneFrameRun()).has_value());
+
+    const Message join = FirstOf(*pair.coordinator_node);
+    ASSERT_EQ(join.kind, MessageKind::kReady);
+    const auto read = protocol::ReadReady(join.payload);
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_EQ(read->origin, origin);
+
+    ASSERT_TRUE(protocol::Send(*pair.coordinator_node,
+                               protocol::Refusal{.reason = "a test"})
+                    .has_value());
+    EXPECT_EQ(node.End(), RunEnd::kRefused);
+  }
 }
 
 // A run may end before it needs a render node: every frame may be far enough

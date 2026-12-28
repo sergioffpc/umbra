@@ -13,7 +13,7 @@ find_package(Imath 3.2 CONFIG REQUIRED)
 find_package(OpenQMC CONFIG REQUIRED)
 
 umbra_add_loadable_module(umbra_device_gpu_backend
-  SOURCES module.cc accel.cc device.cc held.cc instances.cc light.cc
+  SOURCES module.cc accel.cc device.cc field.cc held.cc instances.cc light.cc
           light_record.cc nvml.cc pipeline.cc prototype.cc render.cc rows.cc
           support.cc
           # The decision to refit or rebuild a prototype's GAS, the base
@@ -37,7 +37,7 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           base/machine base/math base/quantity contract/film contract/metric
           contract/pass contract/prim contract/product device/gpu device/memory
           device/pipeline render/backend/camera render/backend/density
-          render/backend/integrator render/backend/light
+          render/backend/guiding render/backend/integrator render/backend/light
           render/backend/material render/backend/pixel render/backend/sampler
           render/backend/spectrum
   LINK umbra::base::bridge::cuda umbra::base::bridge::optix Imath::Imath

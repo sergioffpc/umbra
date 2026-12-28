@@ -64,8 +64,10 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <vector>
 
+#include "field_lobes.h"
 #include "seeded_uniforms.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/math/direction.h"
@@ -73,9 +75,13 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/spectral_density.h"
+#include "umbra/render/backend/guiding/field_layout.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/direct_light.h"
+#include "umbra/render/backend/integrator/guided_bsdf.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/light/light_sampling.h"
 #include "umbra/render/backend/material/bsdf_sample.h"
@@ -115,6 +121,8 @@ class MixedLambert {
   }
 
   [[nodiscard]] const Normal& normal() const { return lambert_.normal(); }
+
+  [[nodiscard]] static constexpr bool HasDeltaLobe() { return false; }
 
   [[nodiscard]] Densities Density(const Direction& incoming,
                                   const Direction& outgoing) const {
@@ -468,6 +476,92 @@ TEST(IndirectLightTest, StaysUnbiasedWhereTheDensitiesDependOnTheWavelength) {
       },
       400000);
   EXPECT_GT(std::fabs(means.mean), 2.0 * kErrors * means.error);
+}
+
+// A guided bounce approaches the right answer too, whatever the field says
+// (include/umbra/render/backend/integrator/guided_bsdf.h). The BSDF is
+// MixedLambert, so the hero ratios matter as well. Each case gives every
+// vertex the same region, read in the world, and follows 100,000 paths in each
+// of the three ways:
+// - a narrow lobe, of κ 200, toward +Z. At most points of the wall it points
+//   into the wall, or far from where the wall sends light. So the field is
+//   wrong on purpose, and half its draws end the path;
+// - a mix of four lobes, from the whole sphere to κ 50, in other directions.
+TEST(IndirectLightTest, StaysUnbiasedWhenAFieldGuidesTheBounces) {
+  const auto toward = [](float x, float y, float z) {
+    return base::math::Normalized(Vector(x, y, z)).direction;
+  };
+  const std::array<std::vector<guiding::Lobe>, 2> fields = {
+      std::vector{testing::LobeOf(toward(0.0F, 0.0F, 1.0F), 200.0F, 1.0F)},
+      std::vector{
+          testing::LobeOf(toward(0.0F, 0.0F, 1.0F), 0.0F, 0.1F),
+          testing::LobeOf(toward(1.0F, 0.2F, 0.0F), 3.0F, 0.3F),
+          testing::LobeOf(toward(-0.3F, 1.0F, -0.5F), 20.0F, 0.4F),
+          testing::LobeOf(toward(0.2F, -0.4F, -1.0F), 50.0F, 0.2F),
+      },
+  };
+  for (const std::vector<guiding::Lobe>& lobes : fields) {
+    SCOPED_TRACE(lobes.size());
+    for (const Strategies strategies : kAllStrategies) {
+      SCOPED_TRACE(static_cast<int>(strategies));
+      std::mt19937 generator(11);
+      std::uniform_real_distribution<float> uniform(0.0F, 1.0F);
+      const Estimate estimate = IntegratingSphere(
+          strategies,
+          [&](const Spectrum& albedo, const Normal& normal,
+              const Lanes& shares) {
+            return GuidedBsdf<MixedLambert>(
+                MixedLambert(albedo, normal, shares),
+                guiding::ChosenRegion(lobes, Point(), Point(),
+                                      guiding::Parallax::kFixed),
+                base::quantity::Fraction(uniform(generator)));
+          },
+          100000);
+      EXPECT_NEAR(estimate.mean, 0.0, kErrors * estimate.error);
+    }
+  }
+}
+
+// Russian roulette judges a guided bounce by the β that the material alone
+// would give its direction (include/umbra/render/backend/integrator/
+// guided_bsdf.h). The case is a matte surface of albedo 0.8, facing up, after
+// two bounces, with β = 1. The field's one lobe, of κ 100, points straight up,
+// and the field draws the direction. The mix's density there is about 8, so
+// the path's β after the bounce is about 0.03. The material alone gives that
+// direction β = 0.8, its albedo, so the path goes on with the chance 0.8, and
+// its β is divided by 0.8. The roulette's number is 0.5: the path goes on.
+TEST(IndirectLightTest, JudgesAGuidedBounceAsTheMaterialsOwn) {
+  const Normal up = Normal::Along({0.0F, 0.0F, 1.0F});
+  const Direction outgoing =
+      base::math::Normalized(Vector(0.0F, 0.3F, 1.0F)).direction;
+  const material::Lambert<base::math::World> matte(Spectrum(0.8F), up);
+  const std::vector<guiding::Lobe> lobes = {testing::LobeOf(
+      Direction::FromUnit(Vector(0.0F, 0.0F, 1.0F)), 100.0F, 1.0F)};
+  const GuidedBsdf<material::Lambert<base::math::World>> guided(
+      matte,
+      guiding::ChosenRegion(lobes, Point(), Point(), guiding::Parallax::kFixed),
+      base::quantity::Fraction(0.0F));
+  const base::math::Point2f<base::math::UnitSquare> numbers(0.5F, 0.5F);
+  const std::optional<material::BsdfSample<base::math::World>> drawn =
+      guided.Sample(outgoing, numbers);
+  ASSERT_TRUE(drawn.has_value());
+  const float mixed = drawn->density.Visit(
+      [](const Densities& densities) {
+        return std::get<0>(densities.Lanes()).Value();
+      },
+      [](density::Delta /*delta*/) { return 0.0F; });
+  ASSERT_GT(mixed, 4.0F);
+
+  const std::optional<Continuation> next = ContinuePath(
+      VertexAt(Point(), up, outgoing, spectrum::SampleWavelengths(0.5F),
+               PathWeight{}),
+      guided, {.direction = numbers, .roulette = 0.5F}, BounceCount(2));
+
+  ASSERT_TRUE(next.has_value());
+  const float expected = 0.8F / kPi * drawn->cosine / mixed / 0.8F;
+  for (const float lane : next->bounce.path.throughput.Lanes()) {
+    EXPECT_NEAR(lane, expected, 1e-5F * expected);
+  }
 }
 
 // A white disk inside the shining sphere looks exactly as bright as the wall: a

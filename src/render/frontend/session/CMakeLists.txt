@@ -11,11 +11,13 @@ umbra_add_module(
   SOURCES
   device_lines.cc
   frames_in_progress.cc
+  learning_render.cc
   render_plan.cc
   render_task.cc
   session.cc
   sync_lines.cc
   DEPENDS
+  base::bridge::openpgl
   base::bridge::usd
   base::core
   base::diagnostic
@@ -27,6 +29,7 @@ umbra_add_module(
   contract::product
   contract::provenance
   device::pipeline
+  render::backend::guiding
   render::frontend::commit
   render::frontend::delegate
   render::frontend::ies

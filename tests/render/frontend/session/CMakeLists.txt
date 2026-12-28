@@ -11,6 +11,7 @@ umbra_add_test(
   umbra_render_frontend_session_tests
   SOURCES
   frames_in_progress_test.cc
+  learning_render_test.cc
   render_settings_reader_test.cc
   session_test.cc
   stage_render.cc

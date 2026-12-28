@@ -33,8 +33,9 @@ there.
   (`include/umbra/contract/film/product_film.h`);
 - `core`, `quantity`, `identity`, `diagnostic`, `machine`, `thread` and `math`,
   of `base`;
-- `bridge::usd`, to read the scene, `bridge::json`, for the report, and
-  `bridge::oiio`, for the name of the compression that the report gives.
+- `bridge::usd`, to read the scene, `bridge::json`, for the report,
+  `bridge::oiio`, for the name of the compression that the report gives, and
+  `bridge::openpgl`, to train the guiding field.
 
 The coordinator node reads the scene through the `Scene` of `bridge::usd`,
 which keeps OpenUSD's headers inside the bridge. So the module is built without
@@ -80,7 +81,15 @@ They are in `src/coordinator/run/`.
   - `frame_run.h`: `FrameRun` runs one frame, in rounds. Each round acts on at
     most one event from the render nodes.
   - `frame_passes.h`: `FramePasses` hands out the passes of a frame, and adds up
-    the results.
+    the results. It holds the block requests of a guided frame until its field
+    has gone out. It shows the small images of the learning phase on the
+    display until the frame's own pixels replace them.
+  - `frame_learning.h`: `FrameLearning` runs a guided frame's learning phase:
+    it asks the own render node for each round, trains the field on a thread
+    of its own, and sends it to every render node. In a run with a display, it
+    puts the small images that the own render node sends back together.
+  - `guiding_report.h`: the summary line and the stats object of a frame's
+    learning phase.
   - `frame_measures.h`: `FrameMeasures` measures how fast each render node is,
     and what its results cost to receive.
   - `frame_write.h`: `FrameWrite` denoises and writes a frame on a thread of its

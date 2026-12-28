@@ -216,7 +216,7 @@ How the devices render:
 | CPU and GPU devices run their own execution strategy, and share the math ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
 | Densities are typed by their measure ([ADR 0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density says how likely a random sample is to fall around a place, per steradian, per square meter or per nanometer. The type of a density says which. So comparing two densities of different measures does not compile (`include/umbra/render/backend/density/density.h`). |
 | Films count samples per pixel, and each var folds by its kind ([ADR 0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | A film holds the mean of each pixel's samples. Every film starts with a plane of counts: how many samples each pixel's mean holds. The counts weigh the pixels when two films join (**Films**, below). |
-| oneTBB is the one thread pool ([ADR 0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the sync, OpenImageIO and Open Image Denoise share it. |
+| oneTBB is the one thread pool ([ADR 0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the sync, OpenImageIO, Open Image Denoise and the training of Open PGL share it. |
 
 How a run is directed:
 
@@ -492,8 +492,9 @@ the graph against these rules:
 - A module of `base` other than a bridge reaches no bridge. `math` depends on
   Imath, `core` and `quantity` alone
   ([ADR 0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)).
-- A bridge depends on modules of `base` alone. `bridge::embree` and
-  `bridge::optix` depend on `math`, whose typed values they convert.
+- A bridge depends on modules of `base` alone. `bridge::embree`,
+  `bridge::openpgl` and `bridge::optix` depend on `math`, whose typed values
+  they convert.
 - The render frontend and `network` do not depend on each other.
   `apps/umbra` joins them (`apps/umbra/node_stage.h`).
 - Only tests and benchmarks reach code that exists for the tests.
@@ -600,10 +601,11 @@ its headers. In the order of the drawing:
 | `render/backend/pixel` | Where in a pixel each sample lands, and how a batch of samples goes into the device film. | [src/render/backend/pixel/README.md](../src/render/backend/pixel/README.md) |
 | `render/backend/light` | The lights: where a ray meets one, how a point on one is drawn, how much light it sends, and how often it is chosen. The table of the lights is made by host code, at each commit. | [src/render/backend/light/README.md](../src/render/backend/light/README.md) |
 | `render/backend/material` | How a surface scatters light. It finds the one base color of a material network, at each commit, and holds the BSDF of a matte surface, which shades every surface. | [src/render/backend/material/README.md](../src/render/backend/material/README.md) |
-| `render/backend/integrator` | How a path becomes light: the light at each of its vertices, how it goes on, and what it carries. It uses every other module of the render backend. | [src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md) |
+| `render/backend/guiding` | The reader of a guiding field, which Open PGL trains: the region of a point, the density of a direction there, and a direction drawn from it. Host code checks the field's bytes once, before any device reads them. It stands on no bridge. | [src/render/backend/guiding/README.md](../src/render/backend/guiding/README.md) |
+| `render/backend/integrator` | How a path becomes light: the light at each of its vertices, how it goes on, and what it carries. A guiding field and the material draw a bounce together, weighed by the density of their mix. It uses every other module of the render backend. | [src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md) |
 | `device/validation` | The change set check. It finds a change set that does not fit what the devices hold, and names the prim. The committer runs it when the `device` component logs at debug level. | [src/device/validation/README.md](../src/device/validation/README.md) |
 | `device/memory` | What a device keeps from one commit to the next ([ADR 0013](adr/0013-devices-render-from-their-own-memory.md)): its prims by id, how a change set applies to them, and whether a mesh's acceleration structure is kept, refitted or rebuilt. | [src/device/memory/README.md](../src/device/memory/README.md) |
-| `device/pipeline` | The `Device` interface, and the frame pipeline: the host threads that take each device from product to product and from frame to frame. | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
+| `device/pipeline` | The `Device` interface, and the frame pipeline: the host threads that take each device from product to product and from frame to frame. Between a frame's commit and its products, a device may take the frame's guiding field. | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node. It finds what rays meet with Embree, in the node's memory, and renders on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX. It also reads each GPU's memory, slowdown and load from NVML, and renders on a machine without NVML too. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
@@ -762,6 +764,16 @@ image that it computes there too, in its **device film**:
 - The device hands its film over between two batches, never within one. It does
   so when a partial film is due, before it waits for passes, and after its last
   batch of the product (`include/umbra/contract/film/host_film.h`).
+- Between its commit and its first product, a device may take the frame's
+  **guiding field**, which says from which directions light reaches each part of
+  the scene (`Device::Guide`). A CPU device copies it into its node's memory, and
+  a GPU device into the GPU's. Each counts it with its film, and keeps it fixed
+  until the next commit drops it. The frame pipeline asks for the field after the commit
+  is counted, so a device may wait for it while the host syncs the next frame
+  (`ProductEvents::Guide`). The render frontend's learning render
+  (`src/render/frontend/session/learning_render.h`) answers it: it traces the
+  frame's learning phase on the devices that the render node's guidance asks
+  for (`Device::Learn`), then hands each device the frame's field, or none.
 
 **The film** (`include/umbra/contract/film/film_layout.h`) holds the mean of
 each pixel's samples, and how many they are. Its first plane is the count
@@ -808,7 +820,12 @@ one step, a **wavefront stage**, before the next:
    the path. Where a ray meets a surface, choose a point on a light, and
    compute how much of its light the surface sends on. Then draw the direction
    in which the path goes on, unless Russian roulette ends it, a random draw
-   that stops paths of little light.
+   that stops paths of little light. On a device that holds a guiding
+   field, half of these directions come from the field, times the cosine with
+   the surface's normal, and half from the material. Both the light and the
+   direction are weighed by the density of that mix, and roulette judges the
+   path by the light that the material alone would give it
+   (`include/umbra/render/backend/integrator/guided_bsdf.h`).
 4. *Shadow*: add the light chosen in stage 3 where nothing stands between the
    surface and the light.
 5. *Gather*: add each path's sample to its pixel: its light, and what its
@@ -2159,6 +2176,16 @@ The two exchange few things:
    kFrame: the products of N      ────►  commit N on each device;
                                            sync N+1 meanwhile
                                   ◄────  kCommitted: the devices that fit
+   a guided frame, with the own
+   render node only:
+   kLearn: round 0, the cameras   ────►  trace the small images
+                                  ◄────  kSmallImage … : with a display
+                                  ◄────  kSamples … : light samples
+   train; kField … ; kLearn: 1    ────►  trace again, guided
+                                  ◄────  kSamples …
+   … up to the last round
+   train; kField … to every
+     render node                  ────►  hold the field
                                   ◄────  kBlockRequest: more passes
    kBlock: passes, and T          ────►  render them
                                   ◄────  kFilmReady: a partial film is due
@@ -2179,6 +2206,22 @@ The two exchange few things:
 
 A name such as `kRun` is a kind of message. The exchange from
 `kBlockRequest` to `kFilmChunk` repeats until the frame has every pass.
+
+**A guided frame** starts with a learning phase
+(`include/umbra/contract/pass/learning.h`). The render node that `umbra render`
+forks joins marked as the coordinator node's own (`NodeOrigin::kForked`), and
+it alone traces. The coordinator node holds every block request of the frame
+until the field has gone out, so every pass renders with the same field. It
+trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
+through the Open PGL bridge), and needs no scene for it. Samples and fields
+cross in chunks of 256 KiB, so a slow link sees signs of life
+(`include/umbra/network/protocol/learning_messages.h`). In a run with a
+display, the own render node also sends each camera's small image after each
+round, and the coordinator node shows it, enlarged, in the pixels that no
+partial film has reached yet (`src/coordinator/run/film_display.h`). It goes
+into no film. A render node that joins later gets the field after the frame's
+announcement. A failed learning
+phase ends the run; a suspend or a cancel stops it as it stops a frame.
 `include/umbra/network/protocol/protocol.h` owns the messages. [Level 2: a
 coordinator node and its render
 nodes](#level-2-a-coordinator-node-and-its-render-nodes) tells what each side
@@ -3253,6 +3296,7 @@ render backend, on which the devices stand ([ADR
 | Where a sample lands in its pixel, and how it joins the film | `pixel` |
 | The lights, and the points drawn on them | `light` |
 | How a matte surface scatters light | `material` |
+| Which ways light comes from, as a guiding field says | `guiding` |
 | The light that a path finds, and how the path goes on | `integrator` |
 
 `math`, `colorimetry`, the typed numbers of `quantity` and the layout of a
@@ -3283,6 +3327,17 @@ The number is the run's own, and the first frame of every run is number 0. So
 the first frames of two runs draw the same samples. Two tasks of a penumbra
 job are such runs, of one frame each by default. One frame rendered by two
 runs over different frames may draw other samples.
+
+**The guiding field.** A guided frame's field depends on the stage and the
+frame alone. The units of a learning round, bands of rows of a camera's small
+image and a pass, are taken from one counter, and each unit's samples are
+drawn by its pixels and pass alone. So the samples are the same, whatever the
+number of devices that trace them, and Open PGL trains the same field from the
+same samples, whatever their order and its threads. Every render node renders
+every pass with that field. A difference in rounding moves the samples of
+paths that pass close to a light, and the field moves with them, so two
+processors of other models may learn slightly different fields: the mean of
+their images is the same, and the noise may differ.
 
 **The history.** What a session rendered before does not change a frame. A
 render node may join at frame 3, and renders it as one that has rendered

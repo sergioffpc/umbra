@@ -33,24 +33,39 @@
 //   (src/device/cpu/trace.h). A ray must meet the same thing both ways.
 // - A wide ground seen from above. Each path meets the ground once and goes on
 //   to the sky, so the number of rays that the device counts is known.
+// - A box lit through a small opening, with a guiding field
+//   (include/umbra/render/backend/integrator/guided_bsdf.h) that Open PGL
+//   trained toward the opening, and one that points away from the light on
+//   purpose. Each guided image has the mean of the unguided one, within the
+//   noise that the tests state. A field whose box lies elsewhere has nothing
+//   to say, and leaves the image as it is unguided, within rounding.
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <format>
 #include <numbers>
+#include <random>
 #include <span>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "form_factors.h"
 #include "spectral_noise.h"
 #include "umbra/base/bridge/embree/embree.h"
+#include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/direction.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
@@ -59,6 +74,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
@@ -66,6 +82,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/material/base_color.h"
 #include "umbra/render/backend/spectrum/uplift.h"
 
@@ -182,6 +199,30 @@ class Stage {
                   unrecorded);
   }
 
+  // Render, with the device guided by `field`, a guiding field that the
+  // device copies after its commit, and with the samples of the frame
+  // numbered `frame`.
+  [[nodiscard]] std::vector<float> RenderGuided(
+      const View& view, std::int32_t side, std::uint32_t samples,
+      const render::backend::guiding::FieldArrays& field,
+      std::uint32_t frame = 0) const {
+    contract::pass::BatchLog unrecorded;
+    return Render(
+        view,
+        {.side = side, .samples = samples, .frame = frame, .field = &field},
+        kImageTileSize.x(), unrecorded);
+  }
+
+  // Render, with the samples of the frame numbered `frame`.
+  [[nodiscard]] std::vector<float> RenderFrame(const View& view,
+                                               std::int32_t side,
+                                               std::uint32_t samples,
+                                               std::uint32_t frame) const {
+    contract::pass::BatchLog unrecorded;
+    return Render(view, {.side = side, .samples = samples, .frame = frame},
+                  kImageTileSize.x(), unrecorded);
+  }
+
   // The rays a device traces to render the image of `side` pixels a side
   // that Render renders, with `samples` samples per pixel.
   [[nodiscard]] contract::pass::RayCounts RaysOf(const View& view,
@@ -194,27 +235,94 @@ class Stage {
     return log.rays();
   }
 
+  // The light samples of `passes` passes of a learning phase, through a
+  // square image of `side` pixels seen from `view`. The device's image tiles
+  // are `image_tile_size` pixels a side.
+  [[nodiscard]] std::vector<contract::pass::LightSample> Learn(
+      const View& view, std::int32_t side, std::uint32_t passes,
+      std::int32_t image_tile_size = kImageTileSize.x()) const {
+    CpuDevice device(base::identity::NumaNode{0},
+                     {image_tile_size, image_tile_size});
+    const auto committed = device.Commit(ChangesOf(view));
+    EXPECT_TRUE(committed.has_value()) << committed.error().message();
+    const contract::product::FrameParameters frame{
+        .number = base::quantity::FrameIndex(0),
+        .shutter = {},
+        .camera = contract::prim::CameraId{0},
+        .image = {.resolution = {side, side},
+                  .window = {.first = {0, 0}, .end = {side, side}}},
+        .samples_per_pixel = base::quantity::SampleCount(passes),
+        .vars = {},
+    };
+    auto samples = device.Learn(frame,
+                                {.first = contract::pass::kLearningFirstPass,
+                                 .end = contract::pass::kLearningFirstPass +
+                                        base::quantity::PassCount(passes)},
+                                {});
+    EXPECT_TRUE(samples.has_value()) << samples.error().message();
+    return samples.value_or(std::vector<contract::pass::LightSample>());
+  }
+
+  // The X, Y and Z of every pixel of a square image of `side` pixels, seen
+  // from `view`, as a learning trace of its pass 0 leaves them in its film.
+  [[nodiscard]] std::vector<float> LearnColor(const View& view,
+                                              std::int32_t side) const {
+    CpuDevice device(base::identity::NumaNode{0}, kImageTileSize);
+    const auto committed = device.Commit(ChangesOf(view));
+    EXPECT_TRUE(committed.has_value()) << committed.error().message();
+    const auto pixels =
+        static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
+    const std::array vars = {
+        contract::product::FilmVar{
+            .source = contract::product::VarSource::kColor,
+            .pixels = {},
+            .channels = base::quantity::ChannelCount(3),
+        },
+    };
+    const contract::product::FrameParameters frame{
+        .number = base::quantity::FrameIndex(0),
+        .shutter = {},
+        .camera = contract::prim::CameraId{0},
+        .image = {.resolution = {side, side},
+                  .window = {.first = {0, 0}, .end = {side, side}}},
+        .samples_per_pixel = base::quantity::SampleCount(1),
+        .vars = vars,
+    };
+    // The film: the count plane, then the color plane.
+    std::vector<float> film(pixels + (3 * pixels), -1.0F);
+    const auto samples = device.Learn(frame,
+                                      {.first = base::quantity::PassIndex(0),
+                                       .end = base::quantity::PassIndex(1)},
+                                      film);
+    EXPECT_TRUE(samples.has_value()) << samples.error().message();
+    EXPECT_THAT(std::span(film).first(pixels), testing::Each(1.0F));
+    return {film.begin() + static_cast<std::ptrdiff_t>(pixels), film.end()};
+  }
+
  private:
-  // A square image: its pixels a side, and its samples per pixel.
+  // A square image: its pixels a side, its samples per pixel, the number of
+  // its frame, and the guiding field of the frame, or none.
   struct Image {
     std::int32_t side = 0;
     std::uint32_t samples = 0;
+    std::uint32_t frame = 0;
+    const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field = nullptr;
   };
 
   // Render, with the device's batches counted into `log`.
-  [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
-                                          std::int32_t image_tile_size,
-                                          contract::pass::BatchLog& log) const {
-    const std::array camera_to_world = {
+  // The change set of the stage, with a camera placed by `view`. It views
+  // the camera that `cameras_` holds, which it overwrites.
+  [[nodiscard]] contract::prim::ChangeSet ChangesOf(const View& view) const {
+    camera_to_world_ = {
         base::math::Transformd<base::math::Camera, base::math::World>() *
             view.placed * world_,
     };
-    const std::array cameras = {
+    cameras_ = {
         contract::prim::Camera{
             .id = contract::prim::CameraId{0},
             .path = "/camera",
             .projection = contract::prim::Projection::kPerspective,
-            .camera_to_world = camera_to_world,
+            .camera_to_world = camera_to_world_,
             .focal_length = Meters(1.0),
             .aperture = {Meters(view.aperture), Meters(view.aperture)},
             .aperture_offset = {},
@@ -236,11 +344,20 @@ class Stage {
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
-    changes.cameras.added = cameras;
+    changes.cameras.added = cameras_;
+    return changes;
+  }
+
+  [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
+                                          std::int32_t image_tile_size,
+                                          contract::pass::BatchLog& log) const {
     CpuDevice device(base::identity::NumaNode{0},
                      {image_tile_size, image_tile_size});
-    const auto committed = device.Commit(changes);
+    const auto committed = device.Commit(ChangesOf(view));
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
+    if (image.field != nullptr) {
+      EXPECT_TRUE(device.Guide(image.field).has_value());
+    }
     return RenderFilm(device, image, log);
   }
 
@@ -277,6 +394,7 @@ class Stage {
         },
     };
     const contract::product::FrameParameters frame{
+        .number = base::quantity::FrameIndex(image.frame),
         .shutter = {},
         .camera = contract::prim::CameraId{0},
         .image =
@@ -319,6 +437,11 @@ class Stage {
 
   // What places the whole stage in the world.
   InWorld world_;
+  // The camera of the last change set, and where it is.
+  mutable std::array<
+      base::math::Transformd<base::math::Camera, base::math::World>, 1>
+      camera_to_world_;
+  mutable std::array<contract::prim::Camera, 1> cameras_;
   // The arrays live in deques, whose items stay where they are as more are
   // added.
   std::deque<Square> squares_;
@@ -702,6 +825,356 @@ TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
     EXPECT_THAT(stage.Render(view, kSide, 1, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), alone));
   }
+}
+
+// A box lit through a small opening. Its floor is the square from −1 to 1
+// along X and Y. Its ceiling, 1 m above, has an opening of 0.2 m × 0.2 m at
+// its middle, and its sides are open. The disk light lies 1 m above the
+// ceiling. The light reaches the box only through the opening, and leaves it
+// by the sides.
+void AddBoxWithAnOpening(Stage& stage) {
+  stage.AddSquare(InWorld());
+  constexpr double kHalf = 0.1;
+  constexpr double kWide = (1.0 - kHalf) / 2.0;
+  for (const double side : {-1.0, 1.0}) {
+    stage.AddSquare(InWorld::Scaling(kWide, 1.0, 1.0) *
+                    InWorld::Translation(side * (kHalf + kWide), 0.0, 1.0));
+    stage.AddSquare(InWorld::Scaling(kHalf, kWide, 1.0) *
+                    InWorld::Translation(0.0, side * (kHalf + kWide), 1.0));
+  }
+  AddDisk(stage);
+}
+
+// The camera 0.1 m under the ceiling, looking down at the middle of the floor.
+View UnderTheCeiling() {
+  return {.placed = InWorld::Translation(0.0, 0.0, 0.9), .aperture = 1.0};
+}
+
+namespace openpgl = base::bridge::openpgl;
+
+// Where the light of a field's training samples comes from.
+enum class Lean : std::uint8_t {
+  // From the opening, as in the box.
+  kTowardTheOpening,
+  // From a low angle on the side away from the opening, where the box has no
+  // light: a field that points away from the light on purpose.
+  kAwayFromTheLight,
+};
+
+// `count` samples on the floor of the box, drawn with `seed`. Half of them
+// come from where `lean` says, with a light of 1, and half from directions
+// drawn evenly over the half sphere above the floor, with a light of 0.01.
+// Each claims the density of directions drawn evenly over the half sphere.
+std::vector<openpgl::Sample> FloorSamples(std::size_t count, unsigned seed,
+                                          Lean lean) {
+  std::mt19937 generator(seed);
+  std::uniform_real_distribution<float> uniform(0.0F, 1.0F);
+  constexpr float kHalfSphere = 1.0F / (2.0F * std::numbers::pi_v<float>);
+  std::vector<openpgl::Sample> samples;
+  samples.reserve(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    const base::math::Pointf<base::math::World> point(
+        (2.0F * uniform(generator)) - 1.0F, (2.0F * uniform(generator)) - 1.0F,
+        0.0F);
+    base::math::Vectorf<base::math::World> toward;
+    float light = 1.0F;
+    if (index % 2 == 1) {
+      const float height = uniform(generator);
+      const float ring = std::sqrt(1.0F - (height * height));
+      const float angle = 2.0F * std::numbers::pi_v<float> * uniform(generator);
+      toward = {ring * std::cos(angle), ring * std::sin(angle), height};
+      light = 0.01F;
+    } else if (lean == Lean::kTowardTheOpening) {
+      toward = base::math::Pointf<base::math::World>(
+                   (0.2F * uniform(generator)) - 0.1F,
+                   (0.2F * uniform(generator)) - 0.1F, 1.0F) -
+               point;
+    } else {
+      toward = {point.x() + 0.5F, point.y(), 0.2F};
+    }
+    const base::math::Normalization<base::math::World, float> normalized =
+        base::math::Normalized(toward);
+    samples.push_back({
+        .position = point,
+        .direction = normalized.direction,
+        .light = light,
+        .density = kHalfSphere,
+        .distance = base::quantity::Meters<float>(1.0F),
+    });
+  }
+  return samples;
+}
+
+// The field of the box, trained by Open PGL through its bridge in two rounds
+// of 50,000 FloorSamples that lean as `lean` says. The samples and the field's
+// box are those of the box with the opening, moved by `shift`.
+render::backend::guiding::FieldArrays TrainedField(
+    Lean lean, const base::math::Vectorf<base::math::World>& shift = {}) {
+  auto field = openpgl::Field::Create(
+      {base::math::Pointf<base::math::World>(-1.0F, -1.0F, 0.0F) + shift,
+       base::math::Pointf<base::math::World>(1.0F, 1.0F, 1.0F) + shift});
+  EXPECT_TRUE(field.has_value()) << field.error().message();
+  for (const unsigned seed : {1U, 2U}) {
+    std::vector<openpgl::Sample> samples = FloorSamples(50'000, seed, lean);
+    for (openpgl::Sample& sample : samples) {
+      sample.position = sample.position + shift;
+    }
+    const auto trained = field->Train(samples);
+    EXPECT_TRUE(trained.has_value()) << trained.error().message();
+  }
+  const auto bytes = field->Export();
+  EXPECT_TRUE(bytes.has_value()) << bytes.error().message();
+  auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, openpgl::kLargestKappa);
+  EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
+  return std::move(*arrays);
+}
+
+// What MatchesTheUnguidedMean found, over the frames.
+struct MeanMatch {
+  // The mean luminance of the unguided and of the guided images.
+  double unguided = 0.0;
+  double guided = 0.0;
+  // The mean of the differences between the two, frame by frame, and its
+  // standard error.
+  double difference = 0.0;
+  double error = 0.0;
+};
+
+// The images of the box with the opening, unguided and guided by `field`, in
+// kMeanFrames frames of 32 × 32 pixels and 32 samples. Each frame draws other
+// random numbers, so the difference between the means of its two images is
+// one estimate of the bias, independent of the others. The standard error of
+// their mean comes from their spread. The two images of a frame share most of
+// their random numbers, so the difference is far less noisy than either
+// image.
+constexpr int kMeanFrames = 16;
+
+MeanMatch MatchesTheUnguidedMean(
+    const render::backend::guiding::FieldArrays& field) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  std::vector<double> differences;
+  MeanMatch match;
+  for (std::uint32_t frame = 0; frame < kMeanFrames; ++frame) {
+    const std::vector<float> unguided =
+        stage.RenderFrame(UnderTheCeiling(), 32, 32, frame);
+    const std::vector<float> guided =
+        stage.RenderGuided(UnderTheCeiling(), 32, 32, field, frame);
+    EXPECT_NE(guided, unguided);
+    const double plain = MeanOf(LuminancesOf(unguided));
+    const double led = MeanOf(LuminancesOf(guided));
+    match.unguided += plain / kMeanFrames;
+    match.guided += led / kMeanFrames;
+    differences.push_back(led - plain);
+  }
+  match.difference = MeanOf(differences);
+  double squares = 0.0;
+  for (const double difference : differences) {
+    squares +=
+        (difference - match.difference) * (difference - match.difference);
+  }
+  match.error = std::sqrt(squares / (kMeanFrames - 1.0) / kMeanFrames);
+  ::testing::Test::RecordProperty("unguided_mean",
+                                  std::format("{:.4e}", match.unguided));
+  ::testing::Test::RecordProperty("guided_mean",
+                                  std::format("{:.4e}", match.guided));
+  ::testing::Test::RecordProperty("mean_difference",
+                                  std::format("{:.4e}", match.difference));
+  ::testing::Test::RecordProperty("standard_error",
+                                  std::format("{:.4e}", match.error));
+  return match;
+}
+
+// How many standard errors the mean difference may lie from 0. With 16 frames,
+// Student's t distribution says that a correct device lies farther by chance
+// in about one run of 6,000.
+constexpr double kMeanErrors = 5.0;
+
+// A guided image has the mean of an unguided one, in the box lit through a
+// small opening. The field learned where the light comes from: the opening.
+TEST_F(CpuPathTracerTest, KeepsTheMeanWhenGuidedThroughASmallOpening) {
+  const MeanMatch match =
+      MatchesTheUnguidedMean(TrainedField(Lean::kTowardTheOpening));
+  EXPECT_GT(match.unguided, 0.0);
+  EXPECT_NEAR(match.difference, 0.0, kMeanErrors * match.error);
+}
+
+// A field that points away from the light costs noise, and keeps the mean.
+// The case is the box with the opening, with a field that sends its bounces
+// low, away from the opening, where the box has no light.
+TEST_F(CpuPathTracerTest, KeepsTheMeanWhenAFieldPointsAwayFromTheLight) {
+  const MeanMatch match =
+      MatchesTheUnguidedMean(TrainedField(Lean::kAwayFromTheLight));
+  EXPECT_GT(match.unguided, 0.0);
+  EXPECT_NEAR(match.difference, 0.0, kMeanErrors * match.error);
+}
+
+// Where the field has nothing to say, the bounces draw from the BSDF alone,
+// along the paths of the unguided image. The two images then differ only by
+// rounding: each render folds its passes into the film in batches whose sizes
+// follow its own timing. That is a few parts in 10 million of these pixels,
+// which are about 1e-3, so 1e-8 holds them. A guided bounce would change them
+// by about 1e-4. The case is the box with the opening, with a field whose box
+// lies far from it.
+TEST_F(CpuPathTracerTest, IsTheUnguidedImageWhereTheFieldHasNothing) {
+  const render::backend::guiding::FieldArrays elsewhere =
+      TrainedField(Lean::kTowardTheOpening,
+                   base::math::Vectorf<base::math::World>(10.0F, 10.0F, 10.0F));
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  EXPECT_THAT(
+      stage.RenderGuided(UnderTheCeiling(), 16, 16, elsewhere),
+      testing::Pointwise(testing::FloatNear(1e-8F),
+                         stage.RenderFrame(UnderTheCeiling(), 16, 16, 0)));
+}
+
+// The light samples of `samples` in a fixed order, to compare two sets
+// whatever order the threads kept them in.
+std::vector<contract::pass::LightSample> Sorted(
+    std::vector<contract::pass::LightSample> samples) {
+  const auto key = [](const contract::pass::LightSample& sample) {
+    return std::tuple(sample.position.x(), sample.position.y(),
+                      sample.position.z(), sample.direction.x(),
+                      sample.direction.y(), sample.direction.z(), sample.light,
+                      sample.density, sample.distance.Value());
+  };
+  std::ranges::sort(samples, {}, key);
+  return samples;
+}
+
+// A learning phase keeps a sample of each bounce, with the light that came
+// back along its direction and how far that light came from. The case is the
+// wide ground under the disk light, 2 m above it, seen from above. A bounce
+// off the ground either meets the disk, 2 m up, or leaves by the sky, which
+// sends no light. So a sample with light lies 2 m below the disk along its
+// direction, and one that left by the sky has no light and an infinite
+// distance.
+TEST_F(CpuPathTracerTest, KeepsTheLightOfEachBounceAndWhereItCameFrom) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  AddDisk(stage);
+  constexpr std::int32_t kSide = 16;
+  constexpr std::uint32_t kPasses = 4;
+  const std::vector<contract::pass::LightSample> samples = stage.Learn(
+      {.placed = InWorld::Translation(0.0, 0.0, 1.5), .aperture = 1.0}, kSide,
+      kPasses);
+  ASSERT_FALSE(samples.empty());
+  EXPECT_LE(samples.size(),
+            kSide * kSide * kPasses * contract::pass::kMostSampledBounces);
+  std::size_t lit = 0;
+  std::size_t escaped = 0;
+  for (const contract::pass::LightSample& sample : samples) {
+    ASSERT_TRUE(contract::pass::IsLightSample(sample));
+    if (std::isinf(sample.distance.Value())) {
+      ++escaped;
+      EXPECT_EQ(sample.light, 0.0F);
+    } else if (sample.light > 0.0F) {
+      ++lit;
+      EXPECT_NEAR(sample.position.z() +
+                      (sample.distance.Value() * sample.direction.z()),
+                  2.0F, 1e-3F);
+    }
+  }
+  EXPECT_GT(lit, 0U);
+  EXPECT_GT(escaped, 0U);
+}
+
+// A path keeps a light sample of each of its first kMostSampledBounces
+// bounces, and none of the later ones. So a learning render keeps at most
+// that many samples of each path: the room that every device makes for them
+// (render::backend::integrator::LightSampleRoom). The case is a closed box of
+// white walls, which send back all of the light, around a small disk light:
+// most paths bounce far more often than that before they meet the light.
+TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
+  Stage stage;
+  for (const InWorld& turn : {
+           InWorld(),
+           Turn(kPi, 0.0),
+           Turn(kPi / 2.0, 0.0),
+           Turn(-kPi / 2.0, 0.0),
+           Turn(0.0, kPi / 2.0),
+           Turn(0.0, -kPi / 2.0),
+       }) {
+    stage.AddSquare(InWorld::Translation(0.0, 0.0, 1.0) * turn, 0.0F,
+                    Look::kWhite);
+  }
+  stage.AddLight(contract::prim::Light::Disk{.radius = Meters(0.05)},
+                 InWorld::Translation(0.0, 0.0, -0.5));
+  constexpr std::int32_t kSide = 16;
+  constexpr std::uint32_t kPasses = 4;
+  constexpr std::size_t kRoom = std::size_t{kSide} * kSide * kPasses *
+                                contract::pass::kMostSampledBounces;
+
+  const std::vector<contract::pass::LightSample> samples =
+      stage.Learn(UnderTheCeiling(), kSide, kPasses);
+
+  EXPECT_LE(samples.size(), kRoom);
+  // Most paths fill their records.
+  EXPECT_GT(samples.size(), kRoom * 3 / 4);
+}
+
+// The samples of a learning phase are the same whatever the image tiles, so
+// whatever the threads that trace them: no sample depends on which thread
+// traced its path, or on the order in which the threads finished. The case is
+// the box with the opening, at image tiles of 16 and of 5 pixels.
+TEST_F(CpuPathTracerTest, KeepsTheSameSamplesWhateverTheImageTileSize) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  const std::vector<contract::pass::LightSample> samples =
+      stage.Learn(UnderTheCeiling(), 24, 4, 16);
+  ASSERT_FALSE(samples.empty());
+  EXPECT_EQ(Sorted(stage.Learn(UnderTheCeiling(), 24, 4, 5)), Sorted(samples));
+}
+
+// A learning trace leaves its colors in the film it is given, as a render of
+// the same passes does: a display can show the small image. The case is the
+// box with the opening, at pass 0, which both trace with the same random
+// numbers.
+TEST_F(CpuPathTracerTest, LeavesTheColorsOfTheSmallImageInItsFilm) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  const std::vector<float> rendered = stage.Render(UnderTheCeiling(), 16, 1);
+  const std::vector<float> learned = stage.LearnColor(UnderTheCeiling(), 16);
+  ASSERT_EQ(learned.size(), rendered.size());
+  EXPECT_THAT(learned, testing::Pointwise(testing::FloatNear(1e-6F), rendered));
+  EXPECT_THAT(learned, testing::Contains(testing::Gt(0.0F)));
+}
+
+// The light of a dome comes from infinitely far, and trains a field with
+// lobes. The case is the wide ground under a dome of one color, seen from
+// above. Every bounce off the ground leaves by the sky and meets the dome.
+TEST_F(CpuPathTracerTest, LightFromADomeComesFromInfinitelyFarAndTrainsLobes) {
+  Stage stage;
+  stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
+  stage.AddLight(contract::prim::Light::Dome{}, InWorld());
+  const std::vector<contract::pass::LightSample> samples = stage.Learn(
+      {.placed = InWorld::Translation(0.0, 0.0, 1.5), .aperture = 1.0}, 32, 4);
+  ASSERT_FALSE(samples.empty());
+  std::vector<openpgl::Sample> training;
+  for (const contract::pass::LightSample& sample : samples) {
+    EXPECT_TRUE(std::isinf(sample.distance.Value()));
+    EXPECT_GT(sample.light, 0.0F);
+    training.push_back({
+        .position = sample.position,
+        .direction = base::math::Normalized(sample.direction).direction,
+        .light = sample.light,
+        .density = sample.density,
+        .distance = sample.distance,
+    });
+  }
+  auto field = openpgl::Field::Create(
+      {base::math::Pointf<base::math::World>(-5.0F, -5.0F, -0.1F),
+       base::math::Pointf<base::math::World>(5.0F, 5.0F, 0.1F)});
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  const auto trained = field->Train(training);
+  ASSERT_TRUE(trained.has_value()) << trained.error().message();
+  const auto bytes = field->Export();
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
+  const auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  EXPECT_FALSE(arrays->View().lobes.empty());
 }
 
 }  // namespace

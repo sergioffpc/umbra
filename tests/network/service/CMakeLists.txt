@@ -10,6 +10,7 @@ umbra_add_test(
   umbra_network_service_tests
   SOURCES
   film_waits_test.cc
+  node_guidance_test.cc
   outbox_test.cc
   render_node_frames_test.cc
   render_node_heartbeat_test.cc
@@ -17,6 +18,7 @@ umbra_add_test(
   DEPENDS
   base::core
   base::identity
+  base::math
   base::quantity
   contract::film
   contract::metric

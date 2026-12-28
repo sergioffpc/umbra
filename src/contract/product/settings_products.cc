@@ -184,6 +184,7 @@ std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
     return std::unexpected(framed.error());
   }
   framed->path = product.path;
+  framed->camera_prim = product.camera;
   framed->samples_per_pixel = *samples;
   framed->vars = std::move(vars);
   return framed;
@@ -209,6 +210,7 @@ std::expected<RenderProduct, Error> Implicit(
     return std::unexpected(framed.error());
   }
   framed->path = settings.path;
+  framed->camera_prim = settings.camera;
   framed->samples_per_pixel = *samples;
   framed->vars.push_back({
       .name = "color",
@@ -221,6 +223,21 @@ std::expected<RenderProduct, Error> Implicit(
 }
 
 }  // namespace
+
+std::expected<PathGuiding, Error> PathGuidingOf(const AuthoredGuiding& authored,
+                                                std::string_view path) {
+  switch (authored.authored) {
+    case GuidingAuthored::kNo:
+      return PathGuiding::kByDevice;
+    case GuidingAuthored::kBool:
+      return authored.value;
+    case GuidingAuthored::kOtherType:
+      break;
+  }
+  return std::unexpected(
+      Error(ErrorCode::kInvalidArgument,
+            std::format("{}: {} must be a bool", path, kPathGuidingName)));
+}
 
 AspectRatioConformPolicy ConformPolicyOf(std::string_view token) {
   using enum AspectRatioConformPolicy;

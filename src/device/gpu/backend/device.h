@@ -39,6 +39,7 @@
 #include <variant>
 
 #include "accel.h"
+#include "field.h"
 #include "held.h"
 #include "light.h"
 #include "nvml.h"
@@ -55,12 +56,14 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/id_table.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -138,6 +141,23 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> PrepareRender(
       const contract::product::FrameParameters& frame);
 
+  // Holds `field`, the guiding field of the frame committed last, or no field
+  // when `field` is null. It copies the field's arrays into the GPU's memory
+  // (field.h), and the products prepared from then on render guided by it.
+  // The next commit drops it. It counts the bytes held again into the last
+  // commit's figures, the field's under its own kind. Fails when the field
+  // cannot be copied: the device then holds none.
+  [[nodiscard]] backend::Result<void> Guide(
+      const render::backend::guiding::GuidingField* UMBRA_NULLABLE field);
+
+  // Traces the passes of `batch` of the small image of a learning phase,
+  // which the product prepared is, and copies the light samples of its paths
+  // into `samples` (backend/learning.h). Gives how many it kept, and what it
+  // counted.
+  [[nodiscard]] backend::Result<LearnedBatch> Learn(
+      const contract::film::PassBatch& batch,
+      std::span<contract::pass::LightSample> samples);
+
   // Renders the passes of `batch` in waves of paths, and waits for them
   // once. The samples go into the device film of the product prepared.
   // That device film already holds `rendered` passes. Gives the samples
@@ -197,6 +217,9 @@ class ModuleDevice {
   // each material's base color.
   [[nodiscard]] backend::Result<void> UploadTables(
       const contract::prim::IdCounts& ids);
+  // Counts the bytes that the device's GPU holds now, and by kind, into the
+  // last commit's figures.
+  void CountHeld();
   // Makes the device's GPU current on the calling thread. Each public call
   // does this first, since the CUDA runtime keeps a current GPU per thread.
   [[nodiscard]] backend::Result<void> MakeCurrent() const;
@@ -248,6 +271,9 @@ class ModuleDevice {
   std::uint32_t prototype_count_ = 0;
   base::bridge::cuda::DeviceBuffer base_colors_;
   std::uint32_t base_color_count_ = 0;
+  // The guiding field of the frame committed last, or none. Guide hands it
+  // over, and each commit drops it.
+  backend::HeldField field_;
   // The pipeline, the sampler's cache and the device film it renders with.
   backend::Renderer renderer_;
   // The GAS builds and refits of the commit running.

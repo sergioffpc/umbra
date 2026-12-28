@@ -59,6 +59,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -219,6 +220,18 @@ class WholePasses final : public contract::pass::ProductPasses {
     rendered_.clear();
   }
 
+  [[nodiscard]] contract::pass::FrameGuidance* UMBRA_NULLABLE
+  Guidance() override {
+    const std::scoped_lock lock(mutex_);
+    return guidance_;
+  }
+
+  // Gives each frame synced from now on `guidance`, or none.
+  void Guide(contract::pass::FrameGuidance* UMBRA_NULLABLE guidance) {
+    const std::scoped_lock lock(mutex_);
+    guidance_ = guidance;
+  }
+
   // Forgets the feeds of the frame rendered, to make room for the next
   // frame's.
   void End() {
@@ -248,6 +261,8 @@ class WholePasses final : public contract::pass::ProductPasses {
   std::map<std::size_t, ProductPlanes> rendered_;
   // The schedule that every product gets.
   NoPartialFilms schedule_;
+  // The guidance of each frame synced, or none.
+  contract::pass::FrameGuidance* UMBRA_NULLABLE guidance_ = nullptr;
 };
 
 StageRender::StageRender(std::filesystem::path directory,
@@ -350,6 +365,11 @@ std::span<const float> StageRender::Pixels(std::string_view var,
 Session& StageRender::session() {
   // Open sets the session before it returns the render.
   return *session_;
+}
+
+void StageRender::Guide(
+    contract::pass::FrameGuidance* UMBRA_NULLABLE guidance) {
+  passes_->Guide(guidance);
 }
 
 const delegate::RenderSettings& StageRender::settings() const {

@@ -114,6 +114,15 @@
 // even among white walls. A path plays only once it has made
 // kBouncesBeforeRoulette bounces.
 //
+// A bounce may draw its direction more often than its material would, as a
+// guided bounce does where its guiding field points
+// (include/umbra/render/backend/integrator/guided_bsdf.h). Its β is then
+// divided by the larger density, and is small exactly where the bounce goes
+// toward much light. Judged by that β, such a path would end most of the time,
+// and the light it was sent toward would be lost again. So roulette judges it
+// by the β that the material alone would give the same direction: its β times
+// the density the bounce drew with, over the material's own density there.
+//
 // What reaches the film. A path never adds a light that is negative, is not a
 // number, or is above kMostLight. Such a light counts as 0. So one faulty value
 // cannot spoil a pixel.
@@ -369,9 +378,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
 // path goes on. The result is the path that goes on, with its β divided by q,
 // or none when the path ends. A path with fewer bounces than
 // kBouncesBeforeRoulette goes on as it is.
+//
+// `drawn_over_own` is the density with which the last bounce drew its
+// direction, over the density with which its material alone draws it: 1 when
+// the material drew it alone. q is judged on β times it (see the file's
+// description). It has no unit, and is above 0.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
-    const PathWeight& path, BounceCount bounces,
-    float uniform) UMBRA_NONBLOCKING {
+    const PathWeight& path, BounceCount bounces, float uniform,
+    float drawn_over_own = 1.0F) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
                 "the sampler's uniforms lie in [0, 1)");
   if (bounces < kBouncesBeforeRoulette) {
@@ -380,7 +394,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
   const auto& [first, second, third, fourth] = path.throughput.Lanes();
   const float largest =
       std::fmax(std::fmax(first, second), std::fmax(third, fourth));
-  const float survival = std::fmin(kMostSurvival, largest / path.ratios.Mean());
+  const float survival =
+      std::fmin(kMostSurvival, drawn_over_own * largest / path.ratios.Mean());
   if (!(uniform < survival)) {
     return std::nullopt;
   }

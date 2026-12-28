@@ -52,6 +52,9 @@ struct StageRead {
   std::string settings;
   // The products of each frame of the request, by the frame's index.
   ProductsByFrame products;
+  // Whether each frame is guided, by the frame's index, from its
+  // umbra:pathGuiding.
+  std::vector<contract::product::PathGuiding> guiding;
   // The stage's timeCodesPerSecond, which each frame's files record.
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.
@@ -312,6 +315,12 @@ class Run {
       std::vector<std::unique_ptr<ProductFrameState>>& product_frames,
       const FilmRelease& previous);
 
+  // What frame of the run shares with it, `previous` saying which product
+  // films the write of the frame before still holds, and `learning` being
+  // the frame's learning phase (FrameShares).
+  [[nodiscard]] FrameShares SharesOf(const FilmRelease& previous,
+                                     FrameLearning& learning);
+
   // Starts to write `product_frames`, those of frame `frame`, with every pass
   // folded that the run renders. Counts the frame when it stays unfinished.
   [[nodiscard]] std::unique_ptr<FrameWrite> WriteOf(
@@ -324,12 +333,6 @@ class Run {
   // says.
   [[nodiscard]] std::expected<void, base::core::Error> Joined(
       RunFigures& figures);
-
-  // Gives each of `product_frames` its line "Rendering <file>", and the
-  // progress that counts into it. A product that goes on from a checkpoint
-  // starts with the passes of the checkpoint.
-  static void BeginProgress(
-      std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
   // The announcement of frame `frame`, which `next` follows. It names the
   // products of `product_frames` by the paths of their prims.

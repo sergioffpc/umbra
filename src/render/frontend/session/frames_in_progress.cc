@@ -65,6 +65,7 @@
 #include <vector>
 
 #include "device_lines.h"
+#include "learning_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -74,6 +75,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/peak_rss.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
@@ -279,11 +281,29 @@ void FrameInProgress::Adopt(
   changes_ = std::move(changes);
 }
 
-void FrameInProgress::Hold(
-    device::pipeline::FramePipeline& pipeline,
-    std::vector<device::pipeline::ProductRender> renders) {
+void FrameInProgress::Hold(device::pipeline::FramePipeline& pipeline,
+                           std::vector<device::pipeline::ProductRender> renders,
+                           contract::pass::FrameGuidance* UMBRA_NULLABLE
+                               guidance) {
   renders_ = std::move(renders);
   pipeline_ = &pipeline;
+  if (guidance != nullptr) {
+    learning_ = std::make_unique<LearningRender>(*guidance, renders_);
+  }
+}
+
+std::expected<void, base::core::Error> FrameInProgress::Guide(
+    device::pipeline::Device& device) {
+  if (learning_ == nullptr) {
+    return device.Guide(nullptr);
+  }
+  return learning_->Guide(device);
+}
+
+void FrameInProgress::Halted() {
+  if (learning_ != nullptr) {
+    learning_->Halt();
+  }
 }
 
 void FrameInProgress::Hand() {

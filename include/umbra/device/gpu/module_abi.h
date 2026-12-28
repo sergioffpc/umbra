@@ -27,14 +27,15 @@
 // types.
 //
 // What crosses. Every call returns only once its work is done, and the module
-// reads what it is given only during the call. The change set and the frame
-// parameters cross as views of plain data, which
-// include/umbra/contract/prim/change_set.h and
-// include/umbra/contract/product/frame_parameters.h describe. The module hands
-// back plain data of a fixed size: a status, or a commit's figures
-// (include/umbra/contract/metric/commit_figures.h). It writes them into memory
-// that the loader owns. So neither side ever frees memory that the other
-// allocated.
+// reads what it is given only during the call. The change set, the frame
+// parameters and the guiding field cross as views of plain data, which
+// include/umbra/contract/prim/change_set.h,
+// include/umbra/contract/product/frame_parameters.h and
+// include/umbra/render/backend/guiding/guiding_field.h describe. The module
+// hands back plain data of a fixed size: a status, or a commit's figures
+// (include/umbra/contract/metric/commit_figures.h). It writes them, and the
+// light samples of a learning phase, into memory that the loader owns. So
+// neither side ever frees memory that the other allocated.
 //
 // What the calls do to the GPU is in src/device/gpu/backend/paths.h, which
 // follows a sample through it, and in src/device/gpu/backend/pipeline.h.
@@ -61,10 +62,12 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi_version.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -258,6 +261,15 @@ struct RenderedBatch {
   contract::pass::RayCounts rays;
 };
 
+// What a GPU counted as it traced a batch of a learning phase
+// (include/umbra/contract/pass/learning.h).
+struct LearnedBatch {
+  // What it counted as a render of the batch would.
+  RenderedBatch rendered;
+  // The light samples it kept.
+  contract::pass::LightSampleCount kept;
+};
+
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
 
@@ -320,6 +332,30 @@ struct ModuleApi {
                                 contract::film::PassBatch batch,
                                 base::quantity::PassCount rendered,
                                 RenderedBatch* counted);
+
+  // Holds `field`, the guiding field of the frame that `gpu` committed last,
+  // or no field when `field` is null. It copies the field's arrays into the
+  // GPU's memory, and waits for the copies, so it reads `field` only during
+  // the call. Every product prepared after it, until the next commit, renders
+  // guided by the field (include/umbra/device/pipeline/device.h). The next
+  // commit drops it. It counts the field's bytes under their own kind, in the
+  // figures of the last commit. Fails with the cause when it cannot copy the
+  // field: the device then holds none.
+  ModuleStatus (*guide)(
+      ModuleDevice* gpu,
+      const render::backend::guiding::GuidingField* UMBRA_NULLABLE field);
+
+  // Traces the passes of `batch` of the prepared product, the small image of
+  // a learning phase, over every pixel of its data window, guided by the field
+  // that `gpu` holds, if any. The device film then holds the mean of the
+  // batch's passes alone. It keeps a light sample of each of the first
+  // contract::pass::kMostSampledBounces bounces of each path, and copies them
+  // into `samples`, which has room for that many of every sample of the
+  // batch. The call waits for the batch and the copy. It writes into
+  // *learned how many samples it kept, and what render_passes would count.
+  ModuleStatus (*learn)(ModuleDevice* gpu, contract::film::PassBatch batch,
+                        std::span<contract::pass::LightSample> samples,
+                        LearnedBatch* learned);
 
   // Copies the device film of the prepared product into `film`, in host
   // memory, plane after plane. `film` holds at least as many floats as the

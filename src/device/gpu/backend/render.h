@@ -37,17 +37,20 @@
 #include <driver_types.h>
 #include <optix_types.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
 
 #include "launch.h"
+#include "learning.h"
 #include "pipeline.h"
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/camera/camera_rays.h"
@@ -79,6 +82,16 @@ struct Scene {
   std::uint32_t base_color_count = 0;
   CUdeviceptr instance_emitters = 0;
   EmitterAddresses emitters;
+  // The guiding field of the frame, as LaunchParams holds it, or 0 for none.
+  CUdeviceptr field = 0;
+};
+
+// What the stream reads and writes as it runs a batch that Renderer queued:
+// the parameters of its launches, and the counts it copies back. It lives
+// until the host has waited for the batch.
+struct QueuedBatch {
+  std::array<LaunchParams, 1> params{};
+  std::array<BatchTally, 1> tally{};
 };
 
 // What a GPU renders with. It keeps its pipeline, its sampler's cache, its
@@ -103,6 +116,18 @@ class Renderer {
       const contract::film::PassBatch& batch,
       base::quantity::PassCount rendered, cudaStream_t stream);
 
+  // Traces the passes of `batch` as RenderPasses renders them into a device
+  // film that holds no pass before, and keeps a light sample of each of the
+  // first contract::pass::kMostSampledBounces bounces of each path
+  // (learning.h). It copies the samples into `samples`, which has room for
+  // LearningRoom of the batch's samples, and gives how many it kept, with the
+  // batch's counts. Before the batch, it makes room in the GPU's memory for
+  // the records and the samples, unless it has that room already. Fails when
+  // no product is prepared, or when `samples` has too little room.
+  [[nodiscard]] Result<LearnedBatch> Learn(
+      const contract::film::PassBatch& batch,
+      std::span<contract::pass::LightSample> samples, cudaStream_t stream);
+
   // Copies the device film into `film`, in host memory, plane after plane,
   // and waits for the copies. Fails when no product is prepared, or when
   // `film` is smaller than the device film.
@@ -120,6 +145,22 @@ class Renderer {
   [[nodiscard]] LaunchParams ParamsOf(
       const contract::product::FrameParameters& frame, const Scene& scene,
       const contract::film::FilmLayout& layout) const;
+  // Queues the batch's launches, as RenderPasses does, and the copy of its
+  // counts into `queued`, without a wait. `queued` must live until the
+  // stream has run the batch.
+  [[nodiscard]] Result<void> QueueBatch(const contract::film::PassBatch& batch,
+                                        base::quantity::PassCount rendered,
+                                        QueuedBatch& queued,
+                                        cudaStream_t stream);
+  // Makes room for the records and the light samples of a learning render
+  // of `total` samples, and points launch_ at them.
+  [[nodiscard]] Result<void> PrepareLearning(std::uint64_t total);
+  // Waits for the batch of `queued` to be traced, then copies the light
+  // samples that it kept into `samples`, and waits again. Returns how many it
+  // copied: those that the batch kept, up to the room that launch_ gives them.
+  [[nodiscard]] Result<std::uint64_t> CopySamples(
+      const QueuedBatch& queued, std::span<contract::pass::LightSample> samples,
+      cudaStream_t stream);
   // Queues the launches of one wave of `samples` samples, over `pixels`
   // pixels, on `stream`.
   [[nodiscard]] Result<void> LaunchWave(std::uint32_t samples,
@@ -144,6 +185,13 @@ class Renderer {
   // The counts the stages share, a WaveControl, allocated at the first
   // render.
   base::bridge::cuda::DeviceBuffer control_;
+  // The records of the paths of a learning render, how many each holds, and
+  // its light samples (learning.h). Allocated at the first learning render,
+  // they grow with a larger one, and stay empty in a run that learns
+  // nothing.
+  base::bridge::cuda::DeviceBuffer records_;
+  base::bridge::cuda::DeviceBuffer recorded_;
+  base::bridge::cuda::DeviceBuffer samples_;
   // The LaunchParams of the product prepared, and the GPU's copy of them.
   // The host writes launch_ before each batch, with the batch's passes.
   // Every launch of the batch reads params_.

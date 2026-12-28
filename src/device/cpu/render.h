@@ -55,6 +55,9 @@
 //   (include/umbra/render/backend/sampler/sampler.h);
 // - the spectral tables, which turn colors into spectra and back
 //   (include/umbra/render/backend/spectrum/spectral_tables.h);
+// - the frame's guiding field, if the device has one: where light comes from
+//   in each part of the scene, which the bounces of the paths follow
+//   (include/umbra/render/backend/integrator/guided_bsdf.h);
 // - the buffers of paths;
 // - what the product and the batch give: the camera, the window of pixels, and
 //   the passes.
@@ -65,10 +68,12 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 #include "held.h"
+#include "learning.h"
 #include "paths.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -79,11 +84,14 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -125,6 +133,12 @@ struct BatchInputs {
   // How many passes the device film holds before the batch, and how many the
   // batch has.
   contract::film::PassCounts counts;
+  // The view of the frame's guiding field, which RenderState::field holds, or
+  // none when the device has no field. Fixed while the product renders.
+  std::optional<render::backend::guiding::GuidingField> field;
+  // Where a learning render puts its light samples, or null for a render of
+  // an image (TraceToLearn).
+  LearningOutput* UMBRA_NULLABLE learning = nullptr;
 };
 
 // Everything that a CPU device's batches read. The state, and all that it
@@ -136,12 +150,24 @@ struct RenderState {
   // The device film, sampler's cache and spectral tables, kept across
   // renders.
   Film film;
+  // The guiding field of the frame, copied into the node's memory, or none.
+  // The frame pipeline hands it over after the commit, which drops the one
+  // before (CpuDevice::Guide). It stays fixed while the frame renders.
+  std::optional<render::backend::guiding::FieldArrays> field;
   // The product and the batch that the device renders.
   BatchInputs inputs;
   // One buffer of paths per thread of the arena, by the thread's index in the
   // arena. They are made as the first product starts. No path in them is read
   // before it is written.
   std::vector<std::unique_ptr<PathBuffer>> paths;
+  // One buffer of bounce records per thread of the arena, by the thread's
+  // index, for a learning render. They are made as the first learning render
+  // starts.
+  std::vector<std::unique_ptr<BounceRecords>> records;
+  // The light samples of a learning render, with room for every sample that
+  // it may keep (render::backend::integrator::LightSampleRoom). It is made as
+  // the first learning render starts, and again only for a larger one.
+  std::vector<contract::pass::LightSample> learned;
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> image_tile_size = kImageTileSize;
@@ -166,7 +192,7 @@ struct RenderState {
 // - it makes a larger device film, when the one there is too small;
 // - it makes the threads' buffers of paths, the first time;
 // - it copies the camera, the layout, the window and the frame's number into
-//   the state's inputs.
+//   the state's inputs, with the view of the frame's guiding field.
 //
 // Logs the NUMA node of what it allocates, as the device `name`, at debug
 // level.
@@ -198,6 +224,19 @@ struct BatchSource {
 [[nodiscard]] std::expected<void, base::core::Error> RenderBatches(
     RenderState& state, const contract::product::FrameParameters& frame,
     const BatchSource& passes, contract::film::HostFilm& host);
+
+// Renders the passes `passes` of the image that `frame` describes, as
+// RenderBatches would render them into the device film, and returns a light
+// sample of each of the first contract::pass::kMostSampledBounces bounces of
+// each path (src/device/cpu/learning.h). It runs on the device's arena, after
+// StartProduct has readied `state` for `frame`. Before the render, it makes
+// the bounce records of each thread at the first call, and the state's array
+// of light samples when it has less room than the render may keep
+// (RenderState::learned). So the units of a learning phase reuse one array.
+// It returns a copy of the samples that the render kept.
+[[nodiscard]] std::vector<contract::pass::LightSample> TraceToLearn(
+    RenderState& state, const contract::film::PassBatch& passes,
+    std::string_view name);
 
 }  // namespace umbra::device::cpu::internal
 

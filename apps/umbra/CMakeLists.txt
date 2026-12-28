@@ -31,7 +31,7 @@ umbra_apply_settings(umbra_app_diagnostics)
 # figures (docs/adr/0081-umbra-stats-takes-the-scene.md). A library of its own,
 # so that tests/umbra/ checks the text.
 add_library(umbra_app_stats STATIC stats_change.cc stats_compare.cc
-                                   stats_fields.cc stats_files.cc
+                                   stats_fields.cc stats_files.cc stats_guiding.cc
                                    stats_hints.cc stats_io.cc stats_marks.cc
                                    stats_spread.cc stats_view.cc)
 target_include_directories(umbra_app_stats PUBLIC
@@ -63,8 +63,9 @@ umbra_add_executable(umbra
                      DEPENDS base::bridge::embree base::bridge::ffmpeg
                              base::bridge::json base::bridge::mdns
                              base::bridge::ocio base::bridge::oidn
-                             base::bridge::oiio base::bridge::opensubdiv
-                             base::bridge::openvdb base::bridge::osl
+                             base::bridge::oiio base::bridge::openpgl
+                             base::bridge::opensubdiv base::bridge::openvdb
+                             base::bridge::osl
                              base::bridge::sodium base::bridge::usd base::core
                              base::diagnostic base::identity base::machine
                              base::quantity base::thread contract::metric

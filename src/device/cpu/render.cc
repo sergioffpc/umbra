@@ -18,7 +18,8 @@
 //    c. It makes one buffer of paths per thread of the arena, at the first
 //       render. So a batch allocates nothing.
 //    d. It copies the product's camera model, film layout, window and frame
-//       number into the inputs that the image tiles read.
+//       number into the inputs that the image tiles read, with the view of the
+//       frame's guiding field.
 //    It logs on which node each thing that it allocates lies.
 // 3. RenderBatches takes batches from the counter. Each should last about
 //    contract::pass::kBatchTarget (include/umbra/contract/pass/batch_size.h).
@@ -48,11 +49,13 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "learning.h"
 #include "paths.h"
 #include "stages.h"
 #include "umbra/base/core/error.h"
@@ -65,10 +68,13 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
@@ -233,6 +239,50 @@ contract::pass::RayCounts TakeRays(const RenderState& state) {
   return rays;
 }
 
+// Makes one buffer of bounce records per thread of the calling thread's
+// arena, the first time, as PreparePaths makes the buffers of paths.
+void PrepareRecords(RenderState& state, std::string_view name) {
+  const auto threads =
+      static_cast<std::size_t>(tbb::this_task_arena::max_concurrency());
+  if (state.records.size() >= threads) {
+    return;
+  }
+  state.records.reserve(threads);
+  while (state.records.size() < threads) {
+    state.records.push_back(std::make_unique<BounceRecords>());
+  }
+  LogNode(name, "bounce records", state.records.front().get());
+}
+
+// Makes the light samples of `state` hold at least `room` samples, the first
+// time and when a learning render needs more than the one before. So a round
+// of a learning phase allocates the buffer once, and its units none.
+void PrepareLearned(RenderState& state, std::size_t room,
+                    std::string_view name) {
+  if (state.learned.size() >= room) {
+    return;
+  }
+  state.learned = std::vector<contract::pass::LightSample>(room);
+  LogNode(name, "light samples", state.learned.data());
+}
+
+// Whether the paths of a render keep records of their bounces.
+enum class Records : std::uint8_t {
+  // The render of an image: they keep none.
+  kWithout,
+  // A learning render: they keep them in their thread's records.
+  kWith,
+};
+
+// Points the path buffer of each thread of `state` at the thread's bounce
+// records, or at none, as `records` says.
+void LinkRecords(RenderState& state, Records records) {
+  for (std::size_t thread = 0; thread < state.paths.size(); ++thread) {
+    state.paths.at(thread)->records =
+        records == Records::kWith ? state.records.at(thread).get() : nullptr;
+  }
+}
+
 }  // namespace
 
 std::unique_ptr<RenderState> MakeRenderState(
@@ -259,6 +309,11 @@ void StartProduct(RenderState& state,
   state.inputs.layout = layout;
   state.inputs.window = frame.image.window;
   state.inputs.frame = frame.number;
+  state.inputs.field =
+      state.field.has_value()
+          ? std::optional<render::backend::guiding::GuidingField>(
+                state.field->View())
+          : std::nullopt;
 }
 
 std::expected<void, base::core::Error> RenderBatches(
@@ -302,6 +357,43 @@ std::expected<void, base::core::Error> RenderBatches(
     passes.counter->Lose(hand_off.Lost());
   }
   return result;
+}
+
+std::vector<contract::pass::LightSample> TraceToLearn(
+    RenderState& state, const contract::film::PassBatch& passes,
+    std::string_view name) {
+  PrepareRecords(state, name);
+  const contract::product::PixelWindow& window = state.inputs.window;
+  const auto room = static_cast<std::size_t>(
+      render::backend::integrator::LightSampleRoom(
+          base::quantity::SampleTotal(
+              static_cast<std::uint64_t>(std::max(window.width(), 0)) *
+              static_cast<std::uint64_t>(std::max(window.height(), 0)) *
+              passes.size().Value()))
+          .Value());
+  PrepareLearned(state, room, name);
+  LearningOutput output{.samples = std::span(state.learned).first(room)};
+  state.inputs.learning = &output;
+  LinkRecords(state, Records::kWith);
+  state.inputs.passes = passes;
+  state.inputs.counts = {
+      .before = base::quantity::SampleCount(0),
+      .batch = base::quantity::SamplesIn(passes.size()),
+  };
+  const RenderState& read = state;
+  const std::span<float> film(state.film.planes);
+  tbb::parallel_for(ImageTilesOf(window, state.image_tile_size),
+                    [&read, film](const ImageTileRange& range) {
+                      RenderImageTiles(read, PathsOfThisThread(read), film,
+                                       range);
+                    });
+  LinkRecords(state, Records::kWithout);
+  state.inputs.learning = nullptr;
+  std::ignore = TakeDropped(state);
+  std::ignore = TakeRays(state);
+  const std::span<const contract::pass::LightSample> kept =
+      std::span(state.learned).first(output.taken.load());
+  return {kept.begin(), kept.end()};
 }
 
 }  // namespace umbra::device::cpu::internal

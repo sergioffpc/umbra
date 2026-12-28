@@ -34,10 +34,16 @@
 //       - the GASes built and refitted, which BuildAccel tallies;
 //       - the IAS's instances and time;
 //       - the GASes kept: those held that were neither built nor refitted.
-// 3. PrepareRender. Make the product's camera model from the held camera. The
-//    renderer lays out the device film and fills in the launch's parameters.
-// 4. RenderPasses. Run the batch's waves over the data window, and wait once.
-// 5. CopyFilm. Copy the device film into host memory.
+// 3. Guide. Drop the guiding field held, copy the new one, if any, into the
+//    GPU's memory (field.h), and count the bytes held again. The commit drops
+//    the field too, before it counts.
+// 4. PrepareRender. Make the product's camera model from the held camera. The
+//    renderer lays out the device film and fills in the launch's parameters,
+//    with the address of the guiding field.
+// 5. RenderPasses. Run the batch's waves over the data window, and wait once.
+//    Learn runs them too, keeping the paths' light samples, and copies the
+//    samples into host memory (learning.h).
+// 6. CopyFilm. Copy the device film into host memory.
 //
 // Each commit rebuilds the IAS, and never refits it. Instances come and go, and
 // a refit cannot change how many records the IAS was built over.
@@ -79,6 +85,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -88,6 +95,7 @@
 #include "umbra/device/memory/id_table.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/material/base_color.h"
@@ -470,13 +478,13 @@ Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
       base::bridge::cuda::CountsOf(ordinal_);
   last_commit_ = {};
   tally_ = {};
+  // The guiding field belongs to the frame before. Guide hands over the
+  // field of this one.
+  field_ = {};
   Result<void> committed = UploadAndBuild(changes);
+  CountHeld();
   const base::bridge::cuda::BufferCounts after =
       base::bridge::cuda::CountsOf(ordinal_);
-  last_commit_.held_bytes = after.held_bytes;
-  last_commit_.held_by_kind = backend::HeldByKindOf(after);
-  UMBRA_ASSERT(last_commit_.held_by_kind.total() == last_commit_.held_bytes,
-               "every buffer counts under the account of a MemoryKind");
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
   last_commit_.structures_refit =
       contract::metric::StructureCount(tally_.refits);
@@ -641,9 +649,40 @@ Result<void> ModuleDevice::PrepareRender(
         .base_color_count = base_color_count_,
         .instance_emitters = instance_emitters_.address(),
         .emitters = emitters_.table,
+        .field = field_.address(),
     };
     return renderer_.Prepare(frame, scene, context_.get(), stream_.get());
   });
+}
+
+void ModuleDevice::CountHeld() {
+  const base::bridge::cuda::BufferCounts counts =
+      base::bridge::cuda::CountsOf(ordinal_);
+  last_commit_.held_bytes = counts.held_bytes;
+  last_commit_.held_by_kind = backend::HeldByKindOf(counts);
+  UMBRA_ASSERT(last_commit_.held_by_kind.total() == last_commit_.held_bytes,
+               "every buffer counts under the account of a MemoryKind");
+}
+
+Result<void> ModuleDevice::Guide(
+    const render::backend::guiding::GuidingField* UMBRA_NULLABLE field) {
+  field_ = {};
+  Result<void> guided = MakeCurrent().and_then([&] -> Result<void> {
+    if (field == nullptr) {
+      return {};
+    }
+    return backend::HeldField::Upload(*field, stream_.get())
+        .transform([&](backend::HeldField held) { field_ = std::move(held); });
+  });
+  CountHeld();
+  return guided;
+}
+
+Result<LearnedBatch> ModuleDevice::Learn(
+    const contract::film::PassBatch& batch,
+    std::span<contract::pass::LightSample> samples) {
+  return MakeCurrent().and_then(
+      [&] { return renderer_.Learn(batch, samples, stream_.get()); });
 }
 
 Result<RenderedBatch> ModuleDevice::RenderPasses(

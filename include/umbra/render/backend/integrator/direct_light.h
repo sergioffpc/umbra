@@ -336,8 +336,12 @@ BsdfAt(const PathVertex& vertex,
 // computes the light that it adds to the path by way of `vertex`, whose BSDF
 // is `bsdf`. These are steps 1 and 2 of the file's description. The caller
 // traces the shadow ray. The light is black when no light gives any.
+//
+// `Bsdf` is a material's BSDF, such as Lambert's, or one that a guiding field
+// guides (include/umbra/render/backend/integrator/guided_bsdf.h).
+template <typename Bsdf>
 UMBRA_HOST_DEVICE [[nodiscard]] inline DirectLight SampleDirectLight(
-    const PathVertex& vertex, const material::Lambert<base::math::World>& bsdf,
+    const PathVertex& vertex, const Bsdf& bsdf,
     const light::LightUniforms& uniforms, const light::EmitterTable& lights,
     const spectrum::SpectralTables& tables) UMBRA_NONBLOCKING {
   if (lights.cumulative.empty()) {

@@ -119,17 +119,21 @@ enum class MemoryKind : std::uint8_t {
   // The paths of light that the device is following, their queues, and what
   // launches them.
   kPaths,
+  // The guiding field of the frame, which the device holds from the field's
+  // arrival until the next commit
+  // (include/umbra/render/backend/guiding/guiding_field.h).
+  kGuiding,
 };
 
-// How many kinds there are: kPaths is the last.
-inline constexpr std::size_t kMemoryKinds = 11;
-static_assert(std::to_underlying(MemoryKind::kPaths) + 1 == kMemoryKinds);
+// How many kinds there are: kGuiding is the last.
+inline constexpr std::size_t kMemoryKinds = 12;
+static_assert(std::to_underlying(MemoryKind::kGuiding) + 1 == kMemoryKinds);
 
 // The name of each MemoryKind, by its value, as the report's keys give it
 // with "_bytes" after it ("points_bytes").
 inline constexpr std::array<std::string_view, kMemoryKinds> kMemoryKindNames = {
     "points",  "indices",  "primvars",   "instances", "materials", "lights",
-    "cameras", "textures", "structures", "films",     "paths",
+    "cameras", "textures", "structures", "films",     "paths",     "guiding",
 };
 
 // The bytes a device holds, by kind.

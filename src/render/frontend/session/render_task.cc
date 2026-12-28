@@ -241,7 +241,7 @@ std::expected<void, base::core::Error> RenderTask::Begin(
   if (!pipeline_.has_value()) {
     pipeline_.emplace(delegate_->devices());
   }
-  frame.Hold(*pipeline_, *std::move(renders));
+  frame.Hold(*pipeline_, *std::move(renders), passes_->Guidance());
   return {};
 }
 

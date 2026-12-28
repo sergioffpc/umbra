@@ -46,6 +46,7 @@ umbra_apply_settings(umbra_benchmark_main)
 
 add_subdirectory(network/transport)
 add_subdirectory(network/service)
+add_subdirectory(render/backend/guiding)
 add_subdirectory(render/frontend/session)
 add_subdirectory(device/pipeline)
 add_subdirectory(device/cpu)

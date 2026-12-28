@@ -20,6 +20,27 @@
 //
 // The denoised color shows nothing here. It is made only once the frame is
 // whole, and the product frame has left the display by then.
+//
+// The small image of a learning phase. A guided frame starts with a learning
+// phase, which traces a small image through each camera
+// (include/umbra/contract/pass/learning.h). Its color shows the whole frame
+// before the first partial film comes. So a product frame of that camera
+// shows it, enlarged, in each pixel that holds no sample yet: the pixel of
+// the small image at the same place of the image, in the color vars. Each
+// partial film replaces it where it has samples. Once every pixel has some,
+// the small image is gone from the display:
+//
+//   small image (2 × 1)      product (8 × 4), after a partial film of the
+//   ┌───┬───┐                left half
+//   │ a │ b │                ┌───────┬───────┐
+//   └───┴───┘                │ film  │ b b b │
+//                            │ film  │ b b b │
+//                            └───────┴───────┘
+//
+// The small image goes nowhere else: not into the product film, so neither
+// into a checkpoint nor into a file. A product of another size than the one
+// traced, through the same camera, shows it stretched over its own
+// resolution.
 
 #pragma once
 
@@ -38,6 +59,16 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
+
+// The small image of a learning phase, as the display enlarges it (see the
+// file's description).
+struct SmallImage {
+  // Its resolution and its data window (contract::pass::LearningImage).
+  contract::product::Image image;
+  // contract::pass::kSmallImageChannels floats for each pixel of its data
+  // window, row by row: X, Y, Z and the alpha.
+  std::vector<float> pixels;
+};
 
 // One product frame on the display. The constructor calls the display's
 // Begin, and the destructor calls its End.
@@ -59,8 +90,19 @@ class FilmDisplay {
   // Ends the display of the product frame.
   ~FilmDisplay();
 
+  // Shows `small`, a small image of the product's camera, in the pixels that
+  // hold no sample, from the next Show on. It replaces the small image
+  // before, if any. `small`'s pixels cover its data window.
+  void Preview(const SmallImage& small);
+
+  // Whether a small image shows in some pixel.
+  [[nodiscard]] bool HasSmallImage() const { return small_.has_value(); }
+
   // Copies `film`, the current buffer of the product film, into the display's
-  // pixels. Then the display shows the whole data window.
+  // pixels, or nothing when `film` is empty, before any pass has folded.
+  // Shows the small image in the color vars where the film's count plane
+  // holds no sample, or everywhere for an empty `film`, and forgets it when
+  // every pixel has samples. Then the display shows the whole data window.
   void Show(std::span<const float> film);
 
  private:
@@ -78,8 +120,33 @@ class FilmDisplay {
   // Each render var's plane, in the product's order. None for a render var
   // that no device renders.
   std::vector<std::optional<Plane>> planes_;
+  // The small image, ready to show: each of its pixels in ACEScg and alpha,
+  // and the pixel of it that each column and each row of the product's data
+  // window shows, as an index into its data window.
+  struct Shown {
+    std::vector<float> pixels;
+    std::vector<std::size_t> columns;
+    std::vector<std::size_t> rows;
+    std::size_t width = 0;
+  };
+
+  // Writes `small`, the small image, into each color var's pixels that hold
+  // no sample in `film`: those whose count is 0, or all of them when `film`
+  // is empty. Forgets the small image once every pixel holds a sample.
+  void ShowSmallImage(const Shown& small, std::span<const float> film);
+  // Writes `small` into the pixels of `var`, a color var's pixels, whose
+  // count in `counts` is 0, or into all of them when `counts` is empty.
+  static void ShowSmallImageIn(const Shown& small,
+                               std::span<const float> counts,
+                               std::span<float> var);
+  // Whether every pixel holds a sample: `counts`, the count plane, is not
+  // empty and holds no 0.
+  [[nodiscard]] static bool IsCovered(std::span<const float> counts);
+
   // Each render var's pixels, which the display shows.
   std::vector<std::vector<float>> pixels_;
+  // The small image, while some pixel shows it.
+  std::optional<Shown> small_;
   // The render vars as the display sees them, over pixels_.
   std::vector<contract::product::RenderedVar> vars_;
 };

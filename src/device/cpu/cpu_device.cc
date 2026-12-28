@@ -21,7 +21,10 @@
 // 4. When the device's own copies run out of memory, the process ends. The
 //    device is built without exceptions, so a failed `new` cannot be reported
 //    as an error.
-// 5. Render renders a product (src/device/cpu/render.h).
+// 5. Guide copies the frame's guiding field on the arena, or drops it, and
+//    counts it in the commit's figures, under a kind of its own. The next
+//    commit drops it.
+// 6. Render renders a product (src/device/cpu/render.h).
 //    a. It makes the camera model from the camera that the device holds.
 //    b. It plans the layout of the film: which plane holds which render var.
 //    c. On the arena, it readies the film, the tables and the paths, and copies
@@ -33,11 +36,13 @@
 
 #include <embree4/rtcore_device.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -49,6 +54,7 @@
 #include "copies.h"
 #include "embree_memory.h"
 #include "held.h"
+#include "learning.h"
 #include "paths.h"
 #include "render.h"
 #include "umbra/base/bridge/embree/owners.h"
@@ -64,6 +70,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -71,6 +78,8 @@
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 
 namespace umbra::device::cpu {
@@ -81,8 +90,21 @@ using ::umbra::device::cpu::internal::Status;
 
 namespace {
 
+// Returns the bytes of the arrays of `field`, or none for no field.
+base::quantity::Bytes FieldBytes(
+    const std::optional<render::backend::guiding::FieldArrays>& field) {
+  if (!field.has_value()) {
+    return {};
+  }
+  const render::backend::guiding::GuidingField view = field->View();
+  return base::quantity::BytesOf<std::byte>(
+      view.nodes.size_bytes() + view.regions.size_bytes() +
+      view.neighbours.size_bytes() + view.lobes.size_bytes());
+}
+
 // Returns the bytes `render` holds besides what its commits gave it, by
-// kind: its film and the tables it samples with, then its threads' paths.
+// kind: its film and the tables it samples with, its threads' paths with
+// what a learning render keeps of them, and its guiding field.
 contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
   using enum contract::metric::MemoryKind;
@@ -92,7 +114,11 @@ contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
                      BytesOf<render::backend::spectrum::SpectralTables>(
                          film.spectral_tables == nullptr ? 0 : 1) +
                      BytesOf<float>(film.planes.capacity());
-  kinds.at(kPaths) = BytesOf<internal::PathBuffer>(render.paths.size());
+  kinds.at(kPaths) =
+      BytesOf<internal::PathBuffer>(render.paths.size()) +
+      BytesOf<internal::BounceRecords>(render.records.size()) +
+      BytesOf<contract::pass::LightSample>(render.learned.capacity());
+  kinds.at(kGuiding) = FieldBytes(render.field);
   return kinds;
 }
 
@@ -168,6 +194,9 @@ std::expected<void, Error> CpuDevice::Commit(
   Status status;
   // NOLINTNEXTLINE(misc-misplaced-const): the const handle, captured.
   state.arena.Execute([&state, &render, &changes, device, &status] {
+    // The guiding field belongs to the frame before. Guide hands over the
+    // field of this one.
+    render.field.reset();
     status = internal::Commit(render.held, changes, device, state.name,
                               state.last_commit);
     if (status.has_value()) {
@@ -191,6 +220,24 @@ std::expected<void, Error> CpuDevice::Commit(
   return status;
 }
 
+std::expected<void, Error> CpuDevice::Guide(
+    const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field) {
+  State& state = *state_;
+  internal::RenderState& render = *state.render;
+  // The arena copies the field, so its arrays lie in the node's memory.
+  state.arena.Execute([&render, field] {
+    if (field == nullptr) {
+      render.field.reset();
+    } else {
+      render.field = *field;
+    }
+  });
+  state.last_commit.held_by_kind =
+      CountDevice(render, state.embree_memory.bytes());
+  state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
+  return {};
+}
+
 contract::metric::CommitFigures CpuDevice::last_commit() const {
   return state_->last_commit;
 }
@@ -199,15 +246,12 @@ base::machine::LiveFigures CpuDevice::HardwareFigures() const {
   return state_->meter.Read();
 }
 
-std::expected<void, Error> CpuDevice::Render(
-    const contract::product::FrameParameters& frame,
-    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
-    contract::pass::BatchLog& batches) {
-  State& state = *state_;
-  internal::RenderState& render = *state.render;
+std::expected<render::backend::camera::CameraModel, Error> CpuDevice::CameraOf(
+    const contract::product::FrameParameters& frame) const {
+  const State& state = *state_;
   const std::optional<render::backend::camera::CameraModel> camera =
       memory::FrameCameraModel(
-          render.held.cameras, frame,
+          state.render->held.cameras, frame,
           [](const internal::Copy<contract::prim::Camera>& held) {
             return held.view;
           });
@@ -215,6 +259,52 @@ std::expected<void, Error> CpuDevice::Render(
     return std::unexpected(Error(
         ErrorCode::kInternal, std::format("{} holds no camera {}", state.name,
                                           std::to_underlying(frame.camera))));
+  }
+  return *camera;
+}
+
+std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
+    const contract::product::FrameParameters& frame,
+    const contract::film::PassBatch& passes, std::span<float> film) {
+  State& state = *state_;
+  internal::RenderState& render = *state.render;
+  const auto camera = CameraOf(frame);
+  if (!camera.has_value()) {
+    return std::unexpected(camera.error());
+  }
+  const std::optional<contract::film::FilmLayout> layout =
+      contract::film::PlanFilm(frame);
+  if (!layout.has_value()) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 std::format("{} cannot trace a small image of "
+                                             "{} vars",
+                                             state.name, frame.vars.size())));
+  }
+  std::vector<contract::pass::LightSample> samples;
+  // The arena traces, as it renders: on the node's threads, from the node's
+  // memory.
+  state.arena.Execute([&] {
+    internal::StartProduct(render, *camera, *layout, frame, state.name);
+    samples = internal::TraceToLearn(render, passes, state.name);
+  });
+  if (!frame.vars.empty()) {
+    UMBRA_EXPECTS(film.size() >= layout->floats.Value(),
+                  "the caller's film holds the device film (Device::Learn)");
+    const std::span<const float> traced(render.film.planes);
+    std::ranges::copy(traced.first(layout->floats.Value()), film.begin());
+  }
+  return samples;
+}
+
+std::expected<void, Error> CpuDevice::Render(
+    const contract::product::FrameParameters& frame,
+    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+    contract::pass::BatchLog& batches) {
+  State& state = *state_;
+  internal::RenderState& render = *state.render;
+  const auto camera = CameraOf(frame);
+  if (!camera.has_value()) {
+    return std::unexpected(camera.error());
   }
   const std::optional<contract::film::FilmLayout> layout =
       contract::film::PlanFilm(frame);

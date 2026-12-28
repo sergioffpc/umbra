@@ -37,18 +37,21 @@
 #include <utility>
 #include <vector>
 
+#include "frame_learning.h"
 #include "frame_measures.h"
 #include "frame_passes.h"
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -136,6 +139,13 @@ std::expected<void, Error> FrameRun::BeginRound() {
   if (auto settled = (*settle_)(); !settled.has_value()) {
     return settled;
   }
+  const auto learned = learning_->Advance(*members_);
+  if (!learned.has_value()) {
+    return std::unexpected(learned.error());
+  }
+  if (*learned == Released::kYes) {
+    passes_.Release();
+  }
   passes_.Advance();
   return passes_.StartFree();
 }
@@ -156,6 +166,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
   const checkpoint::RunStop asked =
       control_ != nullptr ? control_->requested() : checkpoint::RunStop::kNone;
   if (asked == checkpoint::RunStop::kCancel) {
+    learning_->Stop(base::diagnostic::PhaseStop::kCancelled);
     return FrameEnd::kCancelled;
   }
   if (asked != checkpoint::RunStop::kSuspend) {
@@ -172,6 +183,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
 
 void FrameRun::StartSuspending() {
   suspending_ = Suspending::kYes;
+  learning_->Stop(base::diagnostic::PhaseStop::kSuspended);
   passes_.DropWaitingRequests();
   UMBRA_LOG_INFO(kCluster,
                  "Suspending: each render node sends its films and leaves");
@@ -242,6 +254,7 @@ void FrameRun::Lose(Member& member, std::string_view why) {
 
 void FrameRun::Announce(Member& member) const {
   members_->Send(member, *announced_);
+  learning_->Announce(member, *members_);
 }
 
 std::expected<void, Fault> FrameRun::Act(
@@ -268,12 +281,26 @@ std::expected<void, Fault> FrameRun::Act(
       return passes_.Hear(member, received.payload);
     case MessageKind::kFigures:
       return Figures(member, received.payload);
+    case MessageKind::kSamples:
+      return learning_->Samples(member, received.payload);
+    case MessageKind::kSmallImage:
+      return ShowSmallImage(member, received.payload);
     default:
       UMBRA_LOG_DEBUG(kCluster, "a {} message of {} ignored",
                       network::transport::MessageKindName(received.kind),
                       member.Name());
       return {};
   }
+}
+
+std::expected<void, Fault> FrameRun::ShowSmallImage(
+    const Member& member, std::span<const std::byte> payload) {
+  auto image = learning_->SmallImage(member, payload);
+  if (!image.has_value() || !image->has_value()) {
+    return image.transform(
+        [](const std::optional<network::protocol::SmallImageMessage>&) {});
+  }
+  return passes_.ShowSmallImage((*image)->product, std::move((*image)->pixels));
 }
 
 std::expected<void, Fault> FrameRun::Committed(
@@ -306,6 +333,7 @@ std::expected<void, Fault> FrameRun::Committed(
         committed->devices, network::protocol::DeviceFit::kFits,
         &network::protocol::DeviceCommit::fit));
     View(committed->views);
+    learning_->Committed(member, *members_);
   }
   member.figures.commits.push_back(*std::move(committed));
   return {};
@@ -356,6 +384,7 @@ void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
     return;
   }
   member.figures.gone = std::string(why);
+  learning_->Gone(member, why);
   FrameMeasures::Taking& taking = measures_.TakingOf(member);
   FrameMeasures::StopTaking(member, taking);
   taking.loss = loss;

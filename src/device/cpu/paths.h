@@ -136,6 +136,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
+// The records of the bounces of a thread's paths, in a learning render
+// (src/device/cpu/learning.h).
+struct BounceRecords;
+
 // The paths a buffer holds.
 inline constexpr std::uint32_t kPathsPerWave = 1024;
 
@@ -210,6 +214,11 @@ struct PathBuffer {
   // The rays the thread traced since the device last read the counts, by
   // kind. Each stage adds the rays of its queue at once.
   contract::pass::RayCounts traced;
+  // The thread's own records of its paths' bounces, in a learning render, or
+  // null in the render of an image. A learning render points it at the
+  // thread's records as it starts, and back at null as it ends
+  // (TraceToLearn).
+  BounceRecords* UMBRA_NULLABLE records = nullptr;
 };
 
 static_assert(sizeof(PathBuffer) <= kMostPathBytes,

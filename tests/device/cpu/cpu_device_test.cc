@@ -15,6 +15,8 @@
 //   A pixel that two image tiles held might be written by two threads at once.
 // - The bytes that the device holds, split by kind, add up to all the bytes
 //   that it holds. Each kind that the scene uses is counted under its own name.
+// - The guiding field that the device holds for a frame counts with its films,
+//   until the next commit drops it.
 //
 // tests/render/frontend/session/session_test.cc tests, through a whole render,
 // the base color of what a ray meets.
@@ -33,10 +35,13 @@
 #include <utility>
 #include <vector>
 
+#include "training_samples.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/bridge/embree/errors.h"
+#include "umbra/base/bridge/openpgl/field.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
@@ -51,6 +56,8 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -230,6 +237,54 @@ TEST(CpuDeviceMemoryTest, CountsEveryByteHeldUnderAKind) {
         << contract::metric::kMemoryKindNames.at(std::to_underlying(kind));
   }
   EXPECT_EQ(figures.held_by_kind.at(kTextures), base::quantity::Bytes());
+}
+
+// The guiding field that the device holds for a frame counts under a kind of
+// its own, in the commit's figures, as soon as the device takes it: the bytes
+// of its arrays. The films hold what they held before. The next commit drops
+// the field. The field is trained by Open PGL on 20,000 samples of a room with
+// a window.
+TEST(CpuDeviceMemoryTest,
+     CountsTheGuidingFieldUnderItsOwnKindUntilTheNextCommit) {
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  auto field = base::bridge::openpgl::Field::Create(
+      {base::math::Pointf<base::math::World>(0.0F, 0.0F, 0.0F),
+       base::math::Pointf<base::math::World>(10.0F, 3.0F, 10.0F)});
+  ASSERT_TRUE(field.has_value()) << field.error().message();
+  ASSERT_TRUE(
+      field
+          ->Train(render::backend::guiding::testing::RoomWithAWindow(20'000, 1))
+          .has_value());
+  const auto bytes = field->Export();
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message();
+  const auto arrays = render::backend::guiding::FieldArrays::Read(
+      *bytes, base::bridge::openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  const LeaningTriangle scene;
+  CpuDevice device(base::identity::NumaNode{0});
+  ASSERT_TRUE(device.Commit(scene.changes()).has_value());
+  RenderDepthOn(device);
+  contract::prim::ChangeSet unchanged;
+  unchanged.ids = scene.changes().ids;
+  ASSERT_TRUE(device.Commit(unchanged).has_value());
+  using enum contract::metric::MemoryKind;
+  const base::quantity::Bytes unguided =
+      device.last_commit().held_by_kind.at(kFilms);
+
+  ASSERT_TRUE(device.Guide(&*arrays).has_value());
+  const contract::metric::CommitFigures guided = device.last_commit();
+  ASSERT_TRUE(device.Commit(unchanged).has_value());
+
+  const render::backend::guiding::GuidingField view = arrays->View();
+  EXPECT_EQ(guided.held_by_kind.at(kGuiding),
+            base::quantity::BytesOf<std::byte>(
+                view.nodes.size_bytes() + view.regions.size_bytes() +
+                view.neighbours.size_bytes() + view.lobes.size_bytes()));
+  EXPECT_EQ(guided.held_by_kind.at(kFilms), unguided);
+  EXPECT_EQ(guided.held_by_kind.total(), guided.held_bytes);
+  EXPECT_EQ(device.last_commit().held_by_kind.at(kGuiding),
+            base::quantity::Bytes());
 }
 
 // A build failure is worded by its cause. Embree out of memory is

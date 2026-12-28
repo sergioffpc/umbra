@@ -1161,6 +1161,60 @@ Light sampling draws a point on a light, and joins the surface to it by a
 shadow ray.
 _Owner:_ `include/umbra/render/backend/light/light_sampling.h`
 
+**Path guiding**:
+Path guiding learns, from the paths already traced, from which directions
+light reaches each part of the scene. Later bounces go those ways more often.
+_Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
+
+**Guiding field**:
+A guiding field is what path guiding learns: the scene split into regions,
+each with a few lobes of the directions that light comes from. It gives a
+density per steradian for a point and a direction, and draws directions with
+that density.
+_Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
+
+**Learning phase**:
+A learning phase starts each guided frame. The coordinator node's own render
+node traces small images of the frame through each camera, in a few rounds, and
+the coordinator node trains the frame's guiding field on their light samples.
+Every render node then renders the frame with that field. A display shows the
+small images, enlarged, until the frame's own pixels replace them.
+_Owner:_ `include/umbra/contract/pass/learning.h`
+
+**Light sample**:
+A light sample is what a bounce of a learning phase's path keeps: where the
+bounce was, the direction it went in, the light that came back from there, the
+density it was drawn with, and how far the light came from.
+_Owner:_ `include/umbra/contract/pass/learning.h`
+
+**Bounce record**:
+A bounce record is what a path of a learning phase keeps of one of its first
+bounces until it ends: where the bounce was, the direction it drew, the density
+of that direction, the path throughput after it, the path's light so far, and
+how far the next ray went. Once the path ends, each record gives a light sample.
+_Owner:_ `include/umbra/render/backend/integrator/light_samples.h`
+
+**Own render node**:
+The own render node is the render node that `umbra render` starts on the
+coordinator node's machine. It joins marked as such, and it alone traces a
+learning phase.
+_Owner:_ `include/umbra/network/protocol/protocol.h`
+
+**Guided bounce**:
+A guided bounce draws its direction from a guiding field or from the BSDF, one
+or the other at random, and divides by the density of the mix of the two. The
+field's density is first multiplied by the cosine with the surface's normal.
+The guided share, `kGuidedShare`, is the probability that the field draws.
+_Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
+
+**Guiding lobe**:
+A guiding lobe is a bump of directions of a guiding field around one
+direction, its mean: dense toward the mean, and thinner the farther a direction
+turns away. It is a von Mises-Fisher lobe, whose width a number κ sets. A
+BSDF's lobes are another thing: the directions into which a surface sends much
+of its light.
+_Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
+
 **Infinite emitter**:
 An infinite emitter is a distant light or a dome, so far away that every point
 of the scene sees it alike.
@@ -2198,6 +2252,11 @@ Probability density function: in a Monte Carlo estimator, the density with
 which a sample is drawn. The sample's contribution is divided by it
 (include/umbra/render/backend/sampler/sampler.h). umbra says density.
 See **Density**.
+
+**PGL**:
+Intel Open Path Guiding Library, or Open PGL: the library that trains guiding
+fields, behind the bridge of `include/umbra/base/bridge/openpgl/field.h`.
+See **Path guiding**.
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence that a pixel's

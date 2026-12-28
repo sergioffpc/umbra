@@ -108,7 +108,9 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/direct_light.h"
+#include "umbra/render/backend/integrator/guided_bsdf.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/material/bsdf_sample.h"
@@ -190,7 +192,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Continuation> ContinuePath(
     return std::nullopt;
   }
   const std::optional<PathWeight> survivor =
-      Roulette(scattered->path, bounces, uniforms.roulette);
+      Roulette(scattered->path, bounces, uniforms.roulette,
+               DrawnOverOwn(bsdf, *sample, shaded.outgoing));
   if (!survivor.has_value()) {
     return std::nullopt;
   }
@@ -217,24 +220,59 @@ struct VertexShading {
   std::optional<Continuation> next;
 };
 
+// What a vertex reads of the scene while it shades, besides its own surface.
+struct ShadingScene {
+  // The lights that emit, from which the vertex draws one.
+  light::EmitterTable lights;
+  // The spectral tables of the device.
+  const spectrum::SpectralTables* tables;
+  // The guiding field of the frame, or null for none. With a field, the vertex
+  // chooses its region once, and both the light it draws and the direction in
+  // which the path goes on weigh the BSDF mixed with that region
+  // (include/umbra/render/backend/integrator/guided_bsdf.h). Without one, the
+  // vertex draws exactly the numbers and the light that it draws unguided.
+  const guiding::GuidingField* UMBRA_NULLABLE field = nullptr;
+};
+
+namespace indirect_light_internal {
+
+// ShadeVertex, with `bsdf` the BSDF at `vertex`.
+template <typename Bsdf>
+UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeWith(
+    const PathVertex& vertex, const Bsdf& bsdf, const sampler::Sampler& sampler,
+    const ShadingScene& scene, BounceCount bounces) UMBRA_NONBLOCKING {
+  return {
+      .direct = SampleDirectLight(vertex, bsdf, DrawLightUniforms(sampler),
+                                  scene.lights, *scene.tables),
+      .next = ContinuePath(vertex, bsdf, DrawBounceUniforms(sampler), bounces),
+  };
+}
+
+}  // namespace indirect_light_internal
+
 // Shades `vertex`: does all that a path does at one surface. `bounces` counts
 // the bounces before this vertex. The surface has the fallback material's
 // BSDF (BsdfAt). `sampler` is the sampler of the vertex. The function draws a
-// point on one of `lights`, and then the direction in which the path goes on.
-// The caller does the rest:
+// point on one of the lights of `scene`, and then the direction in which the
+// path goes on, guided by the scene's guiding field if it has one. The caller
+// does the rest:
 // - it traces the shadow ray, and adds the light when nothing blocks it;
 // - when the path goes on, it traces the next ray, and takes the sampler of
 //   the next vertex (NextVertex).
 UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeVertex(
     const PathVertex& vertex, const sampler::Sampler& sampler,
-    const light::EmitterTable& lights, const spectrum::SpectralTables& tables,
-    BounceCount bounces) UMBRA_NONBLOCKING {
-  const material::Lambert<base::math::World> bsdf = BsdfAt(vertex, tables);
-  return {
-      .direct = SampleDirectLight(vertex, bsdf, DrawLightUniforms(sampler),
-                                  lights, tables),
-      .next = ContinuePath(vertex, bsdf, DrawBounceUniforms(sampler), bounces),
-  };
+    const ShadingScene& scene, BounceCount bounces) UMBRA_NONBLOCKING {
+  const material::Lambert<base::math::World> bsdf =
+      BsdfAt(vertex, *scene.tables);
+  if (scene.field == nullptr) {
+    return indirect_light_internal::ShadeWith(vertex, bsdf, sampler, scene,
+                                              bounces);
+  }
+  return indirect_light_internal::ShadeWith(
+      vertex,
+      Guide(bsdf, *scene.field, vertex.shaded.surface.point,
+            vertex.shaded.outgoing, DrawGuidingUniforms(sampler)),
+      sampler, scene, bounces);
 }
 
 }  // namespace umbra::render::backend::integrator

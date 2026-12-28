@@ -18,4 +18,5 @@ umbra_add_module(
   contract::metric
   contract::pass
   contract::prim
-  contract::product)
+  contract::product
+  render::backend::guiding)

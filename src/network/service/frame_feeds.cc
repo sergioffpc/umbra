@@ -62,6 +62,7 @@
 #include <utility>
 
 #include "film_waits.h"
+#include "node_guidance.h"
 #include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -71,9 +72,12 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/film_schedule.h"
+#include "umbra/network/protocol/film_sender.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 
@@ -100,6 +104,9 @@ void FrameFeeds::Begin(base::quantity::FrameIndex frame,
                "Finished, which waits for its film sending: the films' "
                "thread would read freed partial films");
   frame_ = frame;
+  std::erase_if(guidances_, [frame](const auto& guidance) {
+    return guidance.first < frame;
+  });
   feeds_.clear();
   film_feeds_.clear();
   board_ = std::make_shared<contract::pass::FeedBoard>();
@@ -130,12 +137,16 @@ void FrameFeeds::Committed(std::uint32_t fit) {
     commit_ = Commit::kDone;
     fit_ = fit;
     // The devices render the frame from now, so T runs from here.
-    const auto now = Now();
-    for (PartialFilmFeed& feed : film_feeds_) {
-      feed.last = now;
-    }
+    StartFilmClocks();
   }
   AskIfDue();
+}
+
+void FrameFeeds::StartFilmClocks() {
+  const auto now = Now();
+  for (PartialFilmFeed& feed : film_feeds_) {
+    feed.last = now;
+  }
 }
 
 void FrameFeeds::Give(const protocol::PassBlock& block) {
@@ -156,6 +167,13 @@ void FrameFeeds::Give(const protocol::PassBlock& block) {
     if (block.passes.IsEmpty()) {
       feeds_.at(block.product.product.Position())->blocks().Give(block.passes);
       return;
+    }
+    // A guided frame's first block comes once its learning phase is over,
+    // after the commit. The devices render from then, so T runs from here.
+    if (std::ranges::all_of(given_, [](base::quantity::PassCount given) {
+          return given == base::quantity::PassCount();
+        })) {
+      StartFilmClocks();
     }
     given_.at(block.product.product.Position()) += block.passes.size();
     asking_ = Asking::kNo;
@@ -200,8 +218,12 @@ protocol::NodeHeartbeat FrameFeeds::Heartbeat() const {
   return heartbeat;
 }
 
-void FrameFeeds::Announced(base::quantity::FrameIndex frame) {
+void FrameFeeds::Announced(base::quantity::FrameIndex frame,
+                           protocol::FrameGuiding guiding) {
   const std::scoped_lock lock(mutex_);
+  if (frame >= frame_) {
+    GuidanceOf(frame).Announce(guiding);
+  }
   if (frame <= frame_) {
     return;
   }
@@ -210,8 +232,45 @@ void FrameFeeds::Announced(base::quantity::FrameIndex frame) {
   }
 }
 
+void FrameFeeds::Learn(const protocol::LearnRound& round) {
+  const std::scoped_lock lock(mutex_);
+  if (round.frame < frame_) {
+    UMBRA_LOG_DEBUG(kCluster, "a round of frame {} dropped", round.frame);
+    return;
+  }
+  GuidanceOf(round.frame).Learn(round);
+}
+
+void FrameFeeds::Field(protocol::FieldMessage field) {
+  const std::scoped_lock lock(mutex_);
+  if (field.frame < frame_) {
+    UMBRA_LOG_DEBUG(kCluster, "a field of frame {} dropped", field.frame);
+    return;
+  }
+  GuidanceOf(field.frame).Field(std::move(field));
+}
+
+contract::pass::FrameGuidance* UMBRA_NULLABLE FrameFeeds::Guidance() {
+  const std::scoped_lock lock(mutex_);
+  return &GuidanceOf(next_frame_);
+}
+
+NodeGuidance& FrameFeeds::GuidanceOf(base::quantity::FrameIndex frame) {
+  std::unique_ptr<NodeGuidance>& guidance = guidances_[frame];
+  if (guidance == nullptr) {
+    guidance = std::make_unique<NodeGuidance>(frame, *outbox_);
+    if (leaving_ == Leaving::kYes || stopped_ == Stopped::kYes) {
+      guidance->Stop();
+    }
+  }
+  return *guidance;
+}
+
 void FrameFeeds::Leave() {
   const std::scoped_lock lock(mutex_);
+  for (const auto& [frame, guidance] : guidances_) {
+    guidance->Stop();
+  }
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
     feed->blocks().Leave();
   }
@@ -270,6 +329,9 @@ void FrameFeeds::HandedOverWaiting(base::quantity::ProductIndex index) {
 void FrameFeeds::Stop() {
   {
     const std::scoped_lock lock(mutex_);
+    for (const auto& [frame, guidance] : guidances_) {
+      guidance->Stop();
+    }
     for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
       feed->blocks().Stop();
     }

@@ -19,6 +19,7 @@ umbra_add_test(
   device_report_test.cc
   display_test.cc
   film_interval_test.cc
+  frame_learning_test.cc
   frame_measures_test.cc
   frame_report_test.cc
   losses_test.cc
@@ -30,6 +31,7 @@ umbra_add_test(
   DEPENDS
   base::bridge::embree
   base::bridge::json
+  base::bridge::openpgl
   base::bridge::ocio
   base::bridge::oiio
   base::bridge::usd
@@ -54,6 +56,7 @@ umbra_add_test(
   network::protocol
   network::service
   network::transport
+  render::backend::guiding
   render::frontend::delegate
   render::frontend::session)
 target_link_libraries(umbra_coordinator_run_tests PRIVATE

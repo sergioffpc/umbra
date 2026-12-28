@@ -80,12 +80,14 @@
 #include <span>
 #include <vector>
 
+#include "learning_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
@@ -196,14 +198,19 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   //
   // 1. Hold keeps what the devices will render: `renders`, one per product in
   //    the products' order. It also keeps `pipeline`, which outlives the
-  //    frame. The devices know nothing of the frame yet. Hold is called at
-  //    most once, after Adopt.
+  //    frame, and `guidance`, which directs the frame's learning phase
+  //    (src/render/frontend/session/learning_render.h) and outlives the
+  //    frame's render, or null for a frame that renders with no field. The
+  //    devices know nothing of the frame yet. Hold is called at most once,
+  //    after Adopt.
   // 2. Hand adds the frame to the pipeline, once the frame before is finished.
   //    The devices then commit it and render it. Hand does nothing for a frame
   //    not held, or already handed.
   void Hold(device::pipeline::FramePipeline& pipeline
                 UMBRA_LIFETIME_CAPTURE_BY_THIS,
-            std::vector<device::pipeline::ProductRender> renders);
+            std::vector<device::pipeline::ProductRender> renders,
+            contract::pass::FrameGuidance* UMBRA_NULLABLE guidance
+                UMBRA_LIFETIME_CAPTURE_BY_THIS);
   void Hand();
   // Whether the frame is handed, so the devices commit and render it.
   [[nodiscard]] bool IsHanded() const { return handed_ == Handed::kYes; }
@@ -224,6 +231,13 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   // it rendered an earlier frame. It counts as committed, and as sitting
   // out.
   void SitsOut(device::pipeline::Device& device) override;
+  // Has `device` take part in the frame's learning phase, then hands it the
+  // field of the render (LearningRender::Guide). A frame with no guidance
+  // hands no field. Fails as the learning phase fails on the device.
+  [[nodiscard]] std::expected<void, base::core::Error> Guide(
+      device::pipeline::Device& device) override;
+  // Stops the learning phase, so that no device waits in Guide.
+  void Halted() override;
   // The ProductEvents overrides. Each tells the product's render pass.
   // Finished also keeps how the product ended.
   void Started(base::quantity::ProductIndex product) override;
@@ -266,6 +280,9 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   std::vector<FrameProduct> products_;
   // What the frame pipeline renders, one per product. See Hold.
   std::vector<device::pipeline::ProductRender> renders_;
+  // The frame's learning phase, which views renders_, or null for a frame
+  // that renders with no field. See Hold.
+  std::unique_ptr<LearningRender> learning_;
   // The pipeline that the frame is held for, or handed to. It is null until
   // Hold.
   device::pipeline::FramePipeline* UMBRA_NULLABLE pipeline_ = nullptr;

@@ -18,6 +18,8 @@
 // runs in many threads at once. The kernels call:
 //
 // - density: the densities, carried between spaces, and the MIS weight;
+// - guiding: the choice of a region of a guiding field, its density and a
+//   direction drawn from it;
 // - spectrum: the uplift of a color as a reflectance and as an illuminant, the
 //   white and the observer;
 // - quantity: the quantities, indices, counts, fractions and shutter times.
@@ -27,10 +29,12 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <tuple>
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/math/direction.h"
+#include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/trigonometry.h"
@@ -44,6 +48,7 @@
 #include "umbra/render/backend/density/mis_weight.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
@@ -145,6 +150,31 @@ __global__ void CallDensities(
         return std::get<0>(weight.Lanes()) * (1.0F / drawn.Mean());
       },
       [&](density::Delta) { return 1.0F / per_nanometer; });
+}
+
+// Reads `field`, a guiding field in the GPU's memory, once per thread: it
+// chooses the region at `point`, draws a direction from it, and writes the
+// density of the drawn direction and of the direction +z at `out`, or 0 where
+// the field has no answer.
+__global__ void CallGuidingField(
+    const guiding::GuidingField* field,
+    const base::math::Pointf<base::math::World>* point, float* out) {
+  const float uniform =
+      (static_cast<float>(threadIdx.x) + 0.5F) / static_cast<float>(blockDim.x);
+  const std::optional<guiding::ChosenRegion> region =
+      field->Choose(*point, uniform);
+  if (!region.has_value()) {
+    out[threadIdx.x] = 0.0F;
+    return;
+  }
+  const guiding::FieldSample drawn = region->Sample(
+      base::math::Point2f<base::math::UnitSquare>(uniform, 0.5F));
+  out[threadIdx.x] =
+      drawn.density.Value() +
+      region
+          ->Density(base::math::Directionf<base::math::World>::FromUnit(
+              {0.0F, 0.0F, 1.0F}))
+          .Value();
 }
 
 // Calls the uplift, the white and the observer once per thread. The kernel

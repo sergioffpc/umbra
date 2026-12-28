@@ -41,7 +41,10 @@
 //    - the figures of a frame under a CPU limit;
 //    - the figures of a frame;
 //    - a kBye of a render node that was asked to leave, with those figures,
-//      and a kBye of one with a problem, without them.
+//      and a kBye of one with a problem, without them;
+//    - a round to learn for a display, a field for the next round and an
+//      empty field for the render, a round's last chunk of light samples,
+//      one of them from infinitely far, and a chunk of a small image.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
@@ -61,6 +64,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <print>
 #include <span>
@@ -81,6 +85,8 @@
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/system_figures.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -89,9 +95,12 @@
 #include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/network/protocol/film_sender.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/message.h"
@@ -348,6 +357,52 @@ base::machine::LiveFigures HeartbeatFiguresOfADevice() {
   };
 }
 
+// Writes the messages of a learning phase into `dir`.
+void WriteLearningSeeds(const std::filesystem::path& dir) {
+  WriteRemoteSeed(dir, "learn", MessageKind::kLearn,
+                  network::protocol::LearnRound{
+                      .frame = FrameIndex(2),
+                      .round = contract::pass::RoundIndex(1),
+                      .products = {ProductIndex(0), ProductIndex(2)},
+                      .images = contract::pass::ImageUse::kDisplay});
+  WriteRemoteSeed(dir, "field", MessageKind::kField,
+                  network::protocol::FieldChunk{
+                      .frame = FrameIndex(2),
+                      .use = network::protocol::FieldUse::kLearning,
+                      .part = network::protocol::ChunkPart::kMore,
+                      .bytes = std::vector<std::byte>(64, std::byte{0x5a})});
+  WriteRemoteSeed(dir, "field-unguided", MessageKind::kField,
+                  network::protocol::FieldChunk{
+                      .frame = FrameIndex(2),
+                      .use = network::protocol::FieldUse::kRendering,
+                      .part = network::protocol::ChunkPart::kLast,
+                      .bytes = {}});
+  const contract::pass::LightSample near{
+      .position = base::math::Pointf<base::math::World>(1.0F, 2.0F, 3.0F),
+      .direction = base::math::Vectorf<base::math::World>(0.0F, 1.0F, 0.0F),
+      .light = 0.5F,
+      .density = 0.25F,
+      .distance = base::quantity::Meters<float>(2.0F),
+  };
+  contract::pass::LightSample far = near;
+  far.distance =
+      base::quantity::Meters<float>(std::numeric_limits<float>::infinity());
+  WriteRemoteSeed(dir, "samples", MessageKind::kSamples,
+                  network::protocol::SampleChunk{
+                      .frame = FrameIndex(2),
+                      .round = contract::pass::RoundIndex(0),
+                      .traced = PassCount(8),
+                      .part = network::protocol::ChunkPart::kLast,
+                      .samples = {near, far}});
+  WriteRemoteSeed(dir, "small-image", MessageKind::kSmallImage,
+                  network::protocol::SmallImageChunk{
+                      .frame = FrameIndex(2),
+                      .round = contract::pass::RoundIndex(1),
+                      .product = ProductIndex(0),
+                      .part = network::protocol::ChunkPart::kLast,
+                      .pixels = {0.25F, 0.5F, 0.125F, 1.0F}});
+}
+
 // Writes the messages of a run into `dir`.
 void WriteRemoteSeeds(const std::filesystem::path& dir) {
   const network::protocol::ProductFrame product{.frame = FrameIndex(2),
@@ -368,14 +423,16 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                        .memory_bytes = base::quantity::kKiB}},
           .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
                        .color_config = {.source = "builtin", .sha1 = "cd"}},
-          .load_time = std::chrono::nanoseconds(5)});
+          .load_time = std::chrono::nanoseconds(5),
+          .origin = network::protocol::NodeOrigin::kForked});
   WriteRemoteSeed(dir, "refusal", MessageKind::kRefused,
                   network::protocol::Refusal{.reason = "another stage"});
   WriteRemoteSeed(dir, "frame", MessageKind::kFrame,
                   network::protocol::FrameAnnouncement{
                       .frame = FrameIndex(2),
                       .time_code = base::quantity::TimeCode(24.0),
-                      .products = {"beauty.exr"}});
+                      .products = {"beauty.exr"},
+                      .guiding = network::protocol::FrameGuiding::kGuided});
   WriteRemoteSeed(dir, "committed", MessageKind::kCommitted,
                   network::protocol::CommittedFrame{
                       .frame = FrameIndex(2),
@@ -434,6 +491,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .reason = "a device failed",
                       .message = "out of memory",
                       .figures = std::nullopt});
+  WriteLearningSeeds(dir);
   const std::vector<float> counts(2, 4.0F);
   std::vector<float> means(8, 0.5F);
   const std::array planes = {contract::product::FilmVar{
@@ -563,6 +621,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_size = {4, 2},
       .samples_per_pixel = SampleCount(16),
       .ranges = {Passes(0, 4), Passes(8, 12)},
+      .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
   };
@@ -573,6 +632,7 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_size = {1, 2},
       .samples_per_pixel = SampleCount(8),
       .ranges = {Passes(0, 8)},
+      .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {CheckpointVarOf("depth", 1, 2)},
   };

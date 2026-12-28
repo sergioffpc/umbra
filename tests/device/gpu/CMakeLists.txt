@@ -30,8 +30,10 @@ target_include_directories(umbra_device_gpu_tests PRIVATE
 
 # The GPU's render and its id faults against the CPU's, through the GPU
 # module of the build tree: they need a GPU. The renders are compared by the
-# integrator's test of two device films.
+# integrator's test of two device films. The guided renders take a field that
+# Open PGL trains, through its bridge.
 if(UMBRA_GPU_ENABLED)
+  find_package(openpgl 0.7.1 CONFIG REQUIRED)
   umbra_add_test(
     umbra_device_gpu_module_tests
     SOURCES
@@ -39,18 +41,22 @@ if(UMBRA_GPU_ENABLED)
     module_test.cc
     DEPENDS
     base::bridge::embree
+    base::bridge::openpgl
     base::colorimetry
     base::core
     base::identity
     base::math
     base::quantity
     contract::film
+    contract::metric
+    contract::pass
     contract::prim
     contract::product
     device::cpu
     device::gpu
     device::pipeline
     render::backend::camera
+    render::backend::guiding
     render::backend::integrator
     render::backend::pixel
     render::backend::sampler

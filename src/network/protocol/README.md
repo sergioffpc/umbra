@@ -61,8 +61,18 @@ Public headers (`include/umbra/network/protocol/`):
     node was asked to leave, has a problem and cannot go on, or is not of the
     run's kind of device. The coordinator node warns of every leave for a
     problem.
-  - `FilmSender`: sends a partial film a message at a time, a header and then
-    chunks, so that other messages go in between.
+- `film_sender.h`: `FilmSender`, which sends a partial film a message at a
+  time, a header and then chunks, so that other messages go in between.
+- `learning_messages.h`: the messages of a guided frame's learning phase
+  (`include/umbra/contract/pass/learning.h`). The coordinator node asks its own
+  render node for a round (`kLearn`); the render node sends the round's light
+  samples (`kSamples`); and the coordinator node sends a field, for the next
+  round or for the render (`kField`). In a run with a display, the render node
+  also sends each camera's small image after each round (`kSmallImage`).
+  Samples, fields and small images cross in chunks of at most 256 KiB, each
+  one a sign of life, and `FieldAssembly` and `SmallImageAssembly` put a field
+  and a small image back together. A render node marks itself as the coordinator node's own in its
+  `kReady` (`NodeOrigin`), and a frame's announcement says whether it is guided.
 - `liveness.h`: how each end knows that the other is still there. This file owns
   the heartbeat.
   - `kHeartbeatInterval` and `kSilence`: how often each end sends a heartbeat,
@@ -88,5 +98,7 @@ Private headers (`src/network/protocol/`):
   says how numbers, strings, arrays, optionals and durations become bytes.
 - `figures_wire.h`: writes and reads the figures of a frame, for the two
   messages that carry them.
+- `message_wire.h`: what the readers of every message share: reading a payload
+  whole, and writing a product frame and pass ranges.
 
 The tests are in `tests/network/protocol/`.
