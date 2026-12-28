@@ -578,6 +578,15 @@ tree, while the debug info and the logs name `src/...` from the root.
 clang-tidy's cache strips the tree's root the same way. `ccache
 --show-stats` shows its hits and size.
 
+Every preset also loads the standard library's headers precompiled
+(`cmake/UmbraPrecompiledHeaders.cmake`). The build parses them once, and
+each compile loads the result instead of parsing them again: a debug build
+from nothing takes about a third less time. A source still includes every
+header it uses. The compiler does not notice a missing `#include` of the
+standard library, but clang-tidy's misc-include-cleaner does, since the
+linters read the commands without the precompiled headers.
+`-DUMBRA_PRECOMPILE_HEADERS=OFF` builds without them.
+
 CI runs through forge too: every step of the workflows that runs a command
 is one forge command.
 [Continuous integration](docs/maintaining.md#continuous-integration) lists
