@@ -241,14 +241,17 @@ A device that holds a guiding field draws its bounces as a CPU device does
 - `Device::Guide` copies the field's arrays into the GPU's memory, and then a
   `GuidingField` whose views point at those copies (`backend/field.h`). Every
   launch's parameters hold its address, and the shading reads it with the
-  single-source reader of `src/render/backend/guiding`. The field counts with
-  the films, and the next commit drops it.
+  single-source reader of `src/render/backend/guiding`. The field counts under
+  its own kind of memory, `kGuiding`, and the next commit drops it.
 - `Device::Learn` traces the passes of a learning phase's small image
   (`backend/learning.h`). Each path keeps a record of each of its first
   `kMostSampledBounces` bounces, in the GPU's memory. The gathering turns the
-  records into light samples with the math that the CPU devices share
-  (`umbra/render/backend/integrator/light_samples.h`), and the host copies
-  them out once the batch is done. The CPU trains the field from them.
+  records into light samples with the rules and the math that the CPU devices
+  share (`umbra/render/backend/integrator/light_samples.h`), and the host
+  copies them out once the batch is done, into an array that the device keeps
+  from one call to the next. The output has room for every sample that the
+  paths may keep, and the gathering asserts it. The CPU trains the field from
+  them.
 - A device that cannot copy the field fails its `Guide`, and the render stops,
   as for a learning phase that fails.
 

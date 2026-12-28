@@ -55,7 +55,9 @@ Sources (`src/device/cpu/`):
   (`RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`), the device drops all it
   holds. After each commit, it counts the bytes it holds by kind: its copies,
   its film, its paths, and Embree's bytes as its structures. It copies the
-  frame's guiding field on its arena too, and counts it with its film.
+  frame's guiding field on its arena too, and counts it under its own kind,
+  `kGuiding`. A learning phase's bounce records, and the array that its light
+  samples are traced into, count with the paths.
 - `arena.h`: the device's threads. They work in a oneTBB arena bound to the
   node, and bind their memory to the node as they enter it.
 - `embree_memory.h`: the bytes that Embree holds for the device. Embree's
