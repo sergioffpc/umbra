@@ -87,14 +87,6 @@ void AddFolded(const ZonePasses& ranges, ZonePasses& folded) {
   folded.Add(ranges);
 }
 
-// Whether `folded` can take every zone of `ranges`: each is one of its zones,
-// or apart from all of them.
-bool CanTakeZones(const ZonePasses& folded, const ZonePasses& ranges) {
-  return std::ranges::all_of(ranges.zones(), [&folded](const ZoneRanges& held) {
-    return folded.CanTake(held.zone);
-  });
-}
-
 // A kInvalidArgument error for a film the product cannot take.
 Error Refused(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
@@ -210,7 +202,7 @@ std::expected<void, Error> ProductFilm::Begin(
     return std::unexpected(Refused(std::format(
         "a film of {} floats for a frame of {}", floats, layout_.floats)));
   }
-  if (!CanTakeZones(folded_, ranges) || !CanJoin(folded_, ranges)) {
+  if (!CanJoin(folded_, ranges)) {
     return std::unexpected(
         Refused(std::format("a film from render node {} of passes folded "
                             "already",

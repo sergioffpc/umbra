@@ -166,7 +166,6 @@ class ProductFilm {
   //
   // - `sender` is granted, and has no film arriving;
   // - `floats` is the frame's size;
-  // - each zone of the film is one of the folded zones, or apart from them;
   // - no pixel holds one of its passes folded already (CanJoin).
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
       base::identity::RenderNodeId sender, const ZonePasses& ranges,

@@ -174,10 +174,10 @@ base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
        *product_frames_) {
     const contract::film::ZonePasses returned =
         product_frame->ledger->Return(number);
-    passes += contract::film::TotalPasses(returned);
+    passes += product_frame->RoundedPassesOf(returned);
     if (!returned.IsEmpty()) {
-      UMBRA_LOG_DEBUG(kCluster, "returned: {}, {} passes of {}", member.Name(),
-                      contract::film::TotalPasses(returned),
+      UMBRA_LOG_DEBUG(kCluster, "returned: {}, {:.3g} passes of {}",
+                      member.Name(), product_frame->ImagePassesOf(returned),
                       product_frame->product.file);
     }
     product_frame->progress.Lost(number);
@@ -220,11 +220,11 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
   const contract::film::ZonePasses returned =
       (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
   (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
-  UMBRA_LOG_DEBUG(kCluster, "lost: {}, {} passes of {} returned", member.Name(),
-                  contract::film::TotalPasses(returned),
+  UMBRA_LOG_DEBUG(kCluster, "lost: {}, {:.3g} passes of {} returned",
+                  member.Name(), (*product_frame)->ImagePassesOf(returned),
                   (*product_frame)->product.file);
   AnswerWaitingRequests();
-  return contract::film::TotalPasses(returned);
+  return (*product_frame)->RoundedPassesOf(returned);
 }
 
 std::expected<void, Fault> FramePasses::Answer(
@@ -511,7 +511,7 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
                   into.product_film->films(), member.Name());
   into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
-  measures.passes += contract::film::TotalPasses(into.arriving);
+  measures.passes += into.RoundedPassesOf(into.arriving);
   measures.films += contract::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);

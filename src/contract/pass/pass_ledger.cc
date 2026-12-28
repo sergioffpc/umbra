@@ -5,7 +5,8 @@
 // include/umbra/contract/pass/pass_ledger.h says what the places are.
 //
 // 1. Handing out a block. The block comes from the first range of the first
-//    zone of returned passes, cut to the block's size. With none returned, it
+//    zone of returned passes, cut to the block's size, and to the zone of the
+//    ledger that holds its first image tile. With none returned, it
 //    comes in the same way from the passes never handed out, which start as
 //    every pass of every zone less those folded in a checkpoint.
 // 2. Moving the passes:
@@ -26,6 +27,7 @@
 #include "umbra/contract/pass/pass_ledger.h"
 
 #include <algorithm>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -53,16 +55,37 @@ film::PassRanges EveryPass(base::quantity::SampleCount samples_per_pixel) {
   return film::PassRanges{every};
 }
 
+// The zone of `zones`, sorted and apart, that holds the image tile `tile`;
+// none when no zone does.
+std::optional<product::Zone> ZoneHolding(std::span<const product::Zone> zones,
+                                         base::quantity::ImageTileIndex tile) {
+  const auto found = std::ranges::find_if(zones, [tile](product::Zone zone) {
+    return zone.first <= tile && tile < zone.end;
+  });
+  return found == zones.end() ? std::nullopt
+                              : std::optional<product::Zone>(*found);
+}
+
 // Cuts a block of at most `size` passes from the first range of the first zone
-// of `from`, and takes its passes out of `from`. Empty when `from` holds none.
-Block CutFront(film::ZonePasses& from, base::quantity::PassCount size) {
+// of `from`, and takes its passes out of `from`. The block ends where the zone
+// of `zones` that holds its first image tile ends. Empty when `from` holds
+// none.
+Block CutFront(film::ZonePasses& from, std::span<const product::Zone> zones,
+               base::quantity::PassCount size) {
   if (from.IsEmpty()) {
     return {};
   }
   const film::ZoneRanges& front = from.zones().front();
   const film::PassBatch range = front.ranges.ranges().front();
+  const std::optional<product::Zone> cut = ZoneHolding(zones, front.zone.first);
+  UMBRA_ASSERT(cut.has_value(),
+               "the ledger holds passes only of the zones it was made with");
   const Block block{
-      .zone = front.zone,
+      .zone =
+          {
+              .first = front.zone.first,
+              .end = std::min(front.zone.end, cut->end),
+          },
       .passes =
           {
               .first = range.first,
@@ -78,7 +101,9 @@ Block CutFront(film::ZonePasses& from, base::quantity::PassCount size) {
 
 PassLedger::PassLedger(base::quantity::SampleCount samples_per_pixel,
                        std::span<const product::Zone> zones,
-                       const film::ZonePasses& folded) {
+                       const film::ZonePasses& folded)
+    : zones_(zones.begin(), zones.end()) {
+  std::ranges::sort(zones_, {}, &product::Zone::first);
   const film::PassRanges every = EveryPass(samples_per_pixel);
   film::ZonePasses all;
   for (const product::Zone zone : zones) {
@@ -92,8 +117,8 @@ Block PassLedger::Take(base::identity::RenderNodeId render_node,
   // A block holds at least one pass.
   const base::quantity::PassCount asked =
       std::max(size, base::quantity::PassCount(1));
-  const Block block =
-      returned_.IsEmpty() ? CutFront(left_, asked) : CutFront(returned_, asked);
+  const Block block = returned_.IsEmpty() ? CutFront(left_, zones_, asked)
+                                          : CutFront(returned_, zones_, asked);
   if (!block.IsEmpty()) {
     film::ZonePasses& held = held_[render_node];
     const film::ZonePasses taken(block.zone, film::PassRanges{block.passes});
@@ -158,8 +183,8 @@ bool PassLedger::IsHolding(base::identity::RenderNodeId render_node,
                               : film::Contains(found->second, passes);
 }
 
-base::quantity::PassTotal PassLedger::PassesLeft() const {
-  return film::TotalPasses(returned_) + film::TotalPasses(left_);
+base::quantity::ImageTilePassTotal PassLedger::PassesLeft() const {
+  return film::ImageTilePasses(returned_) + film::ImageTilePasses(left_);
 }
 
 }  // namespace umbra::contract::pass

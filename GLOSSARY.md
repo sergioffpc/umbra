@@ -344,7 +344,8 @@ _Avoid:_ pass count, for which passes
 **Zone passes**:
 Zone passes say which sample passes a film holds in each zone of its image: a
 zone, and the pass ranges of that zone. No two zones of one set share an image
-tile. Two films may be joined when no pixel would hold a pass twice. Partial
+tile, and passes added to a part of a zone split it, so a film may hold more
+passes in some image tiles of a zone than in others. Two films may be joined when no pixel would hold a pass twice. Partial
 films, losses, the product film and checkpoints carry them. A pixel in no zone
 holds no sample, and the fewest passes that a pixel holds is an image's
 `umbra:passes`.

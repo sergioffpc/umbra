@@ -30,6 +30,7 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -117,6 +118,27 @@ struct ProductFrameState {
     return product_film != nullptr
                ? contract::film::LeastPasses(product_film->folded(), zone)
                : base::quantity::PassCount();
+  }
+
+  // `passes` as passes of the whole image: its passes of image tiles over the
+  // image tiles of the image. A pass of half the image is half a pass.
+  // NOLINTNEXTLINE(custom-umbra-unit-return): rates divide its fraction.
+  [[nodiscard]] double ImagePassesOf(
+      const contract::film::ZonePasses& passes) const {
+    const base::quantity::ImageTileCount tiles = zone.size();
+    return tiles == base::quantity::ImageTileCount()
+               ? 0.0
+               : static_cast<double>(
+                     contract::film::ImageTilePasses(passes).Value()) /
+                     static_cast<double>(tiles.Value());
+  }
+
+  // ImagePassesOf `passes`, rounded to whole passes, as the figures of a frame
+  // count them.
+  [[nodiscard]] base::quantity::PassTotal RoundedPassesOf(
+      const contract::film::ZonePasses& passes) const {
+    return base::quantity::PassTotal(
+        static_cast<std::uint64_t>(std::llround(ImagePassesOf(passes))));
   }
 
   // Whether every pass that this run renders of the product is folded.

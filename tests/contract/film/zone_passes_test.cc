@@ -64,16 +64,34 @@ TEST(ZonePassesTest, KeepsNoZoneWithoutPasses) {
   EXPECT_EQ(set, ZonePasses());
 }
 
-// A set admits a zone that it holds, and one that shares no image tile with
-// its zones. It refuses a zone that overlaps one of its own and differs from
-// it.
-TEST(ZonePassesTest, AdmitsItsOwnZonesAndThoseApart) {
-  const ZonePasses set(ZoneOf(8, 16), PassRanges{Passes(0, 4)});
-  EXPECT_TRUE(set.CanTake(ZoneOf(8, 16)));
-  EXPECT_TRUE(set.CanTake(ZoneOf(0, 8)));
-  EXPECT_TRUE(set.CanTake(ZoneOf(16, 20)));
-  EXPECT_FALSE(set.CanTake(ZoneOf(4, 12)));
-  EXPECT_FALSE(set.CanTake(ZoneOf(8, 12)));
+// Passes added to a part of a zone split it: the part holds the passes of
+// both, and the rest of the zone keeps its own. Neighbours that come to hold
+// the same passes join into one zone.
+TEST(ZonePassesTest, SplitsAZoneThatTakesPassesInAPart) {
+  ZonePasses set(ZoneOf(8, 16), PassRanges{Passes(0, 4)});
+  set.Add(ZoneOf(4, 12), PassRanges{Passes(4, 8)});
+
+  ASSERT_EQ(set.zones().size(), 3U);
+  EXPECT_EQ(set.zones()[0].zone, ZoneOf(4, 8));
+  EXPECT_EQ(set.zones()[0].ranges, PassRanges{Passes(4, 8)});
+  EXPECT_EQ(set.zones()[1].zone, ZoneOf(8, 12));
+  EXPECT_EQ(set.zones()[1].ranges, PassRanges{Passes(0, 8)});
+  EXPECT_EQ(set.zones()[2].zone, ZoneOf(12, 16));
+  EXPECT_EQ(set.zones()[2].ranges, PassRanges{Passes(0, 4)});
+
+  set.Add(ZoneOf(12, 16), PassRanges{Passes(4, 8)});
+  set.Add(ZoneOf(4, 8), PassRanges{Passes(0, 4)});
+  EXPECT_EQ(set, ZonePasses(ZoneOf(4, 16), PassRanges{Passes(0, 8)}));
+}
+
+// The passes of a zone are those that every image tile of it holds, and none
+// once one of its image tiles is in no zone of the set.
+TEST(ZonePassesTest, GivesThePassesThatEveryImageTileOfAZoneHolds) {
+  ZonePasses set(ZoneOf(0, 8), PassRanges{Passes(0, 8)});
+  set.Add(ZoneOf(8, 16), PassRanges{Passes(0, 4)});
+  EXPECT_EQ(set.In(ZoneOf(4, 12)), PassRanges{Passes(0, 4)});
+  EXPECT_EQ(set.In(ZoneOf(0, 4)), PassRanges{Passes(0, 8)});
+  EXPECT_EQ(set.In(ZoneOf(12, 20)), PassRanges{});
 }
 
 // Without takes out the passes of each zone that `removed` holds in the same
@@ -88,6 +106,20 @@ TEST(ZonePassesTest, TakesOutThePassesOfEachZone) {
   ZonePasses expected(ZoneOf(0, 8), PassRanges{Passes(0, 2), Passes(4, 8)});
   expected.Add(ZoneOf(16, 24), PassRanges{Passes(0, 4)});
   EXPECT_EQ(Without(from, removed), expected);
+}
+
+// Without takes out passes of a part of a zone, and of a zone that spans
+// several, image tile by image tile.
+TEST(ZonePassesTest, TakesOutThePassesOfZonesCutOtherwise) {
+  ZonePasses from(ZoneOf(0, 16), PassRanges{Passes(0, 64)});
+  ZonePasses removed(ZoneOf(0, 3), PassRanges{Passes(0, 64)});
+  removed.Add(ZoneOf(3, 4), PassRanges{Passes(0, 16)});
+
+  ZonePasses expected(ZoneOf(3, 4), PassRanges{Passes(16, 64)});
+  expected.Add(ZoneOf(4, 16), PassRanges{Passes(0, 64)});
+  EXPECT_EQ(Without(from, removed), expected);
+  EXPECT_TRUE(Contains(from, removed));
+  EXPECT_FALSE(Contains(removed, from));
 }
 
 // Two films may be joined when no pixel would hold a pass twice: where their
@@ -107,8 +139,8 @@ TEST(ZonePassesTest, JoinsFilmsThatShareNoPassOfAPixel) {
       CanJoin(left, ZonePasses(ZoneOf(4, 12), PassRanges{Passes(4, 5)})));
 }
 
-// A set contains another when it holds each pass of each of its zones, in the
-// same zone.
+// A set contains another when each image tile holds every pass that the other
+// gives it, whatever zones the two cut.
 TEST(ZonePassesTest, ContainsThePassesOfItsZones) {
   ZonePasses whole(ZoneOf(0, 8), PassRanges{Passes(0, 8)});
   whole.Add(ZoneOf(8, 16), PassRanges{Passes(0, 2)});
@@ -117,8 +149,10 @@ TEST(ZonePassesTest, ContainsThePassesOfItsZones) {
   EXPECT_TRUE(Contains(whole, ZonePasses()));
   EXPECT_FALSE(
       Contains(whole, ZonePasses(ZoneOf(8, 16), PassRanges{Passes(1, 3)})));
-  EXPECT_FALSE(
+  EXPECT_TRUE(
       Contains(whole, ZonePasses(ZoneOf(0, 4), PassRanges{Passes(0, 1)})));
+  EXPECT_FALSE(
+      Contains(whole, ZonePasses(ZoneOf(4, 12), PassRanges{Passes(0, 4)})));
 }
 
 // The smallest number of passes that an image tile of the image holds: 0 while
@@ -134,6 +168,16 @@ TEST(ZonePassesTest, CountsTheFewestPassesOfAnImageTile) {
   EXPECT_EQ(LeastPasses(ZonePasses(), image), PassCount(0));
   EXPECT_EQ(LeastPasses(ZonePasses(image, PassRanges{Passes(0, 64)}), image),
             PassCount(64));
+}
+
+// The image tile passes of a set: each zone's passes, as many times as it has
+// image tiles.
+TEST(ZonePassesTest, CountsThePassesOfEachImageTile) {
+  ZonePasses set(ZoneOf(0, 8), PassRanges{Passes(0, 8)});
+  set.Add(ZoneOf(8, 10), PassRanges{Passes(0, 2), Passes(4, 6)});
+  EXPECT_EQ(ImageTilePasses(set), base::quantity::ImageTilePassTotal(72));
+  EXPECT_EQ(ImageTilePasses(ZonePasses()),
+            base::quantity::ImageTilePassTotal(0));
 }
 
 }  // namespace

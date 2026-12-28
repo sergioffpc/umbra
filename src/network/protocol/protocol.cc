@@ -587,8 +587,11 @@ std::expected<PassesLost, Error> ReadPassesLost(
   lost.product = GetProduct(wire);
   lost.ranges = GetZonePasses(wire);
   lost.finished = wire.GetPasses();
-  if (base::quantity::TotalOf(lost.finished) >
-      contract::film::TotalPasses(lost.ranges)) {
+  if (std::ranges::none_of(lost.ranges.zones(),
+                           [&lost](const contract::film::ZoneRanges& zone) {
+                             return lost.finished <= zone.ranges.passes();
+                           }) &&
+      lost.finished > base::quantity::PassCount()) {
     wire.Fail();
   }
   return Whole(wire, std::move(lost), MessageKind::kPassesLost);

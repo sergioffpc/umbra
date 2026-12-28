@@ -134,6 +134,14 @@ struct ImageTile {
   using Rep = std::uint32_t;
 };
 
+// Is the tag of the passes of image tiles, summed over the image tiles: one
+// pass of one image tile each. A pass of an image of 1000 image tiles is 1000
+// of them. A sum over a large image and many passes may outgrow 32 bits, so it
+// is 64 bits wide.
+struct ImageTilePass {
+  using Rep = std::uint64_t;
+};
+
 // Is the tag of the channels of a render var: the floats of its value at
 // one pixel. A depth has 1, a color 3 and a color with its alpha 4
 // (include/umbra/contract/product/render_vars.h).
@@ -180,6 +188,8 @@ using PixelCount = Count<Pixel>;
 using ImageTileIndex = Index<ImageTile>;
 // How many image tiles there are.
 using ImageTileCount = Count<ImageTile>;
+// How many passes of image tiles there are, over several image tiles.
+using ImageTilePassTotal = Count<ImageTilePass>;
 // How many channels there are.
 using ChannelCount = Count<Channel>;
 // How many TCP segments there are.

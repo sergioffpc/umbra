@@ -46,9 +46,9 @@ namespace umbra::contract::pass {
 namespace {
 
 using ::umbra::base::identity::RenderNodeId;
+using ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::PassIndex;
-using ::umbra::base::quantity::PassTotal;
 using ::umbra::base::quantity::SampleCount;
 using ::umbra::contract::film::PassBatch;
 using ::umbra::contract::film::PassRanges;
@@ -154,7 +154,7 @@ TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(2))), (Passes{0, 2}));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{2, 5}));
   EXPECT_TRUE(ledger.Take(RenderNode(1), PassCount(1)).IsEmpty());
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(0));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
 }
 
 // A render node holds the passes of its blocks that no partial film has folded.
@@ -213,7 +213,7 @@ TEST(PassLedgerTest, ARenderNodeGoneReturnsWhatItHeld) {
   static_cast<void>(ledger.Take(RenderNode(2), PassCount(4)));
   ledger.Folded(RenderNode(1), InImage(PassRanges{Batch(0, 1)}));
   EXPECT_EQ(ledger.Return(RenderNode(1)), InImage(PassRanges{Batch(1, 4)}));
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(3));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(12));
   // A render node that goes twice returns nothing the second time.
   EXPECT_EQ(ledger.Return(RenderNode(1)), InImage(PassRanges()));
 }
@@ -234,7 +234,7 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{3, 4}));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))),
             (Passes{6, 10}));
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(0));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
   EXPECT_EQ(ledger.Return(RenderNode(2)),
             InImage(PassRanges{Batch(0, 1), Batch(3, 10)}));
 }
@@ -252,7 +252,7 @@ TEST(PassLedgerTest, ARenderNodeReturnsTheLostPassesItHolds) {
             InImage(PassRanges{Batch(2, 4)}));
   EXPECT_EQ(ledger.Return(RenderNode(1), InImage(PassRanges{Batch(3, 8)})),
             InImage(PassRanges{Batch(4, 6)}));
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(6));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(24));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(8))), (Passes{2, 6}));
   EXPECT_EQ(ledger.Return(RenderNode(1)), InImage(PassRanges{Batch(0, 2)}));
 }
@@ -266,7 +266,7 @@ TEST(PassLedgerTest, AResumedProductFrameHandsOutOnlyThePassesItLacks) {
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(4))), (Passes{3, 5}));
   EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(4))),
             (Passes{7, 10}));
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(0));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
   EXPECT_EQ(ledger.Return(RenderNode(1)),
             InImage(PassRanges{Batch(3, 5), Batch(7, 10)}));
 }
@@ -283,13 +283,16 @@ TEST(PassLedgerTest, HandsOutTheZonesInOrder) {
   const Block second = ledger.Take(RenderNode(2), PassCount(3));
   EXPECT_EQ(second.zone, ZoneOf(4, 8));
   EXPECT_EQ(second.passes.end, PassIndex(3));
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(1));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(4));
   EXPECT_TRUE(ledger.IsHolding(
       RenderNode(1), ZonePasses(ZoneOf(0, 4), PassRanges{Batch(0, 4)})));
   EXPECT_FALSE(ledger.IsHolding(
       RenderNode(1), ZonePasses(ZoneOf(4, 8), PassRanges{Batch(0, 1)})));
-  EXPECT_FALSE(ledger.IsHolding(
+  // A part of a zone holds the passes of the zone.
+  EXPECT_TRUE(ledger.IsHolding(
       RenderNode(2), ZonePasses(ZoneOf(4, 6), PassRanges{Batch(0, 1)})));
+  EXPECT_FALSE(ledger.IsHolding(
+      RenderNode(2), ZonePasses(ZoneOf(4, 6), PassRanges{Batch(3, 4)})));
 }
 
 // Zones that are a part of the image are handed out, lost and handed out
@@ -323,9 +326,36 @@ TEST(PassLedgerTest, FoldsEveryPassOfEveryImageTileOnceAcrossALoss) {
   EXPECT_EQ(again.passes.first, PassIndex(2));
   while (!take_and_fold(RenderNode(2), PassCount(2)).IsEmpty()) {
   }
-  EXPECT_EQ(ledger.PassesLeft(), PassTotal(0));
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
   EXPECT_EQ(ledger.Return(RenderNode(2)), ZonePasses());
   EXPECT_TRUE(tiles.HasEveryPass(6));
+}
+
+// A film may hold more passes in some image tiles of a zone than in others,
+// as when a device hands over its film in the middle of a zone. What is left of
+// the zone returns as it is, and goes out again in blocks that never reach
+// past a zone of the ledger. Render node 1 takes the zone [0, 4) with its 8
+// passes. Its film folds all of them in image tile 0, and 4 in image tile 1,
+// before it is lost.
+TEST(PassLedgerTest, HandsOutAgainWhatAFilmLeftOfAZone) {
+  constexpr std::array kZones{ZoneOf(0, 4), ZoneOf(4, 8)};
+  PassLedger ledger(SampleCount(8), kZones);
+  EXPECT_EQ(ledger.Take(RenderNode(1), PassCount(8)).zone, ZoneOf(0, 4));
+  ZonePasses folded(ZoneOf(0, 1), PassRanges{Batch(0, 8)});
+  folded.Add(ZoneOf(1, 2), PassRanges{Batch(0, 4)});
+  ASSERT_TRUE(ledger.IsHolding(RenderNode(1), folded));
+  ledger.Folded(RenderNode(1), folded);
+
+  ZonePasses returned(ZoneOf(1, 2), PassRanges{Batch(4, 8)});
+  returned.Add(ZoneOf(2, 4), PassRanges{Batch(0, 8)});
+  EXPECT_EQ(ledger.Return(RenderNode(1)), returned);
+  const Block first = ledger.Take(RenderNode(2), PassCount(8));
+  EXPECT_EQ(first.zone, ZoneOf(1, 2));
+  EXPECT_EQ(first.passes.first, PassIndex(4));
+  EXPECT_EQ(ledger.Take(RenderNode(2), PassCount(8)).zone, ZoneOf(2, 4));
+  const Block last = ledger.Take(RenderNode(2), PassCount(8));
+  EXPECT_EQ(last.zone, ZoneOf(4, 8));
+  EXPECT_EQ(last.passes.end, PassIndex(8));
 }
 
 // A render node that loses the passes of one zone returns those alone. It keeps

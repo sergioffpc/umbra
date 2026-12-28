@@ -72,6 +72,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <vector>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
@@ -131,11 +132,14 @@ class PassLedger {
   [[nodiscard]] bool IsHolding(base::identity::RenderNodeId render_node,
                                const film::ZonePasses& passes) const;
 
-  // The passes left to hand out, returned or never handed out, summed over
-  // the zones.
-  [[nodiscard]] base::quantity::PassTotal PassesLeft() const;
+  // The passes left to hand out, returned or never handed out, as passes of
+  // image tiles.
+  [[nodiscard]] base::quantity::ImageTilePassTotal PassesLeft() const;
 
  private:
+  // The zones the ledger was made with, sorted. A block never reaches past
+  // one of them.
+  std::vector<product::Zone> zones_;
   // The passes never handed out.
   film::ZonePasses left_;
   // The passes returned and not handed out again.

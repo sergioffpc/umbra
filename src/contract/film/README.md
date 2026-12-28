@@ -38,8 +38,9 @@ concepts in full:
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted ranges with
   gaps between them.
 - `zone_passes.h`: `ZonePasses`, the passes a film holds in each zone of its
-  image. `CanJoin` says whether two films may be joined, and `LeastPasses`
-  the fewest passes that an image tile holds. A partial film, the product film
+  image. Passes of a part of a zone split it. `CanJoin` says whether two
+  films may be joined, `LeastPasses` the fewest passes that an image tile
+  holds, and `ImageTilePasses` the passes of every image tile added up. A partial film, the product film
   and a checkpoint carry them.
 - `host_film.h`: the copy of a device film in host memory, and the merge.
   - `HostFilm` is the copy. A lock guards it, and its count of passes is read
