@@ -221,11 +221,9 @@ enum class GuidingOutcome : std::uint8_t {
   kGuided,
   // umbra:pathGuiding is false.
   kOffInScene,
-  // The run renders on CPUs, and the coordinator node has no render node of
-  // its own to learn on (--devices=none,cpu).
+  // The coordinator node has no render node of its own to learn on
+  // (--devices=none,cpu or --devices=none,gpu).
   kNoOwnRenderNode,
-  // The run renders on GPUs, whose devices do not read a field.
-  kGpu,
   // The learning phase found no light: no sample of its paths carried any.
   kNoLight,
   // The run suspended or cancelled during the learning phase.

@@ -129,9 +129,6 @@ GuidingOutcome GuidingOf(const RunRequest& request,
   if (guiding != contract::product::PathGuiding::kOn) {
     return GuidingOutcome::kOffInScene;
   }
-  if (request.kind != contract::metric::DeviceKind::kCpu) {
-    return GuidingOutcome::kGpu;
-  }
   return request.own == OwnRenderNode::kForked
              ? GuidingOutcome::kGuided
              : GuidingOutcome::kNoOwnRenderNode;
@@ -139,8 +136,7 @@ GuidingOutcome GuidingOf(const RunRequest& request,
 
 void WarnIfNoneLearns(const RunRequest& request,
                       std::span<const contract::product::PathGuiding> guiding) {
-  if (request.kind != contract::metric::DeviceKind::kCpu ||
-      request.own != OwnRenderNode::kNone ||
+  if (request.own != OwnRenderNode::kNone ||
       std::ranges::find(guiding, contract::product::PathGuiding::kOn) ==
           guiding.end()) {
     return;
@@ -148,7 +144,8 @@ void WarnIfNoneLearns(const RunRequest& request,
   UMBRA_LOG_WARNING(kCluster,
                     "The frames render unguided: path guiding learns on the "
                     "coordinator node's own render node, and "
-                    "--devices=none,cpu starts none");
+                    "--devices=none,{} starts none",
+                    contract::metric::DeviceKindName(request.kind));
 }
 
 std::vector<base::quantity::ProductIndex> CamerasOf(

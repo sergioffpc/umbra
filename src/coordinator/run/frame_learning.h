@@ -86,8 +86,8 @@ namespace umbra::coordinator::run {
                                        contract::product::PathGuiding guiding);
 
 // Warns once when some frame of `guiding` asks for path guiding, and the run
-// of `request` renders on CPUs with no render node of its own to learn on:
-// its frames render unguided.
+// of `request` has no render node of its own to learn on, as with
+// --devices=none,cpu or --devices=none,gpu: its frames render unguided.
 void WarnIfNoneLearns(const RunRequest& request,
                       std::span<const contract::product::PathGuiding> guiding);
 

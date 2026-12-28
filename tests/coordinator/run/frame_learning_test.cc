@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -38,6 +39,7 @@
 #include "product_frame_state.h"
 #include "stage_render.h"
 #include "umbra/base/bridge/openpgl/field.h"
+#include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
@@ -437,24 +439,51 @@ TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
             GuidingOutcome::kNoOwnRenderNode);
 }
 
-// Only a frame of a CPU run that asks for guiding, with a render node of its
-// own, learns. Each other frame says why it is unguided.
-TEST(FrameGuidingTest, OnlyACpuRunWithItsOwnRenderNodeIsGuided) {
+// A frame that asks for guiding, of a run with a render node of its own,
+// learns, on CPUs or on GPUs. Each other frame says why it is unguided.
+TEST(FrameGuidingTest, ARunWithItsOwnRenderNodeIsGuidedOnEitherKind) {
   RunRequest cpu;
   cpu.own = OwnRenderNode::kForked;
   RunRequest gpu = cpu;
   gpu.kind = contract::metric::DeviceKind::kGpu;
   RunRequest none;
   none.own = OwnRenderNode::kNone;
+  RunRequest none_gpu = none;
+  none_gpu.kind = contract::metric::DeviceKind::kGpu;
 
   EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOn),
             GuidingOutcome::kGuided);
   EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOff),
             GuidingOutcome::kOffInScene);
   EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOn),
-            GuidingOutcome::kGpu);
+            GuidingOutcome::kGuided);
+  EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOff),
+            GuidingOutcome::kOffInScene);
   EXPECT_EQ(GuidingOf(none, contract::product::PathGuiding::kOn),
             GuidingOutcome::kNoOwnRenderNode);
+  EXPECT_EQ(GuidingOf(none_gpu, contract::product::PathGuiding::kOn),
+            GuidingOutcome::kNoOwnRenderNode);
+}
+
+// A run with no render node of its own warns once that its frames render
+// unguided, whichever kind of device it renders on, and names that kind.
+TEST(FrameGuidingTest, ARunWithNoRenderNodeOfItsOwnWarnsOnEitherKind) {
+  const std::array guiding = {contract::product::PathGuiding::kOn,
+                              contract::product::PathGuiding::kOn};
+  for (const auto kind : {contract::metric::DeviceKind::kCpu,
+                          contract::metric::DeviceKind::kGpu}) {
+    const base::diagnostic::testing::LogCapture capture;
+    RunRequest none;
+    none.own = OwnRenderNode::kNone;
+    none.kind = kind;
+    WarnIfNoneLearns(none, guiding);
+    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
+    EXPECT_NE(capture.Text().find(kind == contract::metric::DeviceKind::kCpu
+                                      ? "--devices=none,cpu"
+                                      : "--devices=none,gpu"),
+              std::string::npos)
+        << capture.Text();
+  }
 }
 
 // A product frame of camera prim `camera`, whose data window is `width` by

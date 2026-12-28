@@ -56,8 +56,6 @@ std::string_view OffReasonOf(GuidingOutcome outcome) {
       return "umbra:pathGuiding is false";
     case GuidingOutcome::kNoOwnRenderNode:
       return "the coordinator node has no render node of its own";
-    case GuidingOutcome::kGpu:
-      return "GPU devices do not read the field";
     case GuidingOutcome::kNoLight:
       return "the learning phase found no light";
     case GuidingOutcome::kStopped:

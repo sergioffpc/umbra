@@ -154,12 +154,15 @@ scene through the same camera, and keeps the samples of its bounces:
   from it, and pays for it at each bounce.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
-- **With `none,cpu`, a run has no guiding.** The coordinator has no render node of
-  its own then. The run warns once, says how to turn guiding on, and renders
-  without it.
-- **A run on GPU devices renders without guiding, and does not warn.** Its devices
-  do not read the field yet, so a learning phase would cost time for nothing.
-- **A failed learning phase ends a run on CPU devices with an error.** It fails
+- **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
+  render node of its own then. The run warns once, says how to turn guiding on, and
+  renders without it.
+- **CPU and GPU devices read the same field.** The CPU trains it, and each device
+  holds a copy in its own memory. A run on GPUs learns on the GPUs of the
+  coordinator's own render node. The devices share the code that reads the field
+  and the math of a light sample, so a guided image has the same mean on either
+  kind. Training stays on the CPU.
+- **A failed learning phase ends the run with an error.** It fails
   when the own render node is lost before the field is trained, when none of its
   devices has room for the frame, or when Open PGL fails to train. The frame does
   not fall back to rendering unguided: a frame of a shot that renders unguided
@@ -412,8 +415,8 @@ tiles on demand.
 - **A display fills along the image tile order**, with image tiles that are nearly
   final, and no longer clears everywhere at once. A mistake in a corner may show
   late. The small image of the learning phase shows the frame before that. A run
-  without guiding has none, such as one with `none`, or one on GPUs until they read
-  the field. The order `spiral` starts at the middle.
+  without guiding has none, such as one with `none`. The order `spiral` starts at
+  the middle.
 - **Image tiles do not cost the same**, as passes did. Sky is fast, and foliage
   is slow. The time of an image tile is a rougher guess than the time of a pass,
   so zones get smaller towards the end of a product.

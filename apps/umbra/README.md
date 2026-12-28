@@ -543,10 +543,8 @@ alone.
 A frame renders unguided:
 
 - when `umbra:pathGuiding` is false;
-- in a run on GPUs, whose devices do not read the field yet. umbra does not
-  warn;
-- in a run with `--devices=none,cpu`, which has no render node of its own to
-  learn on. umbra warns once;
+- in a run with `--devices=none,cpu` or `--devices=none,gpu`, which has no
+  render node of its own to learn on. umbra warns once;
 - when the samples of the learning phase carry no light, as in a scene with no
   light. umbra warns.
 
