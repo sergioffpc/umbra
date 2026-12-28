@@ -142,11 +142,11 @@ enum class MessageKind : std::uint32_t {
   // out.
   kCommitted = 6,
   // A render node's request for a block of passes of the frame.
-  kBlockRequest = 8,
+  kZoneRequest = 8,
   // A block of passes, the answer to a request, with the render node's film
   // interval. An empty block says the product frame has no pass left to
   // hand out.
-  kBlock = 9,
+  kZone = 9,
   // The coordinator node's run is over. The coordinator node sends it before it
   // closes the connection.
   kEnd = 12,

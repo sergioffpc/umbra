@@ -76,8 +76,8 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -215,7 +215,7 @@ class Steps final : public internal::GpuSteps {
       : api_(&api), held_(&held) {}
 
   [[nodiscard]] std::expected<RenderedStep, Error> RenderStep(
-      const contract::pass::Block& step) override {
+      const contract::pass::TakenZone& step) override {
     RenderedStep counted;
     return ResultOf(api_->render_step(held_, step.zone, step.passes, &counted))
         .transform([&counted] { return counted; });
@@ -337,7 +337,7 @@ class ModuleBackedDevice final : public pipeline::Device {
   // with the GPU's film.
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {

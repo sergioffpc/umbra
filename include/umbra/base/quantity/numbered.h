@@ -17,7 +17,7 @@
 // - A render product is rendered in sample passes. A sample is one try at the
 //   light that a pixel receives. One try is rough, so a pixel averages many.
 // - A sample pass takes one sample of every pixel: pass s takes sample s
-//   (include/umbra/contract/pass/pass_counter.h).
+//   (include/umbra/contract/pass/image_tile_counter.h).
 //
 //   run ─► frames ─► render products ─► sample passes ─► one sample per pixel
 //

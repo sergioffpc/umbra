@@ -39,7 +39,7 @@
 //
 // What the calls do to the GPU is in src/device/gpu/backend/paths.h, which
 // follows a sample through it, and in src/device/gpu/backend/pipeline.h.
-// include/umbra/contract/pass/pass_counter.h defines sample passes.
+// include/umbra/contract/pass/image_tile_counter.h defines sample passes.
 
 #pragma once
 

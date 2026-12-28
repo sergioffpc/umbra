@@ -346,14 +346,14 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
-                                const PassRequest& request) {
+                                const ZoneRequest& request) {
   WireWriter out;
   out.Put(request.frame);
-  return SendWritten(connection, MessageKind::kBlockRequest, out);
+  return SendWritten(connection, MessageKind::kZoneRequest, out);
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
-                                const PassBlock& block) {
+                                const HandedZone& block) {
   WireWriter out;
   PutProduct(out, block.product);
   out.Put(block.zone.first);
@@ -361,7 +361,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.Put(block.passes.first);
   out.Put(block.passes.end);
   PutDuration(out, block.film_interval);
-  return SendWritten(connection, MessageKind::kBlock, out);
+  return SendWritten(connection, MessageKind::kZone, out);
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
@@ -517,17 +517,18 @@ std::expected<CommittedFrame, Error> ReadCommitted(
   return Whole(wire, std::move(committed), MessageKind::kCommitted);
 }
 
-std::expected<PassRequest, Error> ReadPassRequest(
+std::expected<ZoneRequest, Error> ReadZoneRequest(
     std::span<const std::byte> payload) {
   WireReader wire(payload);
-  PassRequest request;
+  ZoneRequest request;
   request.frame = wire.Get<base::quantity::FrameIndex>();
-  return Whole(wire, request, MessageKind::kBlockRequest);
+  return Whole(wire, request, MessageKind::kZoneRequest);
 }
 
-std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
+std::expected<HandedZone, Error> ReadHandedZone(
+    std::span<const std::byte> payload) {
   WireReader wire(payload);
-  PassBlock block;
+  HandedZone block;
   block.product = GetProduct(wire);
   block.zone.first = wire.Get<base::quantity::ImageTileIndex>();
   block.zone.end = wire.Get<base::quantity::ImageTileIndex>();
@@ -541,7 +542,7 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
       block.film_interval <= std::chrono::nanoseconds::zero()) {
     wire.Fail();
   }
-  return Whole(wire, block, MessageKind::kBlock);
+  return Whole(wire, block, MessageKind::kZone);
 }
 
 std::expected<FilmReady, Error> ReadFilmReady(

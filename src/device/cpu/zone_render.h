@@ -13,9 +13,9 @@
 //
 // The solution. The device takes blocks: a zone, a run of consecutive image
 // tiles, and the passes each of them renders
-// (include/umbra/contract/pass/blocks.h). Each thread takes the next image tile
-// of the blocks the device holds, and renders it from its first pass to its
-// last. Then it takes the next one. A thread never waits for another while
+// (include/umbra/contract/pass/zone_feed.h). Each thread takes the next image
+// tile of the blocks the device holds, and renders it from its first pass to
+// its last. Then it takes the next one. A thread never waits for another while
 // there is an image tile to take.
 //
 // Steps. A thread renders an image tile in steps of kStepPasses passes
@@ -107,7 +107,7 @@ inline constexpr std::int32_t kPartSize = 8;
 //
 // Fails when the film fails to go. The passes that the device took and that
 // `host` does not hold are then lost, and it tells the counter which they are
-// (PassCounter::Lose).
+// (ImageTileCounter::Lose).
 [[nodiscard]] std::expected<void, base::core::Error> RenderZones(
     RenderState& state, const contract::product::FrameParameters& frame,
     const BatchSource& passes, contract::film::HostFilm& host);

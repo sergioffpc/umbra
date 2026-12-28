@@ -353,7 +353,7 @@ an amendment note.
   Each CPU device builds its spectral tables, sampler cache and path
   buffers on its own arena.
 - **The render node's lock orders.** The concurrency audit found no pair of
-  locks taken in both orders. `BlockFeed` releases its lock before it calls
+  locks taken in both orders. `ZoneFeed` releases its lock before it calls
   back into the feeds.
 - **Exceptions and RTTI** stay in the bridges and the four modules
   `CLAUDE.md` names. No `try`, `catch`, `dynamic_cast` or `typeid` exists

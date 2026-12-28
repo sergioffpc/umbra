@@ -284,8 +284,9 @@ void FrameService::StartLeaving(std::string reason) {
 std::optional<RunEnd> FrameService::Handle(MessageKind kind,
                                            std::span<const std::byte> payload) {
   switch (kind) {
-    case MessageKind::kBlock:
-      if (const auto block = protocol::ReadBlock(payload); block.has_value()) {
+    case MessageKind::kZone:
+      if (const auto block = protocol::ReadHandedZone(payload);
+          block.has_value()) {
         feeds_->Give(*block);
       }
       return std::nullopt;

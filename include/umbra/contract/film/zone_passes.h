@@ -7,9 +7,9 @@
 // The problem. The coordinator node hands out the work of a product as zones of
 // image tiles, each with every pass left of its image tiles
 // (include/umbra/contract/product/image_tiles.h,
-// include/umbra/contract/pass/blocks.h). So a film may hold some passes in one
-// part of the image and more, or none, in another. A film of the whole image
-// still holds one mean and one count per pixel
+// include/umbra/contract/pass/zone_feed.h). So a film may hold some passes in
+// one part of the image and more, or none, in another. A film of the whole
+// image still holds one mean and one count per pixel
 // (include/umbra/contract/film/film_layout.h), and a pixel that no zone of the
 // film covers has a count of 0. Two questions need an answer for each image
 // tile:

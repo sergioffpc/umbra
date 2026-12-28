@@ -135,7 +135,7 @@ class ToPassTest : public testing::Test {
       folded += block.second - block.first;
     }
     EXPECT_EQ(folded, passes);
-    EXPECT_TRUE(node.NextBlock().IsEmpty());
+    EXPECT_TRUE(node.NextZone().IsEmpty());
   }
 
   // Runs `frames` new frames up to pass 4, and expects them all unfinished.
@@ -334,7 +334,7 @@ TEST_F(ToPassTest, TwoRenderNodesStopAtThePassTogether) {
   second.SendFilm(0, taken.first, taken.second);
   Render(first, 0, 4 - (taken.second - taken.first));
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
-  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_TRUE(second.NextZone().IsEmpty());
   EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -353,7 +353,7 @@ TEST_F(ToPassTest, AProductOfFewerPassesStopsAtItsLast) {
   EXPECT_EQ(node.AwaitFrame(), 0U);
   std::uint32_t folded = 0;
   while (folded < 4 + 2) {
-    network::protocol::PassBlock block = node.AskProduct(0);
+    network::protocol::HandedZone block = node.AskProduct(0);
     if (block.passes.IsEmpty()) {
       // It says that the other product has no passes left. The answer follows.
       block = node.NextProductBlock();
@@ -365,7 +365,7 @@ TEST_F(ToPassTest, AProductOfFewerPassesStopsAtItsLast) {
     folded += end - first;
   }
   // It sends its figures once it reads the end, after the last empty block.
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();

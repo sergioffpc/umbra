@@ -54,7 +54,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 
@@ -118,7 +118,7 @@ class FrameSchedule {
   // Has `device`, the `index`th, render the frame:
   // 1. It renders the products in order.
   // 2. It goes back to each product that got no pass for now, but is not over
-  //    (contract::pass::PassCounter::IsOver). It renders the passes given
+  //    (contract::pass::ImageTileCounter::IsOver). It renders the passes given
   //    later, until every product is over.
   //
   // It stops early once the frame is halted, or once the device fails. A device

@@ -80,7 +80,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -107,7 +107,7 @@ contract::product::Zone TilesOf(std::uint32_t first, std::uint32_t end) {
 
 // The image tiles from `first` up to, and not including, `end`, with their
 // one pass, as a block that a feed hands out.
-contract::pass::Block BlockOf(std::uint32_t first, std::uint32_t end) {
+contract::pass::TakenZone BlockOf(std::uint32_t first, std::uint32_t end) {
   return {.zone = TilesOf(first, end), .passes = kOnePass};
 }
 
@@ -161,7 +161,7 @@ class Signal {
 // What a device's render calls after each zone. It gets the zone and the
 // product's frame parameters, which tell the products apart.
 using ZoneHook = std::function<void(const contract::product::FrameParameters&,
-                                    const contract::pass::Block&)>;
+                                    const contract::pass::TakenZone&)>;
 
 // Returns the layout of the device films: one pixel, its count, then its
 // one value.
@@ -216,7 +216,7 @@ class PassDevice final : public Device {
 
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
     calls_.emplace_back("render");
     if (before_ != nullptr) {
@@ -231,8 +231,8 @@ class PassDevice final : public Device {
     NoIdle idle;
     contract::film::ZonePasses held;
     double sum = 0.0;
-    for (contract::pass::Block zone = passes.TakeBlock(image, limit, idle);
-         !zone.IsEmpty(); zone = passes.TakeBlock(image, limit, idle)) {
+    for (contract::pass::TakenZone zone = passes.TakeZone(image, limit, idle);
+         !zone.IsEmpty(); zone = passes.TakeZone(image, limit, idle)) {
       const ImageTilePassTotal rendered = ImageTilePasses(held);
       if (fails_after_.has_value() &&
           rendered >=
@@ -319,7 +319,7 @@ struct Product {
                                   1}};
   }
 
-  contract::pass::PassCounter counter;
+  contract::pass::ImageTileCounter counter;
   // The device films.
   std::vector<contract::film::HostFilm> films;
   std::vector<DeviceRun> runs;
@@ -598,14 +598,14 @@ TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
   const contract::product::FrameParameters& second = products.at(1).frame;
   std::atomic<bool> held{false};
   slow.AfterEachZone([&](const contract::product::FrameParameters& frame,
-                         const contract::pass::Block& /*zone*/) {
+                         const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &first && !held.exchange(true)) {
       slow_holds_a_zone.Raise();
       overlapped = fast_started_the_next.IsRaisedInTime();
     }
   });
   fast.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            const contract::pass::Block& /*zone*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &first) {
       static_cast<void>(slow_holds_a_zone.IsRaisedInTime());
     } else if (&frame == &second) {
@@ -622,7 +622,8 @@ TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
 }
 
 // The feeds of a render node's products. The test hands blocks to them and
-// ends them. They act as the feeds of include/umbra/contract/pass/blocks.h do:
+// ends them. They act as the feeds of include/umbra/contract/pass/zone_feed.h
+// do:
 // - A device whose feed holds nothing leaves the feed for now, while
 //   another feed holds work.
 // - Otherwise the device waits in its feed, until the feed gets a block or
@@ -635,7 +636,7 @@ class ScriptedFeeds {
     Feed(ScriptedFeeds& feeds, std::size_t index)
         : feeds_(&feeds), index_(index) {}
 
-    [[nodiscard]] contract::pass::Block TakeBlock(
+    [[nodiscard]] contract::pass::TakenZone TakeZone(
         contract::product::Zone /*image*/,
         const contract::pass::ZoneLimit& limit,
         contract::pass::FeedIdle& /*idle*/) override {
@@ -667,7 +668,7 @@ class ScriptedFeeds {
   [[nodiscard]] Feed& feed(std::size_t index) { return *feeds_.at(index); }
 
   // Hands `block` to the `index`th product's feed.
-  void Give(std::size_t index, const contract::pass::Block& block) {
+  void Give(std::size_t index, const contract::pass::TakenZone& block) {
     {
       const std::scoped_lock lock(mutex_);
       held_.at(index).push_back(block);
@@ -715,16 +716,16 @@ class ScriptedFeeds {
     took_back_.Raise();
   }
 
-  contract::pass::Block Take(std::size_t index,
-                             const contract::pass::ZoneLimit& limit) {
+  contract::pass::TakenZone Take(std::size_t index,
+                                 const contract::pass::ZoneLimit& limit) {
     std::unique_lock lock(mutex_);
     while (true) {
-      std::deque<contract::pass::Block>& held = held_.at(index);
+      std::deque<contract::pass::TakenZone>& held = held_.at(index);
       if (!held.empty()) {
-        contract::pass::Block& front = held.front();
+        contract::pass::TakenZone& front = held.front();
         const ImageTileCount size =
             limit.Of(front.zone.size(), front.passes.size());
-        const contract::pass::Block zone{
+        const contract::pass::TakenZone zone{
             .zone = {.first = front.zone.first, .end = front.zone.first + size},
             .passes = front.passes,
         };
@@ -749,7 +750,7 @@ class ScriptedFeeds {
   ImageTilePassTotal WorkAtHand(std::size_t index) const {
     const std::scoped_lock lock(mutex_);
     ImageTilePassTotal work;
-    for (const contract::pass::Block& block : held_.at(index)) {
+    for (const contract::pass::TakenZone& block : held_.at(index)) {
       work += block.ImageTilePasses();
     }
     return work;
@@ -757,7 +758,7 @@ class ScriptedFeeds {
 
   mutable std::mutex mutex_;
   std::condition_variable changed_;
-  std::vector<std::deque<contract::pass::Block>> held_;
+  std::vector<std::deque<contract::pass::TakenZone>> held_;
   bool ended_ = false;
   std::vector<contract::film::LostPasses> lost_;
   Signal took_back_;
@@ -785,7 +786,7 @@ struct FedProducts {
   }
 
   std::deque<Product> products;
-  std::deque<contract::pass::PassCounter> counters;
+  std::deque<contract::pass::ImageTileCounter> counters;
   std::vector<ProductRender> renders;
 };
 
@@ -800,9 +801,9 @@ TEST(FramePipelineTest,
   PassDevice device("cpu0", 4);
   const std::array<Device*, 1> devices{&device};
   ScriptedFeeds feeds(2);
-  std::array<contract::pass::PassCounter, 2> counters{
-      contract::pass::PassCounter(SampleCount(1), feeds.feed(0)),
-      contract::pass::PassCounter(SampleCount(1), feeds.feed(1))};
+  std::array<contract::pass::ImageTileCounter, 2> counters{
+      contract::pass::ImageTileCounter(SampleCount(1), feeds.feed(0)),
+      contract::pass::ImageTileCounter(SampleCount(1), feeds.feed(1))};
   std::array<contract::product::FrameParameters, 2> frames;
   std::array<std::vector<contract::film::HostFilm>, 2> films{
       std::vector<contract::film::HostFilm>(1),
@@ -820,7 +821,7 @@ TEST(FramePipelineTest,
   std::vector<std::pair<std::size_t, Range>> zones;
   std::array<Signal, 3> rendered;
   device.AfterEachZone([&](const contract::product::FrameParameters& frame,
-                           const contract::pass::Block& zone) {
+                           const contract::pass::TakenZone& zone) {
     const std::size_t index = &frame == frames.data() ? 0 : 1;
     std::size_t count = 0;
     {
@@ -863,11 +864,11 @@ TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
   const std::vector<ProductRender> renders = RendersOf(products);
   RecordedEvents events(products.size());
   const contract::product::FrameParameters& second = products.at(1).frame;
-  contract::pass::PassCounter& second_passes = products.at(1).counter;
+  contract::pass::ImageTileCounter& second_passes = products.at(1).counter;
   gpu0.Fail(second);
   Signal cpu0_left_the_first;
   cpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            const contract::pass::Block& /*zone*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &second) {
       cpu0_left_the_first.Raise();
       const auto deadline = std::chrono::steady_clock::now() + kPatience;
@@ -878,7 +879,7 @@ TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
     }
   });
   gpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            const contract::pass::Block& /*zone*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &second) {
       static_cast<void>(cpu0_left_the_first.IsRaisedInTime());
     }
@@ -964,7 +965,7 @@ TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsImageTilesGoBack) {
   RecordedEvents first_events(1);
   RecordedEvents second_events(1);
   cpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            const contract::pass::Block& /*zone*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &first.products.at(0).frame) {
       static_cast<void>(feeds.at(0).HasLostInTime());
     }
@@ -1008,7 +1009,7 @@ TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   FedProducts frame(feeds, {32}, devices.size());
   RecordedEvents events(1);
   gpu0.BeforeEachRender([&](const contract::product::FrameParameters& /*frame*/,
-                            const contract::pass::Block& /*zone*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     static_cast<void>(feeds.HasLostInTime());
   });
   FramePipeline pipeline(devices);
@@ -1039,7 +1040,7 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   FedProducts frame(feeds, {32}, devices.size());
   RecordedEvents events(1);
   cpu0.BeforeEachRender([&](const contract::product::FrameParameters& /*frame*/,
-                            const contract::pass::Block& /*zone*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     static_cast<void>(feeds.HasLostInTime());
   });
   FramePipeline pipeline(devices);

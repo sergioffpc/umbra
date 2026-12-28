@@ -6,8 +6,8 @@
 // counts it.
 //
 // A pass is one sample of every pixel
-// (include/umbra/contract/pass/pass_counter.h). Passes reach the coordinator
-// node in partial films, which it folds into the image
+// (include/umbra/contract/pass/image_tile_counter.h). Passes reach the
+// coordinator node in partial films, which it folds into the image
 // (include/umbra/coordinator/run/coordinator_node.h).
 //
 // The problem. A render node sends a partial film only once per film interval,

@@ -210,7 +210,7 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const auto others = other.AwaitField();
   ASSERT_TRUE(others.has_value());
   EXPECT_EQ(others->bytes, field->bytes);
-  const contract::film::PassBatch block = other.NextBlock();
+  const contract::film::PassBatch block = other.NextZone();
   ASSERT_FALSE(block.IsEmpty());
   other.SendFilm(0, block);
   RenderEveryPass(other, 2 - block.size().Value());
@@ -515,7 +515,7 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   ASSERT_TRUE(LearnEveryRound(own, FloorSamples(1.0F)).has_value());
 
   RenderEveryPass(own, 2);
-  EXPECT_TRUE(own.NextBlock().IsEmpty());
+  EXPECT_TRUE(own.NextZone().IsEmpty());
   EXPECT_TRUE(EndsOn(own));
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();

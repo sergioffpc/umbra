@@ -20,9 +20,9 @@
 //
 // A step. The host thread of the device takes zones from a counter that all
 // devices share, each with the passes it renders of them
-// (include/umbra/contract/pass/pass_counter.h). It renders each zone in steps
-// of 16 passes (src/device/gpu/zone_steps.h). The host queues all of a step at
-// once, and then waits once:
+// (include/umbra/contract/pass/image_tile_counter.h). It renders each zone in
+// steps of 16 passes (src/device/gpu/zone_steps.h). The host queues all of a
+// step at once, and then waits once:
 //
 //   host     queue the step │ sleep ──────────────────────────────┐ wake
 //   GPU        parameters ─▶ wave ─▶ wave ─▶ wave ─▶ counts back ─┘

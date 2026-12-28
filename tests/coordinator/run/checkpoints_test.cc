@@ -163,7 +163,7 @@ TEST_F(CheckpointsTest,
   contract::film::ZonePasses rest = scripted::TilePasses(0, 64, 1, 8);
   rest.Add(scripted::TilePasses(64, 65, 0, 8));
   node.SendZonesFilm(0, rest, 8.0F);
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -406,8 +406,8 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(first.Ask(0), (Passes{1, 8}));
   second.AskOnly(0);
   first.SendFilm(0, 1, 8);
-  EXPECT_TRUE(first.NextBlock().IsEmpty());
-  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_TRUE(first.NextZone().IsEmpty());
+  EXPECT_TRUE(second.NextZone().IsEmpty());
   // Each render node sends its figures as it reads the end. The run waits for
   // them.
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);

@@ -613,7 +613,7 @@ Buffers Render(pipeline::Device& device, const Product& product,
       .samples_per_pixel = base::quantity::SampleCount(product.samples),
       .vars = vars,
   };
-  contract::pass::PassCounter passes(frame.samples_per_pixel);
+  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
   std::array<contract::film::HostFilm, 1> films;
   const auto rendered = device.Render(frame, passes, films.front(), log);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();

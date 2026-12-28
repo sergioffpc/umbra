@@ -28,7 +28,7 @@
 //   each frame
 //     kFrame: its products, the next  ────►  gives the frame to its devices
 //                                     ◄────  kCommitted: which devices fit it
-//                                     ◄────  kBlockRequest: more passes
+//                                     ◄────  kZoneRequest: more passes
 //     kBlock: passes to render, T     ────►  renders them
 //                                     ◄────  kFilmReady: a film is due
 //     kFilmSend: send that film       ────►
@@ -39,13 +39,13 @@
 //     kEnd                            ────►
 //                                     ◄────  kFigures: of the last frame
 //
-// The exchange from kBlockRequest to kFilmChunk repeats until the frame is
+// The exchange from kZoneRequest to kFilmChunk repeats until the frame is
 // whole. The two overlap: a render node asks for passes while a film goes out.
 //
 // A guided frame (FrameGuiding) starts with a learning phase, after the
 // commits: the coordinator node and its own render node exchange kLearn,
 // kSamples and kField (include/umbra/network/protocol/learning_messages.h).
-// The coordinator node answers no kBlockRequest of the frame before it has
+// The coordinator node answers no kZoneRequest of the frame before it has
 // sent every render node the frame's field.
 //
 // Four kinds may come at other moments:
@@ -60,7 +60,7 @@
 //
 // Blocks. A product frame is one image file, or render product, of one frame.
 // Its work is cut into zones of the image and sample passes, and a block is a
-// zone and a range of passes (include/umbra/contract/pass/blocks.h). Every
+// zone and a range of passes (include/umbra/contract/pass/zone_feed.h). Every
 // zone of a run is the whole image. A partial film and the passes that a GPU
 // lost name their passes in each zone (include/umbra/contract/film/
 // zone_passes.h). An empty block says that every pass
@@ -77,7 +77,7 @@
 // behind it. So it crosses as a header, then chunks of at most 256 KiB, here
 // 190 of 2 ms each. Other messages slip in between:
 //
-//   header │ chunk 1 │ chunk 2 │ kBlockRequest │ chunk 3 │ ...
+//   header │ chunk 1 │ chunk 2 │ kZoneRequest │ chunk 3 │ ...
 //
 // The chunks carry the planes of the film, float32 numbers in the order of
 // include/umbra/contract/film/film_layout.h: the counts, then each var. Each
@@ -296,8 +296,8 @@ struct CommittedFrame {
   std::vector<ProductView> views;
 };
 
-// kBlockRequest: the render node asks for passes of the current frame.
-struct PassRequest {
+// kZoneRequest: the render node asks for passes of the current frame.
+struct ZoneRequest {
   // The frame the render node renders. The coordinator node ignores a request
   // for a frame that is over.
   base::quantity::FrameIndex frame;
@@ -305,7 +305,7 @@ struct PassRequest {
 
 // kBlock: passes of a product frame for a render node to render. An empty
 // block says that every pass of the product frame is folded.
-struct PassBlock {
+struct HandedZone {
   // The product frame.
   ProductFrame product;
   // The image tiles of the block
@@ -440,9 +440,9 @@ struct NodeBye {
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const CommittedFrame& committed);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const PassRequest& request);
+    transport::Connection& connection, const ZoneRequest& request);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const PassBlock& block);
+    transport::Connection& connection, const HandedZone& block);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const FilmReady& ready);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
@@ -468,9 +468,9 @@ struct NodeBye {
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<CommittedFrame, base::core::Error> ReadCommitted(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<PassRequest, base::core::Error> ReadPassRequest(
+[[nodiscard]] std::expected<ZoneRequest, base::core::Error> ReadZoneRequest(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<PassBlock, base::core::Error> ReadBlock(
+[[nodiscard]] std::expected<HandedZone, base::core::Error> ReadHandedZone(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmReady, base::core::Error> ReadFilmReady(
     std::span<const std::byte> payload);

@@ -71,10 +71,10 @@
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/blocks.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/pass/zone_feed.h"
 #include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -151,7 +151,7 @@ void FrameFeeds::StartFilmClocks() {
   }
 }
 
-void FrameFeeds::Give(const protocol::PassBlock& block) {
+void FrameFeeds::Give(const protocol::HandedZone& block) {
   {
     const std::scoped_lock lock(mutex_);
     film_interval_ = block.film_interval;
@@ -395,7 +395,7 @@ void FrameFeeds::AskIfDue() {
   // This often runs on a device's thread, between two zones. The
   // outbox's thread sends the request, so the device waits on no send.
   outbox_->Post([frame](transport::Connection& connection) {
-    return protocol::Send(connection, protocol::PassRequest{.frame = frame});
+    return protocol::Send(connection, protocol::ZoneRequest{.frame = frame});
   });
 }
 
@@ -648,12 +648,13 @@ class Waiting final : public contract::pass::FeedIdle {
 
 }  // namespace
 
-contract::pass::Block NodeFeed::TakeBlock(
+contract::pass::TakenZone NodeFeed::TakeZone(
     contract::product::Zone image, const contract::pass::ZoneLimit& limit,
     contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle, WaitKind::kForPasses);
-  const contract::pass::Block block = blocks_.TakeBlock(image, limit, waiting);
+  const contract::pass::TakenZone block =
+      blocks_.TakeZone(image, limit, waiting);
   waiting.Done();
   owner_->AskIfDue();
   return block;
@@ -661,7 +662,7 @@ contract::pass::Block NodeFeed::TakeBlock(
 
 bool NodeFeed::IsStopping() const { return blocks_.IsStopping(); }
 
-void NodeFeed::Rendered(const contract::pass::Block& block) {
+void NodeFeed::Rendered(const contract::pass::TakenZone& block) {
   finished_.fetch_add(block.ImageTilePasses().Value(),
                       std::memory_order_relaxed);
 }
@@ -675,9 +676,9 @@ base::quantity::ImageTilePassTotal NodeFeed::WorkAtHand() const {
   return blocks_.WorkAtHand();
 }
 
-contract::pass::Block NodeFeed::TryTakeBlock(
+contract::pass::TakenZone NodeFeed::TryTakeZone(
     const contract::pass::ZoneLimit& limit) {
-  const contract::pass::Block block = blocks_.TryTakeBlock(limit);
+  const contract::pass::TakenZone block = blocks_.TryTakeZone(limit);
   owner_->AskIfDue();
   return block;
 }

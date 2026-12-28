@@ -63,12 +63,13 @@
 //
 // The waves. A device renders a step at a time: some sample passes of the
 // pixels of a zone, a run of image tiles (src/device/gpu/zone_steps.h). A pass
-// is one sample of every pixel (include/umbra/contract/pass/pass_counter.h).
-// The samples of a step are numbered pass after pass. With P pixels in the
-// zone, sample s is of the zone's pixel s mod P (zone_pixels.h), in the step's
-// pass number s div P. There may be more samples than paths. So the device
-// takes them in waves, each as many as fit (WaveSamples). Path i of a wave is
-// the sample first + i. For example, with 2²⁰ = 1,048,576 paths:
+// is one sample of every pixel
+// (include/umbra/contract/pass/image_tile_counter.h). The samples of a step are
+// numbered pass after pass. With P pixels in the zone, sample s is of the
+// zone's pixel s mod P (zone_pixels.h), in the step's pass number s div P.
+// There may be more samples than paths. So the device takes them in waves, each
+// as many as fit (WaveSamples). Path i of a wave is the sample first + i. For
+// example, with 2²⁰ = 1,048,576 paths:
 //
 //   zone                              a wave                 a step
 //   256 image tiles: 65,536 pixels    16 whole passes        16 passes: 1 wave

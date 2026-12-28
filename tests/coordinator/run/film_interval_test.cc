@@ -71,14 +71,14 @@ constexpr double kNear = 1e-5;
 constexpr std::uint32_t kImageTiles = 100;
 
 // The T that `block` carries, in seconds.
-double SecondsOf(const network::protocol::PassBlock& block) {
+double SecondsOf(const network::protocol::HandedZone& block) {
   return duration<double>(block.film_interval).count();
 }
 
 // Has `node` send a partial film of the first pass of `block`, whose cost is
 // `cost`, then ask for the next zone and return it.
-network::protocol::PassBlock FilmAndAsk(
-    FakeRenderNode& node, const network::protocol::PassBlock& block,
+network::protocol::HandedZone FilmAndAsk(
+    FakeRenderNode& node, const network::protocol::HandedZone& block,
     scripted::ManualClock& clock, milliseconds cost) {
   const std::uint32_t first = block.passes.first.Value();
   node.SendFilmCosting(0, BatchOf(first, first + 1), clock, cost);
@@ -153,7 +153,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
   const auto third = scripted::RowNode(run, kImageTiles, "render-03");
   const auto fourth = scripted::RowNode(run, kImageTiles, "render-04");
 
-  network::protocol::PassBlock block = first->AskProduct(0);
+  network::protocol::HandedZone block = first->AskProduct(0);
   EXPECT_EQ(block.film_interval, kShortestFilmInterval);
   for (int film = 0; film < 3; ++film) {
     block = FilmAndAsk(*first, block, run.clock(), milliseconds(300));
@@ -169,7 +169,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewMillisecondsStayAtOneSecond) {
   CoordinatorNodeRun& run = *owned;
   const auto node = scripted::RowNode(run, kImageTiles, "render-01");
 
-  network::protocol::PassBlock block = node->AskProduct(0);
+  network::protocol::HandedZone block = node->AskProduct(0);
   for (int film = 0; film < 3; ++film) {
     block = FilmAndAsk(*node, block, run.clock(), milliseconds(5));
     EXPECT_EQ(block.film_interval, kShortestFilmInterval) << film;
@@ -192,7 +192,7 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
   CoordinatorNodeRun& run = *owned;
   const auto node = scripted::RowNode(run, 65, "render-01");
 
-  network::protocol::PassBlock block = node->AskProduct(0);
+  network::protocol::HandedZone block = node->AskProduct(0);
   EXPECT_EQ(scripted::TilesOf(block), (scripted::ImageTiles{0, 64}));
   EXPECT_EQ(block.film_interval, kShortestFilmInterval);
   node->SendFilmCosting(0, block.passes, run.clock(), milliseconds(7000));
@@ -200,7 +200,7 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
   EXPECT_EQ(scripted::TilesOf(block), (scripted::ImageTiles{64, 65}));
   EXPECT_EQ(block.film_interval, kLongestFilmInterval);
   node->SendFilmCosting(0, block.passes, run.clock(), milliseconds(7000));
-  EXPECT_TRUE(node->NextBlock().IsEmpty());
+  EXPECT_TRUE(node->NextZone().IsEmpty());
   EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -235,11 +235,11 @@ TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
-  const network::protocol::PassBlock block = node.AskProduct(0);
+  const network::protocol::HandedZone block = node.AskProduct(0);
   ASSERT_EQ(block.passes.first.Value(), 0U);
   ASSERT_EQ(block.passes.end.Value(), 2U);
   node.SendFilmCosting(0, block.passes, run.clock(), milliseconds(7000));
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -264,7 +264,7 @@ TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
   ASSERT_NE(owned, nullptr);
   CoordinatorNodeRun& run = *owned;
   const auto first = scripted::RowNode(run, kImageTiles, "render-01");
-  network::protocol::PassBlock block = first->AskProduct(0);
+  network::protocol::HandedZone block = first->AskProduct(0);
   block = FilmAndAsk(*first, block, run.clock(), milliseconds(300));
   EXPECT_NEAR(SecondsOf(block), 3.0, kNear);
 

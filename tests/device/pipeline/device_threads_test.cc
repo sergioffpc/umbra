@@ -65,7 +65,7 @@ class RecordingDevice final : public Device {
   // Renders nothing: these tests commit only.
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& /*frame*/,
-      contract::pass::PassCounter& /*passes*/,
+      contract::pass::ImageTileCounter& /*passes*/,
       contract::film::HostFilm& /*film*/,
       contract::pass::BatchLog& /*batches*/) override {
     return {};

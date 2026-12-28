@@ -4,13 +4,13 @@
 umbra_add_module(
   contract/pass
   SOURCES
-  blocks.cc
+  image_tile_counter.cc
   learning.cc
   other_devices.cc
-  pass_counter.cc
   pass_ledger.cc
   product_passes.cc
   takers.cc
+  zone_feed.cc
   zone_size.cc
   DEPENDS
   base::core

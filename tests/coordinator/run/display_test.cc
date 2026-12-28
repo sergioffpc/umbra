@@ -220,11 +220,11 @@ void TakePasses(network::transport::Connection& connection,
   while (taken < passes) {
     ASSERT_TRUE(
         network::protocol::Send(connection,
-                                network::protocol::PassRequest{
+                                network::protocol::ZoneRequest{
                                     .frame = base::quantity::FrameIndex(0)})
             .has_value());
-    const auto block = network::protocol::ReadBlock(
-        Expect(connection, network::transport::MessageKind::kBlock));
+    const auto block = network::protocol::ReadHandedZone(
+        Expect(connection, network::transport::MessageKind::kZone));
     ASSERT_TRUE(block.has_value());
     ASSERT_FALSE(block->passes.IsEmpty());
     taken += block->passes.size().Value();

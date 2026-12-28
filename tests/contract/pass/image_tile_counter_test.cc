@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Tests of the counter that devices take their zones of image tiles from
-// (include/umbra/contract/pass/pass_counter.h). Every image tile has to be
-// handed out once, with every pass, and no image tile twice. So these have to
-// hold:
+// (include/umbra/contract/pass/image_tile_counter.h). Every image tile has to
+// be handed out once, with every pass, and no image tile twice. So these have
+// to hold:
 //
 // - Without a feed, the counter cuts the image into zones of the size each
 //   device asks for, in the order of the image tiles, and says once it has
@@ -12,7 +12,7 @@
 // - Its work at hand is the passes of the image tiles it has yet to hand out.
 // - A stopped counter hands out nothing more.
 
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 
 #include <gtest/gtest.h>
 
@@ -40,15 +40,15 @@ product::Zone ImageOf(std::uint32_t image_tiles) {
 // device asks for, each with every pass. An image of 600 image tiles gives a
 // GPU zones of 256, 256 and 88 image tiles, and then nothing: it has handed
 // out every image tile.
-TEST(PassCounterTest, HandsOutZonesOfTheSizeAsked) {
-  PassCounter passes(SampleCount(32));
+TEST(ImageTileCounterTest, HandsOutZonesOfTheSizeAsked) {
+  ImageTileCounter passes(SampleCount(32));
   const product::Zone image = ImageOf(600);
-  std::vector<Block> blocks;
+  std::vector<TakenZone> blocks;
   EXPECT_FALSE(passes.HasHandedOutEveryImageTile());
-  for (Block block = passes.TryTakeBlock(
+  for (TakenZone block = passes.TryTakeZone(
            image, {.image_tiles = product::kGpuZoneImageTiles});
        !block.IsEmpty();
-       block = passes.TryTakeBlock(
+       block = passes.TryTakeZone(
            image, {.image_tiles = product::kGpuZoneImageTiles})) {
     blocks.push_back(block);
   }
@@ -65,13 +65,13 @@ TEST(PassCounterTest, HandsOutZonesOfTheSizeAsked) {
 
 // Devices that take at once take no image tile twice. Two devices that take
 // one image tile at a time from an image of 4 get 4 different ones.
-TEST(PassCounterTest, HandsOutEachImageTileOnce) {
-  PassCounter passes(SampleCount(8));
+TEST(ImageTileCounterTest, HandsOutEachImageTileOnce) {
+  ImageTileCounter passes(SampleCount(8));
   const product::Zone image = ImageOf(4);
   const ZoneLimit one{.image_tiles = ImageTileCount(1)};
   std::vector<ImageTileIndex> firsts;
-  for (Block block = passes.TryTakeBlock(image, one); !block.IsEmpty();
-       block = passes.TryTakeBlock(image, one)) {
+  for (TakenZone block = passes.TryTakeZone(image, one); !block.IsEmpty();
+       block = passes.TryTakeZone(image, one)) {
     EXPECT_EQ(block.zone.size(), ImageTileCount(1));
     firsts.push_back(block.zone.first);
   }
@@ -84,21 +84,21 @@ TEST(PassCounterTest, HandsOutEachImageTileOnce) {
 // The work at hand of a counter without a feed is the passes of the image
 // tiles it has yet to hand out. Of an image of 10 image tiles of 8 passes, it
 // is 80 at first, and 56 once a zone of 3 is out.
-TEST(PassCounterTest, SaysTheWorkLeftAtHand) {
-  PassCounter passes(SampleCount(8));
+TEST(ImageTileCounterTest, SaysTheWorkLeftAtHand) {
+  ImageTileCounter passes(SampleCount(8));
   const product::Zone image = ImageOf(10);
   EXPECT_EQ(passes.WorkAtHand(image), base::quantity::ImageTilePassTotal(80));
-  const Block block =
-      passes.TryTakeBlock(image, {.image_tiles = ImageTileCount(3)});
+  const TakenZone block =
+      passes.TryTakeZone(image, {.image_tiles = ImageTileCount(3)});
   EXPECT_EQ(block.zone.size(), ImageTileCount(3));
   EXPECT_EQ(passes.WorkAtHand(image), base::quantity::ImageTilePassTotal(56));
 }
 
 // A stopped counter hands out nothing more, though image tiles are left.
-TEST(PassCounterTest, AStoppedCounterHandsOutNothing) {
-  PassCounter passes(SampleCount(8));
+TEST(ImageTileCounterTest, AStoppedCounterHandsOutNothing) {
+  ImageTileCounter passes(SampleCount(8));
   passes.Stop();
-  EXPECT_TRUE(passes.TryTakeBlock(ImageOf(10), {}).IsEmpty());
+  EXPECT_TRUE(passes.TryTakeZone(ImageOf(10), {}).IsEmpty());
   EXPECT_FALSE(passes.HasHandedOutEveryImageTile());
 }
 

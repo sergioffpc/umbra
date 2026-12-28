@@ -9,7 +9,7 @@
 // 1. RenderZones sets the count plane of the device film to 0: no pixel holds a
 //    sample of the product yet. The device joins the devices that take zones
 //    of the product (contract::pass::Taker).
-// 2. The device's own thread takes a zone from the counter (TakeBlock), as
+// 2. The device's own thread takes a zone from the counter (TakeZone), as
 //    large as contract::pass::ZoneSize says, and may wait for it. Before it
 //    waits, it has the film handed over. When the size gives no zone, the
 //    device steps aside, and leaves the zones at hand to faster devices. The
@@ -20,7 +20,7 @@
 // 4. A worker takes, under the device's lock, a part of a split image tile
 //    that no thread took, or else the next image tile of the queue. When it
 //    takes the last image tile of the queue, it takes the next zone, if the
-//    feed has one at hand (TryTakeBlock), and starts workers for it. So the
+//    feed has one at hand (TryTakeZone), and starts workers for it. So the
 //    threads find the next image tile there when they finish theirs. When
 //    nothing is left to take, the worker ends, and the device has an idle
 //    thread. No thread of the arena waits for a block, so other work of the
@@ -83,7 +83,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/takers.h"
 #include "umbra/contract/pass/zone_size.h"
@@ -248,7 +248,7 @@ Took ZoneRender::TakeWork(Slot& slot) {
 }
 
 Took ZoneRender::StartImageTile(Slot& slot) {
-  const contract::pass::Block& block = blocks_.front();
+  const contract::pass::TakenZone& block = blocks_.front();
   const base::quantity::ImageTileIndex tile = block.zone.first + started_;
   std::uint8_t& busy = busy_.at(tile.Position());
   if (busy != 0) {
@@ -287,7 +287,7 @@ Took ZoneRender::StartImageTile(Slot& slot) {
 void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
   fetching_ = Fetching::kYes;
   Idle idle(*this);
-  const contract::pass::Block block = TakeZone(lock, idle);
+  const contract::pass::TakenZone block = TakeZone(lock, idle);
   if (const auto began = idle.began(); began.has_value()) {
     log_->Waited(std::chrono::steady_clock::now() - *began);
   }
@@ -295,8 +295,8 @@ void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
   Queue(block);
 }
 
-contract::pass::Block ZoneRender::TakeZone(std::unique_lock<std::mutex>& lock,
-                                           Idle& idle) {
+contract::pass::TakenZone ZoneRender::TakeZone(
+    std::unique_lock<std::mutex>& lock, Idle& idle) {
   while (true) {
     contract::pass::ZoneLimit limit = Limit();
     if (limit.IsNone() &&
@@ -306,8 +306,8 @@ contract::pass::Block ZoneRender::TakeZone(std::unique_lock<std::mutex>& lock,
     }
     lock.unlock();
     if (!limit.IsNone()) {
-      const contract::pass::Block block =
-          counter_->TakeBlock(image_, limit, idle);
+      const contract::pass::TakenZone block =
+          counter_->TakeZone(image_, limit, idle);
       lock.lock();
       return block;
     }
@@ -323,7 +323,7 @@ contract::pass::Block ZoneRender::TakeZone(std::unique_lock<std::mutex>& lock,
 void ZoneRender::TryTakeZone() {
   const contract::pass::ZoneLimit limit = Limit();
   if (!limit.IsNone()) {
-    Queue(counter_->TryTakeBlock(image_, limit));
+    Queue(counter_->TryTakeZone(image_, limit));
   }
 }
 
@@ -361,7 +361,7 @@ void ZoneRender::Measure() {
   Taking().Publish(time);
   if (time.has_value()) {
     std::uint64_t queued = 0;
-    for (const contract::pass::Block& block : blocks_) {
+    for (const contract::pass::TakenZone& block : blocks_) {
       queued += block.ImageTilePasses().Value();
     }
     Taking().RendersUntil(
@@ -371,7 +371,7 @@ void ZoneRender::Measure() {
   }
 }
 
-void ZoneRender::Queue(const contract::pass::Block& block) {
+void ZoneRender::Queue(const contract::pass::TakenZone& block) {
   if (block.IsEmpty()) {
     return;
   }
@@ -399,7 +399,7 @@ void ZoneRender::Spawn() {
 
 std::uint64_t ZoneRender::ImageTilesLeft() const {
   std::uint64_t left = 0;
-  for (const contract::pass::Block& block : blocks_) {
+  for (const contract::pass::TakenZone& block : blocks_) {
     left += block.zone.size().Value();
   }
   return left - started_.Value();

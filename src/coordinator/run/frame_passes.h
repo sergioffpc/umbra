@@ -9,7 +9,7 @@
 // What this file answers, by the message that asks:
 //
 //   the render node sends      the coordinator node
-//   kBlockRequest              hands out a block, or keeps the request
+//   kZoneRequest              hands out a block, or keeps the request
 //   kFilmReady                 grants the film, or lets it wait
 //   kFilmHeader, kFilmChunk    folds the film
 //   kPassesLost                takes back the passes that a GPU lost
@@ -59,7 +59,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
-#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/zone_feed.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/network/protocol/protocol.h"
@@ -239,7 +239,7 @@ class FramePasses {
   // left of its image tiles, on CPU devices and on GPUs alike. The zone holds
   // the passes of image tiles of ZoneWork, at least one image tile. Empty when
   // no pass is left, or when ZoneWork gives none.
-  [[nodiscard]] contract::pass::Block TakeZone(
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
       const Member& member, ProductFrameState& product_frame);
 
   // How much work, in passes of image tiles, the next zone of
@@ -288,7 +288,7 @@ class FramePasses {
   // Sends `member` the block `block` of `product_frame`'s product, with the
   // render node's T. The rate of the first film counts from the first block.
   void Hand(Member& member, ProductFrameState& product_frame,
-            const contract::pass::Block& block);
+            const contract::pass::TakenZone& block);
 
   // Ends `product_frame`'s product, of which every pass is folded. Sends every
   // render node an empty block of it, and answers the requests that wait. A

@@ -15,7 +15,7 @@
 // device then copies it into host memory, into a HostFilm. The host merges the
 // HostFilms. The layout of a film and its running mean are in
 // include/umbra/contract/film/film_layout.h, and sample passes in
-// include/umbra/contract/pass/pass_counter.h.
+// include/umbra/contract/pass/image_tile_counter.h.
 //
 //   cpu0: device film ──▶ HostFilm ──┐
 //                                    ├── merge ──▶ partial film

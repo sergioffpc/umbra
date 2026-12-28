@@ -88,7 +88,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -433,7 +433,7 @@ struct RenderPass::Prepared {
   // are read only once the product renders.
   //
   // The counter that the devices take the passes from, fed by the feed.
-  contract::pass::PassCounter passes;
+  contract::pass::ImageTileCounter passes;
   // Where the product's partial films go, and the product's index there.
   contract::pass::ProductPasses* product_passes;
   // What carries the host films' memory to the next frame of the product.

@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // How a render node's feed hands the zones of its blocks to its devices.
-// include/umbra/contract/pass/blocks.h explains blocks.
+// include/umbra/contract/pass/zone_feed.h explains blocks.
 //
-// 1. A device takes a zone (TakeBlock). Under the feed's lock, it cuts the zone
+// 1. A device takes a zone (TakeZone). Under the feed's lock, it cuts the zone
 //    from the front of the first block, and drops the block once all its image
 //    tiles are taken. When the feed holds nothing and has not ended, the device
 //    waits. Give, Stop, Leave and Nudge wake it, and it looks again.
@@ -15,7 +15,7 @@
 //    a. Each feed writes on the board how much work it holds, each time that
 //       changes. It takes its own lock, then the board's.
 //    b. A device that finds its feed empty reads the board before it waits. If
-//       another feed holds work, TakeBlock gives none, and the device goes on
+//       another feed holds work, TakeZone gives none, and the device goes on
 //       to that product. It hands its film over first, as before a wait.
 //    c. Nudge wakes the devices that wait, so that they read the board again.
 // 4. A device that stepped aside waits in AwaitChange. It hands its film over
@@ -25,7 +25,7 @@
 // 5. Stop and Leave both end the feed at once. Stop drops the blocks, and Leave
 //    keeps them.
 
-#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/zone_feed.h"
 
 #include <atomic>
 #include <cstddef>
@@ -60,36 +60,36 @@ bool FeedBoard::HasWorkBesides(base::quantity::ProductIndex product) const {
   return false;
 }
 
-BlockFeed::BlockFeed(FeedBoard* UMBRA_NULLABLE board,
-                     base::quantity::ProductIndex product)
+ZoneFeed::ZoneFeed(FeedBoard* UMBRA_NULLABLE board,
+                   base::quantity::ProductIndex product)
     : board_(board), product_(product) {}
 
-void BlockFeed::Post() {
+void ZoneFeed::Post() {
   if (board_ != nullptr) {
     board_->Set(product_, HandedOut());
   }
 }
 
-void BlockFeed::Nudge() {
+void ZoneFeed::Nudge() {
   // Nudge takes the lock. So a Take between its look and its wait either
   // sees the board as it is now, or is woken.
   const std::scoped_lock lock(mutex_);
   arrived_.notify_all();
 }
 
-bool BlockFeed::IsOver() const {
+bool ZoneFeed::IsOver() const {
   const std::scoped_lock lock(mutex_);
   return state_ == State::kStopped || state_ == State::kLeaving ||
          (state_ == State::kLast && blocks_.empty());
 }
 
-base::quantity::ImageTilePassTotal BlockFeed::HandedOut() const {
+base::quantity::ImageTilePassTotal ZoneFeed::HandedOut() const {
   return state_ == State::kOpen || state_ == State::kLast
              ? work_
              : base::quantity::ImageTilePassTotal();
 }
 
-void BlockFeed::Give(const Block& block) {
+void ZoneFeed::Give(const TakenZone& block) {
   {
     const std::scoped_lock lock(mutex_);
     if (state_ == State::kOpen && block.IsEmpty()) {
@@ -104,7 +104,7 @@ void BlockFeed::Give(const Block& block) {
   arrived_.notify_all();
 }
 
-void BlockFeed::Leave() {
+void ZoneFeed::Leave() {
   {
     const std::scoped_lock lock(mutex_);
     if (state_ != State::kStopped) {
@@ -116,7 +116,7 @@ void BlockFeed::Leave() {
   arrived_.notify_all();
 }
 
-void BlockFeed::Stop() {
+void ZoneFeed::Stop() {
   {
     const std::scoped_lock lock(mutex_);
     state_ = State::kStopped;
@@ -128,7 +128,7 @@ void BlockFeed::Stop() {
   arrived_.notify_all();
 }
 
-void BlockFeed::OnTakersChanged() {
+void ZoneFeed::OnTakersChanged() {
   {
     const std::scoped_lock lock(mutex_);
     changes_ += base::quantity::Count<FeedChangeTag>(1);
@@ -136,7 +136,7 @@ void BlockFeed::OnTakersChanged() {
   arrived_.notify_all();
 }
 
-AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
+AfterRefusal ZoneFeed::AwaitChange(FeedIdle& idle) {
   // Reads the changes before the hand-over. So a block that arrives during
   // the hand-over ends the wait at once.
   mutex_.lock();
@@ -152,13 +152,13 @@ AfterRefusal BlockFeed::AwaitChange(FeedIdle& idle) {
   return AfterRefusal::kLookAgain;
 }
 
-Block BlockFeed::TakeBlock(product::Zone /*image*/, const ZoneLimit& limit,
-                           FeedIdle& idle) {
-  // TakeBlock locks and unlocks the mutex by hand, around the wait and the
+TakenZone ZoneFeed::TakeZone(product::Zone /*image*/, const ZoneLimit& limit,
+                             FeedIdle& idle) {
+  // TakeZone locks and unlocks the mutex by hand, around the wait and the
   // idle call. So the analysis of the lock can follow it. The condition
   // variable waits on the mutex itself.
   mutex_.lock();
-  // TakeBlock calls the device before the first wait only. Once the device
+  // TakeZone calls the device before the first wait only. Once the device
   // hands its film over, it holds nothing more until its next zone.
   bool idled = false;
   while (true) {
@@ -180,22 +180,22 @@ Block BlockFeed::TakeBlock(product::Zone /*image*/, const ZoneLimit& limit,
   }
 }
 
-Block BlockFeed::TryTakeBlock(const ZoneLimit& limit) {
+TakenZone ZoneFeed::TryTakeZone(const ZoneLimit& limit) {
   const std::scoped_lock lock(mutex_);
   if (state_ != State::kOpen && state_ != State::kLast) {
     return {};
   }
-  return blocks_.empty() ? Block{} : TakeZoneFromFront(limit);
+  return blocks_.empty() ? TakenZone{} : TakeZoneFromFront(limit);
 }
 
-base::quantity::ImageTilePassTotal BlockFeed::WorkAtHand() const {
+base::quantity::ImageTilePassTotal ZoneFeed::WorkAtHand() const {
   const std::scoped_lock lock(mutex_);
   return state_ == State::kOpen || state_ == State::kLast
              ? work_
              : base::quantity::ImageTilePassTotal();
 }
 
-BlockFeed::Step BlockFeed::Next(const ZoneLimit& limit) {
+ZoneFeed::Step ZoneFeed::Next(const ZoneLimit& limit) {
   if (state_ == State::kStopped || state_ == State::kLeaving) {
     return {.then = Then::kReturn, .zone = {}};
   }
@@ -211,16 +211,16 @@ BlockFeed::Step BlockFeed::Next(const ZoneLimit& limit) {
   return {.then = Then::kWait, .zone = {}};
 }
 
-base::quantity::ImageTileCount BlockFeed::taken() const {
+base::quantity::ImageTileCount ZoneFeed::taken() const {
   const std::scoped_lock lock(mutex_);
   return taken_;
 }
 
-Block BlockFeed::TakeZoneFromFront(const ZoneLimit& limit) {
-  Block& front = blocks_.front();
+TakenZone ZoneFeed::TakeZoneFromFront(const ZoneLimit& limit) {
+  TakenZone& front = blocks_.front();
   const base::quantity::ImageTileCount image_tiles =
       limit.Of(front.zone.size(), front.passes.size());
-  const Block zone{
+  const TakenZone zone{
       .zone =
           {
               .first = front.zone.first,

@@ -63,7 +63,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -95,7 +95,7 @@ class NoPasses final : public contract::pass::ProductPasses,
   void Finished(base::quantity::ProductIndex /*product*/) override {}
 
  private:
-  [[nodiscard]] contract::pass::Block TakeBlock(
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
       contract::product::Zone /*image*/,
       const contract::pass::ZoneLimit& /*limit*/,
       contract::pass::FeedIdle& /*idle*/) override {

@@ -18,11 +18,11 @@ is handed, and sends back the image in parts
 
 ## The way of a message
 
-1. One end fills a struct, such as `PassBlock`, and calls `Send`.
+1. One end fills a struct, such as `HandedZone`, and calls `Send`.
 2. `WireWriter` writes the members one after another, each at a fixed size.
 3. `transport` sends the bytes, with the message's kind and length before them.
 4. The other end receives the kind and the bytes, and calls the reader of that
-   kind, such as `ReadBlock`.
+   kind, such as `ReadHandedZone`.
 5. `WireReader` reads the members in the same order. A message that is cut
    short, has bytes left over, or holds a value that makes no sense is refused.
 

@@ -246,7 +246,7 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
 
 std::expected<void, Fault> FramePasses::Answer(
     Member& member, std::span<const std::byte> payload) {
-  const auto request = network::protocol::ReadPassRequest(payload);
+  const auto request = network::protocol::ReadZoneRequest(payload);
   if (!request.has_value()) {
     return std::unexpected(Fault(request.error().message()));
   }
@@ -291,7 +291,7 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::pass::Block block = TakeZone(member, *product_frame);
+    const contract::pass::TakenZone block = TakeZone(member, *product_frame);
     if (!block.IsEmpty()) {
       Hand(member, *product_frame, block);
       return product_frame.get();
@@ -304,7 +304,7 @@ void FramePasses::SendEnd(Member& member,
                           const ProductFrameState& product_frame) {
   const std::chrono::nanoseconds interval =
       BlockIntervalOf(member.film_interval);
-  members_->Send(member, network::protocol::PassBlock{
+  members_->Send(member, network::protocol::HandedZone{
                              .product =
                                  {
                                      .frame = frame_,
@@ -325,8 +325,8 @@ void FramePasses::AnswerWaitingRequests() {
   }
 }
 
-contract::pass::Block FramePasses::TakeZone(const Member& member,
-                                            ProductFrameState& product_frame) {
+contract::pass::TakenZone FramePasses::TakeZone(
+    const Member& member, ProductFrameState& product_frame) {
   const base::quantity::PassCount passes = product_frame.ledger->NextPasses();
   if (passes == base::quantity::PassCount()) {
     return {};
@@ -396,7 +396,7 @@ FramePasses::OtherRates FramePasses::OtherRatesOf(
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
-                       const contract::pass::Block& block) {
+                       const contract::pass::TakenZone& block) {
   const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
@@ -413,7 +413,7 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
           : std::format("at {:.3g} passes/s", rate->second),
       interval.interval.count(), product_frame.ledger->PassesLeft());
   FrameMeasures::CountInterval(measures_->TakingOf(member), interval);
-  members_->Send(member, network::protocol::PassBlock{
+  members_->Send(member, network::protocol::HandedZone{
                              .product =
                                  {
                                      .frame = frame_,

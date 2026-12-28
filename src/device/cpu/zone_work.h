@@ -36,10 +36,10 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/blocks.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/takers.h"
+#include "umbra/contract/pass/zone_feed.h"
 #include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -217,7 +217,7 @@ class ZoneRender {
   void Fetch(std::unique_lock<std::mutex>& lock);
   // The zone that the device takes next, from the counter, which may wait.
   // Steps aside while the size gives none.
-  [[nodiscard]] contract::pass::Block TakeZone(
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
       std::unique_lock<std::mutex>& lock, Idle& idle);
   // Takes the next zone, when one is at hand and the size gives one.
   void TryTakeZone();
@@ -230,7 +230,7 @@ class ZoneRender {
   // and shows it to the other devices with the end of its queue.
   void Measure();
   // Adds `block` to the queue.
-  void Queue(const contract::pass::Block& block);
+  void Queue(const contract::pass::TakenZone& block);
   // Starts a worker for each image tile and part of the queue that no worker
   // will take, up to one per thread of the arena.
   void Spawn();
@@ -304,7 +304,7 @@ class ZoneRender {
   // What the render reads and writes.
   RenderState* state_;
   const contract::product::FrameParameters* frame_;
-  contract::pass::PassCounter* counter_;
+  contract::pass::ImageTileCounter* counter_;
   contract::pass::BatchLog* log_;
   contract::pass::ZoneSize* size_;
   // The device among those that take zones of the product, until it leaves
@@ -326,7 +326,7 @@ class ZoneRender {
   // Wakes the workers that pause for a hand-over.
   std::condition_variable ready_;
   // The zones taken, and the image tiles of the first that are taken.
-  std::deque<contract::pass::Block> blocks_;
+  std::deque<contract::pass::TakenZone> blocks_;
   base::quantity::ImageTileCount started_;
   // One slot per thread of the arena, by the thread's index.
   std::vector<Slot> slots_;

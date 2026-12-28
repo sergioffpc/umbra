@@ -16,12 +16,12 @@
 // samples. At 100 million samples per second, they take 42 ms.
 //
 // What is timed. A case renders one render product (Device::Render). The device
-// takes its sample passes from a PassCounter
-// (include/umbra/contract/pass/pass_counter.h), on the case's thread. The time
-// holds the batches that the device takes, their renders, and the copy of its
-// film to the host. It is what rendering a product costs a render node of one
-// device, beyond the merge of the film. The scene is committed once, before any
-// case times it.
+// takes its sample passes from a ImageTileCounter
+// (include/umbra/contract/pass/image_tile_counter.h), on the case's thread. The
+// time holds the batches that the device takes, their renders, and the copy of
+// its film to the host. It is what rendering a product costs a render node of
+// one device, beyond the merge of the film. The scene is committed once, before
+// any case times it.
 //
 // The cases cross four arguments:
 //

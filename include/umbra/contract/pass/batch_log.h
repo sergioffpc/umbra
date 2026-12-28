@@ -3,7 +3,8 @@
 //
 // What one device did for one render product: how many batches of sample passes
 // it rendered, and how its time went.
-// include/umbra/contract/pass/pass_counter.h says what passes and batches are.
+// include/umbra/contract/pass/image_tile_counter.h says what passes and batches
+// are.
 //
 // What it is for. When a render is slow, the user wants to know which device
 // was slow, and whether it rendered or waited. So the device writes a log, in
@@ -106,7 +107,7 @@ class BatchLog {
   }
 
   // Adds `wait` to the time the device waited for passes while its feed had
-  // none for it (PassFeed::TakeBlock, PassFeed::AwaitChange). When
+  // none for it (PassFeed::TakeZone, PassFeed::AwaitChange). When
   // CountWaitsIn gave a WaitClock, the wait ends there too.
   void Waited(std::chrono::steady_clock::duration wait) {
     waited_ += wait;

@@ -74,8 +74,8 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -419,7 +419,7 @@ class Stage {
         .samples_per_pixel = base::quantity::SampleCount(samples),
         .vars = vars,
     };
-    contract::pass::PassCounter passes(frame.samples_per_pixel);
+    contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
     std::array<contract::film::HostFilm, 1> films;
     const auto rendered = device.Render(frame, passes, films.front(), log);
     EXPECT_TRUE(rendered.has_value()) << rendered.error().message();

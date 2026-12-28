@@ -30,7 +30,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/film_schedule.h"
@@ -49,7 +49,7 @@ using base::quantity::PassIndex;
 using base::quantity::SampleCount;
 using contract::film::PassBatch;
 using contract::film::ZonePasses;
-using contract::pass::Block;
+using contract::pass::TakenZone;
 using contract::product::Zone;
 
 // A window of 320 × 256 pixels: 20 × 16 = 320 image tiles. A GPU takes them as
@@ -107,7 +107,7 @@ class FakeGpu final : public GpuSteps {
         film_(product.layout.floats.Value(), 7.0F) {}
 
   std::expected<RenderedStep, base::core::Error> RenderStep(
-      const Block& step) override {
+      const TakenZone& step) override {
     const std::size_t number = steps.size();
     steps.push_back(step);
     if (fail_at == number) {
@@ -147,7 +147,7 @@ class FakeGpu final : public GpuSteps {
   }
 
   // The steps it was asked to render, in order.
-  std::vector<Block> steps;
+  std::vector<TakenZone> steps;
   // The steps rendered before each copy of the film, and before each time
   // the film was set to zero.
   std::vector<std::size_t> copied_after;
@@ -190,19 +190,19 @@ std::vector<float> CountsOf(const contract::film::HostFilm& host) {
 // handed it out. It never waits.
 class TakingBackFeed final : public contract::pass::PassFeed {
  public:
-  explicit TakingBackFeed(std::deque<Block> blocks)
+  explicit TakingBackFeed(std::deque<TakenZone> blocks)
       : blocks_(std::move(blocks)) {}
 
-  Block TakeBlock(Zone /*image*/, const contract::pass::ZoneLimit& limit,
-                  contract::pass::FeedIdle& /*idle*/) override {
-    return TryTakeBlock(limit);
+  TakenZone TakeZone(Zone /*image*/, const contract::pass::ZoneLimit& limit,
+                     contract::pass::FeedIdle& /*idle*/) override {
+    return TryTakeZone(limit);
   }
 
-  Block TryTakeBlock(const contract::pass::ZoneLimit& /*limit*/) override {
+  TakenZone TryTakeZone(const contract::pass::ZoneLimit& /*limit*/) override {
     if (blocks_.empty()) {
       return {};
     }
-    const Block block = blocks_.front();
+    const TakenZone block = blocks_.front();
     blocks_.pop_front();
     ends_[block.zone.first.Value()] = block.passes.end;
     return block;
@@ -230,7 +230,7 @@ class TakingBackFeed final : public contract::pass::PassFeed {
                                   : std::prev(after)->second;
   }
 
-  std::deque<Block> blocks_;
+  std::deque<TakenZone> blocks_;
   // The end of the passes of each block handed out, by its first image tile.
   std::map<std::uint32_t, base::quantity::PassIndex> ends_;
 };
@@ -240,7 +240,7 @@ class TakingBackFeed final : public contract::pass::PassFeed {
 // and goes to the host once.
 TEST(ZoneStepsTest, RendersEachZoneInStepsOf16Passes) {
   Product product(40);
-  contract::pass::PassCounter passes(SampleCount(40));
+  contract::pass::ImageTileCounter passes(SampleCount(40));
   contract::film::HostFilm host;
   contract::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
@@ -248,7 +248,7 @@ TEST(ZoneStepsTest, RendersEachZoneInStepsOf16Passes) {
   ASSERT_TRUE(RenderZones(gpu, product.frame, passes, host, log).has_value());
 
   std::vector<std::pair<std::uint32_t, std::uint32_t>> steps;
-  for (const Block& step : gpu.steps) {
+  for (const TakenZone& step : gpu.steps) {
     steps.emplace_back(step.zone.first.Value(), step.passes.first.Value());
   }
   EXPECT_EQ(steps,
@@ -267,7 +267,7 @@ TEST(ZoneStepsTest, RendersEachZoneInStepsOf16Passes) {
 TEST(ZoneStepsTest, StartsTheFilmAtZero) {
   Product product(16);
   TakingBackFeed feed({{.zone = kSecondZone, .passes = Passes(0, 16)}});
-  contract::pass::PassCounter passes(SampleCount(16), feed);
+  contract::pass::ImageTileCounter passes(SampleCount(16), feed);
   contract::film::HostFilm host;
   contract::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
@@ -288,7 +288,7 @@ TEST(ZoneStepsTest, CopiesTheFilmBetweenTwoSteps) {
   Product product(48);
   contract::product::CopyRequest copies;
   product.frame.copies = &copies;
-  contract::pass::PassCounter passes(SampleCount(48));
+  contract::pass::ImageTileCounter passes(SampleCount(48));
   contract::film::HostFilm host;
   contract::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
@@ -326,7 +326,7 @@ TEST(ZoneStepsTest, CountsEachPassOnceAcrossHandOvers) {
   EveryStep schedule(copies);
   product.frame.copies = &copies;
   product.frame.partial_films = &schedule;
-  contract::pass::PassCounter passes(SampleCount(40));
+  contract::pass::ImageTileCounter passes(SampleCount(40));
   contract::film::HostFilm host;
   contract::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
@@ -348,7 +348,7 @@ TEST(ZoneStepsTest, AnotherGpuRendersThePassesOfOneThatFails) {
   product.frame.copies = &copies;
   TakingBackFeed feed({{.zone = kFirstZone, .passes = Passes(0, 48)},
                        {.zone = kSecondZone, .passes = Passes(0, 48)}});
-  contract::pass::PassCounter passes(SampleCount(48), feed);
+  contract::pass::ImageTileCounter passes(SampleCount(48), feed);
   contract::pass::BatchLog log{base::quantity::BatchCount(4)};
 
   contract::film::HostFilm failed_host;
@@ -380,15 +380,15 @@ TEST(ZoneStepsTest, AnotherGpuRendersThePassesOfOneThatFails) {
 // host with the steps it rendered.
 TEST(ZoneStepsTest, StopsAfterTheStepItRenders) {
   Product product(64);
-  contract::pass::PassCounter passes(SampleCount(64));
+  contract::pass::ImageTileCounter passes(SampleCount(64));
   contract::film::HostFilm host;
   contract::pass::BatchLog log{base::quantity::BatchCount(4)};
   class StoppingGpu final : public GpuSteps {
    public:
-    StoppingGpu(FakeGpu& inner, contract::pass::PassCounter& passes)
+    StoppingGpu(FakeGpu& inner, contract::pass::ImageTileCounter& passes)
         : inner_(&inner), passes_(&passes) {}
     std::expected<RenderedStep, base::core::Error> RenderStep(
-        const Block& step) override {
+        const TakenZone& step) override {
       passes_->Stop();
       return inner_->RenderStep(step);
     }
@@ -402,7 +402,7 @@ TEST(ZoneStepsTest, StopsAfterTheStepItRenders) {
 
    private:
     FakeGpu* inner_;
-    contract::pass::PassCounter* passes_;
+    contract::pass::ImageTileCounter* passes_;
   };
   FakeGpu gpu(product);
   StoppingGpu stopping(gpu, passes);

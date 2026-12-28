@@ -27,7 +27,7 @@
 // drives both alike (include/umbra/device/pipeline/device.h). It copies
 // the scene into the GPU's memory at a commit. It then renders sample passes,
 // which it takes from the counter that all devices share
-// (include/umbra/contract/pass/pass_counter.h). How a GPU traces rays and
+// (include/umbra/contract/pass/image_tile_counter.h). How a GPU traces rays and
 // renders is in src/device/gpu/backend/pipeline.h and
 // src/device/gpu/backend/paths.h.
 //

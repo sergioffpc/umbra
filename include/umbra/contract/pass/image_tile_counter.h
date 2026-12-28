@@ -66,17 +66,17 @@ namespace umbra::contract::pass {
 // them from, as the file description says. The render pass makes one per
 // product as it prepares the product, and gives it to every device. The counter
 // takes no lock.
-class PassCounter {
+class ImageTileCounter {
  public:
   // The counter of `samples_per_pixel` passes, at least 1. Its devices count
   // the passes they render into `progress`, if any.
-  explicit PassCounter(
+  explicit ImageTileCounter(
       base::quantity::SampleCount samples_per_pixel,
       base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
-  // The counter of a render node's devices. TakeBlock takes its zones from
+  // The counter of a render node's devices. TakeZone takes its zones from
   // `feed`, which outlives the counter.
-  PassCounter(base::quantity::SampleCount samples_per_pixel,
-              PassFeed& feed UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  ImageTileCounter(base::quantity::SampleCount samples_per_pixel,
+                   PassFeed& feed UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // The number of passes: one per sample of the product's samples per
   // pixel.
@@ -92,7 +92,7 @@ class PassCounter {
   // it. It serves a counter made before the product's phase: the render pass
   // makes the counter as it prepares the product, and the phase as the first
   // device starts it. Called once, before any device takes a zone. The call
-  // happens before every device's first TakeBlock, as std::call_once ensures.
+  // happens before every device's first TakeZone, as std::call_once ensures.
   void SetProgress(base::diagnostic::ProgressPhase& progress
                        UMBRA_LIFETIME_CAPTURE_BY_THIS) {
     progress_ = &progress;
@@ -112,7 +112,7 @@ class PassCounter {
   // thread, once or more.
   void Stop();
 
-  // Whether a device that TakeBlock gave no zone is done with the product for
+  // Whether a device that TakeZone gave no zone is done with the product for
   // good.
   // Always true for a counter with no feed. With one, the feed says
   // (PassFeed::IsOver).
@@ -120,7 +120,7 @@ class PassCounter {
     return feed_ == nullptr || feed_->IsOver();
   }
 
-  // Whether the feed holds work that TakeBlock would take at once. Never true
+  // Whether the feed holds work that TakeZone would take at once. Never true
   // without a feed: the devices then take zones until none is left.
   [[nodiscard]] bool HasAtHand() const {
     return feed_ != nullptr &&
@@ -148,15 +148,16 @@ class PassCounter {
   // passes, as a CPU device does
   // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md), as
   // large as `limit` lets. `image` is the zone of the product's whole image.
-  // - With a feed, a zone of the feed's next block (PassFeed::TakeBlock). It
+  // - With a feed, a zone of the feed's next block (PassFeed::TakeZone). It
   //   calls `idle` before it waits.
   // - Without one, the next image tiles of `image` with every pass.
   // An empty block once none is left, or once the counter is stopped.
-  [[nodiscard]] Block TakeBlock(product::Zone image, const ZoneLimit& limit,
-                                FeedIdle& idle);
-  // The next zone, as TakeBlock gives it, when one is at hand. Never waits.
-  [[nodiscard]] Block TryTakeBlock(product::Zone image, const ZoneLimit& limit);
-  // The work at hand for TakeBlock, in passes of image tiles: the feed's, or
+  [[nodiscard]] TakenZone TakeZone(product::Zone image, const ZoneLimit& limit,
+                                   FeedIdle& idle);
+  // The next zone, as TakeZone gives it, when one is at hand. Never waits.
+  [[nodiscard]] TakenZone TryTakeZone(product::Zone image,
+                                      const ZoneLimit& limit);
+  // The work at hand for TakeZone, in passes of image tiles: the feed's, or
   // what is left of `image` without one.
   [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand(
       product::Zone image) const;
@@ -180,7 +181,8 @@ class PassCounter {
   // image tiles of a block, of an image of `image_tiles`. Counts them into
   // the progress, as passes of the whole image, and tells the feed, if any
   // (PassFeed::Rendered). Callable from any thread. It takes no lock.
-  void Rendered(const Block& step, base::quantity::ImageTileCount image_tiles);
+  void Rendered(const TakenZone& step,
+                base::quantity::ImageTileCount image_tiles);
 
   // Whether Stop was called.
   [[nodiscard]] bool IsStopped() const [[clang::nonblocking]] {
@@ -194,7 +196,7 @@ class PassCounter {
   }
 
  private:
-  // The next image tile TakeBlock hands out without a feed, as its raw
+  // The next image tile TakeZone hands out without a feed, as its raw
   // number. A core reads and writes memory in cache lines, small pieces of
   // fixed size. Every device's thread writes next_block_, and a write takes
   // the line away from every other core's cache. The devices read count_,
@@ -216,7 +218,7 @@ class PassCounter {
   // What Rendered counts each step into. Null when nothing shows progress.
   // Not owned: it outlives the counter.
   base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
-  // Where TakeBlock takes its zones from on a render node. Null for a
+  // Where TakeZone takes its zones from on a render node. Null for a
   // counter whose devices take them from next_block_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;
   // See Stop. Written once, when the run stops. So its line stays in every

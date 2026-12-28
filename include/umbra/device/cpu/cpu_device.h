@@ -32,7 +32,8 @@
 // - src/device/cpu/trace.h: how a ray is traced;
 // - src/device/cpu/paths.h: how a thread carries many paths at once;
 // - include/umbra/device/pipeline/device.h: what every device does;
-// - include/umbra/contract/pass/pass_counter.h: sample passes, and how devices
+// - include/umbra/contract/pass/image_tile_counter.h: sample passes, and how
+// devices
 //   share them.
 
 #pragma once
@@ -60,8 +61,8 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/prototype.h"
@@ -271,7 +272,7 @@ class CpuDevice final : public pipeline::Device {
   // - with the error of a hand-over of its film that failed.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override;
 
   // The device's arena, its copies of the prims and its BVHs. The source

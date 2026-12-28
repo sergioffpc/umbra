@@ -39,7 +39,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -124,16 +124,16 @@ class TakingStage final : public NodeStage {
       return std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no feed"));
     }
-    contract::pass::PassCounter counter(base::quantity::SampleCount(kPasses),
-                                        *feed_);
+    contract::pass::ImageTileCounter counter(
+        base::quantity::SampleCount(kPasses), *feed_);
     // The image is one image tile.
     const contract::product::Zone image{
         .first = base::quantity::ImageTileIndex(0),
         .end = base::quantity::ImageTileIndex(1),
     };
     NoIdle idle;
-    for (contract::pass::Block zone = counter.TakeBlock(image, {}, idle);
-         !zone.IsEmpty(); zone = counter.TakeBlock(image, {}, idle)) {
+    for (contract::pass::TakenZone zone = counter.TakeZone(image, {}, idle);
+         !zone.IsEmpty(); zone = counter.TakeZone(image, {}, idle)) {
       counter.Rendered(zone, image.size());
     }
     return {};
@@ -292,12 +292,12 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
                                      .time_code = {},
                                      .products = {"/beauty"}})
                       .has_value());
-    } else if (received.kind == MessageKind::kBlockRequest && !handed) {
+    } else if (received.kind == MessageKind::kZoneRequest && !handed) {
       handed = true;
       const protocol::ProductFrame product = ProductFrameOf(0, 0);
       ASSERT_TRUE(protocol::Send(
                       coordinator_node,
-                      protocol::PassBlock{
+                      protocol::HandedZone{
                           .product = product,
                           .zone = {.first = base::quantity::ImageTileIndex(0),
                                    .end = base::quantity::ImageTileIndex(1)},
@@ -306,7 +306,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
                       .has_value());
       ASSERT_TRUE(
           protocol::Send(coordinator_node,
-                         protocol::PassBlock{
+                         protocol::HandedZone{
                              .product = product,
                              .passes = BatchOf(0, 0),
                              .film_interval = protocol::kFirstFilmInterval})

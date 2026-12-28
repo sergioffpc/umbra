@@ -18,8 +18,8 @@
 //
 // 1. Not handed out: still in the counter.
 // 2. Held by one render node. The coordinator node gave it the image tile in a
-//    zone (include/umbra/contract/pass/blocks.h), and no film with the pass has
-//    folded.
+//    zone (include/umbra/contract/pass/zone_feed.h), and no film with the pass
+//    has folded.
 // 3. Returned: the render node that held it is lost, and no other has it yet.
 // 4. Folded: a film that holds the pass has reached the coordinator node, which
 //    added it to the product film (include/umbra/contract/film/product_film.h).
@@ -86,7 +86,7 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/zone_feed.h"
 #include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -117,8 +117,8 @@ class PassLedger {
   // another zone of the ledger. It is empty when no pass is left to hand out
   // now. For example, of image tiles of 64 passes each, work of 200 passes of
   // image tiles gives 3 image tiles.
-  [[nodiscard]] Block TakeZone(base::identity::RenderNodeId render_node,
-                               base::quantity::ImageTilePassTotal work);
+  [[nodiscard]] TakenZone TakeZone(base::identity::RenderNodeId render_node,
+                                   base::quantity::ImageTilePassTotal work);
 
   // Records that a partial film of `render_node` with the passes of `passes`
   // is folded. The render node no longer holds those passes.

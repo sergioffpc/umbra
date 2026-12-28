@@ -64,7 +64,7 @@ TEST_F(RenderPhaseTest, ARenderNodeSlowToCommitCountsNotInTheRenderPhase) {
     node.SendFilm(0, block.first, block.second);
     folded += block.second - block.first;
   }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();

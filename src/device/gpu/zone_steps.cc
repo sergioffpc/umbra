@@ -6,7 +6,7 @@
 //
 // 1. RenderZones sets the device film to zero: no pixel holds a sample of the
 //    product yet.
-// 2. It takes a block from the counter (TakeBlock), and may wait for it. Before
+// 2. It takes a block from the counter (TakeZone), and may wait for it. Before
 //    it waits, it has the film handed over. A block of no pass ends the loop.
 // 3. It renders the block's zone a step at a time. After each step, it records
 //    the step's passes in the hand-off and in the counter, and asks the film
@@ -33,7 +33,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -60,8 +60,8 @@ class ZoneSteps {
  public:
   // The film's layout is the one that the module plans for `frame`.
   ZoneSteps(GpuSteps& gpu, const contract::product::FrameParameters& frame,
-            contract::pass::PassCounter& passes, contract::film::HostFilm& film,
-            contract::pass::BatchLog& log)
+            contract::pass::ImageTileCounter& passes,
+            contract::film::HostFilm& film, contract::pass::BatchLog& log)
       : gpu_(&gpu),
         passes_(&passes),
         log_(&log),
@@ -77,7 +77,7 @@ class ZoneSteps {
       return cleared;
     }
     while (true) {
-      const contract::pass::Block block = Take();
+      const contract::pass::TakenZone block = Take();
       // A block taken after a failed hand-over is lost with the film, as
       // every block the device took.
       if (!block.IsEmpty()) {
@@ -134,9 +134,9 @@ class ZoneSteps {
   };
 
   // The next block, which may wait, and the wait in the log.
-  [[nodiscard]] contract::pass::Block Take() {
+  [[nodiscard]] contract::pass::TakenZone Take() {
     Idle idle(*this);
-    const contract::pass::Block block = passes_->TakeBlock(
+    const contract::pass::TakenZone block = passes_->TakeZone(
         image_, {.image_tiles = contract::product::kGpuZoneImageTiles}, idle);
     if (const auto began = idle.began(); began.has_value()) {
       log_->Waited(std::chrono::steady_clock::now() - *began);
@@ -146,10 +146,10 @@ class ZoneSteps {
 
   // Renders `block` a step at a time, until its last pass or until the
   // counter stops.
-  [[nodiscard]] Status Render(const contract::pass::Block& block) {
+  [[nodiscard]] Status Render(const contract::pass::TakenZone& block) {
     for (base::quantity::PassIndex pass = block.passes.first;
          pass < block.passes.end && !passes_->IsStopping();) {
-      const contract::pass::Block step{
+      const contract::pass::TakenZone step{
           .zone = block.zone,
           .passes =
               {
@@ -166,7 +166,7 @@ class ZoneSteps {
   }
 
   // Renders `step`, records it, and hands the film over when a copy is asked.
-  [[nodiscard]] Status RenderStep(const contract::pass::Block& step) {
+  [[nodiscard]] Status RenderStep(const contract::pass::TakenZone& step) {
     const auto counted = gpu_->RenderStep(step);
     if (!counted.has_value()) {
       return std::unexpected(counted.error());
@@ -198,12 +198,12 @@ class ZoneSteps {
 
   // The passes of `block`, as the hand-off counts them.
   [[nodiscard]] static contract::film::ZonePasses Of(
-      const contract::pass::Block& block) {
+      const contract::pass::TakenZone& block) {
     return {block.zone, block.passes.size()};
   }
 
   GpuSteps* gpu_;
-  contract::pass::PassCounter* passes_;
+  contract::pass::ImageTileCounter* passes_;
   contract::pass::BatchLog* log_;
   // The zone of the whole image.
   contract::product::Zone image_;
@@ -220,7 +220,7 @@ class ZoneSteps {
 
 std::expected<void, base::core::Error> RenderZones(
     GpuSteps& gpu, const contract::product::FrameParameters& frame,
-    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+    contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
     contract::pass::BatchLog& log) {
   log.Allocate();
   const auto start = std::chrono::steady_clock::now();

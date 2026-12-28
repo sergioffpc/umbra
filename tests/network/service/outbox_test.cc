@@ -95,7 +95,7 @@ void PostRequest(Outbox& outbox) {
   outbox.Post([](transport::Connection& connection) {
     return protocol::Send(
         connection,
-        protocol::PassRequest{.frame = base::quantity::FrameIndex(0)});
+        protocol::ZoneRequest{.frame = base::quantity::FrameIndex(0)});
   });
 }
 
@@ -108,7 +108,7 @@ TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
   PostRequest(outbox);
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
-                                      MessageKind::kBlockRequest}));
+                                      MessageKind::kZoneRequest}));
 }
 
 // Every message posted goes out on the outbox's thread, not the poster's.
@@ -125,7 +125,7 @@ TEST(OutboxTest, SendsWhatIsPostedOnAThreadOtherThanThePosters) {
     sender.set_value(std::this_thread::get_id());
     return protocol::Send(
         connection,
-        protocol::PassRequest{.frame = base::quantity::FrameIndex(0)});
+        protocol::ZoneRequest{.frame = base::quantity::FrameIndex(0)});
   });
   ASSERT_EQ(sent_on.wait_for(kPatience), std::future_status::ready);
   EXPECT_NE(sent_on.get(), std::this_thread::get_id());
@@ -148,7 +148,7 @@ TEST(OutboxTest, APostReturnsWhileASendStalls) {
   release.set_value();
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
-                                      MessageKind::kBlockRequest}));
+                                      MessageKind::kZoneRequest}));
 }
 
 // Heartbeats and block requests go out between a film's chunks, not
@@ -184,7 +184,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 4),
             (std::vector<MessageKind>{
                 MessageKind::kFilmHeader, MessageKind::kHeartbeat,
-                MessageKind::kBlockRequest, MessageKind::kFilmChunk}));
+                MessageKind::kZoneRequest, MessageKind::kFilmChunk}));
 
   // A heartbeat goes out between the second and third chunks. Another
   // heartbeat is posted once the film is out.
@@ -237,7 +237,7 @@ TEST(OutboxTest, SendsWhatIsPostedBeforeItIsDestroyed) {
   }
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
-                                      MessageKind::kBlockRequest}));
+                                      MessageKind::kZoneRequest}));
 }
 
 }  // namespace

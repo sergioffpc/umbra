@@ -74,9 +74,9 @@ std::optional<product::Zone> ZoneHolding(std::span<const product::Zone> zones,
 // `from`. The passes are the last ones of the `samples_per_pixel`. The zone
 // ends where the zone of `from` ends, and where the zone of `zones` that holds
 // its first image tile ends. Empty when `from` holds none.
-Block CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
-              base::quantity::PassCount samples_per_pixel,
-              base::quantity::ImageTilePassTotal work) {
+TakenZone CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
+                  base::quantity::PassCount samples_per_pixel,
+                  base::quantity::ImageTilePassTotal work) {
   if (from.IsEmpty()) {
     return {};
   }
@@ -90,7 +90,7 @@ Block CutZone(film::ZonePasses& from, std::span<const product::Zone> zones,
       (std::min(front.zone.end, cut->end) - front.zone.first).Value();
   const base::quantity::PassIndex first =
       base::quantity::PassIndex(0) + (samples_per_pixel - front.passes);
-  const Block block{
+  const TakenZone block{
       .zone =
           {
               .first = front.zone.first,
@@ -131,12 +131,12 @@ film::ZonePasses PassLedger::Free() const {
   return film::OutsideOf(returned_, Held());
 }
 
-Block PassLedger::TakeZone(base::identity::RenderNodeId render_node,
-                           base::quantity::ImageTilePassTotal work) {
+TakenZone PassLedger::TakeZone(base::identity::RenderNodeId render_node,
+                               base::quantity::ImageTilePassTotal work) {
   film::ZonePasses free = Free();
-  const Block block = free.IsEmpty()
-                          ? CutZone(left_, zones_, samples_per_pixel_, work)
-                          : CutZone(free, zones_, samples_per_pixel_, work);
+  const TakenZone block = free.IsEmpty()
+                              ? CutZone(left_, zones_, samples_per_pixel_, work)
+                              : CutZone(free, zones_, samples_per_pixel_, work);
   if (block.IsEmpty()) {
     return block;
   }

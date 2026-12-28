@@ -60,8 +60,8 @@ namespace umbra::contract::pass {
 // The most devices of one product whose times are kept. A machine has a few CPU
 // NUMA nodes and GPUs, so 63 are plenty. A device past them renders like any
 // other, and counts among the devices that take. Only its time stays unseen.
-// With 63 seats, the Takers, and the PassCounter that holds them, end at the
-// end of a cache line.
+// With 63 seats, the Takers, and the ImageTileCounter that holds them, end at
+// the end of a cache line.
 inline constexpr base::quantity::DeviceCount kMostTimedTakers{63};
 
 // Whether every device that a product expects has joined it. Until then, a

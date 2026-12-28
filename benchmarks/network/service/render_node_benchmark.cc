@@ -102,7 +102,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -220,8 +220,8 @@ class HandOverIdle final : public contract::pass::FeedIdle {
 // sleep of kPassTime, and tells `counter` each step rendered, as a device
 // does.
 template <typename Copier>
-std::expected<void, Error> RenderZone(contract::pass::PassCounter& counter,
-                                      const contract::pass::Block& zone,
+std::expected<void, Error> RenderZone(contract::pass::ImageTileCounter& counter,
+                                      const contract::pass::TakenZone& zone,
                                       contract::film::FilmHandOff& hand_off,
                                       const Copier& copy) {
   for (base::quantity::PassIndex first = zone.passes.first;
@@ -246,7 +246,7 @@ std::expected<void, Error> RenderZone(contract::pass::PassCounter& counter,
 // until the feed ends. Each pass sleeps kPassTime. When asked, the device
 // hands over a film whose counts are its passes, and whose means are 0.
 std::expected<void, Error> RenderOn(
-    contract::pass::PassCounter& counter,
+    contract::pass::ImageTileCounter& counter,
     const contract::product::FrameParameters& frame, ProductRender& render) {
   contract::film::FilmHandOff hand_off(frame, render.layout,
                                        render.hosts.front());
@@ -259,7 +259,7 @@ std::expected<void, Error> RenderOn(
   HandOverIdle idle([&] { return hand_off.BeforeWait(copy); });
   std::expected<void, Error> rendered;
   while (rendered.has_value()) {
-    const contract::pass::Block zone = counter.TakeBlock(kImage, {}, idle);
+    const contract::pass::TakenZone zone = counter.TakeZone(kImage, {}, idle);
     if (!idle.handed().has_value()) {
       rendered = idle.handed();
     } else if (zone.IsEmpty()) {
@@ -317,7 +317,7 @@ class FilmStage final : public NodeStage {
     frame.samples_per_pixel = kSamples;
     frame.copies = &committed_.render->requests;
     frame.partial_films = committed_.schedule;
-    contract::pass::PassCounter counter(kSamples, *committed_.feed);
+    contract::pass::ImageTileCounter counter(kSamples, *committed_.feed);
     auto rendered = RenderOn(counter, frame, *committed_.render);
     passes_->Finished(kProduct);
     return rendered;
@@ -480,7 +480,7 @@ class CoordinatorNode {
                                     Clock::time_point now) {
     Heard(now);
     switch (message.kind) {
-      case MessageKind::kBlockRequest:
+      case MessageKind::kZoneRequest:
         return HandOut();
       case MessageKind::kFilmReady:
         return Grant(message.payload);
@@ -510,7 +510,7 @@ class CoordinatorNode {
 
   // Hands out the next block of passes.
   std::expected<void, Error> HandOut() {
-    const protocol::PassBlock block{
+    const protocol::HandedZone block{
         .product = {.frame = base::quantity::FrameIndex(0),
                     .product = kProduct},
         .zone = kImage,

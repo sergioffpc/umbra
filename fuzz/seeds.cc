@@ -301,7 +301,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   sent(network::transport::SendAnswer(run, answer));
   Send(run, MessageKind::kReady, small);
   Send(run, MessageKind::kHeartbeat);
-  Send(run, MessageKind::kBlockRequest, small);
+  Send(run, MessageKind::kZoneRequest, small);
   Send(run, MessageKind::kCommitted, small);
   Send(run, MessageKind::kFilmHeader, small);
   Send(run, MessageKind::kBye, small);
@@ -461,10 +461,10 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                                   {.fit = network::protocol::DeviceFit::kSatOut,
                                    .held_bytes = base::quantity::Bytes(0)}},
                       .views = {{}}});
-  WriteRemoteSeed(dir, "request", MessageKind::kBlockRequest,
-                  network::protocol::PassRequest{.frame = FrameIndex(2)});
-  WriteRemoteSeed(dir, "block", MessageKind::kBlock,
-                  network::protocol::PassBlock{
+  WriteRemoteSeed(dir, "request", MessageKind::kZoneRequest,
+                  network::protocol::ZoneRequest{.frame = FrameIndex(2)});
+  WriteRemoteSeed(dir, "zone", MessageKind::kZone,
+                  network::protocol::HandedZone{
                       .product = product,
                       .zone = {.first = base::quantity::ImageTileIndex(0),
                                .end = base::quantity::ImageTileIndex(510)},

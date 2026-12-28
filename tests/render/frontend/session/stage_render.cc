@@ -59,8 +59,8 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_vars.h"
@@ -128,7 +128,7 @@ class AllPasses final : public contract::pass::PassFeed {
     count_.store(count.Value(), std::memory_order_release);
   }
 
-  [[nodiscard]] contract::pass::Block TakeBlock(
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
       contract::product::Zone image, const contract::pass::ZoneLimit& /*limit*/,
       contract::pass::FeedIdle& /*idle*/) override {
     const std::uint32_t count = count_.load(std::memory_order_acquire);

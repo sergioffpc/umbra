@@ -7,7 +7,7 @@
 // sample is one path of light (src/render/backend/integrator/README.md). One
 // sample of every pixel is a sample pass. The devices of a render share the
 // work of a product in blocks: a zone, a run of the image's image tiles, and
-// some passes of each of them (include/umbra/contract/pass/blocks.h). The
+// some passes of each of them (include/umbra/contract/pass/zone_feed.h). The
 // device takes the mean of each image tile's samples into its device film,
 // which holds the mean of all the samples that it has rendered
 // (include/umbra/render/backend/pixel/accumulation.h). The device hands its
@@ -93,8 +93,8 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -221,7 +221,7 @@ void StartProduct(RenderState& state,
 // Where a device takes its blocks of passes from, and records them.
 struct BatchSource {
   // The counter every device of the product takes blocks from.
-  contract::pass::PassCounter* counter;
+  contract::pass::ImageTileCounter* counter;
   // The device's own log of what it renders.
   contract::pass::BatchLog* log;
 };

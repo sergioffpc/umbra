@@ -27,11 +27,11 @@
 //       ...
 //
 // Passes and percentages. A pass is one sample of every pixel
-// (include/umbra/contract/pass/pass_counter.h). Each percentage is of all the
-// passes of the render. Here the render nodes have 75% and 25%, which add up to
-// 100%. The devices of render node 1 have 50% and 25%, which add up to its 75%.
-// Rounding each percentage by itself would not always keep these sums. So they
-// are rounded together (include/umbra/base/quantity/apportion.h).
+// (include/umbra/contract/pass/image_tile_counter.h). Each percentage is of all
+// the passes of the render. Here the render nodes have 75% and 25%, which add
+// up to 100%. The devices of render node 1 have 50% and 25%, which add up to
+// its 75%. Rounding each percentage by itself would not always keep these sums.
+// So they are rounded together (include/umbra/base/quantity/apportion.h).
 //
 // Rates. A rate is the passes over the time that the device or the render node
 // took part in the render, with its waits. Here gpu0 took 30 s for 2,048

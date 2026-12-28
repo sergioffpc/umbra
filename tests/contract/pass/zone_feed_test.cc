@@ -2,15 +2,15 @@
 // Copyright The Umbra Authors
 //
 // Tests of the blocks of image tiles that a render node gets
-// (include/umbra/contract/pass/blocks.h). An image has exactly the samples it
-// asks for only when each image tile goes, with every pass, to exactly one
+// (include/umbra/contract/pass/zone_feed.h). An image has exactly the samples
+// it asks for only when each image tile goes, with every pass, to exactly one
 // device of one render node. An image tile goes through two hands: the
 // coordinator node's counter cuts it into a block, and the render node's feed
 // cuts it into a device's zone. The tests check that neither drops an image
 // tile or gives it twice, and that a zone never joins two blocks. They also
 // check that a device leaves an empty feed for another, and can come back.
 
-#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/pass/zone_feed.h"
 
 #include <gtest/gtest.h>
 
@@ -25,7 +25,7 @@
 
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -77,7 +77,9 @@ constexpr product::Zone kZone{
 };
 
 // `passes` as a block of kZone.
-Block BlockOf(PassBatch passes) { return {.zone = kZone, .passes = passes}; }
+TakenZone TakenOf(PassBatch passes) {
+  return {.zone = kZone, .passes = passes};
+}
 
 // A device that does nothing before it waits.
 class NoIdle final : public FeedIdle {
@@ -87,9 +89,9 @@ class NoIdle final : public FeedIdle {
 
 // Lists the image tiles that `zones` hold, one by one, sorted. Each zone must
 // hold every pass.
-std::vector<std::uint32_t> ImageTilesOf(std::span<const Block> zones) {
+std::vector<std::uint32_t> ImageTilesOf(std::span<const TakenZone> zones) {
   std::vector<std::uint32_t> tiles;
-  for (const Block& zone : zones) {
+  for (const TakenZone& zone : zones) {
     EXPECT_EQ(zone.passes.first, PassIndex(0));
     EXPECT_EQ(zone.passes.end, PassIndex(kSamplesPerPixel.Value()));
     for (ImageTileIndex tile = zone.zone.first; tile < zone.zone.end; ++tile) {
@@ -108,20 +110,20 @@ class RenderNode {
  public:
   // A render node of the coordinator node whose counter is `passes`. The
   // counter outlives the render node.
-  explicit RenderNode(PassCounter& passes)
+  explicit RenderNode(ImageTileCounter& passes)
       : coordinator_node_(&passes), passes_(kSamplesPerPixel, feed_) {}
 
   // Has its devices take every zone they can, each device on its own thread.
   // Each device records its zones in its vector of `zones`. Meanwhile the
   // render node asks for blocks on the calling thread.
-  void Render(std::span<std::vector<Block>> zones) {
+  void Render(std::span<std::vector<TakenZone>> zones) {
     std::vector<std::jthread> devices;
-    for (std::vector<Block>& taken : zones) {
+    for (std::vector<TakenZone>& taken : zones) {
       devices.emplace_back([this, &taken] {
         NoIdle idle;
         const ZoneLimit limit{.image_tiles = kZoneSize};
-        for (Block zone = passes_.TakeBlock(kImage, limit, idle);
-             !zone.IsEmpty(); zone = passes_.TakeBlock(kImage, limit, idle)) {
+        for (TakenZone zone = passes_.TakeZone(kImage, limit, idle);
+             !zone.IsEmpty(); zone = passes_.TakeZone(kImage, limit, idle)) {
           taken.push_back(zone);
         }
       });
@@ -131,8 +133,8 @@ class RenderNode {
         std::this_thread::yield();
         continue;
       }
-      const Block block =
-          coordinator_node_->TryTakeBlock(kImage, {.image_tiles = kBlockSize});
+      const TakenZone block =
+          coordinator_node_->TryTakeZone(kImage, {.image_tiles = kBlockSize});
       feed_.Give(block);
       more = !block.IsEmpty();
     }
@@ -141,11 +143,11 @@ class RenderNode {
  private:
   // The coordinator node's counter, which the render node cuts its blocks
   // from.
-  PassCounter* coordinator_node_;
+  ImageTileCounter* coordinator_node_;
   // Feeds the devices from the coordinator node's blocks.
-  BlockFeed feed_;
+  ZoneFeed feed_;
   // The counter that the devices take their zones from. feed_ feeds it.
-  PassCounter passes_;
+  ImageTileCounter passes_;
 };
 
 // Every image tile goes to exactly one device, across local devices and render
@@ -153,24 +155,23 @@ class RenderNode {
 // nodes of two devices each take blocks from the same counter at the same
 // time. Together, the zones hold image tiles 0 to 996, each once, with every
 // pass.
-TEST(BlockFeedTest,
-     HandsOutEveryImageTileOnceAcrossLocalDevicesAndRenderNodes) {
-  PassCounter passes(kSamplesPerPixel);
+TEST(ZoneFeedTest, HandsOutEveryImageTileOnceAcrossLocalDevicesAndRenderNodes) {
+  ImageTileCounter passes(kSamplesPerPixel);
   RenderNode first(passes);
   RenderNode second(passes);
   // The zones that each device took, by machine: the coordinator node's
   // machine, then render node 1, then render node 2.
-  std::array<std::array<std::vector<Block>, kDevicesPerMachine>, 3> taken;
+  std::array<std::array<std::vector<TakenZone>, kDevicesPerMachine>, 3> taken;
 
   {
     std::vector<std::jthread> machines;
     machines.emplace_back([&passes, &local = taken.at(0)] {
       std::vector<std::jthread> devices;
-      for (std::vector<Block>& zones : local) {
+      for (std::vector<TakenZone>& zones : local) {
         devices.emplace_back([&passes, &zones] {
           const ZoneLimit limit{.image_tiles = kZoneSize};
-          for (Block zone = passes.TryTakeBlock(kImage, limit); !zone.IsEmpty();
-               zone = passes.TryTakeBlock(kImage, limit)) {
+          for (TakenZone zone = passes.TryTakeZone(kImage, limit);
+               !zone.IsEmpty(); zone = passes.TryTakeZone(kImage, limit)) {
             zones.push_back(zone);
           }
         });
@@ -180,9 +181,9 @@ TEST(BlockFeedTest,
     machines.emplace_back([&second, &taken] { second.Render(taken.at(2)); });
   }
 
-  std::vector<Block> all;
+  std::vector<TakenZone> all;
   for (const auto& machine : taken) {
-    for (const std::vector<Block>& device : machine) {
+    for (const std::vector<TakenZone>& device : machine) {
       all.insert(all.end(), device.begin(), device.end());
     }
   }
@@ -202,14 +203,14 @@ Range RangeOf(PassBatch batch) {
 // A zone never joins two blocks: the end of a block cuts it short. Of the
 // blocks [0, 3) and [3, 8), with no limit, the device takes the first block
 // whole, then the second.
-TEST(BlockFeedTest, TheEndOfABlockCutsAZone) {
-  BlockFeed feed;
+TEST(ZoneFeedTest, TheEndOfABlockCutsAZone) {
+  ZoneFeed feed;
   feed.Give({.zone = TilesOf(0, 3), .passes = Passes(0, 8)});
   feed.Give({.zone = TilesOf(3, 8), .passes = Passes(0, 8)});
   EXPECT_EQ(feed.WorkAtHand(), ImageTilePassTotal(64));
-  EXPECT_EQ(feed.TryTakeBlock({}).zone, TilesOf(0, 3));
-  EXPECT_EQ(feed.TryTakeBlock({}).zone, TilesOf(3, 8));
-  EXPECT_TRUE(feed.TryTakeBlock({}).IsEmpty());
+  EXPECT_EQ(feed.TryTakeZone({}).zone, TilesOf(0, 3));
+  EXPECT_EQ(feed.TryTakeZone({}).zone, TilesOf(3, 8));
+  EXPECT_TRUE(feed.TryTakeZone({}).IsEmpty());
 }
 
 // A device leaves an empty feed while another feed of the frame holds work,
@@ -222,34 +223,34 @@ TEST(BlockFeedTest, TheEndOfABlockCutsAZone) {
 //    the first feed is not over.
 // 3. The first feed gets a block again, and the device takes it.
 // 4. Only an empty block ends the first feed for good.
-TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
+TEST(ZoneFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
   FeedBoard board;
-  BlockFeed first(&board, ProductIndex(0));
-  BlockFeed second(&board, ProductIndex(1));
+  ZoneFeed first(&board, ProductIndex(0));
+  ZoneFeed second(&board, ProductIndex(1));
   NoIdle idle;
-  first.Give(BlockOf(Passes(0, 1)));
-  EXPECT_EQ(RangeOf(first.TakeBlock(kZone, {}, idle).passes), (Range{0, 1}));
+  first.Give(TakenOf(Passes(0, 1)));
+  EXPECT_EQ(RangeOf(first.TakeZone(kZone, {}, idle).passes), (Range{0, 1}));
   EXPECT_EQ(first.WorkAtHand(), ImageTilePassTotal());
 
-  Block left = BlockOf(Passes(9, 10));
+  TakenZone left = TakenOf(Passes(9, 10));
   {
     const std::jthread device([&] {
       NoIdle device_idle;
-      left = first.TakeBlock(kZone, {}, device_idle);
+      left = first.TakeZone(kZone, {}, device_idle);
     });
-    second.Give(BlockOf(Passes(0, 2)));
+    second.Give(TakenOf(Passes(0, 2)));
     first.Nudge();
   }
   EXPECT_TRUE(left.IsEmpty());
   EXPECT_FALSE(first.IsOver());
   EXPECT_GT(second.WorkAtHand(), ImageTilePassTotal());
-  EXPECT_EQ(RangeOf(second.TakeBlock(kZone, {}, idle).passes), (Range{0, 2}));
+  EXPECT_EQ(RangeOf(second.TakeZone(kZone, {}, idle).passes), (Range{0, 2}));
 
-  first.Give(BlockOf(Passes(1, 2)));
+  first.Give(TakenOf(Passes(1, 2)));
   EXPECT_GT(first.WorkAtHand(), ImageTilePassTotal());
-  EXPECT_EQ(RangeOf(first.TakeBlock(kZone, {}, idle).passes), (Range{1, 2}));
+  EXPECT_EQ(RangeOf(first.TakeZone(kZone, {}, idle).passes), (Range{1, 2}));
   first.Give({});
-  EXPECT_TRUE(first.TakeBlock(kZone, {}, idle).IsEmpty());
+  EXPECT_TRUE(first.TakeZone(kZone, {}, idle).IsEmpty());
   EXPECT_TRUE(first.IsOver());
 }
 
@@ -259,24 +260,24 @@ TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
 // block of 10 image tiles of 8 passes holds 80 passes of image tiles. Work of
 // 24 covers 3 image tiles, a limit of 2 image tiles gives 2, and no limit the
 // 5 left. The feed counts each image tile as taken once a device takes it.
-TEST(BlockFeedTest, ADeviceTakesTheZoneOfTheFirstBlockThatItsLimitLets) {
-  BlockFeed feed;
+TEST(ZoneFeedTest, ADeviceTakesTheZoneOfTheFirstBlockThatItsLimitLets) {
+  ZoneFeed feed;
   feed.Give({.zone = TilesOf(0, 10), .passes = Passes(0, 8)});
   EXPECT_EQ(feed.WorkAtHand(), ImageTilePassTotal(80));
   NoIdle idle;
 
-  const Block first =
-      feed.TakeBlock(TilesOf(0, 10), {.work = ImageTilePassTotal(24)}, idle);
+  const TakenZone first =
+      feed.TakeZone(TilesOf(0, 10), {.work = ImageTilePassTotal(24)}, idle);
   EXPECT_EQ(first.zone, TilesOf(0, 3));
   EXPECT_EQ(first.passes.end, PassIndex(8));
   EXPECT_EQ(feed.WorkAtHand(), ImageTilePassTotal(56));
   EXPECT_EQ(feed.taken(), ImageTileCount(3));
-  EXPECT_EQ(feed.TryTakeBlock({.image_tiles = ImageTileCount(2)}).zone,
+  EXPECT_EQ(feed.TryTakeZone({.image_tiles = ImageTileCount(2)}).zone,
             TilesOf(3, 5));
-  EXPECT_EQ(feed.TryTakeBlock({}).zone, TilesOf(5, 10));
+  EXPECT_EQ(feed.TryTakeZone({}).zone, TilesOf(5, 10));
   EXPECT_EQ(feed.WorkAtHand(), ImageTilePassTotal());
   EXPECT_EQ(feed.taken(), ImageTileCount(10));
-  EXPECT_TRUE(feed.TryTakeBlock({}).IsEmpty());
+  EXPECT_TRUE(feed.TryTakeZone({}).IsEmpty());
 }
 
 }  // namespace

@@ -378,7 +378,7 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   lost.Vanish();
   EXPECT_EQ(other.Ask(0), (Passes{1, 3}));
   other.SendFilm(0, 1, 3);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -412,7 +412,7 @@ TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
     node.SendFilm(0, block.first, block.second);
     folded += block.second - block.first;
   }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   const std::string logged = capture.Text();

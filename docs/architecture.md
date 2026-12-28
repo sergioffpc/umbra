@@ -930,7 +930,7 @@ The messages of a run, in their order
                                                commits N
                                  ◄──────────── kCommitted: which devices fit
                                                syncs N+1 meanwhile
-                                 ◄──────────── kBlockRequest ┐
+                                 ◄──────────── kZoneRequest ┐
    kBlock: passes, T             ────────────► renders       │ until every
                                  ◄──────────── kFilmReady    │ pass is folded
    kFilmSend: the grant          ────────────►               │
@@ -1049,7 +1049,7 @@ passes, rounded down. It holds at least 1, and at most the passes left. A
 render node without a rate gets one pass per device that fits the frame.
 
 **Asking for passes.** Requests and blocks follow these rules
-(`include/umbra/contract/pass/blocks.h`, `src/network/service/frame_feeds.h`):
+(`include/umbra/contract/pass/zone_feed.h`, `src/network/service/frame_feeds.h`):
 
 - A render node asks before its devices run out: when the passes at hand in its
   feeds are fewer than its devices that fit the frame. It has one request out
@@ -1099,7 +1099,7 @@ The 60 s hold even when the films then take more than a tenth of the time. The
 `film-interval` hint says so. Every render node starts at 1 s, and its first
 film sets its T. The coordinator node chooses T again when a film changes the
 cost, and for every render node when one joins or leaves. It logs each change
-at debug. T travels with each block (`PassBlock::film_interval`), and the
+at debug. T travels with each block (`HandedZone::film_interval`), and the
 render node goes by the T of the last block that it got.
 
 **When a partial film is due.** T runs from the frame's commit, and then from
@@ -1484,7 +1484,7 @@ other. A word in brackets is a phase, a step that umbra times:
  announce it  ──── kFrame N ───────────►  sync N [sync], if it is its first
               ◄─── kCommitted ──────────  commit N on each device [commit]
                                           sync N+1 meanwhile [sync]
- hand out     ◄─── kBlockRequest ───────  devices render [render]
+ hand out     ◄─── kZoneRequest ───────  devices render [render]
  the passes   ──── kBlock ─────────────►
  fold the     ◄─── kFilmReady ──────────  a partial film, about every T
  film         ──── kFilmSend ──────────►
@@ -1950,7 +1950,7 @@ the checkpoint holds.
 
 **Only the missing passes.** The ledger is the coordinator node's record of
 where each pass is (`include/umbra/contract/pass/pass_ledger.h`). It starts
-with the checkpoint's passes as folded. Its counter, a `pass::PassCounter`,
+with the checkpoint's passes as folded. Its counter, a `pass::ImageTileCounter`,
 hands out the others. For a product of 16 passes:
 
 ```text
@@ -2055,12 +2055,12 @@ scene. So nobody splits the work beforehand. The devices take zones of the
 image with their passes from one counter, and a faster device comes back more
 often
 ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md),
-`include/umbra/contract/pass/pass_counter.h`):
+`include/umbra/contract/pass/image_tile_counter.h`):
 
 ```text
  coordinator node: each product's ledger hands out blocks of its passes
 
- render node: the product's counter, fed by the blocks (BlockFeed)
+ render node: the product's counter, fed by the blocks (ZoneFeed)
  gpu0 ── take a zone ─► render it into its device film ─► take a zone ─► …
  gpu1 ── take a zone ─► render it into its device film ─► …
  gpu2 ── take a zone ─► render it into its device film ─► …
@@ -2259,7 +2259,7 @@ The two exchange few things:
    … up to the last round
    train; kField … to every
      render node                  ────►  hold the field
-                                  ◄────  kBlockRequest: more passes
+                                  ◄────  kZoneRequest: more passes
    kBlock: passes, and T          ────►  render them
                                   ◄────  kFilmReady: a partial film is due
    kFilmSend, once the product
@@ -2278,7 +2278,7 @@ The two exchange few things:
 ```
 
 A name such as `kRun` is a kind of message. The exchange from
-`kBlockRequest` to `kFilmChunk` repeats until the frame has every pass.
+`kZoneRequest` to `kFilmChunk` repeats until the frame has every pass.
 
 **A guided frame** starts with a learning phase
 (`include/umbra/contract/pass/learning.h`). The render node that `umbra render`

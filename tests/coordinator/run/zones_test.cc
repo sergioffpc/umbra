@@ -104,16 +104,16 @@ TEST_F(BlocksTest, AGpuRunSizesItsZonesByTheRate) {
   ASSERT_NE(run, nullptr);
   const auto node = RowNode(*run, kImageTiles, "render-01");
 
-  const network::protocol::PassBlock first = node->AskProduct(0);
+  const network::protocol::HandedZone first = node->AskProduct(0);
   EXPECT_EQ(TilesOf(first), (ImageTiles{0, 256}));
   EXPECT_EQ(PassesOf(first), (Passes{0, 4}));
   run->clock().Advance(std::chrono::milliseconds(1000));
   node->SendZonesFilm(0, TilePasses(0, 256, 0, 4), 4.0F);
-  const network::protocol::PassBlock second = node->AskProduct(0);
+  const network::protocol::HandedZone second = node->AskProduct(0);
   EXPECT_EQ(TilesOf(second), (ImageTiles{256, 512}));
   EXPECT_EQ(PassesOf(second), (Passes{0, 4}));
   node->SendZonesFilm(0, TilePasses(256, 512, 0, 4), 4.0F);
-  EXPECT_TRUE(node->NextBlock().IsEmpty());
+  EXPECT_TRUE(node->NextZone().IsEmpty());
   EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
   ASSERT_TRUE(run->Result().has_value());
 }
@@ -133,7 +133,7 @@ TEST_F(BlocksTest, HandsOutOneImageTileAtLeast) {
   EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{0, 64}));
   run->clock().Advance(std::chrono::milliseconds(2500));
   node->SendZonesFilm(0, TilePasses(0, 64, 0, 1), 1.0F);
-  const network::protocol::PassBlock second = node->AskProduct(0);
+  const network::protocol::HandedZone second = node->AskProduct(0);
   EXPECT_EQ(TilesOf(second), (ImageTiles{64, 65}));
   EXPECT_EQ(PassesOf(second), (Passes{0, 64}));
   contract::film::ZonePasses rest = TilePasses(0, 64, 1, 64);
@@ -141,7 +141,7 @@ TEST_F(BlocksTest, HandsOutOneImageTileAtLeast) {
   node->SendZonesFilm(0, rest, 64.0F);
   EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{65, 66}));
   node->SendZonesFilm(0, TilePasses(65, 66, 0, 64), 64.0F);
-  EXPECT_TRUE(node->NextBlock().IsEmpty());
+  EXPECT_TRUE(node->NextZone().IsEmpty());
 
   EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
@@ -164,12 +164,12 @@ TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
   node->SendZonesFilm(0, TilePasses(0, 64, 0, 1), 1.0F);
   EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{64, 128}));
   node->SendZonesFilm(0, TilePasses(64, 128, 0, 1), 1.0F);
-  EXPECT_TRUE(node->NextBlock().IsEmpty());
+  EXPECT_TRUE(node->NextZone().IsEmpty());
 
   EXPECT_EQ(node->AwaitFrame(), 1U);
   EXPECT_EQ(TilesOf(node->AskProduct(1)), (ImageTiles{0, 128}));
   node->SendZonesFilm(1, TilePasses(0, 128, 0, 1), 1.0F);
-  EXPECT_TRUE(node->NextBlock().IsEmpty());
+  EXPECT_TRUE(node->NextZone().IsEmpty());
 
   EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run->Result().has_value());
@@ -192,8 +192,8 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsAZoneWhileTheFrameHasImageTiles) {
   EXPECT_EQ(TilesOf(second->AskProduct(0)), (ImageTiles{128, 192}));
   first->SendZonesFilm(0, TilePasses(0, 64, 0, 3), 3.0F);
   second->SendZonesFilm(0, TilePasses(64, 192, 0, 3), 3.0F);
-  EXPECT_TRUE(second->NextBlock().IsEmpty());
-  EXPECT_TRUE(first->NextBlock().IsEmpty());
+  EXPECT_TRUE(second->NextZone().IsEmpty());
+  EXPECT_TRUE(first->NextZone().IsEmpty());
 
   EXPECT_EQ(first->Next().kind, MessageKind::kEnd);
   EXPECT_EQ(second->Next().kind, MessageKind::kEnd);
@@ -227,12 +227,12 @@ TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
   node.AskOnly(0);
   EXPECT_TRUE(node.StaysQuiet());
   node.SendFilm(0, 0, 2);
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
 
   EXPECT_EQ(node.AwaitFrame(), 1U);
   EXPECT_EQ(node.Ask(1), (Passes{0, 2}));
   node.SendFilm(1, 0, 2);
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run.Result().has_value());
 }
@@ -249,7 +249,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   ASSERT_EQ(first.AwaitFrame(), 0U);
   EXPECT_EQ(first.Ask(0), (Passes{0, 4}));
   first.SendFilm(0, 0, 4);
-  EXPECT_TRUE(first.NextBlock().IsEmpty());
+  EXPECT_TRUE(first.NextZone().IsEmpty());
   ASSERT_EQ(first.AwaitFrame(), 1U);
   EXPECT_EQ(first.Ask(1), (Passes{0, 4}));
 
@@ -263,8 +263,8 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   second.AskOnly(1);
   EXPECT_TRUE(second.StaysQuiet());
   first.SendFilm(1, 0, 4);
-  EXPECT_TRUE(first.NextBlock().IsEmpty());
-  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_TRUE(first.NextZone().IsEmpty());
+  EXPECT_TRUE(second.NextZone().IsEmpty());
 
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
@@ -294,8 +294,8 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesTheImageTilesLeft) {
   EXPECT_EQ(TilesOf(second.AskProduct(0)), (ImageTiles{64, 128}));
   first->SendZonesFilm(0, TilePasses(0, 64, 0, 4), 4.0F);
   second.SendZonesFilm(0, TilePasses(64, 128, 0, 4), 4.0F);
-  EXPECT_TRUE(first->NextBlock().IsEmpty());
-  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_TRUE(first->NextZone().IsEmpty());
+  EXPECT_TRUE(second.NextZone().IsEmpty());
 
   EXPECT_EQ(first->Next().kind, MessageKind::kEnd);
   EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
@@ -318,7 +318,8 @@ std::unique_ptr<CoordinatorNodeRun> TwoProductRun(std::uint32_t samples) {
 
 // Returns the product and the passes of `block`, in a form a test can
 // compare.
-std::pair<std::uint32_t, Passes> Of(const network::protocol::PassBlock& block) {
+std::pair<std::uint32_t, Passes> Of(
+    const network::protocol::HandedZone& block) {
   return {block.product.product.Value(),
           {block.passes.first.Value(), block.passes.end.Value()}};
 }
@@ -358,7 +359,7 @@ TEST_F(BlocksTest, ImageTilesReturnedOfAProductLeftAreHandedOutFirst) {
   const auto node = RowNode(*run, kImageTiles, "render-01");
   const auto lost = RowNode(*run, kImageTiles, "render-02");
 
-  const auto zone_of = [](const network::protocol::PassBlock& block) {
+  const auto zone_of = [](const network::protocol::HandedZone& block) {
     return std::pair{block.product.product.Value(), TilesOf(block)};
   };
   EXPECT_EQ(zone_of(node->AskProduct(0)), (std::pair{0U, ImageTiles{0, 64}}));
@@ -421,7 +422,7 @@ TEST_F(BlocksTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
   ASSERT_NE(run, nullptr);
   const auto node = RowNode(*run, kImageTiles, "render-01");
 
-  const network::protocol::PassBlock first = node->AskProduct(0);
+  const network::protocol::HandedZone first = node->AskProduct(0);
   EXPECT_EQ(TilesOf(first), (ImageTiles{0, 64}));
   EXPECT_EQ(Of(first).second, (Passes{0, 4}));
   run->clock().Advance(std::chrono::milliseconds(100));
@@ -433,7 +434,7 @@ TEST_F(BlocksTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
   node->SendZonesFilm(0, TilePasses(704, 864, 0, 4), 4.0F);
   EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{864, 1000}));
   node->SendZonesFilm(0, TilePasses(864, 1000, 0, 4), 4.0F);
-  EXPECT_TRUE(node->NextBlock().IsEmpty());
+  EXPECT_TRUE(node->NextZone().IsEmpty());
 
   EXPECT_EQ(node->Next().kind, MessageKind::kEnd);
   const auto figures = run->Result();
@@ -506,8 +507,8 @@ TEST_F(BlocksTest, ZonesFollowTheRatesAndShrinkAndTheFastestEndsTheProduct) {
     slow_rest.Add(TilePasses(tiles.first, tiles.second, 0, 16));
   }
   slow->SendZonesFilm(0, slow_rest, 16.0F);
-  EXPECT_TRUE(fast->NextBlock().IsEmpty());
-  EXPECT_TRUE(slow->NextBlock().IsEmpty());
+  EXPECT_TRUE(fast->NextZone().IsEmpty());
+  EXPECT_TRUE(slow->NextZone().IsEmpty());
   EXPECT_EQ(fast->Next().kind, MessageKind::kEnd);
   EXPECT_EQ(slow->Next().kind, MessageKind::kEnd);
   const auto figures = run->Result();

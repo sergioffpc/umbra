@@ -38,9 +38,9 @@
 //    pass is there, the coordinator node denoises the image and writes it.
 //
 // The image tiles come the other way, in zones. Each product has a feed that
-// holds them (include/umbra/contract/pass/blocks.h), and the devices take their
-// zones from it. ProductPasses is the interface between the two sides: the
-// render asks it for feeds and gives it films, and the network's side
+// holds them (include/umbra/contract/pass/zone_feed.h), and the devices take
+// their zones from it. ProductPasses is the interface between the two sides:
+// the render asks it for feeds and gives it films, and the network's side
 // implements it (src/network/service/frame_feeds.h).
 
 #pragma once
@@ -57,8 +57,8 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/frame_parameters.h"
 

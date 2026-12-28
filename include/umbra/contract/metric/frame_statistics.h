@@ -333,7 +333,7 @@ struct CommitStatistics {
 
 // One device's part of a product's render: the sample passes it took from the
 // counter that the devices share. A pass is one sample of every pixel
-// (include/umbra/contract/pass/pass_counter.h).
+// (include/umbra/contract/pass/image_tile_counter.h).
 struct DeviceRenderStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;

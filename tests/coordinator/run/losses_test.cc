@@ -169,7 +169,7 @@ std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
     node.SendFilm(0, block.first, block.second);
     folded += block.second - block.first;
   }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   return blocks;
 }
@@ -421,11 +421,11 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
     };
   };
 
-  const network::protocol::PassBlock first = lost.AskProduct(0);
+  const network::protocol::HandedZone first = lost.AskProduct(0);
   EXPECT_EQ(first.zone, zone(0, 64));
   EXPECT_EQ(first.passes.first.Value(), 0U);
   EXPECT_EQ(first.passes.end.Value(), kSamples);
-  const network::protocol::PassBlock second = other.AskProduct(0);
+  const network::protocol::HandedZone second = other.AskProduct(0);
   EXPECT_EQ(second.zone, zone(64, 65));
   EXPECT_EQ(second.passes.end.Value(), kSamples);
   contract::film::ZonePasses sent(zone(0, 10), PassCount(kSamples));
@@ -433,12 +433,12 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   lost.SendZonesFilm(0, sent, 16.0F);
   lost.Vanish();
   other.SendFilm(0, 0, kSamples);
-  const network::protocol::PassBlock returned = other.AskProduct(0);
+  const network::protocol::HandedZone returned = other.AskProduct(0);
   EXPECT_EQ(returned.zone, zone(10, 64));
   EXPECT_EQ(returned.passes.first.Value(), 16U);
   EXPECT_EQ(returned.passes.end.Value(), kSamples);
   other.SendFilm(0, 16, kSamples);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -550,11 +550,11 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   other.AskOnly(0);
   EXPECT_TRUE(other.StaysQuiet());
   lost.Vanish();
-  const contract::film::PassBatch returned = other.NextBlock();
+  const contract::film::PassBatch returned = other.NextZone();
   EXPECT_EQ((Passes{returned.first.Value(), returned.end.Value()}),
             (Passes{0, 2}));
   other.SendFilm(0, 0, 2);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -730,8 +730,8 @@ TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
   }
   EXPECT_TRUE(slow.StaysQuiet());
   slow.SendFilm(0, 0, 2);
-  EXPECT_TRUE(slow.NextBlock().IsEmpty());
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_TRUE(slow.NextZone().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(slow.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
@@ -964,8 +964,8 @@ TEST_F(LossesTest, ARenderNodeThatJoinsAfterItsFirstLineGivesNoOther) {
   EXPECT_EQ(slow.Ask(0), (Passes{0, 2}));
   slow.SendFilm(0, 0, 2);
   rendering.SendFilm(0, 0, 2);
-  EXPECT_TRUE(slow.NextBlock().IsEmpty());
-  EXPECT_TRUE(rendering.NextBlock().IsEmpty());
+  EXPECT_TRUE(slow.NextZone().IsEmpty());
+  EXPECT_TRUE(rendering.NextZone().IsEmpty());
   EXPECT_EQ(slow.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(rendering.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
@@ -1110,19 +1110,19 @@ TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
     // Its heartbeat fails once the coordinator node has lost it.
     static_cast<void>(stalled.TryBeat(0));
     scripted::Message next = other.NextAny();
-    if (next.kind == MessageKind::kBlock) {
+    if (next.kind == MessageKind::kZone) {
       answer = std::move(next);
       next = other.NextAny();
     }
     ASSERT_EQ(next.kind, MessageKind::kHeartbeat) << "at second " << second;
   }
   ASSERT_TRUE(answer.has_value());
-  const auto block = network::protocol::ReadBlock(answer->payload);
+  const auto block = network::protocol::ReadHandedZone(answer->payload);
   ASSERT_TRUE(block.has_value());
   EXPECT_EQ(scripted::TilesOf(*block), (scripted::ImageTiles{64, 128}));
   EXPECT_EQ(scripted::PassesOf(*block), (Passes{0, 2}));
   other.SendZonesFilm(0, scripted::TilePasses(64, 128, 0, 2), 2.0F);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();

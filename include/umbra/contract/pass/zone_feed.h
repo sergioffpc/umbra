@@ -6,8 +6,8 @@
 //
 // The problem. The devices of one process take their zones of image tiles from
 // a counter in memory, which takes tens of nanoseconds per zone
-// (include/umbra/contract/pass/pass_counter.h). A render node is a process of
-// its own, on the same machine as the coordinator node or on another
+// (include/umbra/contract/pass/image_tile_counter.h). A render node is a
+// process of its own, on the same machine as the coordinator node or on another
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). To ask
 // the coordinator node, a device would send a message and wait for the answer:
 // tens of microseconds or more, before every zone.
@@ -81,7 +81,7 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -120,35 +120,35 @@ struct FeedChangeTag {
 
 // The blocks that the coordinator node hands a render node for one render
 // product. The render node's devices take their zones from them, through a
-// PassCounter made over the feed. The render node asks for the blocks, and
+// ImageTileCounter made over the feed. The render node asks for the blocks, and
 // gives the feed each block of its product as it arrives. Thread-safe.
-class BlockFeed final : public PassFeed {
+class ZoneFeed final : public PassFeed {
  public:
   // A feed alone, or, with `board`, the feed of `product` in a frame whose
   // feeds share the board. `board` outlives the feed. With a board, a
-  // TakeBlock that finds the feed empty while another feed of the board holds
+  // TakeZone that finds the feed empty while another feed of the board holds
   // work gives nothing, rather than wait.
-  explicit BlockFeed(
+  explicit ZoneFeed(
       FeedBoard* UMBRA_NULLABLE board UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr,
       base::quantity::ProductIndex product = {});
 
   // Takes `block`, the next block of the product from the coordinator node. It
   // goes after those the feed holds. An empty block ends the feed once the
   // blocks held are taken.
-  void Give(const Block& block) UMBRA_EXCLUDES(mutex_);
+  void Give(const TakenZone& block) UMBRA_EXCLUDES(mutex_);
 
   // Ends the feed at once and drops what it holds, as when the coordinator node
-  // is gone. Every TakeBlock, waiting ones included, gives nothing more.
+  // is gone. Every TakeZone, waiting ones included, gives nothing more.
   void Stop() UMBRA_EXCLUDES(mutex_);
 
-  // Ends the feed for a render node that leaves. Every TakeBlock, waiting
+  // Ends the feed for a render node that leaves. Every TakeZone, waiting
   // ones included, gives nothing more. Unlike Stop, Leave keeps the blocks
   // held. A block that arrives later is dropped. The feed sends no pass back.
   // The coordinator node knows the passes that the render node still holds, and
   // hands them out again.
   void Leave() UMBRA_EXCLUDES(mutex_);
 
-  // Wakes a waiting TakeBlock to look again, since another feed of the board
+  // Wakes a waiting TakeZone to look again, since another feed of the board
   // may now hold work.
   void Nudge() UMBRA_EXCLUDES(mutex_);
 
@@ -167,11 +167,12 @@ class BlockFeed final : public PassFeed {
   // hand. With no block, it gives none while another feed of the board holds
   // work. Otherwise it waits for a block, or for the feed to end, and has
   // `idle` hand the device film over before it waits.
-  [[nodiscard]] Block TakeBlock(product::Zone image, const ZoneLimit& limit,
-                                FeedIdle& idle) override UMBRA_EXCLUDES(mutex_);
-  // See PassFeed. The first image tiles of the first block held, as TakeBlock
+  [[nodiscard]] TakenZone TakeZone(product::Zone image, const ZoneLimit& limit,
+                                   FeedIdle& idle) override
+      UMBRA_EXCLUDES(mutex_);
+  // See PassFeed. The first image tiles of the first block held, as TakeZone
   // takes them, or none.
-  [[nodiscard]] Block TryTakeBlock(const ZoneLimit& limit) override
+  [[nodiscard]] TakenZone TryTakeZone(const ZoneLimit& limit) override
       UMBRA_EXCLUDES(mutex_);
   // See PassFeed. The passes of image tiles of the blocks held; none after
   // Stop or Leave.
@@ -182,7 +183,7 @@ class BlockFeed final : public PassFeed {
   // devices that take change, or the feed ends. The device waits here even when
   // another feed of the board holds work. The work that it left is little, and
   // the faster devices take it soon. Then this feed holds none, and the
-  // device's next TakeBlock gives nothing, so it goes on to the other feed.
+  // device's next TakeZone gives nothing, so it goes on to the other feed.
   [[nodiscard]] AfterRefusal AwaitChange(FeedIdle& idle) override
       UMBRA_EXCLUDES(mutex_);
 
@@ -208,7 +209,7 @@ class BlockFeed final : public PassFeed {
     kStopped,
   };
 
-  // What TakeBlock does once Next has looked at the blocks.
+  // What TakeZone does once Next has looked at the blocks.
   enum class Then : std::uint8_t {
     // Return the zone.
     kReturn,
@@ -218,12 +219,12 @@ class BlockFeed final : public PassFeed {
     kMoveOn,
   };
 
-  // What Next decided, under the lock, for TakeBlock to carry out.
+  // What Next decided, under the lock, for TakeZone to carry out.
   struct Step {
     // See Then.
     Then then = Then::kWait;
     // The zone to return under kReturn: empty once the feed has none.
-    Block zone{};
+    TakenZone zone{};
   };
 
   // Looks at the blocks for a zone that `limit` lets. Cuts it from the first
@@ -231,7 +232,7 @@ class BlockFeed final : public PassFeed {
   [[nodiscard]] Step Next(const ZoneLimit& limit) UMBRA_REQUIRES(mutex_);
   // Takes a zone of the first block, which must exist: its first image tiles,
   // as many as `limit` lets, with all the block's passes.
-  [[nodiscard]] Block TakeZoneFromFront(const ZoneLimit& limit)
+  [[nodiscard]] TakenZone TakeZoneFromFront(const ZoneLimit& limit)
       UMBRA_REQUIRES(mutex_);
   // The work it holds and still hands out.
   [[nodiscard]] base::quantity::ImageTilePassTotal HandedOut() const
@@ -249,7 +250,7 @@ class BlockFeed final : public PassFeed {
   // Woken when a block arrives or the feed ends.
   std::condition_variable_any arrived_;
   // The blocks it holds, the first one partly taken.
-  std::deque<Block> blocks_ UMBRA_GUARDED_BY(mutex_);
+  std::deque<TakenZone> blocks_ UMBRA_GUARDED_BY(mutex_);
   // The passes of image tiles of blocks_.
   base::quantity::ImageTilePassTotal work_ UMBRA_GUARDED_BY(mutex_);
   // See State.

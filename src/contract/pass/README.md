@@ -18,13 +18,13 @@ which are other processes. An image tile goes this way:
    them (`PassLedger`). A zone holds the image tiles that the render node
    renders in its share of the time, by its rate, on CPU devices and on GPUs
    alike.
-2. The render node's feed holds the block (`BlockFeed`).
-3. A device takes a zone of the block (`PassCounter::TakeBlock`). A CPU device
+2. The render node's feed holds the block (`ZoneFeed`).
+3. A device takes a zone of the block (`ImageTileCounter::TakeZone`). A CPU device
    takes as many image tiles as its own share says (`ZoneSize`), and its
    threads render each image tile of the zone through the block's passes. A
    GPU takes the whole zone, and renders every pixel of it at once, 16 passes
    at a time. Both count the passes of image tiles they render
-   (`PassCounter::Rendered`).
+   (`ImageTileCounter::Rendered`).
 4. The render node merges what its devices rendered into a partial film, and
    sends it (`PartialFilms`).
 5. The coordinator node folds the partial film into the image. The ledger
@@ -32,7 +32,7 @@ which are other processes. An image tile goes this way:
    that, its passes go to another.
 
 Tests and benchmarks render without a coordinator node. Their devices take
-zones of the image straight from a `PassCounter`.
+zones of the image straight from a `ImageTileCounter`.
 
 A pass computes the same values on any device. So none of this changes the
 image, only who renders what.
@@ -46,9 +46,9 @@ module depends on `core`, `quantity`, `identity`, `diagnostic`, `machine`,
 
 Public headers (`include/umbra/contract/pass/`):
 
-- `pass_counter.h`: `PassCounter`, the counter that every device takes a
+- `image_tile_counter.h`: `ImageTileCounter`, the counter that every device takes a
   product's zones from.
-  - `TakeBlock` and `TryTakeBlock` give a CPU device or a GPU its next zone,
+  - `TakeZone` and `TryTakeZone` give a CPU device or a GPU its next zone,
     of the first block at hand, no larger than the `ZoneLimit` it asks with.
     Without a feed, the counter cuts the image into zones itself: a CPU device
     asks for its share, and a GPU for `kGpuZoneImageTiles` image tiles.
@@ -78,7 +78,7 @@ Public headers (`include/umbra/contract/pass/`):
   and `FeedIdle`, what a device does before it waits for one. It owns
   `Block`, a zone and a range of passes, and the steps of 16 passes in which a
   device renders a block (`kStepPasses`, `StepEnd`).
-- `blocks.h`: `BlockFeed`, the feed that holds a render node's blocks; and
+- `blocks.h`: `ZoneFeed`, the feed that holds a render node's blocks; and
   `FeedBoard`, which tells a device that finds its feed empty whether another
   feed of the frame holds work. This file owns what a block is.
 - `pass_ledger.h`: `PassLedger`, where each pass of each zone of a product

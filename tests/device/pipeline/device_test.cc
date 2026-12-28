@@ -135,14 +135,14 @@ TEST(BatchLogTest, TheDevicesClockCountsTheWaitInProgress) {
 
 // A product renders at least one sample, as a pixel needs one to have a
 // value. A product of 0 passes hands out its image tiles with 1.
-TEST(PassCounterTest, CountsOnePassAtLeast) {
-  contract::pass::PassCounter passes(SampleCount(0));
+TEST(ImageTileCounterTest, CountsOnePassAtLeast) {
+  contract::pass::ImageTileCounter passes(SampleCount(0));
 
   EXPECT_EQ(passes.count(), PassCount(1));
-  const contract::pass::Block block =
-      passes.TryTakeBlock({.first = base::quantity::ImageTileIndex(0),
-                           .end = base::quantity::ImageTileIndex(1)},
-                          {});
+  const contract::pass::TakenZone block =
+      passes.TryTakeZone({.first = base::quantity::ImageTileIndex(0),
+                          .end = base::quantity::ImageTileIndex(1)},
+                         {});
   EXPECT_EQ(block.passes.first, PassIndex(0));
   EXPECT_EQ(block.passes.end, PassIndex(1));
 }

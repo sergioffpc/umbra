@@ -61,7 +61,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -177,7 +177,7 @@ DepthFilm RenderDepthOn(CpuDevice& device, std::uint32_t samples = kSamples) {
       .samples_per_pixel = base::quantity::SampleCount(samples),
       .vars = vars,
   };
-  contract::pass::PassCounter passes(frame.samples_per_pixel);
+  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
   std::array<contract::film::HostFilm, 1> films;
   contract::pass::BatchLog unrecorded;
   const auto rendered = device.Render(frame, passes, films.front(), unrecorded);
@@ -202,9 +202,9 @@ class OneBlockThenWait final : public contract::pass::PassFeed {
   explicit OneBlockThenWait(contract::film::PassBatch passes)
       : passes_(passes) {}
 
-  contract::pass::Block TakeBlock(contract::product::Zone image,
-                                  const contract::pass::ZoneLimit& /*limit*/,
-                                  contract::pass::FeedIdle& idle) override {
+  contract::pass::TakenZone TakeZone(contract::product::Zone image,
+                                     const contract::pass::ZoneLimit& /*limit*/,
+                                     contract::pass::FeedIdle& idle) override {
     std::unique_lock lock(mutex_);
     if (state_ == State::kGiving) {
       state_ = State::kGiven;
@@ -250,9 +250,9 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
   explicit StopsAfterAStep(contract::film::PassBatch passes)
       : passes_(passes) {}
 
-  contract::pass::Block TakeBlock(contract::product::Zone image,
-                                  const contract::pass::ZoneLimit& /*limit*/,
-                                  contract::pass::FeedIdle& /*idle*/) override {
+  contract::pass::TakenZone TakeZone(
+      contract::product::Zone image, const contract::pass::ZoneLimit& /*limit*/,
+      contract::pass::FeedIdle& /*idle*/) override {
     const std::scoped_lock lock(mutex_);
     if (given_ == Given::kYes || IsStopping()) {
       return {};
@@ -261,7 +261,7 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
     return {.zone = image, .passes = passes_};
   }
 
-  void Rendered(const contract::pass::Block& /*block*/) override {
+  void Rendered(const contract::pass::TakenZone& /*block*/) override {
     stopping_.store(true, std::memory_order_relaxed);
   }
 
@@ -380,7 +380,7 @@ TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
   };
   OneBlockThenWait feed({.first = base::quantity::PassIndex(0),
                          .end = base::quantity::PassIndex(kPasses)});
-  contract::pass::PassCounter passes(frame.samples_per_pixel, feed);
+  contract::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
   contract::film::HostFilm host;
   contract::pass::BatchLog unrecorded;
   std::expected<void, base::core::Error> rendered;
@@ -435,7 +435,7 @@ TEST(CpuDeviceRenderTest,
   };
   StopsAfterAStep feed({.first = base::quantity::PassIndex(0),
                         .end = base::quantity::PassIndex(kPasses)});
-  contract::pass::PassCounter passes(frame.samples_per_pixel, feed);
+  contract::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
   std::array<contract::film::HostFilm, 1> host;
   contract::pass::BatchLog unrecorded;
 

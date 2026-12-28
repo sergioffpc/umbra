@@ -19,9 +19,9 @@
 // - A render product is one image file of a frame, and a frame may have
 //   several. A product frame is one product of one frame.
 // - A sample pass is one sample of every pixel of a product frame
-//   (include/umbra/contract/pass/pass_counter.h). A product of 64 samples per
-//   pixel has 64 passes. A block is a range of passes, handed to one render
-//   node (include/umbra/contract/pass/blocks.h).
+//   (include/umbra/contract/pass/image_tile_counter.h). A product of 64 samples
+//   per pixel has 64 passes. A block is a range of passes, handed to one render
+//   node (include/umbra/contract/pass/zone_feed.h).
 // - A partial film is the mean, for each pixel, of the passes that a render
 //   node rendered since its last one. The coordinator node folds each into the
 //   product film, which holds the mean of all of them

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the counter hands out zones of image tiles, and how it is stopped.
-// include/umbra/contract/pass/pass_counter.h says what the counter is.
+// include/umbra/contract/pass/image_tile_counter.h says what the counter is.
 //
 // 1. Without a feed, a device takes the next image tiles of the image, as
 //    many as its limit lets, with every pass. A compare-and-swap loop takes
@@ -12,7 +12,7 @@
 // 3. A stopped counter hands out nothing. It tells its feed, if any, which then
 //    gives nothing either.
 
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 
 #include <algorithm>
 #include <atomic>
@@ -40,39 +40,40 @@ base::quantity::PassCount PassesToCount(
 
 }  // namespace
 
-PassCounter::PassCounter(base::quantity::SampleCount samples_per_pixel,
-                         base::diagnostic::ProgressPhase* UMBRA_NULLABLE
-                             progress)
+ImageTileCounter::ImageTileCounter(
+    base::quantity::SampleCount samples_per_pixel,
+    base::diagnostic::ProgressPhase* UMBRA_NULLABLE progress)
     : count_(PassesToCount(samples_per_pixel)), progress_(progress) {}
 
-PassCounter::PassCounter(base::quantity::SampleCount samples_per_pixel,
-                         PassFeed& feed)
+ImageTileCounter::ImageTileCounter(
+    base::quantity::SampleCount samples_per_pixel, PassFeed& feed)
     : count_(PassesToCount(samples_per_pixel)), feed_(&feed) {}
 
-void PassCounter::Stop() {
+void ImageTileCounter::Stop() {
   stopped_.store(true, std::memory_order_relaxed);
   if (feed_ != nullptr) {
     feed_->OnCounterStopped();
   }
 }
 
-Block PassCounter::TakeBlock(product::Zone image, const ZoneLimit& limit,
-                             FeedIdle& idle) {
+TakenZone ImageTileCounter::TakeZone(product::Zone image,
+                                     const ZoneLimit& limit, FeedIdle& idle) {
   if (IsStopped()) {
     return {};
   }
   if (feed_ != nullptr) {
-    return feed_->TakeBlock(image, limit, idle);
+    return feed_->TakeZone(image, limit, idle);
   }
-  return TryTakeBlock(image, limit);
+  return TryTakeZone(image, limit);
 }
 
-Block PassCounter::TryTakeBlock(product::Zone image, const ZoneLimit& limit) {
+TakenZone ImageTileCounter::TryTakeZone(product::Zone image,
+                                        const ZoneLimit& limit) {
   if (IsStopped()) {
     return {};
   }
   if (feed_ != nullptr) {
-    return feed_->TryTakeBlock(limit);
+    return feed_->TryTakeZone(limit);
   }
   const film::PassBatch passes{
       .first = base::quantity::PassIndex(),
@@ -99,7 +100,7 @@ Block PassCounter::TryTakeBlock(product::Zone image, const ZoneLimit& limit) {
   return {};
 }
 
-base::quantity::ImageTilePassTotal PassCounter::WorkAtHand(
+base::quantity::ImageTilePassTotal ImageTileCounter::WorkAtHand(
     product::Zone image) const {
   if (feed_ != nullptr) {
     return feed_->WorkAtHand();
@@ -110,12 +111,12 @@ base::quantity::ImageTilePassTotal PassCounter::WorkAtHand(
   return base::quantity::ImageTilePassTotal((tiles - next) * count_.Value());
 }
 
-AfterRefusal PassCounter::AwaitChange(FeedIdle& idle) {
+AfterRefusal ImageTileCounter::AwaitChange(FeedIdle& idle) {
   return feed_ != nullptr ? feed_->AwaitChange(idle) : AfterRefusal::kLeave;
 }
 
-void PassCounter::Rendered(const Block& step,
-                           base::quantity::ImageTileCount image_tiles) {
+void ImageTileCounter::Rendered(const TakenZone& step,
+                                base::quantity::ImageTileCount image_tiles) {
   const std::uint64_t passes = step.ImageTilePasses().Value();
   const std::uint64_t tiles = image_tiles.Value();
   const std::uint64_t before =

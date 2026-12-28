@@ -266,7 +266,7 @@ class LoggedRenderNode {
 };
 
 // Returns the payload of the next message on `connection` within 10 s.
-// The message must be of `kind`. Block requests and figures are skipped,
+// The message must be of `kind`. TakenZone requests and figures are skipped,
 // unless `kind` is one of them.
 std::vector<std::byte> Expect(transport::Connection& connection,
                               MessageKind kind) {
@@ -281,7 +281,7 @@ std::vector<std::byte> Expect(transport::Connection& connection,
       return {};
     }
     if (received->status == transport::ReceiveStatus::kMessage) {
-      if ((received->kind == MessageKind::kBlockRequest ||
+      if ((received->kind == MessageKind::kZoneRequest ||
            received->kind == MessageKind::kFigures) &&
           received->kind != kind) {
         continue;

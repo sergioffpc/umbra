@@ -56,8 +56,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// The devices that take a product's passes now. Each PassCounter holds one.
-// Thread-safe, and lock-free.
+// The devices that take a product's passes now. Each ImageTileCounter holds
+// one. Thread-safe, and lock-free.
 class Takers {
  public:
   Takers() = default;

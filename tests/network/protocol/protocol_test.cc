@@ -1259,12 +1259,14 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
 // T = 12.5 s reads back with its product frame, its passes and its T.
 TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.coordinator_node,
-                   PassBlock{.product = At(3, 1),
-                             .passes = Passes(4, 6),
-                             .film_interval = std::chrono::milliseconds(12500)})
-                  .has_value());
-  const auto block = ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node,
+           HandedZone{.product = At(3, 1),
+                      .passes = Passes(4, 6),
+                      .film_interval = std::chrono::milliseconds(12500)})
+          .has_value());
+  const auto block =
+      ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
   ASSERT_TRUE(block.has_value()) << block.error().message();
   EXPECT_EQ(block->product, At(3, 1));
   EXPECT_EQ(block->passes.first, PassIndex(4));
@@ -1279,18 +1281,18 @@ TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.coordinator_node,
-           PassBlock{.product = At(3, 1),
-                     .passes = Passes(4, 6),
-                     .film_interval = std::chrono::nanoseconds(1'000'000'001)})
+           HandedZone{.product = At(3, 1),
+                      .passes = Passes(4, 6),
+                      .film_interval = std::chrono::nanoseconds(1'000'000'001)})
           .has_value());
   const std::vector<std::byte> payload =
-      Next(*pair.render_node, MessageKind::kBlock);
+      Next(*pair.render_node, MessageKind::kZone);
   ASSERT_GE(payload.size(), sizeof(std::int64_t));
   std::array<std::byte, sizeof(std::int64_t)> last{};
   std::ranges::copy(std::span(payload).last(last.size()), last.begin());
   const auto on_the_wire = std::bit_cast<std::int64_t>(last);
   EXPECT_EQ(on_the_wire, 1'000'000'001);
-  const auto block = ReadBlock(payload);
+  const auto block = ReadHandedZone(payload);
   ASSERT_TRUE(block.has_value()) << block.error().message();
   EXPECT_EQ(block->film_interval, std::chrono::nanoseconds(1'000'000'001));
 
@@ -1298,12 +1300,12 @@ TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
        {std::chrono::nanoseconds(0), std::chrono::nanoseconds(-1),
         std::chrono::nanoseconds::min()}) {
     ASSERT_TRUE(
-        Send(*pair.coordinator_node, PassBlock{.product = At(0, 0),
-                                               .passes = Passes(0, 1),
-                                               .film_interval = interval})
+        Send(*pair.coordinator_node, HandedZone{.product = At(0, 0),
+                                                .passes = Passes(0, 1),
+                                                .film_interval = interval})
             .has_value());
     const auto refused =
-        ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+        ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
     ASSERT_FALSE(refused.has_value()) << interval.count();
     EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
   }
@@ -1325,7 +1327,7 @@ TEST(ProtocolTest, ABlockCrossesAsSixNumbersAndItsFilmInterval) {
       0x0d, 0x0e, 0x0f, 0x10,  // The pass after the last, 0x100f0e0d.
       0x00, 0xdd, 0x0e, 0xe9, 0x02, 0x00, 0x00, 0x00,  // 12.5 s.
   });
-  const PassBlock sent{
+  const HandedZone sent{
       .product = At(0x04030201, 0x08070605),
       .zone = {.first = base::quantity::ImageTileIndex(0x14131211),
                .end = base::quantity::ImageTileIndex(0x18171615)},
@@ -1333,9 +1335,9 @@ TEST(ProtocolTest, ABlockCrossesAsSixNumbersAndItsFilmInterval) {
       .film_interval = std::chrono::milliseconds(12500)};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
-  EXPECT_EQ(Next(*pair.render_node, MessageKind::kBlock), bytes);
+  EXPECT_EQ(Next(*pair.render_node, MessageKind::kZone), bytes);
 
-  const auto block = ReadBlock(bytes);
+  const auto block = ReadHandedZone(bytes);
   ASSERT_TRUE(block.has_value()) << block.error().message();
   EXPECT_EQ(block->product, sent.product);
   EXPECT_EQ(block->zone, sent.zone);
@@ -1350,13 +1352,14 @@ TEST(ProtocolTest, ABlockWhoseZoneEndsBeforeItStartsDoesNotRead) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.coordinator_node,
-           PassBlock{.product = At(0, 0),
-                     .zone = {.first = base::quantity::ImageTileIndex(8),
-                              .end = base::quantity::ImageTileIndex(4)},
-                     .passes = Passes(0, 1),
-                     .film_interval = std::chrono::seconds(1)})
+           HandedZone{.product = At(0, 0),
+                      .zone = {.first = base::quantity::ImageTileIndex(8),
+                               .end = base::quantity::ImageTileIndex(4)},
+                      .passes = Passes(0, 1),
+                      .film_interval = std::chrono::seconds(1)})
           .has_value());
-  const auto refused = ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+  const auto refused =
+      ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
 }
@@ -1374,15 +1377,15 @@ TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
       0x00, 0x00, 0x00, 0x00,                          // to 0.
       0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.
   });
-  const auto block = ReadBlock(bytes);
+  const auto block = ReadHandedZone(bytes);
   ASSERT_TRUE(block.has_value()) << block.error().message();
 
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node, *block).has_value());
   const std::vector<std::byte> sent =
-      Next(*pair.render_node, MessageKind::kBlock);
+      Next(*pair.render_node, MessageKind::kZone);
   EXPECT_EQ(sent, bytes);
-  const auto again = ReadBlock(sent);
+  const auto again = ReadHandedZone(sent);
   ASSERT_TRUE(again.has_value()) << again.error().message();
   EXPECT_EQ(again->film_interval, block->film_interval);
 }
@@ -1493,22 +1496,22 @@ TEST(ProtocolTest, ALeaveOfACauseOutOfRangeIsRefused) {
 TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node,
-                   PassBlock{.product = At(0, 0),
-                             .passes = Passes(4, 6),
-                             .film_interval = kFirstFilmInterval})
+                   HandedZone{.product = At(0, 0),
+                              .passes = Passes(4, 6),
+                              .film_interval = kFirstFilmInterval})
                   .has_value());
-  std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kBlock);
-  const auto block = ReadBlock(payload);
+  std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kZone);
+  const auto block = ReadHandedZone(payload);
   ASSERT_TRUE(block.has_value()) << block.error().message();
   EXPECT_EQ(block->passes.first, PassIndex(4));
   EXPECT_EQ(block->passes.end, PassIndex(6));
 
   payload.push_back(std::byte{0});
-  const auto longer = ReadBlock(payload);
+  const auto longer = ReadHandedZone(payload);
   ASSERT_FALSE(longer.has_value());
   EXPECT_EQ(longer.error().code(), base::core::ErrorCode::kInvalidArgument);
   payload.resize(payload.size() - 2);
-  EXPECT_FALSE(ReadBlock(payload).has_value());
+  EXPECT_FALSE(ReadHandedZone(payload).has_value());
 }
 
 }  // namespace

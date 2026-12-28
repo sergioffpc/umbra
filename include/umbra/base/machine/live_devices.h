@@ -14,10 +14,10 @@
 //
 // - The time the device waited for work, since it was made. The work is sample
 //   passes: one pass is one sample of every pixel
-//   (include/umbra/contract/pass/pass_counter.h). A render node's device waits
-//   for the passes that the coordinator node hands out. The sum includes the
-//   wait in progress. How much it grew in the last second is the share of that
-//   second that the device waited
+//   (include/umbra/contract/pass/image_tile_counter.h). A render node's device
+//   waits for the passes that the coordinator node hands out. The sum includes
+//   the wait in progress. How much it grew in the last second is the share of
+//   that second that the device waited
 //   (include/umbra/base/machine/machine_sample.h).
 // - The memory in use, and how much there is. For a CPU device, it is the
 //   memory of its NUMA node (include/umbra/base/machine/node_figures.h). For a

@@ -141,7 +141,7 @@ the unit of work of the devices. While a product renders, the devices take
 its passes in batches, from a counter they share. They stop once the
 product's samples per pixel are taken
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-_Owner:_ `include/umbra/contract/pass/pass_counter.h`
+_Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
 
 **Batch**:
 A batch is what a device's log records of one render of a product: the passes
@@ -369,7 +369,7 @@ _Owner:_ `include/umbra/coordinator/image/display.h`
 **Shared pass counter**:
 The shared pass counter holds the number of the next sample pass that no
 device has taken.
-_Owner:_ `include/umbra/contract/pass/pass_counter.h`
+_Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
 
 **Smoothed average**:
 A smoothed average moves only part of the way to each new measure, so one odd
@@ -539,7 +539,7 @@ films. In a run on CPU devices, a block holds every pass left of its zone. The
 render node's devices take their zones from its blocks. The render node asks for the next block before they run out
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
-_Owner:_ `include/umbra/contract/pass/blocks.h`
+_Owner:_ `include/umbra/contract/pass/zone_feed.h`
 
 **Film interval**:
 The film interval, T, is how often a render node sends a partial film of each

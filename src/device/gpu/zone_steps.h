@@ -32,7 +32,7 @@
 //
 // A GPU that fails in the middle of a zone gives back every pass of the zone
 // that no copy of its film holds. On a render node, the coordinator node hands
-// them out again, to another GPU (contract::pass::PassCounter::Lose).
+// them out again, to another GPU (contract::pass::ImageTileCounter::Lose).
 
 #pragma once
 
@@ -43,7 +43,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -67,7 +67,7 @@ class GpuSteps {
   // film. Each pixel's samples join the mean that its count says it holds.
   // Gives the samples it dropped as not finite, and the rays it traced.
   [[nodiscard]] virtual std::expected<RenderedStep, base::core::Error>
-  RenderStep(const contract::pass::Block& step) = 0;
+  RenderStep(const contract::pass::TakenZone& step) = 0;
 
   // Copies the device film into `film`, in host memory.
   [[nodiscard]] virtual std::expected<void, base::core::Error> CopyFilm(
@@ -87,10 +87,10 @@ class GpuSteps {
 //
 // Fails when a step or a copy fails. The passes that the device took and that
 // `film` does not hold are then lost, and it tells the counter which they are
-// (contract::pass::PassCounter::Lose).
+// (contract::pass::ImageTileCounter::Lose).
 [[nodiscard]] std::expected<void, base::core::Error> RenderZones(
     GpuSteps& gpu, const contract::product::FrameParameters& frame,
-    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+    contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
     contract::pass::BatchLog& log);
 
 }  // namespace umbra::device::gpu::internal
