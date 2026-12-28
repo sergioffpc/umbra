@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <future>
 #include <memory>
@@ -159,14 +160,23 @@ inline constexpr contract::product::Zone kZone{
     .end = base::quantity::ImageTileIndex(1),
 };
 
+// The resolution of a stage, in pixels.
+struct Resolution {
+  std::uint32_t width = 2;
+  std::uint32_t height = 2;
+};
+
 // Returns kStage with `samples` samples per pixel, and `products` products,
-// 1 or 2. The second product, "second.exr", sees what the first sees.
-inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1) {
+// 1 or 2, at `resolution`. The second product, "second.exr", sees what the
+// first sees.
+inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1,
+                           Resolution resolution = {}) {
   std::string usda(kStage);
   const std::string_view anchor = "int2 resolution = (2, 2)";
-  usda.insert(
-      usda.find(anchor) + anchor.size(),
-      "\n        int umbra:samplesPerPixel = " + std::to_string(samples));
+  usda.replace(usda.find(anchor), anchor.size(),
+               std::format("int2 resolution = ({}, {})\n        int "
+                           "umbra:samplesPerPixel = {}",
+                           resolution.width, resolution.height, samples));
   if (products > 1) {
     const std::string_view rel = "rel products = </Render/beauty>";
     usda.replace(usda.find(rel), rel.size(),
@@ -449,6 +459,15 @@ class FakeRenderNode {
   // coordinator node grants it.
   void SendFilmOf(std::uint32_t frame, const contract::film::PassRanges& ranges,
                   std::uint32_t index = 0) {
+    SendZonesFilm(frame, contract::film::ZonePasses(zone_, ranges),
+                  static_cast<float>(ranges.passes().Value()), index);
+  }
+
+  // Does what SendFilmOf does, for a partial film that holds `passes`, in
+  // any zones. Each pixel counts `count` samples.
+  void SendZonesFilm(std::uint32_t frame,
+                     const contract::film::ZonePasses& passes, float count,
+                     std::uint32_t index = 0) {
     const network::protocol::ProductFrame product =
         ProductFrameOf(frame, index);
     EXPECT_TRUE(
@@ -456,20 +475,21 @@ class FakeRenderNode {
             *control(), network::protocol::FilmReady{.product = product})
             .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
-    std::vector<float> counts(kPixels,
-                              static_cast<float>(ranges.passes().Value()));
-    std::vector<float> means(kFloats, 0.5F);
+    std::vector<float> counts(pixels_, count);
+    std::vector<float> means(pixels_ * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    EXPECT_TRUE(
-        network::protocol::SendFilm(*control(), product,
-                                    contract::film::ZonePasses(zone_, ranges),
-                                    {.counts = counts, .vars = planes})
-            .has_value());
+    EXPECT_TRUE(network::protocol::SendFilm(*control(), product, passes,
+                                            {.counts = counts, .vars = planes})
+                    .has_value());
   }
+
+  // Sets the pixels of the stage's product, kPixels unless the test's stage
+  // has another resolution.
+  void SetPixels(std::size_t pixels) { pixels_ = pixels; }
 
   // Announces a partial film of frame `frame` that holds passes
   // [first, end), and makes it cost the coordinator node `cost`. The cost runs
@@ -502,9 +522,9 @@ class FakeRenderNode {
       clock.Advance(std::min(left, kBeat));
       Beat(frame);
     }
-    std::vector<float> counts(kPixels,
+    std::vector<float> counts(pixels_,
                               static_cast<float>(ranges.passes().Value()));
-    std::vector<float> means(kFloats, 0.5F);
+    std::vector<float> means(pixels_ * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
@@ -529,9 +549,9 @@ class FakeRenderNode {
             *control(), network::protocol::FilmReady{.product = product})
             .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
-    std::vector<float> counts(kPixels,
+    std::vector<float> counts(pixels_,
                               static_cast<float>(ranges.passes().Value()));
-    std::vector<float> means(kFloats, 0.5F);
+    std::vector<float> means(pixels_ * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
@@ -833,6 +853,8 @@ class FakeRenderNode {
   // The zone of the last block of passes that the render node read, or kZone
   // before any. Its films and losses name their passes in it.
   contract::product::Zone zone_ = kZone;
+  // The pixels of the stage's product (SetPixels).
+  std::size_t pixels_ = kPixels;
 };
 
 // The passes of `folded`, which holds one zone. Fails the test when it holds

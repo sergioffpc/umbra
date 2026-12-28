@@ -804,15 +804,21 @@ def Scope "Render"
 
 // A cluster renders the same images as one machine. The case renders the stage
 // with `umbra render` alone. Then it renders the stage again on a coordinator
-// node with two render nodes, which find it by mDNS. The color and the depth
-// match, in each frame. The test skips on a machine with no multicast
-// interface.
+// node with two render nodes, which find it by mDNS. Each image is 160 × 128
+// pixels, so two zones, which the render nodes share. The color and the depth
+// match, in each frame. The cluster has no render node of the coordinator
+// node's own to learn a guiding field, so it renders unguided. The stage turns
+// guiding off, so that one machine draws the same samples. The test skips on a
+// machine with no multicast interface.
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
     GTEST_SKIP() << "no interface with multicast for mDNS";
   }
-  const auto scene = WriteScene(StageOf(2, 24, 16, 8));
+  std::string stage = StageOf(2, 160, 128, 8);
+  stage.insert(stage.find("rel products"),
+               "bool umbra:pathGuiding = false\n        ");
+  const auto scene = WriteScene(stage);
 
   const Ended local = Render("local", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(local.status, 0) << local.errors;
@@ -991,6 +997,61 @@ TEST_F(EndToEndTest, ASequenceIsReviewedAtAPassAndThenFinished) {
   EXPECT_FALSE(final_movie.errors.contains("not finished"))
       << final_movie.errors;
   EXPECT_TRUE(std::filesystem::exists(movie));
+}
+
+// An image of several zones, reviewed at a pass that ends no step, then
+// finished, is the image of a run that never stopped. The image is 160 × 128
+// pixels: 80 image tiles, so two zones. The render to pass 20 stops every
+// image tile at pass 20, 4 passes into its second step of 16. The render
+// without the option goes on from there, to pass 40.
+TEST_F(EndToEndTest,
+       AnImageOfSeveralZonesReviewedAtAPassThenFinishedIsTheSame) {
+  const auto scene = WriteScene(StageOf(1, 160, 128, 40));
+  const Ended reference =
+      Render("reference", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(reference.status, 0) << reference.errors;
+
+  const Ended review =
+      Render("run", scene, {"--devices=cpu0", "--to-pass=20"})->Wait();
+  ASSERT_EQ(review.status, 3) << review.errors;
+  EXPECT_TRUE(review.errors.contains("Every frame reached pass 20"))
+      << review.errors;
+  const Ended finished = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(finished.status, 0) << finished.errors;
+  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-1")).empty());
+  ExpectSameImage(FrameOf("run", "1-1", 1), FrameOf("reference", "1-1", 1),
+                  "color");
+}
+
+// A render of images of several zones, suspended in the middle of a frame,
+// resumes to the same images. Each image is 160 × 128 pixels, so two zones.
+// The render is suspended once it shows the progress of frame 2, so its image
+// tiles have reached other passes. The resumed render hands out only the
+// passes that the checkpoint lacks.
+TEST_F(EndToEndTest, ARenderOfSeveralZonesSuspendedMidFrameResumesTheSame) {
+  constexpr int kFrames = 3;
+  const auto scene = WriteScene(StageOf(kFrames, 160, 128, 256));
+  const Ended reference = Render("reference", scene, {})->Wait();
+  ASSERT_EQ(reference.status, 0) << reference.errors;
+
+  auto run = Render("run", scene, {});
+  ASSERT_TRUE(
+      run->HasWritten(std::format("{}: ", FrameOf("run", "1-3", 2).string())));
+  run->Signal(SIGTERM);
+  const Ended suspended = run->Wait();
+  if (suspended.status == 0) {
+    GTEST_SKIP() << "the render ended before the suspend";
+  }
+  ASSERT_EQ(suspended.status, 75) << suspended.errors;
+  const Ended resumed = Render("run", scene, {})->Wait();
+  ASSERT_EQ(resumed.status, 0) << resumed.errors;
+  EXPECT_TRUE(resumed.errors.contains("from its checkpoint, at frame 2"))
+      << resumed.errors;
+  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-3")).empty());
+  for (int frame = 1; frame <= kFrames; ++frame) {
+    ExpectSameImage(FrameOf("run", "1-3", frame),
+                    FrameOf("reference", "1-3", frame), "color");
+  }
 }
 
 // --to-pass takes a whole number from 1 on. Anything else is a usage error, and

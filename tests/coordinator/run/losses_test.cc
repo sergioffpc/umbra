@@ -19,7 +19,9 @@
 // 2. Those passes answer the next request, before any new pass. The render node
 //    may be lost in the middle of a partial film, in the middle of a block, or
 //    between two partial films. Every pass folds exactly once, and the other
-//    render nodes finish the run.
+//    render nodes finish the run. In a run on CPU devices, a render node lost
+//    in the middle of its zone returns the passes of each image tile that no
+//    partial film holds.
 // 3. A render node that leaves sends its partial films first. Only the passes
 //    that no partial film holds return. The coordinator node warns of a leave
 //    for a problem, and logs a leave that was asked for at info. It does the
@@ -71,9 +73,12 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
@@ -394,6 +399,66 @@ TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 3);
+}
+
+// A render node of a run on CPU devices, lost in the middle of its zone,
+// returns the passes of each image tile that no partial film holds. The image
+// is 65 image tiles in a row: a zone of 64 and a zone of 1. Each render node
+// gets a zone, with all 40 passes. The first sends a partial film in which
+// image tiles 0 to 9 reached pass 40, and the others pass 16, then is lost.
+// The passes 16 to 40 of image tiles 10 to 63 answer the second render node's
+// next request. Every pass of every image tile folds exactly once.
+TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
+  constexpr std::uint32_t kSamples = 40;
+  constexpr scripted::Resolution kRow{.width = 65 * 16, .height = 16};
+  auto stage = StageRender::Open(scripted::StageOf(kSamples, 1, kRow));
+  ASSERT_TRUE(stage.has_value()) << stage.error().message();
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         [](RunRequest& request) {
+                           request.kind = contract::metric::DeviceKind::kCpu;
+                         });
+  FakeRenderNode lost(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  for (FakeRenderNode* const node : {&lost, &other}) {
+    node->SetPixels(std::size_t{kRow.width} * kRow.height);
+    ASSERT_TRUE(node->Join().has_value());
+    ASSERT_EQ(node->AwaitFrame(), 0U);
+  }
+  const auto zone = [](std::uint32_t first, std::uint32_t end) {
+    return contract::product::Zone{
+        .first = base::quantity::ImageTileIndex(first),
+        .end = base::quantity::ImageTileIndex(end),
+    };
+  };
+
+  const network::protocol::PassBlock first = lost.AskProduct(0);
+  EXPECT_EQ(first.zone, zone(0, 64));
+  EXPECT_EQ(first.passes.first.Value(), 0U);
+  EXPECT_EQ(first.passes.end.Value(), kSamples);
+  const network::protocol::PassBlock second = other.AskProduct(0);
+  EXPECT_EQ(second.zone, zone(64, 65));
+  EXPECT_EQ(second.passes.end.Value(), kSamples);
+  contract::film::ZonePasses sent(
+      zone(0, 10), contract::film::PassRanges{BatchOf(0, kSamples)});
+  sent.Add(zone(10, 64), contract::film::PassRanges{BatchOf(0, 16)});
+  lost.SendZonesFilm(0, sent, 16.0F);
+  lost.Vanish();
+  other.SendFilm(0, 0, kSamples);
+  const network::protocol::PassBlock returned = other.AskProduct(0);
+  EXPECT_EQ(returned.zone, zone(10, 64));
+  EXPECT_EQ(returned.passes.first.Value(), 16U);
+  EXPECT_EQ(returned.passes.end.Value(), kSamples);
+  other.SendFilm(0, 16, kSamples);
+  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->products.size(), 1U);
+  EXPECT_EQ(figures->products.front().folded,
+            contract::film::ZonePasses(
+                zone(0, 65), contract::film::PassRanges{BatchOf(0, kSamples)}));
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), kSamples);
 }
 
 // A lost render node's entry in the frame's report holds only what the
