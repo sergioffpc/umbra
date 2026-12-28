@@ -576,7 +576,8 @@ worktree then takes the objects another tree compiled. The compiler sees
 those relative paths too. Its errors name `../../src/...` from the build
 tree, while the debug info and the logs name `src/...` from the root.
 clang-tidy's cache strips the tree's root the same way. `ccache
---show-stats` shows its hits and size.
+--show-stats` shows its hits and size. The devcontainer gives the cache
+30 GB, room for the builds of several worktrees and presets.
 
 Every preset also loads the standard library's headers precompiled
 (`cmake/UmbraPrecompiledHeaders.cmake`). The build parses them once, and
