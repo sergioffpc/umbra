@@ -5,6 +5,11 @@
 // one or the other at random. This file owns the mix of the two, and the share
 // of bounces that the field draws.
 //
+// Path guiding is the whole of it: a frame first learns, from paths that it
+// traces, from which directions light reaches each part of the scene
+// (include/umbra/contract/pass/learning.h). Its bounces then go those ways
+// more often, as this file says.
+//
 // The problem. A bounce draws the direction in which a path goes on from the
 // BSDF of the surface (include/umbra/render/backend/material/bsdf_sample.h).
 // The BSDF knows where the surface sends light, and nothing of where light
@@ -51,8 +56,9 @@
 // multiplies its density by the cosine with the normal on the side the path
 // comes from, before the bounce draws from it (ChosenRegion::TimesCosine, in
 // include/umbra/render/backend/guiding/chosen_region.h). Fewer of its draws
-// then go into the surface or along it. That leaves a guided pass with 18%
-// less noise in the sunlit room of examples/, and 14% less in ALab.
+// then go into the surface or along it, and a guided pass has less noise
+// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md says how
+// much).
 //
 // Under the surface. The field has a density over the whole sphere of
 // directions, and some of it may lie inside the surface. A direction drawn
@@ -75,8 +81,10 @@
 // paths that the field sends toward the light
 // (include/umbra/render/backend/integrator/path_throughput.h). So roulette
 // judges a guided bounce by the β that the material alone would give its
-// direction, f cos θ over p_BSDF (DrawnOverOwn). In the sunlit room of
-// examples/, that leaves a guided pass with about 2.6 times less noise.
+// direction, f cos θ over p_BSDF (DrawnOverOwn). That leaves a guided pass
+// with much less noise
+// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md says how
+// much).
 //
 // When the field is not used. The bounce draws from the BSDF alone, with the
 // BSDF's own density, in three cases:

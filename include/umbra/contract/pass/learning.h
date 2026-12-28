@@ -25,8 +25,8 @@
 //
 // - The render node that the coordinator node started on its own machine
 //   traces. Its devices render a small image through each camera of the
-//   frame: one pixel in kLearningStride across and down, so one in 16, and
-//   kLearningPasses passes a round.
+//   frame: one pixel in kLearningStride across and down, and kLearningPasses
+//   passes a round.
 // - At each bounce, a path keeps a light sample: where the bounce was, the
 //   direction it went in, the light that came back from there, the density
 //   with which the bounce drew that direction, and how far the light came
@@ -103,24 +103,17 @@ struct Guidance {
 using StepCount = base::quantity::Count<Guidance>;
 
 // How much a learning phase traces: kLearningRounds rounds of
-// kLearningPasses passes of a small image of 1 pixel in 16. These are fixed
-// numbers, and not a share of the frame's passes. The phase holds every render
-// node of the frame, so a share would cost more the more render nodes a frame
-// has. And a field learns most of what it can from few samples. In the sunlit
-// room of examples/ at 4K, these numbers trace 19 million samples in 4 s, half
-// of it training, and the field lowers the noise of a pass by 70%. 16 times as
-// many samples take a minute, and hold 12 GiB on the coordinator node. In a
-// sunlit scene of foliage, 4 times as many samples lower the noise of a pass
-// by 2% more.
+// kLearningPasses passes of a small image of one pixel in kLearningStride
+// across and down. These are fixed numbers, and not a share of the frame's
+// passes. The phase holds every render node of the frame, so a share would
+// cost more the more render nodes a frame has. And a field learns most of what
+// it can from few samples. What these numbers cost and gain, as measured, is
+// in docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md.
 
 // The rounds of a learning phase. A round is guided by the field of the round
 // before it, so a round finds light that the one before it found rarely. Each
 // round lowers the noise of a pass a little more, without more memory, since
-// the coordinator node trains on one round's samples at a time. In ALab at 4K,
-// 2 rounds lower it by 6% and take 1 s, 4 rounds by 10% in 2 s, and 8 rounds by
-// 13% in 4 s. At equal time, 4 rounds instead of 2 give ALab 3% to 4% less
-// noise from 64 to 1024 passes, and the sunlit room 2% more at 64 passes and
-// 2% less at 1024.
+// the coordinator node trains on one round's samples at a time.
 inline constexpr RoundCount kLearningRounds(4);
 
 // The passes of each round, through each camera. Twice the passes learn as
@@ -128,9 +121,9 @@ inline constexpr RoundCount kLearningRounds(4);
 inline constexpr base::quantity::PassCount kLearningPasses(4);
 
 // One pixel of the small image stands for kLearningStride × kLearningStride
-// pixels of the product's image. 4 times the pixels learn as much as 4 times
-// the passes, and hold 4 times the samples too. The display shows the small
-// image until the image tiles arrive, and a small one comes early.
+// pixels of the product's image. Four times the pixels learn as much as four
+// times the passes, and hold four times the samples too. The display shows the
+// small image until the image tiles arrive, and a small one comes early.
 inline constexpr std::int32_t kLearningStride = 4;
 
 // The first pass of a learning phase. A film counts at most 2^24 passes, so

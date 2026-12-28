@@ -456,8 +456,10 @@ tiles on demand.
   for each density. The field drew many of its directions into the surface. Now
   roulette judges a guided bounce by its material's own β, a region turns its
   lobes once and sums eight at a time, and a guided bounce draws from the field
-  times the cosine. Measured again on a shared machine, at 4K but for the
-  island scene, at 1920 × 804:
+  times the cosine. Of these, the roulette leaves a guided pass of the room with
+  about 2.6 times less noise, and the cosine with 18% less in the room and 14%
+  less in ALab. Measured again on a shared machine, at 4K but for the island
+  scene, at 1920 × 804:
 
   | scene                          | noise of a pass | time of a pass | noise at equal time, 64 / 256 / 1024 passes |
   | ------------------------------ | --------------- | -------------- | ------------------------------------------- |
@@ -466,12 +468,17 @@ tiles on demand.
   | the island scene, sunlit       | 1% more         | 1.01 times     | 8% / 4% / 3% more                           |
 
   So guiding is on unless a stage turns it off.
-- **A larger learning phase lowers the noise of a pass a little.** In the room,
-  16 times the samples lower it by 2% more, and take a minute and 12 GiB on the
-  coordinator node, which holds 60 to 155 bytes for each sample of a round. In
-  ALab, 8 rounds lower it by 3% more than 4 rounds, and take 2 s more. At equal
-  time, 8 rounds instead of 4 give the room 5% more noise at 64 passes and 1%
-  less at 1024, and give ALab the same noise at 64 passes and 4% less at 1024.
+- **A larger learning phase lowers the noise of a pass a little.** In the room at
+  4K, the phase of 4 rounds of 4 passes of 1 pixel in 16 traces 19 million
+  samples in 4 s, half of it training. 16 times the samples lower the noise of a
+  pass by 2% more, and take a minute and 12 GiB on the coordinator node, which
+  holds 60 to 155 bytes for each sample of a round. In a sunlit scene of
+  foliage, 4 times the samples lower it by 2% more. In ALab at 4K, 2 rounds
+  lower it by 6% and take 1 s, 4 rounds by 10% in 2 s, and 8 rounds by 13% in
+  4 s. At equal time, 4 rounds instead of 2 give ALab 3% to 4% less noise from
+  64 to 1024 passes, and the room 2% more at 64 passes and 2% less at 1024; 8
+  rounds instead of 4 give the room 5% more noise at 64 passes and 1% less at
+  1024, and give ALab the same noise at 64 passes and 4% less at 1024.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. The pass ranges of a film and of the protocol go.
 - **The CPU of a machine with a GPU no longer helps a render on GPUs.** ADR 0078

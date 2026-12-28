@@ -120,8 +120,8 @@ static_assert(kMostLobeSlots % kLanes == 0,
 class ChosenRegion {
  public:
   // The region of `lobes`, of pivot `pivot`, read at `point`, in a field
-  // whose lobes turn as `parallax` says. `lobes` holds 1 to 32 lobes, and
-  // outlives the choice.
+  // whose lobes turn as `parallax` says. `lobes` holds at least one lobe and
+  // at most kMostLobes, and outlives the choice.
   UMBRA_HOST_DEVICE ChosenRegion(
       std::span<const Lobe> lobes,
       const base::math::Pointf<base::math::World>& pivot,

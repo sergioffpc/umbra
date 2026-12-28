@@ -1164,7 +1164,7 @@ _Owner:_ `include/umbra/render/backend/light/light_sampling.h`
 **Path guiding**:
 Path guiding learns, from the paths already traced, from which directions
 light reaches each part of the scene. Later bounces go those ways more often.
-_Owner:_ `include/umbra/base/bridge/openpgl/field.h`
+_Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
 
 **Guiding field**:
 A guiding field is what path guiding learns: the scene split into regions,
@@ -1204,14 +1204,15 @@ _Owner:_ `include/umbra/network/protocol/protocol.h`
 A guided bounce draws its direction from a guiding field or from the BSDF, one
 or the other at random, and divides by the density of the mix of the two. The
 field's density is first multiplied by the cosine with the surface's normal.
-The guided share, one half, is the share that the field draws.
+The guided share, `kGuidedShare`, is the probability that the field draws.
 _Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
 
-**Lobe**:
-A lobe is a bump of directions around one direction, its mean: dense toward
-the mean, and thinner the farther a direction turns away. A guiding field's
-lobes are von Mises-Fisher lobes, whose width a number κ sets. A BSDF's lobes
-are the directions into which a surface sends much of its light.
+**Guiding lobe**:
+A guiding lobe is a bump of directions of a guiding field around one
+direction, its mean: dense toward the mean, and thinner the farther a direction
+turns away. It is a von Mises-Fisher lobe, whose width a number κ sets. A
+BSDF's lobes are another thing: the directions into which a surface sends much
+of its light.
 _Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
 
 **Infinite emitter**:
@@ -2254,7 +2255,8 @@ See **Density**.
 
 **PGL**:
 Intel Open Path Guiding Library, or Open PGL: the library that trains guiding
-fields.
+fields, behind the bridge of `include/umbra/base/bridge/openpgl/field.h`.
+See **Path guiding**.
 
 **PMJ02**:
 Progressive multi-jittered (0, 2) sequence: the sequence that a pixel's
