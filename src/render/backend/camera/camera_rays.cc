@@ -193,23 +193,17 @@ base::math::Projectiond<base::math::Camera> OrthographicToNdc(
     const ScreenDepth& window) {
   // The projection holds plain numbers, here of meters.
   const double depth = DepthOf(window).Value();
+  const double scale_x = 1.0 / window.width;
+  const double scale_y = -1.0 / window.height;
+  const double scale_z = -1.0 / depth;
+  const double shift_x = -window.min_x / window.width;
+  const double shift_y = (window.min_y + window.height) / window.height;
+  const double shift_z = -window.near.Value() / depth;
   const std::array<double, 16> numbers{
-      1.0 / window.width,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      -1.0 / window.height,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      -1.0 / depth,
-      0.0,
-      -window.min_x / window.width,
-      (window.min_y + window.height) / window.height,
-      -window.near.Value() / depth,
-      1.0,
+      scale_x, 0.0,     0.0,     0.0,  //
+      0.0,     scale_y, 0.0,     0.0,  //
+      0.0,     0.0,     scale_z, 0.0,  //
+      shift_x, shift_y, shift_z, 1.0,
   };
   return base::math::Projectiond<base::math::Camera>::FromRows(numbers);
 }
@@ -228,23 +222,17 @@ base::math::Projectiond<base::math::Camera> PerspectiveToNdc(
     const ScreenDepth& window) {
   // The projection holds plain numbers, here of meters.
   const double depth = DepthOf(window).Value();
+  const double scale_x = 1.0 / window.width;
+  const double scale_y = -1.0 / window.height;
+  const double scale_z = -window.far.Value() / depth;
+  const double shift_x = window.min_x / window.width;
+  const double shift_y = -(window.min_y + window.height) / window.height;
+  const double shift_z = -window.far.Value() * window.near.Value() / depth;
   const std::array<double, 16> numbers{
-      1.0 / window.width,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      -1.0 / window.height,
-      0.0,
-      0.0,
-      window.min_x / window.width,
-      -(window.min_y + window.height) / window.height,
-      -window.far.Value() / depth,
-      -1.0,
-      0.0,
-      0.0,
-      -window.far.Value() * window.near.Value() / depth,
-      0.0,
+      scale_x, 0.0,     0.0,     0.0,   //
+      0.0,     scale_y, 0.0,     0.0,   //
+      shift_x, shift_y, scale_z, -1.0,  //
+      0.0,     0.0,     shift_z, 0.0,
   };
   return base::math::Projectiond<base::math::Camera>::FromRows(numbers);
 }
