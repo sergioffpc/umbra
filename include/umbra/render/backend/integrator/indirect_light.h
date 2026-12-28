@@ -192,7 +192,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Continuation> ContinuePath(
     return std::nullopt;
   }
   const std::optional<PathWeight> survivor =
-      Roulette(scattered->path, bounces, uniforms.roulette);
+      Roulette(scattered->path, bounces, uniforms.roulette,
+               DrawnOverOwn(bsdf, *sample, shaded.outgoing));
   if (!survivor.has_value()) {
     return std::nullopt;
   }

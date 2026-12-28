@@ -522,6 +522,48 @@ TEST(IndirectLightTest, StaysUnbiasedWhenAFieldGuidesTheBounces) {
   }
 }
 
+// Russian roulette judges a guided bounce by the β that the material alone
+// would give its direction (include/umbra/render/backend/integrator/
+// guided_bsdf.h). The case is a matte surface of albedo 0.8, facing up, after
+// two bounces, with β = 1. The field's one lobe, of κ 100, points straight up,
+// and the field draws the direction. The mix's density there is about 8, so
+// the path's β after the bounce is about 0.03. The material alone gives that
+// direction β = 0.8, its albedo, so the path goes on with the chance 0.8, and
+// its β is divided by 0.8. The roulette's number is 0.5: the path goes on.
+TEST(IndirectLightTest, JudgesAGuidedBounceAsTheMaterialsOwn) {
+  const Normal up = Normal::Along({0.0F, 0.0F, 1.0F});
+  const Direction outgoing =
+      base::math::Normalized(Vector(0.0F, 0.3F, 1.0F)).direction;
+  const material::Lambert<base::math::World> matte(Spectrum(0.8F), up);
+  const std::vector<guiding::Lobe> lobes = {testing::LobeOf(
+      Direction::FromUnit(Vector(0.0F, 0.0F, 1.0F)), 100.0F, 1.0F)};
+  const GuidedBsdf<material::Lambert<base::math::World>> guided(
+      matte,
+      guiding::ChosenRegion(lobes, Point(), Point(), guiding::Parallax::kFixed),
+      base::quantity::Fraction(0.0F));
+  const base::math::Point2f<base::math::UnitSquare> numbers(0.5F, 0.5F);
+  const std::optional<material::BsdfSample<base::math::World>> drawn =
+      guided.Sample(outgoing, numbers);
+  ASSERT_TRUE(drawn.has_value());
+  const float mixed = drawn->density.Visit(
+      [](const Densities& densities) {
+        return std::get<0>(densities.Lanes()).Value();
+      },
+      [](density::Delta /*delta*/) { return 0.0F; });
+  ASSERT_GT(mixed, 4.0F);
+
+  const std::optional<Continuation> next = ContinuePath(
+      VertexAt(Point(), up, outgoing, spectrum::SampleWavelengths(0.5F),
+               PathWeight{}),
+      guided, {.direction = numbers, .roulette = 0.5F}, BounceCount(2));
+
+  ASSERT_TRUE(next.has_value());
+  const float expected = 0.8F / kPi * drawn->cosine / mixed / 0.8F;
+  for (const float lane : next->bounce.path.throughput.Lanes()) {
+    EXPECT_NEAR(lane, expected, 1e-5F * expected);
+  }
+}
+
 // A white disk inside the shining sphere looks exactly as bright as the wall: a
 // white furnace. The disk lies at the center, facing +Z, and the camera is 0.9
 // above it. The camera ray of each pixel meets the disk at a point of a 6 × 6

@@ -37,8 +37,9 @@ let cosine allOf(isExpansionInFileMatching("/umbra/render/backend/(material/bsdf
 let spectral allOf(isExpansionInFileMatching("/umbra/render/backend/spectrum/(spectral_tables|uplift|blackbody)[.]h$"), hasAnyName("x", "y", "z", "white", "fraction", "value", "channel", "largest", "next", "after", "log_scale"))
 # A ratio of two quantities of one unit, a factor, a weight, a probability or
 # a coverage: a pixel's aspect, an f-number, an exposure scale, an alpha, a
-# roulette's survival, a blend between motion samples, a crease's sharpness.
-let ratio allOf(isExpansionInFileMatching("/umbra/(base/colorimetry/color|contract/prim/camera|coordinator/checkpoint/checkpoint|contract/product/(image|render_product|settings_products)|network/protocol/protocol|render/backend/(camera/camera_rays|pixel/accumulation|integrator/(indirect_light|pixel_sums))|render/frontend/(delegate/camera_prim|delegate/motion|scene/host_copy|subdivision/subdivision))[.]h$"), hasAnyName("pixel_aspect_ratio", "file_pixel_aspect_ratio", "f_stop", "exposure_f_stop_", "exposure_scale", "alpha", "roulette", "scale", "weight", "sharpness"))
+# roulette's survival and the ratio of densities it judges a bounce by, a
+# blend between motion samples, a crease's sharpness.
+let ratio allOf(isExpansionInFileMatching("/umbra/(base/colorimetry/color|contract/prim/camera|coordinator/checkpoint/checkpoint|contract/product/(image|render_product|settings_products)|network/protocol/protocol|render/backend/(camera/camera_rays|pixel/accumulation|integrator/(indirect_light|path_throughput|pixel_sums))|render/frontend/(delegate/camera_prim|delegate/motion|scene/host_copy|subdivision/subdivision))[.]h$"), hasAnyName("pixel_aspect_ratio", "file_pixel_aspect_ratio", "f_stop", "exposure_f_stop_", "exposure_scale", "alpha", "roulette", "scale", "weight", "sharpness", "drawn_over_own"))
 # The floats of a film's planes: the mean of a var of any quantity, and a
 # sample count as the count plane encodes it, which SamplesOf decodes.
 let film allOf(isExpansionInFileMatching("/umbra/(contract/film/film_layout|render/backend/pixel/accumulation)[.]h$"), hasAnyName("mean", "batch", "count"))
