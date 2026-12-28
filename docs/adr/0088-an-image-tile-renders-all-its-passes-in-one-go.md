@@ -17,9 +17,9 @@ This decision revises five others:
   Its limits hold between devices of one kind that differ in speed, and count
   image tiles where they counted passes.
 
-The choice of one kind of device for each run is built, and so is the learning
-phase of path guiding on CPU devices, with its small image on the display.
-The rest is decided and not built.
+The choice of one kind of device for each run is built, and so is path
+guiding, with its learning phase and its small image on the display, on CPU
+and on GPU devices. The rest is decided and not built.
 
 Two words are kept apart here. An **image tile** is a square of pixels that a
 CPU thread renders. A **texture tile** is a block of texels that a texture
@@ -436,8 +436,8 @@ tiles on demand.
   images then differs, while the mean is the same.
 - A guided run may resume with `none,cpu`. The rest of its frame is then not
   guided.
-- **Guiding pays in few scenes, at equal time.** #1448 measured it on a CPU of
-  32 cores, at 4K, against `umbra:pathGuiding = false`:
+- **Guiding paid in few scenes, at equal time, as it was first built.** #1448
+  measured it on a CPU of 32 cores, at 4K, against `umbra:pathGuiding = false`:
 
   | scene                         | noise of a pass | time of a pass | noise at equal time, 64 / 256 / 1024 passes |
   | ----------------------------- | --------------- | -------------- | ------------------------------------------- |
@@ -468,6 +468,26 @@ tiles on demand.
   | the island scene, sunlit       | 1% more         | 1.01 times     | 8% / 4% / 3% more                           |
 
   So guiding is on unless a stage turns it off.
+- **The island scene loses with guiding, a known limitation.** It has 8% more
+  noise at 64 passes, and 3% more at 1024. Its sun lights almost every surface
+  directly, so the field finds little that the material and the light's own
+  samples do not, and each bounce pays for asking it. A stage like it turns
+  guiding off with `umbra:pathGuiding = false`.
+- **On a GPU, a guided pass costs more, and guiding loses at equal time.** #1449
+  measured the sunlit room of examples/ on one RTX 5070 Ti of 16 GB, at 4K and
+  64 passes, against `umbra:pathGuiding = false`, beside the CPU's figures of
+  #1460:
+
+  | the sunlit room of examples/ | noise of a pass | time of a pass | learning phase | noise at equal time, 64 / 256 / 1024 passes |
+  | ---------------------------- | --------------- | -------------- | -------------- | ------------------------------------------- |
+  | CPU of 32 cores              | 70% less        | 1.76 times     | 4 s            | 42% / 46% / 47% less                        |
+  | GPU                          | 62% less        | 5.06 times     | 3.8 s          | 124% / 99% / 93% more                       |
+
+  An unguided pass takes 67 ms on the GPU, and a guided one 341 ms. The
+  learning phase traces its 19.8 million samples on the GPU in 1.9 s, and the
+  CPU trains on them in 1.8 s. The guided image has the mean of the unguided
+  one and of the CPU's. ALab and the island scene do not fit in the memory of
+  that GPU, guided or not, and are not measured on it.
 - **A larger learning phase lowers the noise of a pass a little.** In the room at
   4K, the phase of 4 rounds of 4 passes of 1 pixel in 16 traces 19 million
   samples in 4 s, half of it training. 16 times the samples lower the noise of a
