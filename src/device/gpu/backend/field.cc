@@ -36,13 +36,13 @@ namespace guiding = render::backend::guiding;
 
 namespace {
 
-// A copy of `values` in the GPU's memory, counted with the films, uploaded
-// on `stream`.
+// A copy of `values` in the GPU's memory, counted under the guiding field,
+// uploaded on `stream`.
 template <typename T>
 Result<base::bridge::cuda::DeviceBuffer> Copy(std::span<const T> values,
                                               cudaStream_t stream) {
   return base::bridge::cuda::DeviceBuffer::UploadOf(
-      values, AccountOf(contract::metric::MemoryKind::kFilms), stream);
+      values, AccountOf(contract::metric::MemoryKind::kGuiding), stream);
 }
 
 // The view of `count` values of T at `buffer`'s address in the GPU's memory.

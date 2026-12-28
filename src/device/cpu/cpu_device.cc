@@ -22,8 +22,8 @@
 //    device is built without exceptions, so a failed `new` cannot be reported
 //    as an error.
 // 5. Guide copies the frame's guiding field on the arena, or drops it, and
-//    counts it in the commit's figures, beside the film. The next commit drops
-//    it.
+//    counts it in the commit's figures, under a kind of its own. The next
+//    commit drops it.
 // 6. Render renders a product (src/device/cpu/render.h).
 //    a. It makes the camera model from the camera that the device holds.
 //    b. It plans the layout of the film: which plane holds which render var.
@@ -102,8 +102,8 @@ base::quantity::Bytes FieldBytes(
 }
 
 // Returns the bytes `render` holds besides what its commits gave it, by
-// kind: its film and the tables it samples with, its guiding field among
-// them, then its threads' paths.
+// kind: its film and the tables it samples with, its threads' paths, and its
+// guiding field.
 contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
   using enum contract::metric::MemoryKind;
@@ -112,9 +112,9 @@ contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   kinds.at(kFilms) = BytesOf<std::byte>(film.sampler_cache.capacity()) +
                      BytesOf<render::backend::spectrum::SpectralTables>(
                          film.spectral_tables == nullptr ? 0 : 1) +
-                     BytesOf<float>(film.planes.capacity()) +
-                     FieldBytes(render.field);
+                     BytesOf<float>(film.planes.capacity());
   kinds.at(kPaths) = BytesOf<internal::PathBuffer>(render.paths.size());
+  kinds.at(kGuiding) = FieldBytes(render.field);
   return kinds;
 }
 

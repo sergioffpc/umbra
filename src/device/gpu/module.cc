@@ -239,7 +239,7 @@ class ModuleBackedDevice final : public pipeline::Device {
 
   // Has the module copy the field's arrays into the GPU's memory, or drop
   // the field the GPU holds. Then it has the module hand back the last
-  // commit's figures again, which count the field among the films. Fails
+  // commit's figures again, which count the field under its own kind. Fails
   // when the module cannot copy the field, and the GPU then holds none.
   [[nodiscard]] std::expected<void, Error> Guide(
       const render::backend::guiding::FieldArrays* UMBRA_NULLABLE

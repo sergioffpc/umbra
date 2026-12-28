@@ -338,7 +338,7 @@ struct ModuleApi {
   // GPU's memory, and waits for the copies, so it reads `field` only during
   // the call. Every product prepared after it, until the next commit, renders
   // guided by the field (include/umbra/device/pipeline/device.h). The next
-  // commit drops it. It counts the field's bytes under the films, in the
+  // commit drops it. It counts the field's bytes under their own kind, in the
   // figures of the last commit. Fails with the cause when it cannot copy the
   // field: the device then holds none.
   ModuleStatus (*guide)(

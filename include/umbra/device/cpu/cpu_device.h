@@ -255,8 +255,8 @@ class CpuDevice final : public pipeline::Device {
   // The bounces of the frame's products follow it
   // (include/umbra/render/backend/integrator/guided_bsdf.h). The next commit
   // drops it. The last commit's figures count its bytes from then on, under
-  // the films, with the tables that the samples are drawn with. It does not
-  // fail: a CPU device that runs out of memory ends the process.
+  // MemoryKind::kGuiding. It does not fail: a CPU device that runs out of
+  // memory ends the process.
   [[nodiscard]] std::expected<void, base::core::Error> Guide(
       const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
           field) override;

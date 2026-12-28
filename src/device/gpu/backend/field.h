@@ -14,8 +14,8 @@
 // calls the single-source reader on it, as a CPU device does on its own
 // copy.
 //
-// The field's buffers count with the films, as the tables that the samples
-// are drawn with do on every device
+// The field's buffers count under the guiding field's own kind of memory, as
+// a CPU device counts its copy
 // (include/umbra/contract/metric/commit_figures.h).
 
 #pragma once

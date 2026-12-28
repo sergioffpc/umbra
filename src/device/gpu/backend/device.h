@@ -145,7 +145,7 @@ class ModuleDevice {
   // when `field` is null. It copies the field's arrays into the GPU's memory
   // (field.h), and the products prepared from then on render guided by it.
   // The next commit drops it. It counts the bytes held again into the last
-  // commit's figures, the field's among the films'. Fails when the field
+  // commit's figures, the field's under its own kind. Fails when the field
   // cannot be copied: the device then holds none.
   [[nodiscard]] backend::Result<void> Guide(
       const render::backend::guiding::GuidingField* UMBRA_NULLABLE field);

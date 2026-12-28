@@ -1185,9 +1185,10 @@ TEST(GpuGuidingTest, KeepsTheMeanOfTheUnguidedImage) {
   EXPECT_NEAR(difference, 0.0, kMeanErrors * error);
 }
 
-// The GPU counts the field's bytes among its films, from Guide until the
-// next commit, which drops the field. Its kinds still sum to its bytes.
-TEST(GpuGuidingTest, CountsItsFieldWithItsFilms) {
+// The GPU counts the field's bytes under a kind of their own, from Guide
+// until the next commit, which drops the field. Its films hold what they held
+// before, and its kinds still sum to its bytes.
+TEST(GpuGuidingTest, CountsItsFieldUnderItsOwnKind) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
   const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
@@ -1210,12 +1211,14 @@ TEST(GpuGuidingTest, CountsItsFieldWithItsFilms) {
   std::ignore = HeldBytes(*gpu, changes);
 
   const render::backend::guiding::GuidingField view = field.View();
-  EXPECT_GE(guided.held_by_kind.at(kFilms) - unguided,
+  EXPECT_GE(guided.held_by_kind.at(kGuiding),
             base::quantity::BytesOf<std::byte>(
                 view.nodes.size_bytes() + view.regions.size_bytes() +
                 view.neighbours.size_bytes() + view.lobes.size_bytes()));
+  EXPECT_EQ(guided.held_by_kind.at(kFilms), unguided);
   EXPECT_EQ(guided.held_by_kind.total(), guided.held_bytes);
-  EXPECT_EQ(gpu->last_commit().held_by_kind.at(kFilms), unguided);
+  EXPECT_EQ(gpu->last_commit().held_by_kind.at(kGuiding),
+            base::quantity::Bytes());
 }
 
 }  // namespace

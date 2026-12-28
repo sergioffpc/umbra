@@ -57,6 +57,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -238,11 +239,13 @@ TEST(CpuDeviceMemoryTest, CountsEveryByteHeldUnderAKind) {
   EXPECT_EQ(figures.held_by_kind.at(kTextures), base::quantity::Bytes());
 }
 
-// The guiding field that the device holds for a frame counts under the films,
-// in the commit's figures, as soon as the device takes it. The next commit
-// drops it, and the films hold what they held before. The field is trained by
-// Open PGL on 20,000 samples of a room with a window.
-TEST(CpuDeviceMemoryTest, CountsTheGuidingFieldWithTheFilmsUntilTheNextCommit) {
+// The guiding field that the device holds for a frame counts under a kind of
+// its own, in the commit's figures, as soon as the device takes it: the bytes
+// of its arrays. The films hold what they held before. The next commit drops
+// the field. The field is trained by Open PGL on 20,000 samples of a room with
+// a window.
+TEST(CpuDeviceMemoryTest,
+     CountsTheGuidingFieldUnderItsOwnKindUntilTheNextCommit) {
   const auto embree = base::bridge::embree::Initialize();
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
   auto field = base::bridge::openpgl::Field::Create(
@@ -273,9 +276,15 @@ TEST(CpuDeviceMemoryTest, CountsTheGuidingFieldWithTheFilmsUntilTheNextCommit) {
   const contract::metric::CommitFigures guided = device.last_commit();
   ASSERT_TRUE(device.Commit(unchanged).has_value());
 
-  EXPECT_GT(guided.held_by_kind.at(kFilms), unguided);
+  const render::backend::guiding::GuidingField view = arrays->View();
+  EXPECT_EQ(guided.held_by_kind.at(kGuiding),
+            base::quantity::BytesOf<std::byte>(
+                view.nodes.size_bytes() + view.regions.size_bytes() +
+                view.neighbours.size_bytes() + view.lobes.size_bytes()));
+  EXPECT_EQ(guided.held_by_kind.at(kFilms), unguided);
   EXPECT_EQ(guided.held_by_kind.total(), guided.held_bytes);
-  EXPECT_EQ(device.last_commit().held_by_kind.at(kFilms), unguided);
+  EXPECT_EQ(device.last_commit().held_by_kind.at(kGuiding),
+            base::quantity::Bytes());
 }
 
 // A build failure is worded by its cause. Embree out of memory is
