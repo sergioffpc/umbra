@@ -880,6 +880,23 @@ it is different: `#pragma once` below.
 
 - Formatting is clang-format with Google style. Pointers bind to the type
   (`int* p`), as in Google style.
+- A 4 × 4 matrix written inline has 4 rows of 4 numbers, one row a line.
+  Each of its first three rows ends with an empty `//` comment. clang-format
+  keeps a line that ends with a comment, so it does not pack the numbers
+  again, and it still aligns the columns:
+
+  ```cpp
+  const std::array<T, 16> numbers{
+      x_factor, T{0},     T{0},     T{0},  //
+      T{0},     y_factor, T{0},     T{0},  //
+      T{0},     T{0},     z_factor, T{0},  //
+      T{0},     T{0},     T{0},     T{1},
+  };
+  ```
+
+  Where a number is a long expression, a local names it, so that each row
+  fits a line. `// clang-format off` is not used for it: the columns and
+  the line length would then be kept by hand.
 - clang-tidy and the clang-query rules analyze umbra's own code: the
   translation units of `apps/` and `src/`, and through them the headers of
   `include/`. Tests and benchmarks are not linted. The formatters and the
