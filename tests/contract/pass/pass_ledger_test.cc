@@ -2,26 +2,24 @@
 // Copyright The Umbra Authors
 //
 // Tests the coordinator node's ledger of the passes of one product frame
-// (include/umbra/contract/pass/pass_ledger.h). The tests check four
+// (include/umbra/contract/pass/pass_ledger.h). The tests check five
 // properties:
 //
-// 1. The ledger cuts blocks from the passes it has not handed out.
-// 2. A render node holds the passes of its blocks until a partial film of
+// 1. The ledger cuts zones, in order, from the image tiles it has not handed
+//    out, each with every pass left of its image tiles.
+// 2. A render node holds the passes of its zones until a partial film of
 //    them folds. The ledger says whether it holds every pass of a film.
 // 3. A render node that is lost or gone returns exactly the passes it
 //    holds. So does a render node whose device lost some of them. The next
-//    blocks take those passes before any new pass.
+//    zones take those image tiles before any new one.
 // 4. A product frame resumed from a checkpoint hands out only the passes it
 //    lacks.
-// 5. A product cut into zones hands out each zone's passes. Whatever is lost
-//    and handed out again, every pass of every image tile folds once.
+// 5. Whatever is lost and handed out again, every pass of every image tile
+//    folds once.
 //
-// Most tests hand out one zone, the whole image of kImage. The tests of zones
-// count, for each image tile, the passes that fold into it, and expect the
-// samples per pixel in each.
-// The types check a fifth property, as the file compiles. Take accepts a render
-// node, then a count of passes, and nothing else. So the two cannot be swapped
-// by mistake.
+// The tests hand out the zones of one image of 8 image tiles, kImage.
+// The types check a sixth property, as the file compiles. TakeZone accepts a
+// render node, then work in passes of image tiles, and nothing else.
 
 #include "umbra/contract/pass/pass_ledger.h"
 
@@ -50,7 +48,6 @@ using ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::PassIndex;
 using ::umbra::base::quantity::SampleCount;
-using ::umbra::contract::film::PassBatch;
 using ::umbra::contract::film::PassRanges;
 using ::umbra::contract::film::ZonePasses;
 using ::umbra::contract::product::Zone;
@@ -61,32 +58,27 @@ constexpr Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
           .end = base::quantity::ImageTileIndex(end)};
 }
 
-// The whole image of the tests that hand out one zone: 4 image tiles.
-constexpr Zone kImage = ZoneOf(0, 4);
-// kImage, as the one zone of a ledger.
+// The image of the tests: 8 image tiles, the one zone of a ledger.
+constexpr Zone kImage = ZoneOf(0, 8);
 constexpr std::array kWholeImage{kImage};
 
-// The passes of `ranges` in kImage.
-ZonePasses InImage(const PassRanges& ranges) {
-  return ZonePasses(kImage, ranges);
+// The passes [first, end) of each image tile of `zone`.
+ZonePasses Held(Zone zone, std::uint32_t first, std::uint32_t end) {
+  return ZonePasses(
+      zone, PassRanges{{.first = PassIndex(first), .end = PassIndex(end)}});
 }
 
-// A block is taken for a render node, then a count of passes.
-static_assert(std::is_invocable_v<decltype(&PassLedger::Take), PassLedger&,
-                                  RenderNodeId, PassCount>);
+// A zone is taken for a render node, then work in passes of image tiles.
+static_assert(std::is_invocable_v<decltype(&PassLedger::TakeZone), PassLedger&,
+                                  RenderNodeId, ImageTilePassTotal>);
 // The two do not swap.
-static_assert(!std::is_invocable_v<decltype(&PassLedger::Take), PassLedger&,
-                                   PassCount, RenderNodeId>);
-// A pass's index is no count of passes.
-static_assert(!std::is_invocable_v<decltype(&PassLedger::Take), PassLedger&,
-                                   RenderNodeId, PassIndex>);
-// A raw number is neither a render node nor a count.
-static_assert(!std::is_invocable_v<decltype(&PassLedger::Take), PassLedger&,
-                                   std::uint32_t, std::uint32_t>);
-static_assert(!std::is_invocable_v<decltype(&PassLedger::Take), PassLedger&,
-                                   RenderNodeId, std::uint32_t>);
-static_assert(!std::is_invocable_v<decltype(&PassLedger::Take), PassLedger&,
-                                   std::uint32_t, PassCount>);
+static_assert(!std::is_invocable_v<decltype(&PassLedger::TakeZone), PassLedger&,
+                                   ImageTilePassTotal, RenderNodeId>);
+// A raw number is neither a render node nor work.
+static_assert(!std::is_invocable_v<decltype(&PassLedger::TakeZone), PassLedger&,
+                                   std::uint32_t, std::uint64_t>);
+static_assert(!std::is_invocable_v<decltype(&PassLedger::TakeZone), PassLedger&,
+                                   RenderNodeId, std::uint64_t>);
 // A ledger is made of a count of samples and zones, not of passes or of a
 // number.
 static_assert(
@@ -96,18 +88,11 @@ static_assert(
 static_assert(
     !std::is_constructible_v<PassLedger, std::uint32_t, std::span<const Zone>>);
 
-// A block's passes, as a half-open range: its first pass, and the pass
-// after its last.
+// A zone's passes, as a half-open range: its first pass, and the pass after
+// its last.
 using Passes = std::pair<std::uint32_t, std::uint32_t>;
 
-// Returns the range of passes of `block` as a pair, for comparison. The block
-// is of kImage, or empty.
-Passes PassesOf(const Block& block) {
-  EXPECT_TRUE(block.IsEmpty() || block.zone == kImage);
-  return {block.passes.first.Value(), block.passes.end.Value()};
-}
-
-// Returns the range of passes of `block` as a pair, whatever its zone.
+// Returns the range of passes of `block` as a pair, for comparison.
 Passes RangeOf(const Block& block) {
   return {block.passes.first.Value(), block.passes.end.Value()};
 }
@@ -115,9 +100,9 @@ Passes RangeOf(const Block& block) {
 // The render node of id `id`.
 RenderNodeId RenderNode(std::uint32_t id) { return RenderNodeId{id}; }
 
-// The passes [first, end), as a batch.
-PassBatch Batch(std::uint32_t first, std::uint32_t end) {
-  return {.first = PassIndex(first), .end = PassIndex(end)};
+// Work of `passes` passes of image tiles.
+ImageTilePassTotal Work(std::uint64_t passes) {
+  return ImageTilePassTotal(passes);
 }
 
 // The passes that have folded into each image tile of 8, as the films of a test
@@ -140,7 +125,8 @@ class FoldedTiles {
   // Whether every image tile holds each pass of [0, `passes`).
   [[nodiscard]] bool HasEveryPass(std::uint32_t passes) const {
     for (const PassRanges& folded : tiles_) {
-      if (folded != PassRanges{Batch(0, passes)}) {
+      if (folded !=
+          PassRanges{{.first = PassIndex(0), .end = PassIndex(passes)}}) {
         return false;
       }
     }
@@ -151,185 +137,151 @@ class FoldedTiles {
   std::array<PassRanges, 8> tiles_;
 };
 
-// The ledger cuts blocks in order from the passes it has not handed out. Of 5
-// passes, a block of 2 takes passes 0 and 1. A block of 4 finds only passes 2,
-// 3 and 4. The next block is empty.
-TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
-  PassLedger ledger(SampleCount(5), kWholeImage);
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(2))), (Passes{0, 2}));
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{2, 5}));
-  EXPECT_TRUE(ledger.Take(RenderNode(1), PassCount(1)).IsEmpty());
+// The ledger cuts zones in order from the image tiles it has not handed out,
+// each with all their passes. Of 4 passes, work of 12 covers 3 image tiles.
+// The next zone takes the 5 image tiles left, and the one after is empty.
+TEST(PassLedgerTest, CutsZonesInOrderUntilNoPassIsLeft) {
+  PassLedger ledger(SampleCount(4), kWholeImage);
+  const Block first = ledger.TakeZone(RenderNode(1), Work(12));
+  EXPECT_EQ(first.zone, ZoneOf(0, 3));
+  EXPECT_EQ(RangeOf(first), (Passes{0, 4}));
+  const Block second = ledger.TakeZone(RenderNode(2), Work(100));
+  EXPECT_EQ(second.zone, ZoneOf(3, 8));
+  EXPECT_EQ(RangeOf(second), (Passes{0, 4}));
+  EXPECT_TRUE(ledger.TakeZone(RenderNode(1), Work(1)).IsEmpty());
   EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
 }
 
-// A render node holds the passes of its blocks that no partial film has folded.
-// Render node 1 takes passes 0 to 3, 6 and 7, and a film with passes 0 to 2
-// folds. When the render node goes, passes 3, 6 and 7 return.
+// A render node holds the passes of its zones that no partial film has folded.
+// Render node 1 takes image tiles 0 to 3, and its film folds all 4 passes of
+// image tiles 0 and 1, and the first of 2 and 3. When the render node goes, the
+// other 3 passes of image tiles 2 and 3 return.
 TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
-  PassLedger ledger(SampleCount(8), kWholeImage);
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
-  static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(2)));
-  ledger.Folded(RenderNode(1), InImage(PassRanges{Batch(0, 3)}));
-  EXPECT_EQ(ledger.Return(RenderNode(1)),
-            InImage(PassRanges{Batch(3, 4), Batch(6, 8)}));
-  EXPECT_EQ(ledger.Return(RenderNode(2)), InImage(PassRanges{Batch(4, 6)}));
-  EXPECT_EQ(ledger.Return(RenderNode(3)), InImage(PassRanges()));
+  PassLedger ledger(SampleCount(4), kWholeImage);
+  EXPECT_EQ(ledger.TakeZone(RenderNode(1), Work(16)).zone, ZoneOf(0, 4));
+  EXPECT_EQ(ledger.TakeZone(RenderNode(2), Work(16)).zone, ZoneOf(4, 8));
+  ZonePasses folded = Held(ZoneOf(0, 2), 0, 4);
+  folded.Add(Held(ZoneOf(2, 4), 0, 1));
+  ledger.Folded(RenderNode(1), folded);
+  EXPECT_EQ(ledger.Return(RenderNode(1)), Held(ZoneOf(2, 4), 1, 4));
+  EXPECT_EQ(ledger.Return(RenderNode(2)), Held(ZoneOf(4, 8), 0, 4));
+  EXPECT_EQ(ledger.Return(RenderNode(3)), ZonePasses());
 }
 
-// A render node holds the ranges of a film when it holds each of their passes.
-// Render node 1 takes passes 0 to 3, 6 and 7, and render node 2 takes 4 and 5.
-// So render node 1 holds passes 1, 2, 6 and 7 together. It does not hold 3 and
-// 4 together, since 4 is render node 2's. Once passes 0 and 1 fold, render node
-// 1 no longer holds pass 0.
-TEST(PassLedgerTest, ARenderNodeHoldsRangesWhenItHoldsEachOfTheirPasses) {
-  PassLedger ledger(SampleCount(10), kWholeImage);
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
-  static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(2)));
-  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), InImage(PassRanges())));
-  EXPECT_TRUE(
-      ledger.IsHolding(RenderNode(1), InImage(PassRanges{Batch(0, 4)})));
-  EXPECT_TRUE(ledger.IsHolding(RenderNode(1),
-                               InImage(PassRanges{Batch(1, 3), Batch(6, 8)})));
-  EXPECT_TRUE(
-      ledger.IsHolding(RenderNode(2), InImage(PassRanges{Batch(4, 6)})));
-  EXPECT_FALSE(
-      ledger.IsHolding(RenderNode(1), InImage(PassRanges{Batch(3, 5)})));
-  EXPECT_FALSE(ledger.IsHolding(RenderNode(1),
-                                InImage(PassRanges{Batch(0, 1), Batch(4, 5)})));
-  EXPECT_FALSE(
-      ledger.IsHolding(RenderNode(1), InImage(PassRanges{Batch(7, 9)})));
-  EXPECT_FALSE(
-      ledger.IsHolding(RenderNode(3), InImage(PassRanges{Batch(0, 1)})));
-  ledger.Folded(RenderNode(1), InImage(PassRanges{Batch(0, 2)}));
-  EXPECT_FALSE(
-      ledger.IsHolding(RenderNode(1), InImage(PassRanges{Batch(0, 1)})));
-  EXPECT_TRUE(
-      ledger.IsHolding(RenderNode(1), InImage(PassRanges{Batch(2, 4)})));
+// A render node holds the passes of a film when it holds each of them. Render
+// node 1 takes image tiles 0 to 3, and render node 2 takes 4 to 7. Render node
+// 1 does not hold image tiles 3 and 4 together, since 4 is render node 2's, nor
+// a fifth pass. Once 2 passes of its image tiles fold, it holds only the 2
+// after them.
+TEST(PassLedgerTest, ARenderNodeHoldsAFilmWhenItHoldsEachOfItsPasses) {
+  PassLedger ledger(SampleCount(4), kWholeImage);
+  static_cast<void>(ledger.TakeZone(RenderNode(1), Work(16)));
+  static_cast<void>(ledger.TakeZone(RenderNode(2), Work(16)));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), ZonePasses()));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), Held(ZoneOf(0, 4), 0, 4)));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), Held(ZoneOf(1, 3), 0, 2)));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(2), Held(ZoneOf(4, 8), 0, 4)));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(1), Held(ZoneOf(3, 5), 0, 1)));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(1), Held(ZoneOf(0, 1), 0, 5)));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(3), Held(ZoneOf(0, 1), 0, 1)));
+  ledger.Folded(RenderNode(1), Held(ZoneOf(0, 4), 0, 2));
+  EXPECT_FALSE(ledger.IsHolding(RenderNode(1), Held(ZoneOf(0, 4), 0, 4)));
+  EXPECT_TRUE(ledger.IsHolding(RenderNode(1), Held(ZoneOf(0, 4), 2, 4)));
 }
 
 // A render node that is gone returns the passes it held, and they count as left
-// to hand out. Render node 1 takes passes 0 to 3, and pass 0 folds. The other 3
-// return.
+// to hand out. Render node 1 takes image tiles 0 to 3, and the first pass of
+// each folds. The other 3 of each return.
 TEST(PassLedgerTest, ARenderNodeGoneReturnsWhatItHeld) {
-  PassLedger ledger(SampleCount(8), kWholeImage);
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
-  static_cast<void>(ledger.Take(RenderNode(2), PassCount(4)));
-  ledger.Folded(RenderNode(1), InImage(PassRanges{Batch(0, 1)}));
-  EXPECT_EQ(ledger.Return(RenderNode(1)), InImage(PassRanges{Batch(1, 4)}));
+  PassLedger ledger(SampleCount(4), kWholeImage);
+  static_cast<void>(ledger.TakeZone(RenderNode(1), Work(16)));
+  static_cast<void>(ledger.TakeZone(RenderNode(2), Work(16)));
+  ledger.Folded(RenderNode(1), Held(ZoneOf(0, 4), 0, 1));
+  EXPECT_EQ(ledger.Return(RenderNode(1)), Held(ZoneOf(0, 4), 1, 4));
   EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(12));
   // A render node that goes twice returns nothing the second time.
-  EXPECT_EQ(ledger.Return(RenderNode(1)), InImage(PassRanges()));
+  EXPECT_EQ(ledger.Return(RenderNode(1)), ZonePasses());
 }
 
-// The next blocks take returned passes before any pass not handed out. A
-// block takes one range at most, so the returned passes 0 and 3 come in two
-// blocks.
-TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
-  PassLedger ledger(SampleCount(10), kWholeImage);
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(2)));
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(2)));
-  static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
-  ledger.Folded(RenderNode(1), InImage(PassRanges{Batch(1, 3)}));
-  static_cast<void>(ledger.Return(RenderNode(1)));
-  // Render node 1 returns passes 0 and 3. Passes 6 to 9 are not handed out
-  // yet.
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{0, 1}));
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))), (Passes{3, 4}));
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(4))),
-            (Passes{6, 10}));
+// The next zones take returned image tiles before any not handed out. Render
+// node 1 takes image tiles 0 and 1, render node 2 takes 2 and 3, and render
+// node 1 is lost. Render node 2 then gets image tiles 0 and 1 again, and the
+// zone ends before image tile 2, which it holds already.
+TEST(PassLedgerTest, ReturnedImageTilesGoBeforeNewOnes) {
+  PassLedger ledger(SampleCount(4), kWholeImage);
+  static_cast<void>(ledger.TakeZone(RenderNode(1), Work(8)));
+  static_cast<void>(ledger.TakeZone(RenderNode(2), Work(8)));
+  EXPECT_EQ(ledger.Return(RenderNode(1)), Held(ZoneOf(0, 2), 0, 4));
+  const Block again = ledger.TakeZone(RenderNode(2), Work(100));
+  EXPECT_EQ(again.zone, ZoneOf(0, 2));
+  EXPECT_EQ(RangeOf(again), (Passes{0, 4}));
+  EXPECT_EQ(ledger.TakeZone(RenderNode(2), Work(100)).zone, ZoneOf(4, 8));
   EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
-  EXPECT_EQ(ledger.Return(RenderNode(2)),
-            InImage(PassRanges{Batch(0, 1), Batch(3, 10)}));
 }
 
 // A render node that lost some of its passes returns those alone, and keeps
-// holding the rest. Render node 1 holds passes 0 to 5. It says that it lost 2
-// and 3, and they return. It then says that it lost 3 to 7. Only 4 and 5
-// return, since it holds no other of those. The next block takes passes 2 to 5
-// first. Render node 1 still holds 0 and 1.
+// holding the rest. Render node 1 holds image tiles 0 to 3, whose first pass
+// folds. Its device loses the passes left of image tiles 2 and 3, and they
+// return. A loss of passes it does not hold returns nothing more. The next
+// zone takes image tiles 2 and 3 from their second pass. Render node 1 still
+// holds image tiles 0 and 1.
 TEST(PassLedgerTest, ARenderNodeReturnsTheLostPassesItHolds) {
-  PassLedger ledger(SampleCount(10), kWholeImage);
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(6)));
-  static_cast<void>(ledger.Take(RenderNode(2), PassCount(2)));
-  EXPECT_EQ(ledger.Return(RenderNode(1), InImage(PassRanges{Batch(2, 4)})),
-            InImage(PassRanges{Batch(2, 4)}));
-  EXPECT_EQ(ledger.Return(RenderNode(1), InImage(PassRanges{Batch(3, 8)})),
-            InImage(PassRanges{Batch(4, 6)}));
-  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(24));
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(2), PassCount(8))), (Passes{2, 6}));
-  EXPECT_EQ(ledger.Return(RenderNode(1)), InImage(PassRanges{Batch(0, 2)}));
+  PassLedger ledger(SampleCount(4), kWholeImage);
+  static_cast<void>(ledger.TakeZone(RenderNode(1), Work(16)));
+  ledger.Folded(RenderNode(1), Held(ZoneOf(0, 4), 0, 1));
+  EXPECT_EQ(ledger.Return(RenderNode(1), Held(ZoneOf(2, 4), 1, 4)),
+            Held(ZoneOf(2, 4), 1, 4));
+  EXPECT_EQ(ledger.Return(RenderNode(1), Held(ZoneOf(2, 4), 1, 4)),
+            ZonePasses());
+  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(22));
+  const Block again = ledger.TakeZone(RenderNode(2), Work(100));
+  EXPECT_EQ(again.zone, ZoneOf(2, 4));
+  EXPECT_EQ(RangeOf(again), (Passes{1, 4}));
+  EXPECT_EQ(ledger.Return(RenderNode(1)), Held(ZoneOf(0, 2), 1, 4));
 }
 
 // A product frame resumed from a checkpoint hands out only the passes it lacks.
-// Of 10 passes, the checkpoint holds 0 to 2, 5 and 6. The blocks take passes 3
-// and 4, then 7 to 9.
+// Of 5 passes, the checkpoint holds 3 in image tiles 0 to 3. The zones take
+// their passes 3 and 4, then the other image tiles whole.
 TEST(PassLedgerTest, AResumedProductFrameHandsOutOnlyThePassesItLacks) {
-  PassLedger ledger(SampleCount(10), kWholeImage,
-                    InImage(PassRanges{Batch(0, 3), Batch(5, 7)}));
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(4))), (Passes{3, 5}));
-  EXPECT_EQ(PassesOf(ledger.Take(RenderNode(1), PassCount(4))),
-            (Passes{7, 10}));
-  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
-  EXPECT_EQ(ledger.Return(RenderNode(1)),
-            InImage(PassRanges{Batch(3, 5), Batch(7, 10)}));
-}
-
-// A product cut into two zones hands out the passes of the first zone, then
-// those of the second. A block holds the passes of one zone.
-TEST(PassLedgerTest, HandsOutTheZonesInOrder) {
-  constexpr std::array kZones{ZoneOf(0, 4), ZoneOf(4, 8)};
-  PassLedger ledger(SampleCount(4), kZones);
-  const Block first = ledger.Take(RenderNode(1), PassCount(8));
+  PassLedger ledger(SampleCount(5), kWholeImage, Held(ZoneOf(0, 4), 0, 3));
+  const Block first = ledger.TakeZone(RenderNode(1), Work(100));
   EXPECT_EQ(first.zone, ZoneOf(0, 4));
-  EXPECT_EQ(first.passes.first, PassIndex(0));
-  EXPECT_EQ(first.passes.end, PassIndex(4));
-  const Block second = ledger.Take(RenderNode(2), PassCount(3));
+  EXPECT_EQ(RangeOf(first), (Passes{3, 5}));
+  const Block second = ledger.TakeZone(RenderNode(1), Work(100));
   EXPECT_EQ(second.zone, ZoneOf(4, 8));
-  EXPECT_EQ(second.passes.end, PassIndex(3));
-  EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(4));
-  EXPECT_TRUE(ledger.IsHolding(
-      RenderNode(1), ZonePasses(ZoneOf(0, 4), PassRanges{Batch(0, 4)})));
-  EXPECT_FALSE(ledger.IsHolding(
-      RenderNode(1), ZonePasses(ZoneOf(4, 8), PassRanges{Batch(0, 1)})));
-  // A part of a zone holds the passes of the zone.
-  EXPECT_TRUE(ledger.IsHolding(
-      RenderNode(2), ZonePasses(ZoneOf(4, 6), PassRanges{Batch(0, 1)})));
-  EXPECT_FALSE(ledger.IsHolding(
-      RenderNode(2), ZonePasses(ZoneOf(4, 6), PassRanges{Batch(3, 4)})));
+  EXPECT_EQ(RangeOf(second), (Passes{0, 5}));
+  EXPECT_TRUE(ledger.TakeZone(RenderNode(1), Work(100)).IsEmpty());
 }
 
-// Zones that are a part of the image are handed out, lost and handed out
-// again. Render node 1 takes the first zone and part of the second, folds part
-// of what it took, and is lost. Render node 2 takes what returns before the
-// rest. In the end, every image tile holds each of the 6 passes once.
+// Zones are handed out, folded in part, lost and handed out again. Render node
+// 1 takes image tiles 0 to 4, folds 2 passes of the first 2, and is lost.
+// Render node 2 takes what returns before the rest. In the end, every image
+// tile holds each of the 6 passes once.
 TEST(PassLedgerTest, FoldsEveryPassOfEveryImageTileOnceAcrossALoss) {
-  constexpr std::array kZones{ZoneOf(0, 2), ZoneOf(2, 5), ZoneOf(5, 8)};
-  PassLedger ledger(SampleCount(6), kZones);
+  PassLedger ledger(SampleCount(6), kWholeImage);
   FoldedTiles tiles;
-  const auto take_and_fold = [&](RenderNodeId render_node, PassCount size) {
-    const Block block = ledger.Take(render_node, size);
+  const auto take_and_fold = [&](RenderNodeId render_node,
+                                 ImageTilePassTotal work) {
+    const Block block = ledger.TakeZone(render_node, work);
     const ZonePasses passes(block.zone, PassRanges{block.passes});
     ledger.Folded(render_node, passes);
     tiles.Fold(passes);
     return block;
   };
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(6)));
-  const Block lost_half = ledger.Take(RenderNode(1), PassCount(3));
-  EXPECT_EQ(lost_half.zone, ZoneOf(2, 5));
-  const ZonePasses folded(ZoneOf(0, 2), PassRanges{Batch(0, 2)});
+  EXPECT_EQ(ledger.TakeZone(RenderNode(1), Work(30)).zone, ZoneOf(0, 5));
+  const ZonePasses folded = Held(ZoneOf(0, 2), 0, 2);
   ledger.Folded(RenderNode(1), folded);
   tiles.Fold(folded);
-  static_cast<void>(take_and_fold(RenderNode(2), PassCount(2)));
+  EXPECT_EQ(take_and_fold(RenderNode(2), Work(6)).zone, ZoneOf(5, 6));
 
-  ZonePasses returned(ZoneOf(0, 2), PassRanges{Batch(2, 6)});
-  returned.Add(ZoneOf(2, 5), PassRanges{Batch(0, 3)});
+  ZonePasses returned = Held(ZoneOf(0, 2), 2, 6);
+  returned.Add(Held(ZoneOf(2, 5), 0, 6));
   EXPECT_EQ(ledger.Return(RenderNode(1)), returned);
-  const Block again = take_and_fold(RenderNode(2), PassCount(6));
+  const Block again = take_and_fold(RenderNode(2), Work(100));
   EXPECT_EQ(again.zone, ZoneOf(0, 2));
-  EXPECT_EQ(again.passes.first, PassIndex(2));
-  while (!take_and_fold(RenderNode(2), PassCount(2)).IsEmpty()) {
+  EXPECT_EQ(RangeOf(again), (Passes{2, 6}));
+  while (!take_and_fold(RenderNode(2), Work(6)).IsEmpty()) {
   }
   EXPECT_EQ(ledger.PassesLeft(), ImageTilePassTotal(0));
   EXPECT_EQ(ledger.Return(RenderNode(2)), ZonePasses());
@@ -338,60 +290,28 @@ TEST(PassLedgerTest, FoldsEveryPassOfEveryImageTileOnceAcrossALoss) {
 
 // A film may hold more passes in some image tiles of a zone than in others,
 // as when a device hands over its film in the middle of a zone. What is left of
-// the zone returns as it is, and goes out again in blocks that never reach
-// past a zone of the ledger. Render node 1 takes the zone [0, 4) with its 8
-// passes. Its film folds all of them in image tile 0, and 4 in image tile 1,
-// before it is lost.
+// the zone returns as it is, and goes out again in zones whose image tiles hold
+// the same passes. Render node 1 takes image tiles 0 to 3 with their 8 passes.
+// Its film folds all of them in image tile 0, and 4 in image tile 1, before it
+// is lost.
 TEST(PassLedgerTest, HandsOutAgainWhatAFilmLeftOfAZone) {
-  constexpr std::array kZones{ZoneOf(0, 4), ZoneOf(4, 8)};
-  PassLedger ledger(SampleCount(8), kZones);
-  EXPECT_EQ(ledger.Take(RenderNode(1), PassCount(8)).zone, ZoneOf(0, 4));
-  ZonePasses folded(ZoneOf(0, 1), PassRanges{Batch(0, 8)});
-  folded.Add(ZoneOf(1, 2), PassRanges{Batch(0, 4)});
+  PassLedger ledger(SampleCount(8), kWholeImage);
+  EXPECT_EQ(ledger.TakeZone(RenderNode(1), Work(32)).zone, ZoneOf(0, 4));
+  ZonePasses folded = Held(ZoneOf(0, 1), 0, 8);
+  folded.Add(Held(ZoneOf(1, 2), 0, 4));
   ASSERT_TRUE(ledger.IsHolding(RenderNode(1), folded));
   ledger.Folded(RenderNode(1), folded);
 
-  ZonePasses returned(ZoneOf(1, 2), PassRanges{Batch(4, 8)});
-  returned.Add(ZoneOf(2, 4), PassRanges{Batch(0, 8)});
+  ZonePasses returned = Held(ZoneOf(1, 2), 4, 8);
+  returned.Add(Held(ZoneOf(2, 4), 0, 8));
   EXPECT_EQ(ledger.Return(RenderNode(1)), returned);
-  const Block first = ledger.Take(RenderNode(2), PassCount(8));
+  const Block first = ledger.TakeZone(RenderNode(2), Work(100));
   EXPECT_EQ(first.zone, ZoneOf(1, 2));
-  EXPECT_EQ(first.passes.first, PassIndex(4));
-  EXPECT_EQ(ledger.Take(RenderNode(2), PassCount(8)).zone, ZoneOf(2, 4));
-  const Block last = ledger.Take(RenderNode(2), PassCount(8));
+  EXPECT_EQ(RangeOf(first), (Passes{4, 8}));
+  EXPECT_EQ(ledger.TakeZone(RenderNode(2), Work(16)).zone, ZoneOf(2, 4));
+  const Block last = ledger.TakeZone(RenderNode(2), Work(100));
   EXPECT_EQ(last.zone, ZoneOf(4, 8));
-  EXPECT_EQ(last.passes.end, PassIndex(8));
-}
-
-// A render node that loses the passes of one zone returns those alone. It keeps
-// what it holds in the other zone.
-TEST(PassLedgerTest, ARenderNodeReturnsTheLostPassesOfAZone) {
-  constexpr std::array kZones{ZoneOf(0, 4), ZoneOf(4, 8)};
-  PassLedger ledger(SampleCount(4), kZones);
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
-  static_cast<void>(ledger.Take(RenderNode(1), PassCount(4)));
-  const ZonePasses lost(ZoneOf(4, 8), PassRanges{Batch(1, 3)});
-  EXPECT_EQ(ledger.Return(RenderNode(1), lost), lost);
-  ZonePasses kept(ZoneOf(0, 4), PassRanges{Batch(0, 4)});
-  kept.Add(ZoneOf(4, 8), PassRanges{Batch(0, 1), Batch(3, 4)});
-  EXPECT_EQ(ledger.Return(RenderNode(1)), kept);
-}
-
-// A product frame resumed from a checkpoint whose zones hold different passes
-// hands out only what each zone lacks: the passes 3 and 4 of the first zone,
-// then the second zone whole.
-TEST(PassLedgerTest, AResumedProductFrameHandsOutWhatEachZoneLacks) {
-  constexpr std::array kZones{ZoneOf(0, 4), ZoneOf(4, 8)};
-  PassLedger ledger(SampleCount(5), kZones,
-                    ZonePasses(ZoneOf(0, 4), PassRanges{Batch(0, 3)}));
-  const Block first = ledger.Take(RenderNode(1), PassCount(8));
-  EXPECT_EQ(first.zone, ZoneOf(0, 4));
-  EXPECT_EQ(first.passes.first, PassIndex(3));
-  EXPECT_EQ(first.passes.end, PassIndex(5));
-  const Block second = ledger.Take(RenderNode(1), PassCount(8));
-  EXPECT_EQ(second.zone, ZoneOf(4, 8));
-  EXPECT_EQ(second.passes.end, PassIndex(5));
-  EXPECT_TRUE(ledger.Take(RenderNode(1), PassCount(8)).IsEmpty());
+  EXPECT_EQ(RangeOf(last), (Passes{0, 8}));
 }
 
 // A zone handed out by its work holds as many image tiles as the work covers,
@@ -400,9 +320,7 @@ TEST(PassLedgerTest, AResumedProductFrameHandsOutWhatEachZoneLacks) {
 // and work of 1 still gives one. Image tiles 4 to 7 hold 2 passes already, so
 // work of 4 covers 2 of them.
 TEST(PassLedgerTest, CutsAZoneOfTheImageTilesThatItsWorkCovers) {
-  constexpr std::array kImageOf8{ZoneOf(0, 8)};
-  PassLedger ledger(SampleCount(4), kImageOf8,
-                    ZonePasses(ZoneOf(4, 8), PassRanges{Batch(0, 2)}));
+  PassLedger ledger(SampleCount(4), kWholeImage, Held(ZoneOf(4, 8), 0, 2));
   const Block first = ledger.TakeZone(RenderNode(1), ImageTilePassTotal(10));
   EXPECT_EQ(first.zone, ZoneOf(0, 2));
   EXPECT_EQ(RangeOf(first), (Passes{0, 4}));

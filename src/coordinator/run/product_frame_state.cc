@@ -367,15 +367,11 @@ void HandOut(ProductFrameState& product_frame,
   };
   product_frame.zone =
       contract::product::WholeImageOf(product_frame.product.window);
-  // A CPU run's ledger has one zone, the whole image, from which TakeZone cuts
-  // zones sized by rate. A GPU run's ledger has zones of kGpuZoneImageTiles.
-  const bool on_cpus = kind == contract::metric::DeviceKind::kCpu;
-  product_frame.zones =
-      on_cpus ? std::vector{product_frame.zone}
-              : contract::product::ZonesOf(
-                    product_frame.zone, contract::product::kGpuZoneImageTiles);
-  product_frame.blocks = on_cpus ? ProductFrameState::Blocks::kZones
-                                 : ProductFrameState::Blocks::kByRate;
+  // The ledger has one zone, the whole image, from which TakeZone cuts zones
+  // sized by rate, on CPU devices and on GPUs alike.
+  product_frame.first_zone = kind == contract::metric::DeviceKind::kCpu
+                                 ? contract::product::kCpuZoneImageTiles
+                                 : contract::product::kGpuZoneImageTiles;
   const contract::film::ZonePasses held = product_frame.resumed != nullptr
                                               ? product_frame.resumed->ranges
                                               : contract::film::ZonePasses();
@@ -386,7 +382,7 @@ void HandOut(ProductFrameState& product_frame,
   product_frame.wanted =
       contract::film::LeastPasses(ends_with, product_frame.zone);
   product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-      base::quantity::SamplesIn(end), product_frame.zones, held);
+      base::quantity::SamplesIn(end), std::span(&product_frame.zone, 1), held);
 }
 
 std::expected<void, Error> StartFilm(

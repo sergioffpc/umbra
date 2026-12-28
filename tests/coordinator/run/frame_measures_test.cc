@@ -73,21 +73,24 @@ base::machine::LiveFigures SlowedBy(
 // So the report counts 3 s of heat and 4 s of power, and leaves the 2 s between
 // them out.
 TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
-  CoordinatorNodeRun run(2, 1);
+  CoordinatorNodeRun run(3, 1);
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
-  const network::protocol::PassBlock first = node.AskProduct(0);
+  const network::protocol::PassBlock block = node.AskProduct(0);
   run.clock().Advance(milliseconds(3000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kThermal)});
-  node.SendFilm(0, first.passes);
+  node.SendFilm(0, 0, 1);
   run.clock().Advance(milliseconds(2000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kNone)});
-  const network::protocol::PassBlock second = node.AskProduct(0);
+  // The coordinator node reads the render node's messages in order. So once it
+  // grants the next partial film, it has read the heartbeat before, and the
+  // clock may move on.
+  node.SendFilm(0, 1, 2);
   run.clock().Advance(milliseconds(4000));
   node.BeatWith(0, {SlowedBy(base::machine::Slowdown::kPower)});
-  node.SendFilm(0, second.passes);
+  node.SendFilm(0, 2, block.passes.end.Value());
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
 

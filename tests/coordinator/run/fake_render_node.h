@@ -951,10 +951,10 @@ class CoordinatorNodeRun {
         .frame_ended = {},
         .cluster = cluster,
     };
-    // A run on GPUs: the coordinator node hands out blocks sized by each
-    // render node's rate, which the tests count. A run on CPU devices hands
-    // out each zone with all its passes.
-    request_.kind = contract::metric::DeviceKind::kGpu;
+    // A run on CPU devices: the coordinator node hands out zones sized by
+    // each render node's rate, each with all the passes left of its image
+    // tiles.
+    request_.kind = contract::metric::DeviceKind::kCpu;
     for (std::size_t frame = 0; frame < frames; ++frame) {
       request_.time_codes.at(frame) =
           base::quantity::TimeCode(static_cast<double>(frame + 1));
@@ -993,6 +993,60 @@ inline FakeRenderNode::FakeRenderNode(CoordinatorNodeRun& run,
       devices_(devices),
       sitting_out_(sitting_out),
       host_(std::move(host)) {}
+
+// A run whose image is one row of `image_tiles` image tiles of 16 × 16
+// pixels, so that its zones hold several image tiles. The run renders `frames`
+// frames of `products` products of `samples` samples per pixel, on devices of
+// kind `kind`. Returns none, and fails the test, when the stage does not open.
+inline std::unique_ptr<CoordinatorNodeRun> RowRun(
+    std::uint32_t samples, std::uint32_t image_tiles,
+    contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu,
+    std::size_t frames = 1, std::uint32_t products = 1) {
+  const Resolution row{.width = image_tiles * 16, .height = 16};
+  auto stage = StageRender::Open(StageOf(samples, products, row));
+  if (!stage.has_value()) {
+    ADD_FAILURE() << stage.error().message();
+    return nullptr;
+  }
+  return std::make_unique<CoordinatorNodeRun>(
+      *std::move(stage), frames, Cluster::kNo,
+      [kind](RunRequest& request) { request.kind = kind; });
+}
+
+// A render node of `run`, of one device, on `host`, that renders a row of
+// `image_tiles` image tiles, and has joined the run's first frame.
+inline std::unique_ptr<FakeRenderNode> RowNode(CoordinatorNodeRun& run,
+                                               std::uint32_t image_tiles,
+                                               std::string host) {
+  auto node = std::make_unique<FakeRenderNode>(run, 1, 0, std::move(host));
+  node->SetPixels(std::size_t{image_tiles} * 16 * 16);
+  EXPECT_TRUE(node->Join().has_value());
+  EXPECT_EQ(node->AwaitFrame(), 0U);
+  return node;
+}
+
+// The image tiles [first, end) of a zone, in a form a test can compare.
+using ImageTiles = std::pair<std::uint32_t, std::uint32_t>;
+
+// Returns the image tiles of the zone of `block`.
+inline ImageTiles TilesOf(const network::protocol::PassBlock& block) {
+  return {block.zone.first.Value(), block.zone.end.Value()};
+}
+
+// Returns the passes of `block`.
+inline Passes PassesOf(const network::protocol::PassBlock& block) {
+  return {block.passes.first.Value(), block.passes.end.Value()};
+}
+
+// The passes [first, end) of the image tiles [first_tile, end_tile).
+inline contract::film::ZonePasses TilePasses(std::uint32_t first_tile,
+                                             std::uint32_t end_tile,
+                                             std::uint32_t first,
+                                             std::uint32_t end) {
+  return {{.first = base::quantity::ImageTileIndex(first_tile),
+           .end = base::quantity::ImageTileIndex(end_tile)},
+          contract::film::PassRanges{BatchOf(first, end)}};
+}
 
 }  // namespace umbra::coordinator::run::scripted
 

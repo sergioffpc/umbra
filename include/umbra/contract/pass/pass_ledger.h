@@ -62,13 +62,10 @@
 // checkpoint's film folded.
 //
 // Zones. The ledger cuts a product into zones, given as it is made, and keeps
-// the passes of each apart. A block holds passes of one zone. The ledger hands
-// out the zones in their order: all the passes of the first zone, then those of
-// the next. In a run on GPUs, the ledger has one zone, the whole image, and the
-// passes go as the example above shows. In a run on CPU devices, the ledger
-// also has one zone, the whole image, and TakeZone cuts a block from it: the
-// next image tiles of the zone, as many as the render node renders in its
-// share of the time, with every pass left of them.
+// the passes of each apart. A block holds passes of one zone. A run has one
+// zone, the whole image, on CPU devices and on GPUs alike, and TakeZone cuts a
+// block from it: the next image tiles of the zone, as many as the render node
+// renders in its share of the time, with every pass left of them.
 
 #pragma once
 
@@ -102,14 +99,6 @@ class PassLedger {
   PassLedger(base::quantity::SampleCount samples_per_pixel,
              std::span<const product::Zone> zones,
              const film::ZonePasses& folded = {});
-
-  // Hands `render_node` a block of at most `size` passes of one zone, and
-  // `size` is at least 1. The render node then holds them. The block comes from
-  // the first range of returned passes, or from the first zone with passes
-  // never handed out when none are returned. It is empty when neither has a
-  // pass.
-  [[nodiscard]] Block Take(base::identity::RenderNodeId render_node,
-                           base::quantity::PassCount size);
 
   // Hands `render_node` a zone with every pass left of it in one range, as a
   // run on CPU devices hands out its work

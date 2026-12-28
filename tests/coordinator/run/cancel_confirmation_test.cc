@@ -282,13 +282,13 @@ TEST_F(CancelConfirmationRunTest,
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 64}));
 
   control.Signal(StopSignal::kInterrupt);
   ASSERT_TRUE(shown.HasNoticedWithin(kPrompt, scripted::kPatience));
+  // The render goes on: the partial film folds, and the next one is granted.
   node.SendFilm(0, 0, 1);
-  const Passes after = node.Ask(0);
-  EXPECT_LT(after.first, after.second);
+  node.SendFilm(0, 1, 2);
 
   control.Signal(StopSignal::kInterrupt);
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
@@ -314,7 +314,7 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 64}));
 
   EXPECT_EQ(control.Signal(StopSignal::kSuspend), SignalTaken::kSuspending);
   EXPECT_EQ(node.Next().kind, MessageKind::kStop);

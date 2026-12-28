@@ -235,10 +235,10 @@ class FramePasses {
   // product on the render node.
   void SendEnd(Member& member, const ProductFrameState& product_frame);
 
-  // The next zone of `product_frame`'s product for `member`, in a run on CPU
-  // devices, with every pass left of its image tiles (ProductFrameState::
-  // Blocks). The zone holds the passes of image tiles of ZoneWork, at least one
-  // image tile. Empty when no pass is left, or when ZoneWork gives none.
+  // The next zone of `product_frame`'s product for `member`, with every pass
+  // left of its image tiles, on CPU devices and on GPUs alike. The zone holds
+  // the passes of image tiles of ZoneWork, at least one image tile. Empty when
+  // no pass is left, or when ZoneWork gives none.
   [[nodiscard]] contract::pass::Block TakeZone(
       const Member& member, ProductFrameState& product_frame);
 
@@ -266,7 +266,8 @@ class FramePasses {
   // A render node whose share is less than one image tile gets none, unless
   // it is the fastest: the faster ones render the last image tiles. Its
   // request waits, and ZoneWork gives nothing. A render node without a rate
-  // gets kCpuZoneImageTiles image tiles.
+  // gets the image tiles of the product's first zone
+  // (ProductFrameState::first_zone).
   [[nodiscard]] std::optional<base::quantity::ImageTilePassTotal> ZoneWork(
       const Member& member, const ProductFrameState& product_frame,
       base::quantity::PassCount passes) const;
@@ -283,23 +284,6 @@ class FramePasses {
   };
   [[nodiscard]] OtherRates OtherRatesOf(
       const Member& member, base::quantity::ProductIndex product) const;
-
-  // How many passes a block of `product_frame`'s product holds for `member`,
-  // in a run on GPUs: as many as the render node renders in one film interval
-  // T at its rate r, which counts passes of the whole image. A block is of one
-  // zone, a part of the image, so its passes make that work when there are z
-  // zones in the image:
-  //
-  //   passes = max(1, ⌊⌊r · T⌋ · z⌋)
-  //
-  // ⌊ ⌋ rounds down, and z is the image's image tiles over a zone's. For
-  // example, 8 passes per second with T = 4 s give 32 passes of the image. In
-  // an image of 2 zones, that is 64 passes of a zone. Without a rate, the
-  // block holds the work of one pass of the image for each device with room
-  // for the frame, or for each device when the render node has not committed
-  // the frame. The ledger gives fewer when fewer are left.
-  [[nodiscard]] base::quantity::PassCount BlockSize(
-      const Member& member, const ProductFrameState& product_frame) const;
 
   // Sends `member` the block `block` of `product_frame`'s product, with the
   // render node's T. The rate of the first film counts from the first block.

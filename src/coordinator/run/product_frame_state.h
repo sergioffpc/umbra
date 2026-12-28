@@ -79,22 +79,11 @@ struct ProductFrameState {
   // The zone of the whole image of the product's window
   // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
   contract::product::Zone zone;
-  // The zones that its ledger hands out, in their order: the whole image in a
-  // run on CPU devices, from which FramePasses::TakeZone cuts zones by rate,
-  // and those of contract::product::ZonesOf, of kGpuZoneImageTiles, in a run
-  // on GPUs, which fill a wave with a zone's pixels and 16 of its passes.
-  // HandOut sets them.
-  std::vector<contract::product::Zone> zones;
-  // What a block of the product holds (FramePasses::TakeZone,
-  // FramePasses::BlockSize):
-  // - kZones: a zone of image tiles sized by the render node's rate, with
-  //   every pass left of them, in a run on CPU devices. A thread renders an
-  //   image tile through all its passes in one go, and a zone has one holder
-  //   at a time.
-  // - kByRate: as many passes of the whole image as the render node renders
-  //   in T, in a run on GPUs.
-  enum class Blocks : std::uint8_t { kZones, kByRate };
-  Blocks blocks = Blocks::kByRate;
+  // The image tiles of the first zone that a render node with no rate yet
+  // gets (FramePasses::TakeZone): kCpuZoneImageTiles in a run on CPU devices,
+  // and kGpuZoneImageTiles in a run on GPUs, whose wave a zone of that size
+  // fills with 16 of its passes. HandOut sets it.
+  base::quantity::ImageTileCount first_zone;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
   contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;

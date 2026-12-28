@@ -5,8 +5,9 @@
 // that bring them back. See src/coordinator/run/frame_passes.h.
 //
 // 1. A block request:
-//    a. Go through the products in order, and ask each ledger for as many
-//       passes as BlockSize says. Passes that came back go first.
+//    a. Go through the products in order, and ask each ledger for a zone of as
+//       much work as ZoneWork says, with every pass left of its image tiles.
+//       Image tiles that came back go first.
 //    b. When no ledger has any, keep the request. Answer it again when passes
 //       come back, or when a product ends.
 // 2. A film, one at a time per product:
@@ -32,7 +33,6 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -275,11 +275,7 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::pass::Block block =
-        product_frame->blocks == ProductFrameState::Blocks::kZones
-            ? TakeZone(member, *product_frame)
-            : product_frame->ledger->Take(member.figures.number,
-                                          BlockSize(member, *product_frame));
+    const contract::pass::Block block = TakeZone(member, *product_frame);
     if (!block.IsEmpty()) {
       Hand(member, *product_frame, block);
       return product_frame.get();
@@ -338,8 +334,7 @@ std::optional<base::quantity::ImageTilePassTotal> FramePasses::ZoneWork(
   const auto own = pace_->rates.find({member.figures.number, product});
   if (own == pace_->rates.end()) {
     return base::quantity::ImageTilePassTotal(
-        std::uint64_t{contract::product::kCpuZoneImageTiles.Value()} *
-        passes.Value());
+        std::uint64_t{product_frame.first_zone.Value()} * passes.Value());
   }
   const double rate = own->second;
   double work = rate * member.film_interval.interval.count() *
@@ -382,28 +377,6 @@ FramePasses::OtherRates FramePasses::OtherRatesOf(
     }
   }
   return others;
-}
-
-base::quantity::PassCount FramePasses::BlockSize(
-    const Member& member, const ProductFrameState& product_frame) const {
-  constexpr auto kMost =
-      static_cast<double>(std::numeric_limits<std::uint32_t>::max());
-  // The zones of a product are of one size, but for the last, so the first
-  // gives how many of a zone's passes make one pass of the whole image.
-  const double zones_per_image =
-      static_cast<double>(product_frame.zone.size().Value()) /
-      static_cast<double>(product_frame.zones.front().size().Value());
-  const auto rate =
-      pace_->rates.find({member.figures.number, product_frame.figures.product});
-  const double image_passes =
-      rate == pace_->rates.end()
-          ? static_cast<double>(std::max<std::uint32_t>(
-                member.fit.value_or(
-                    static_cast<std::uint32_t>(member.figures.devices.size())),
-                1))
-          : std::floor(rate->second * member.film_interval.interval.count());
-  return base::quantity::PassCount(static_cast<std::uint32_t>(
-      std::clamp(std::floor(image_passes * zones_per_image), 1.0, kMost)));
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,

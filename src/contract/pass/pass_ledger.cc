@@ -4,11 +4,12 @@
 // How the pass ledger moves passes from place to place.
 // include/umbra/contract/pass/pass_ledger.h says what the places are.
 //
-// 1. Handing out a block. The block comes from the first range of the first
-//    zone of returned passes, cut to the block's size, and to the zone of the
-//    ledger that holds its first image tile. With none returned, it
-//    comes in the same way from the passes never handed out, which start as
-//    every pass of every zone less those folded in a checkpoint.
+// 1. Handing out a zone. The zone comes from the first range of the first zone
+//    of returned passes, with all those passes, cut to the work asked, and to
+//    the zone of the ledger that holds its first image tile. With none
+//    returned, it comes in the same way from the passes never handed out,
+//    which start as every pass of every zone less those folded in a
+//    checkpoint.
 // 2. Moving the passes:
 //    a. A block handed out is added to what its render node holds.
 //    b. The passes of a folded film are taken off what their render node holds.
@@ -67,37 +68,6 @@ std::optional<product::Zone> ZoneHolding(std::span<const product::Zone> zones,
                               : std::optional<product::Zone>(*found);
 }
 
-// Cuts a block of at most `size` passes from the first range of the first zone
-// of `from`, and takes its passes out of `from`. The block ends where the zone
-// of `zones` that holds its first image tile ends. Empty when `from` holds
-// none.
-Block CutFront(film::ZonePasses& from, std::span<const product::Zone> zones,
-               base::quantity::PassCount size) {
-  if (from.IsEmpty()) {
-    return {};
-  }
-  const film::ZoneRanges& front = from.zones().front();
-  const film::PassBatch range = front.ranges.ranges().front();
-  const std::optional<product::Zone> cut = ZoneHolding(zones, front.zone.first);
-  UMBRA_ASSERT(cut.has_value(),
-               "the ledger holds passes only of the zones it was made with");
-  const Block block{
-      .zone =
-          {
-              .first = front.zone.first,
-              .end = std::min(front.zone.end, cut->end),
-          },
-      .passes =
-          {
-              .first = range.first,
-              .end = range.first + std::min(size, range.size()),
-          },
-  };
-  from = film::Without(
-      from, film::ZonePasses(block.zone, film::PassRanges{block.passes}));
-  return block;
-}
-
 // Cuts from `from` a zone of the image tiles that `work` covers with the
 // first range of passes of its first zone, at least one, and takes those
 // passes out of `from`. The zone ends where the zone of `from` ends, and where
@@ -145,17 +115,6 @@ PassLedger::PassLedger(base::quantity::SampleCount samples_per_pixel,
     all.Add(zone, every);
   }
   left_ = film::Without(all, folded);
-}
-
-Block PassLedger::Take(base::identity::RenderNodeId render_node,
-                       base::quantity::PassCount size) {
-  // A block holds at least one pass.
-  const base::quantity::PassCount asked =
-      std::max(size, base::quantity::PassCount(1));
-  const Block block = returned_.IsEmpty() ? CutFront(left_, zones_, asked)
-                                          : CutFront(returned_, zones_, asked);
-  Hold(render_node, block);
-  return block;
 }
 
 void PassLedger::Hold(base::identity::RenderNodeId render_node,

@@ -1296,9 +1296,7 @@ TEST_F(CoordinatorNodeTest,
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
-                             // A run on GPUs, whose blocks hold one pass
-                             // each until the coordinator node has a rate.
-                             .kind = contract::metric::DeviceKind::kGpu,
+                             .kind = contract::metric::DeviceKind::kCpu,
                              .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {std::nullopt},
@@ -1314,14 +1312,14 @@ TEST_F(CoordinatorNodeTest,
   network::transport::Connection& connection = *link->control;
 
   // The render node joins with one device and commits the frame. It then takes
-  // all six passes of the beauty, one block of one pass at a time. It takes the
+  // the beauty's one zone, its whole image with all six passes. It takes the
   // aux's passes later.
   Expect(connection, network::transport::MessageKind::kRun);
   ASSERT_TRUE(network::protocol::Send(
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kGpu,
+                                   .kind = contract::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -1336,17 +1334,16 @@ TEST_F(CoordinatorNodeTest,
                                   .devices = {{}},
                                   .views = {}})
           .has_value());
-  for (int request = 0; request < 6; ++request) {
-    ASSERT_TRUE(
-        network::protocol::Send(connection,
-                                network::protocol::PassRequest{
-                                    .frame = base::quantity::FrameIndex(0)})
-            .has_value());
-    const auto block = network::protocol::ReadBlock(
-        Expect(connection, network::transport::MessageKind::kBlock));
-    ASSERT_TRUE(block.has_value());
-    ASSERT_FALSE(block->passes.IsEmpty());
-  }
+  ASSERT_TRUE(
+      network::protocol::Send(connection,
+                              network::protocol::PassRequest{
+                                  .frame = base::quantity::FrameIndex(0)})
+          .has_value());
+  const auto block = network::protocol::ReadBlock(
+      Expect(connection, network::transport::MessageKind::kBlock));
+  ASSERT_TRUE(block.has_value());
+  EXPECT_EQ(block->zone, kImage);
+  EXPECT_EQ(block->passes.size().Value(), 6U);
 
   // The render node sends half of the beauty's first partial film, then says
   // that a second is ready. The second one's grant waits until the first has
