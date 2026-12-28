@@ -54,12 +54,15 @@ class UMBRA_OWNER Distribution {
   // Open PGL's answer at `position`, with `choice` choosing the region, as
   // GuidingField::Choose does: the density toward `toward`, and a direction
   // drawn with `uniform`, as ChosenRegion::Sample draws it. `choice` and
-  // `uniform` lie in [0, 1). None when the field has no answer at
-  // `position`: outside its box, or where the region chosen has no lobes.
-  [[nodiscard]] std::optional<Answer> At(
-      const math::Pointf<math::World>& position, float choice,
-      const math::Directionf<math::World>& toward,
-      const math::Point2f<math::UnitSquare>& uniform);
+  // `uniform` lie in [0, 1). With `normal`, the region's density is first
+  // multiplied by the cosine with `normal`, as ChosenRegion::TimesCosine
+  // does. None when the field has no answer at `position`: outside its box,
+  // or where the region chosen has no lobes.
+  [[nodiscard]] std::optional<Answer>
+  At(const math::Pointf<math::World>& position, float choice,
+     const math::Directionf<math::World>& toward,
+     const math::Point2f<math::UnitSquare>& uniform,
+     const std::optional<math::Directionf<math::World>>& normal = std::nullopt);
 
  private:
   // Releases `distribution`, Open PGL's.

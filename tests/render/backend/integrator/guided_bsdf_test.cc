@@ -10,7 +10,9 @@
 // - the directions drawn follow the density of the mix, which adds up to 1
 //   over the sphere, the draws lost under the surface included;
 // - a direction under the surface is never followed, and the share of draws
-//   lost there is the share of the field's lobe that lies there.
+//   lost there is the share of the field's lobe that lies there;
+// - Guide draws from the field times the cosine with the normal on the side
+//   that the path comes from.
 //
 // The regions of a field are written here, lobe by lobe. The whole paths that
 // a guided bounce takes have their tests in indirect_light_test.cc.
@@ -26,11 +28,13 @@
 #include <numbers>
 #include <optional>
 #include <random>
+#include <tuple>
 #include <vector>
 
 #include "chi_square.h"
 #include "field_lobes.h"
 #include "seeded_uniforms.h"
+#include "umbra/base/math/box.h"
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
@@ -271,6 +275,67 @@ TEST(GuidedBsdfTest, NeverFollowsADirectionUnderTheSurface) {
   const double deviation =
       std::sqrt(expected * (1.0 - expected) / static_cast<double>(kBounces));
   EXPECT_NEAR(static_cast<double>(lost) / kBounces, expected, 5.0 * deviation);
+}
+
+// The share of 100,000 bounces from `outgoing` that Guide draws under the
+// surface, in a field of one region whose one lobe, of κ 5, points straight
+// down.
+double LostByGuide(const Direction& outgoing) {
+  const std::vector<guiding::Lobe> lobes = {
+      LobeOf(Toward(0.0F, 0.0F, -1.0F), 5.0F, 1.0F)};
+  const std::array<guiding::Node, 1> nodes = {guiding::Node(0.0F, 0xc0000000U)};
+  const std::array<guiding::Region, 1> regions = {guiding::Region{
+      .pivot = Point(),
+      .first_lobe = guiding::LobeIndex(0),
+      .lobe_count = guiding::LobeCount(1),
+      .first_neighbour = {},
+      .neighbour_count = {},
+  }};
+  const guiding::GuidingField field{
+      .bounds = base::math::Boxf<base::math::World>(Point(-1, -1, -1),
+                                                    Point(1, 1, 1)),
+      .nodes = nodes,
+      .regions = regions,
+      .neighbours = {},
+      .lobes = lobes,
+  };
+  testing::SeededUniforms uniforms;
+  constexpr int kBounces = 100'000;
+  int lost = 0;
+  for (int bounce = 0; bounce < kBounces; ++bounce) {
+    const GuidedBsdf<Lambert> guided =
+        Guide(Matte(), field, Point(), outgoing,
+              {.region = base::quantity::Fraction(uniforms.Next()),
+               .strategy = base::quantity::Fraction(uniforms.Next())});
+    if (!guided.Sample(outgoing, uniforms.NextPair()).has_value()) {
+      ++lost;
+    }
+  }
+  return static_cast<double>(lost) / kBounces;
+}
+
+// Guide draws from the field times the cosine with the normal turned toward
+// the path. The lobe of κ 5 straight down, times the lobe of κ 2.18853 that
+// stands for the cosine (include/umbra/render/backend/guiding/chosen_region.h),
+// is a lobe of κ 5 − 2.18853 = 2.81147, still straight down, for a path from
+// above. A lobe of κ draws away from its mean, above the surface here, with
+// the share e^(−κ) / (1 + e^(−κ)): the field loses s / (1 + e^(−2.81147)),
+// 0.4717, under the surface, where the field alone would lose 0.4966. For a
+// path from below, the normal turns down, and the lobe becomes one of κ 5 +
+// 2.18853 = 7.18853: the field loses s e^(−7.18853) / (1 + e^(−7.18853)),
+// 0.00038, above the surface, where the field alone would lose 0.0034. The
+// test allows five binomial standard deviations.
+TEST(GuidedBsdfTest, GuideDrawsFromTheFieldTimesTheCosine) {
+  const double share = static_cast<double>(kGuidedShare.Value());
+  for (const auto& [outgoing, kappa, toward_mean] :
+       {std::tuple(kOutgoing, 2.81147, true),
+        std::tuple(Toward(0.0F, 0.3F, -1.0F), 7.18853, false)}) {
+    const double away = std::exp(-kappa) / (1.0 + std::exp(-kappa));
+    const double expected = share * (toward_mean ? 1.0 - away : away);
+    const double deviation = std::sqrt(expected * (1.0 - expected) / 100'000);
+    EXPECT_NEAR(LostByGuide(outgoing), expected, 5.0 * deviation)
+        << "from " << outgoing.z();
+  }
 }
 
 }  // namespace

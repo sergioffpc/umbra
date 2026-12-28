@@ -10,7 +10,10 @@
 //   with many;
 // - the directions drawn follow the density;
 // - a point outside the field's box, and a region without lobes, have no
-//   answer.
+//   answer;
+// - times the cosine with a normal, the density matches Open PGL's, adds up
+//   to 1, is the cosine's own lobe for a region that covers the sphere
+//   evenly, and the directions drawn follow it.
 
 #include "umbra/render/backend/guiding/guiding_field.h"
 
@@ -180,6 +183,47 @@ Agreement MatchesOpenPgl(const Trained& trained, PointOf point,
   return agreement;
 }
 
+// Asks umbra's reader and Open PGL the density of `trained` times the cosine
+// with a normal, at 20,000 points of `box` and normals and directions drawn
+// uniformly, with four numbers that choose the region. Returns the largest
+// relative error.
+double MatchesOpenPglTimesTheCosine(const Trained& trained,
+                                    const base::math::Boxf<World>& box) {
+  const auto arrays = FieldArrays::Read(trained.bytes, openpgl::kLargestKappa);
+  EXPECT_TRUE(arrays.has_value()) << arrays.error().message();
+  const GuidingField field = arrays->View();
+  auto distribution = openpgl::Distribution::Of(trained.field);
+  EXPECT_TRUE(distribution.has_value()) << distribution.error().message();
+  std::mt19937 generator(78);
+  std::uniform_real_distribution<float> uniform(0, 1);
+  const Vectorf<World> size = box.Max() - box.Min();
+  double worst = 0;
+  for (int i = 0; i < 20'000; ++i) {
+    const Pointf<World> at(box.Min().x() + (size.x() * uniform(generator)),
+                           box.Min().y() + (size.y() * uniform(generator)),
+                           box.Min().z() + (size.z() * uniform(generator)));
+    const Directionf<World> normal =
+        UniformDirection(uniform(generator), uniform(generator));
+    const Directionf<World> direction =
+        UniformDirection(uniform(generator), uniform(generator));
+    for (const float choice : {0.125F, 0.375F, 0.625F, 0.875F}) {
+      const std::optional<openpgl::Answer> expected = distribution->At(
+          at, choice, direction, Point2f<UnitSquare>(0.5F, 0.5F), normal);
+      std::optional<ChosenRegion> region = field.Choose(at, choice);
+      EXPECT_EQ(region.has_value(), expected.has_value());
+      if (!region.has_value() || !expected.has_value()) {
+        continue;
+      }
+      region->TimesCosine(normal);
+      const auto density =
+          static_cast<double>(region->Density(direction).Value());
+      const auto open_pgl = static_cast<double>(expected->density);
+      worst = std::max(worst, std::abs(density - open_pgl) / open_pgl);
+    }
+  }
+  return worst;
+}
+
 // Records `agreement` in the test's results, under `name`.
 void Record(const std::string& name, const Agreement& agreement) {
   ::testing::Test::RecordProperty(name + "_worst_relative_error",
@@ -234,6 +278,17 @@ TEST(GuidingFieldTest, MatchesOpenPglsDensitiesOfNarrowLobes) {
   EXPECT_GT(agreement.answers, 50'000);
   EXPECT_GT(agreement.widest_kappa, 10'000.0F);
   Record("spot", agreement);
+}
+
+// In the room, times the cosine with a normal, umbra's density matches Open
+// PGL's within 1e-3. Open PGL computes the product's weights with an
+// approximate exponential, good to a few parts in 10,000.
+TEST(GuidingFieldTest, MatchesOpenPglsDensitiesTimesTheCosine) {
+  const double worst = MatchesOpenPglTimesTheCosine(
+      TrainRoom(), {Pointf<World>(0, 0, 0), Pointf<World>(10, 3, 10)});
+  ::testing::Test::RecordProperty("worst_relative_error",
+                                  std::to_string(worst));
+  EXPECT_LE(worst, 1e-3);
 }
 
 // In a lobe as narrow as Open PGL allows, κ = 320,000, the density keeps its
@@ -375,6 +430,49 @@ TEST(GuidingFieldTest, IntegratesToOne) {
   }
 }
 
+// The normal that TimesCosine takes in the tests: tilted, so that some lobes
+// of ManyLobes point below its horizon.
+Directionf<World> TiltedNormal() {
+  return base::math::Normalized(Vectorf<World>(0.3F, -0.4F, 0.8F)).direction;
+}
+
+// Times the cosine, the density still adds up to 1 over the sphere, in a
+// region of one lobe and in one of six.
+TEST(GuidingFieldTest, IntegratesToOneTimesTheCosine) {
+  for (const testing::RegionSpec& spec : {OneLobe(), ManyLobes()}) {
+    SCOPED_TRACE(spec.lobes.size());
+    const FieldArrays arrays = ArraysOf(spec);
+    ChosenRegion region = ChosenAtReadAt(arrays);
+    region.TimesCosine(TiltedNormal());
+    const auto density = [&](const ChartPoint& point) {
+      return ChartDensity(region.Density(DirectionAt(point)).Value());
+    };
+    EXPECT_TRUE(integrator::testing::IntegratesToOne(density, kSphere));
+  }
+}
+
+// A region whose one lobe covers the whole sphere, times the cosine with +z,
+// has the density of the lobe that stands for the cosine: κ = 2.18853 about
+// +z, c e^(κ (cos θ − 1)) with c = κ / (2π (1 − e^(−2κ))). Its density toward
+// +z is c, about 0.3527, and straight away from it c e^(−2κ), about 0.0044.
+TEST(GuidingFieldTest, TakesTheCosineAsALobeAboutTheNormal) {
+  const FieldArrays arrays =
+      ArraysOf({.lobes = {{.direction = {1, 0, 0}, .weight = 1, .kappa = 0}}});
+  ChosenRegion region = ChosenAtReadAt(arrays);
+  region.TimesCosine(Directionf<World>::FromUnit(Vectorf<World>(0, 0, 1)));
+  constexpr double kKappa = 2.18853;
+  const double peak =
+      kKappa / (2 * std::numbers::pi * (1 - std::exp(-2 * kKappa)));
+  EXPECT_NEAR(
+      region.Density(Directionf<World>::FromUnit(Vectorf<World>(0, 0, 1)))
+          .Value(),
+      peak, 1e-5 * peak);
+  EXPECT_NEAR(
+      region.Density(Directionf<World>::FromUnit(Vectorf<World>(0, 0, -1)))
+          .Value(),
+      peak * std::exp(-2 * kKappa), 1e-4 * peak * std::exp(-2 * kKappa));
+}
+
 // The directions drawn follow the density, in a region of one lobe and in one
 // of six, whose lobes turn toward the point.
 TEST(GuidingFieldTest, DrawsFromItsDensity) {
@@ -382,6 +480,25 @@ TEST(GuidingFieldTest, DrawsFromItsDensity) {
     SCOPED_TRACE(spec.lobes.size());
     const FieldArrays arrays = ArraysOf(spec);
     const ChosenRegion region = ChosenAtReadAt(arrays);
+    const auto sampler = [&](const Point2f<UnitSquare>& uniform) {
+      return ChartPointOf(region.Sample(uniform).direction);
+    };
+    const auto density = [&](const ChartPoint& point) {
+      return ChartDensity(region.Density(DirectionAt(point)).Value());
+    };
+    EXPECT_TRUE(integrator::testing::FollowsDensity(sampler, density, kSphere,
+                                                    200'000));
+  }
+}
+
+// Times the cosine, the directions drawn still follow the density, in a
+// region of one lobe and in one of six.
+TEST(GuidingFieldTest, DrawsFromItsDensityTimesTheCosine) {
+  for (const testing::RegionSpec& spec : {OneLobe(), ManyLobes()}) {
+    SCOPED_TRACE(spec.lobes.size());
+    const FieldArrays arrays = ArraysOf(spec);
+    ChosenRegion region = ChosenAtReadAt(arrays);
+    region.TimesCosine(TiltedNormal());
     const auto sampler = [&](const Point2f<UnitSquare>& uniform) {
       return ChartPointOf(region.Sample(uniform).direction);
     };

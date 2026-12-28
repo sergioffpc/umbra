@@ -257,7 +257,8 @@ learns from which directions light reaches each part of a scene (`field.h`).
   `openpgl/surfacefieldexport.h`. No type of Open PGL leaves it.
 - A distribution reads a trained field with Open PGL's own CPU code
   (`distribution.h`): the density of a direction at a point, and a direction
-  drawn there. umbra renders with its own reader
+  drawn there, with or without the product with the cosine of a normal. umbra
+  renders with its own reader
   (`include/umbra/render/backend/guiding/guiding_field.h`). Its tests and its
   benchmark compare it with the distribution.
 

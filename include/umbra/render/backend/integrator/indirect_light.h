@@ -271,7 +271,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeVertex(
   return indirect_light_internal::ShadeWith(
       vertex,
       Guide(bsdf, *scene.field, vertex.shaded.surface.point,
-            DrawGuidingUniforms(sampler)),
+            vertex.shaded.outgoing, DrawGuidingUniforms(sampler)),
       sampler, scene, bounces);
 }
 

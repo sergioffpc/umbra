@@ -17,6 +17,10 @@
 //   point, draws a direction with its density, and gives the density of the
 //   other direction. Its SIMD code evaluates eight lobes at once.
 //
+// With `cosine` 1, each case first multiplies the region's density by the
+// cosine with a normal, as a guided bounce does: umbra's TimesCosine, and
+// Open PGL's ApplyCosineProduct.
+//
 // Each case reads two fields, trained before the timed loop from the samples
 // of the reader's tests (tests/render/backend/guiding/training_samples.h):
 // the room lit through a window, whose regions hold lobes of every width, and
@@ -75,6 +79,8 @@ struct Query {
   Pointf<World> point;
   // The direction whose density the bounce asks.
   Directionf<World> toward;
+  // The normal of the surface.
+  Directionf<World> normal;
   // The number that chooses the region.
   float choice;
   // The numbers that draw the direction.
@@ -114,6 +120,7 @@ std::vector<Query> QueriesIn(const base::math::Boxf<World>& box) {
                                             size.y() * uniform(generator),
                                             size.z() * uniform(generator)),
         .toward = UniformDirection(uniform(generator), uniform(generator)),
+        .normal = UniformDirection(uniform(generator), uniform(generator)),
         .choice = uniform(generator),
         .uniform = Point2f<UnitSquare>(uniform(generator), uniform(generator)),
     });
@@ -179,12 +186,16 @@ void BM_GuidingFieldRead(benchmark::State& state) {
     return;
   }
   const GuidingField field = arrays->View();
+  const bool times_cosine = state.range(1) != 0;
   const auto pass = [&] {
     float sum = 0;
     for (const Query& query : fixture->queries) {
-      const std::optional<ChosenRegion> region =
+      std::optional<ChosenRegion> region =
           field.Choose(query.point, query.choice);
       if (region.has_value()) {
+        if (times_cosine) {
+          region->TimesCosine(query.normal);
+        }
         const FieldSample drawn = region->Sample(query.uniform);
         sum += drawn.density.Value() + region->Density(query.toward).Value();
       }
@@ -203,9 +214,8 @@ void BM_GuidingFieldRead(benchmark::State& state) {
   Report(state, allocations);
 }
 BENCHMARK(BM_GuidingFieldRead)
-    ->ArgName("field")
-    ->Arg(0)
-    ->Arg(1)
+    ->ArgNames({"field", "cosine"})
+    ->ArgsProduct({{0, 1}, {0, 1}})
     ->Apply(bench::Micro);
 
 // Open PGL's code: its distribution filled at the point, a direction drawn,
@@ -221,11 +231,13 @@ void BM_OpenPglRead(benchmark::State& state) {
     state.SkipWithError(std::string(distribution.error().message()));
     return;
   }
+  const bool times_cosine = state.range(1) != 0;
   const auto pass = [&] {
     float sum = 0;
     for (const Query& query : fixture->queries) {
       const std::optional<openpgl::Answer> answer = distribution->At(
-          query.point, query.choice, query.toward, query.uniform);
+          query.point, query.choice, query.toward, query.uniform,
+          times_cosine ? std::optional(query.normal) : std::nullopt);
       if (answer.has_value()) {
         sum += answer->drawn_density + answer->density;
       }
@@ -244,9 +256,8 @@ void BM_OpenPglRead(benchmark::State& state) {
   Report(state, allocations);
 }
 BENCHMARK(BM_OpenPglRead)
-    ->ArgName("field")
-    ->Arg(0)
-    ->Arg(1)
+    ->ArgNames({"field", "cosine"})
+    ->ArgsProduct({{0, 1}, {0, 1}})
     ->Apply(bench::Micro);
 
 }  // namespace

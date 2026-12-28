@@ -45,8 +45,14 @@ A newcomer starts with `guiding_field.h`. Public headers
     the one choice for its direction and for every density it needs. The
     region turns its lobes toward the point once, when it is chosen, and a
     density sums its lobes eight at a time, with the reader's own exponential
-    (`FastExp`).
+    (`FastExp`). `TimesCosine` multiplies the density by the cosine with a
+    normal, as a guided bounce asks.
   - `Lobe`: a lobe of a region.
+- `cosine_product.h` explains how the lobes of a region times the cosine with
+  a normal are lobes again, and computes them eight at a time.
+- `lanes.h` holds the arithmetic of eight lobes at a time: the group's
+  numbers, and `FastExp`, an exponential that the processor computes for eight
+  numbers at once.
 - `field_layout.h` holds the elements of the arrays, laid out as Open PGL's:
   `Node`, `Region` and `Neighbour`, their indices and counts, and how a field
   chooses its region (`Lookup`) and turns its lobes (`Parallax`).

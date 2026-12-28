@@ -57,7 +57,8 @@ std::expected<Distribution, Error> Distribution::Of(const Field& field) {
 std::optional<Answer> Distribution::At(
     const math::Pointf<math::World>& position, float choice,
     const math::Directionf<math::World>& toward,
-    const math::Point2f<math::UnitSquare>& uniform) {
+    const math::Point2f<math::UnitSquare>& uniform,
+    const std::optional<math::Directionf<math::World>>& normal) {
   auto* const distribution =
       static_cast<PGLSurfaceSamplingDistribution>(handle_.get());
   float rest = choice;
@@ -65,6 +66,10 @@ std::optional<Answer> Distribution::At(
           static_cast<PGLField>(field_), distribution,
           {.x = position.x(), .y = position.y(), .z = position.z()}, &rest)) {
     return std::nullopt;
+  }
+  if (normal.has_value()) {
+    pglSurfaceSamplingDistributionApplyCosineProduct(
+        distribution, {.x = normal->x(), .y = normal->y(), .z = normal->z()});
   }
   const float density = pglSurfaceSamplingDistributionPDF(
       distribution, {.x = toward.x(), .y = toward.y(), .z = toward.z()});

@@ -2,10 +2,12 @@
 // Copyright The Umbra Authors
 //
 // The region of a guiding field that a bounce chose, read at the bounce's
-// point: the density of a direction there, and a direction drawn from it.
-// What a guiding field, a region and a lobe are, and how a bounce reads them,
-// belongs to include/umbra/render/backend/guiding/guiding_field.h. This file
-// owns how a chosen region computes its densities fast.
+// point: the density of a direction there, a direction drawn from it, and the
+// density times the cosine with a normal. What a guiding field, a region and
+// a lobe are, and how a bounce reads them, belongs to
+// include/umbra/render/backend/guiding/guiding_field.h. This file owns how a
+// chosen region computes its densities fast, and the product of its lobes
+// with the cosine.
 //
 // The problem. A bounce asks its region for two densities or more: one for
 // the light that next event estimation draws, and one for the direction in
@@ -26,23 +28,22 @@
 //
 // A density then reads eight lobes at a time, in eight separate sums that it
 // adds at the end, and the processor works on the eight lobes at once. The
-// exponential is umbra's own (FastExp): every step of it is a multiplication,
-// an addition, a rounding down or a choice, which the processor also computes
+// exponential is umbra's own (FastExp, in
+// include/umbra/render/backend/guiding/lanes.h), which the processor computes
 // for eight numbers at once, where it cannot call the C library's.
+//
+// Times the cosine. A bounce may multiply the region's density by the cosine
+// of a direction with a normal, and scale the product back to a density
+// (TimesCosine). include/umbra/render/backend/integrator/guided_bsdf.h says
+// why, and include/umbra/render/backend/guiding/cosine_product.h how.
 //
 // The code is single-source (include/umbra/base/core/single_source.h), and
 // neither allocates nor waits (docs/adr/0003-no-allocations-on-the-hot-path.md,
 // docs/adr/0086-nothing-on-the-hot-path-waits.md).
-//
-// Sources:
-// - Jean-Michel Muller, "Elementary Functions: Algorithms and
-//   Implementation", 3rd edition, Birkhäuser, 2016: the exponential by a power
-//   of 2 and a polynomial.
 
 #pragma once
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -60,7 +61,9 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/render/backend/density/density.h"
+#include "umbra/render/backend/guiding/cosine_product.h"
 #include "umbra/render/backend/guiding/field_layout.h"
+#include "umbra/render/backend/guiding/lanes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -101,51 +104,11 @@ namespace guiding_internal {
 // is the pivot, and a turned mean this short keeps its direction.
 inline constexpr float kShortest = std::numeric_limits<float>::epsilon();
 
-// How many lobes a density sums at once: eight floats fill one AVX register of
-// x86-64, and two NEON registers of arm64.
-inline constexpr std::size_t kLanes = 8;
-
 // The most lobes of a region, as a size.
 inline constexpr std::size_t kMostLobeSlots = kMostLobes.Value();
 
 static_assert(kMostLobeSlots % kLanes == 0,
               "a region's lobes fill whole groups of kLanes");
-
-// e^x of `exponent`, x, which is at most 0: a density needs e^(−κ d²/2).
-// Below −87, where e^x leaves the floats that keep their full precision, the
-// result is 0.
-//
-// It splits x into a whole number k of halvings and a rest r: x = k ln 2 + r,
-// with k = ⌊x / ln 2⌋ and r in [0, ln 2). Then e^x = 2^k e^r. 2^k is the float
-// whose exponent bits hold k, and e^r is a polynomial of degree 7 in r, which
-// matches it on [0, ln 2) to the precision of a float.
-UMBRA_HOST_DEVICE [[nodiscard]] inline float FastExp(float exponent)
-    UMBRA_NONBLOCKING {
-  constexpr float kSmallest = -87.0F;
-  // The polynomial's coefficients, from the highest power of r down.
-  constexpr std::array<float, 8> kTerms = {
-      2.7555381529964506626129150390625e-4F,
-      1.304379315115511417388916015625e-3F,
-      8.378830738365650177001953125e-3F,
-      4.16539050638675689697265625e-2F,
-      0.166668415069580078125F,
-      0.4999999105930328369140625F,
-      1.0F,
-      1.0F,
-  };
-  const float clamped = std::fmax(exponent, kSmallest);
-  const float halvings = std::floor(clamped * std::numbers::log2e_v<float>);
-  const float rest = clamped - (halvings * std::numbers::ln2_v<float>);
-  float power = 0.0F;
-  for (const float term : kTerms) {
-    power = (power * rest) + term;
-  }
-  // A float's exponent bits start at bit 23, and hold k + 127.
-  const auto bits =
-      static_cast<std::uint32_t>(static_cast<std::int32_t>(halvings) + 127)
-      << 23U;
-  return exponent < kSmallest ? 0.0F : power * std::bit_cast<float>(bits);
-}
 
 }  // namespace guiding_internal
 
@@ -180,6 +143,8 @@ class ChosenRegion {
       Slot(mean_z_, slot) = mean.z();
       Slot(half_kappa_, slot) = 0.5F * lobe.kappa;
       Slot(weighted_peak_, slot) = lobe.weight.Value() * lobe.peak.Value();
+      Slot(weight_, slot) = lobe.weight.Value();
+      Slot(spread_, slot) = lobe.spread;
       ++slot;
     }
   }
@@ -211,8 +176,7 @@ class ChosenRegion {
                   "the sampler draws its numbers from the unit square");
     float rest = uniform.y();
     const LobeIndex chosen = ChooseLobe(rest);
-    const Lobe& lobe = lobes_.subspan(chosen.Position(), 1).front();
-    const float cosine = CosineOf(lobe, uniform.x());
+    const float cosine = CosineOf(chosen, uniform.x());
     const float sine = std::sqrt(std::fmax(0.0F, 1.0F - (cosine * cosine)));
     const base::quantity::Radians<float> around(
         2.0F * std::numbers::pi_v<float> * rest);
@@ -224,6 +188,32 @@ class ChosenRegion {
                                   sine * base::math::Cos(around),
                                   sine * base::math::Sin(around), cosine));
     return {.direction = direction, .density = Density(direction)};
+  }
+
+  // Multiplies the density by the cosine of a direction with `normal`, and
+  // scales the product back to a density (see the file's description). It
+  // takes eight lobes at a time, as Density does. Each product's weight is
+  // at least e^(−2 × 2.18853) times its lobe's, so the weights add up to more
+  // than 0.
+  UMBRA_HOST_DEVICE void TimesCosine(
+      const base::math::Directionf<base::math::World>& normal)
+      UMBRA_NONBLOCKING {
+    float sum = 0.0F;
+    LobeIndex groups;
+    for (; groups.Position() < lobes_.size();
+         groups += LobeCount(guiding_internal::kLanes)) {
+      sum += MultiplyLanes(normal, groups);
+    }
+    UMBRA_ENSURES(sum > 0.0F && base::math::IsFinite(sum),
+                  "a region's weights add up to 1, and its products' to more "
+                  "than 0");
+    // Every place of the groups taken, past the lobes too, where the weight
+    // is 0, so that weighted_peak_ is 0 there again.
+    const float scale = 1.0F / sum;
+    for (LobeIndex slot; slot < groups; ++slot) {
+      Slot(weight_, slot) *= scale;
+      Slot(weighted_peak_, slot) *= Slot(weight_, slot);
+    }
   }
 
   // The lobes of the region, for a caller that looks at them.
@@ -303,8 +293,7 @@ class ChosenRegion {
     LobeIndex chosen(static_cast<std::uint32_t>(lobes_.size() - 1));
     float before = 0.0F;
     for (LobeIndex place; place < chosen; ++place) {
-      const float after =
-          before + lobes_.subspan(place.Position(), 1).front().weight.Value();
+      const float after = before + Slot(weight_, place);
       if (after > rest) {
         chosen = place;
         break;
@@ -314,25 +303,81 @@ class ChosenRegion {
     // A uniform may round up to 1, which belongs to no lobe. It then counts
     // as the largest float below 1.
     constexpr float kLargestBelowOne = 0x1.fffffep-1F;
-    const float weight =
-        lobes_.subspan(chosen.Position(), 1).front().weight.Value();
+    const float weight = Slot(weight_, chosen);
     rest = weight > 0.0F ? std::fmin(std::fmax((rest - before) / weight, 0.0F),
                                      kLargestBelowOne)
                          : 0.0F;
     return chosen;
   }
 
-  // cos θ of a direction drawn from `lobe` with `uniform`, by inversion (see
-  // guiding_field.h). ln(1 + x) is taken by log1p, which keeps its
-  // precision for the small x of a wide lobe.
-  UMBRA_HOST_DEVICE [[nodiscard]] static float CosineOf(
-      const Lobe& lobe, float uniform) UMBRA_NONBLOCKING {
-    if (lobe.kappa == 0.0F) {
+  // cos θ of a direction drawn from the lobe `slot` with `uniform`, by
+  // inversion (see guiding_field.h). ln(1 + x) is taken by log1p, which keeps
+  // its precision for the small x of a wide lobe.
+  UMBRA_HOST_DEVICE [[nodiscard]] float CosineOf(
+      LobeIndex slot, float uniform) const UMBRA_NONBLOCKING {
+    const float kappa = 2.0F * Slot(half_kappa_, slot);
+    if (kappa == 0.0F) {
       return 1.0F - (2.0F * uniform);
     }
     const float cosine =
-        1.0F + (std::log1p(-lobe.spread * uniform) / lobe.kappa);
+        1.0F + (std::log1p(-Slot(spread_, slot) * uniform) / kappa);
     return std::fmin(std::fmax(cosine, -1.0F), 1.0F);
+  }
+
+  // Makes the kLanes lobes from `first` their products with the cosine with
+  // `normal` (see the file's description), and gives the sum of their
+  // weights. Their weights are not yet scaled to add up to 1, and
+  // weighted_peak_ holds their peaks c alone. A place past the region's lobes
+  // weighs 0, and its product weighs 0 too.
+  UMBRA_HOST_DEVICE [[nodiscard]] float MultiplyLanes(
+      const base::math::Directionf<base::math::World>& normal,
+      LobeIndex first) UMBRA_NONBLOCKING {
+    const guiding_internal::LaneLobes lobes{
+        .mean_x = LanesOf(mean_x_, first),
+        .mean_y = LanesOf(mean_y_, first),
+        .mean_z = LanesOf(mean_z_, first),
+        .half_kappa = LanesOf(half_kappa_, first),
+        .weighted_peak = LanesOf(weighted_peak_, first),
+    };
+    guiding_internal::LaneProducts into;
+    guiding_internal::ProductMeans(lobes, normal, into);
+    guiding_internal::ProductPeaks(into);
+    guiding_internal::ProductWeights(lobes, normal, into);
+    SetLanes(mean_x_, first, into.mean_x);
+    SetLanes(mean_y_, first, into.mean_y);
+    SetLanes(mean_z_, first, into.mean_z);
+    SetLanes(half_kappa_, first, into.half_kappa);
+    SetLanes(spread_, first, into.spread);
+    SetLanes(weighted_peak_, first, into.peak);
+    SetLanes(weight_, first, into.weight);
+    float sum = 0.0F;
+    for (const float weight : into.weight) {
+      sum += weight;
+    }
+    return sum;
+  }
+
+  // A copy of the kLanes numbers of `slots` from `first`.
+  UMBRA_HOST_DEVICE [[nodiscard]] static guiding_internal::Lanes LanesOf(
+      const Slots& slots, LobeIndex first) UMBRA_NONBLOCKING {
+    const std::span<const float> from = std::span<const float>(slots).subspan(
+        first.Position(), guiding_internal::kLanes);
+    guiding_internal::Lanes lanes{};
+    for (std::size_t lane = 0; lane < guiding_internal::kLanes; ++lane) {
+      guiding_internal::SetLane(lanes, lane, from.subspan(lane, 1).front());
+    }
+    return lanes;
+  }
+
+  // Puts `lanes` into the kLanes numbers of `slots` from `first`.
+  UMBRA_HOST_DEVICE static void SetLanes(Slots& slots, LobeIndex first,
+                                         const guiding_internal::Lanes& lanes)
+      UMBRA_NONBLOCKING {
+    const std::span<float> into = std::span<float>(slots).subspan(
+        first.Position(), guiding_internal::kLanes);
+    for (std::size_t lane = 0; lane < guiding_internal::kLanes; ++lane) {
+      into.subspan(lane, 1).front() = guiding_internal::LaneOf(lanes, lane);
+    }
   }
 
   // The region's lobes.
@@ -347,6 +392,10 @@ class ChosenRegion {
   Slots half_kappa_{};
   // The weight times the peak c of each lobe.
   Slots weighted_peak_{};
+  // The weight of each lobe: its share of the region's draws.
+  Slots weight_{};
+  // 1 − e^(−2κ) of each lobe, which drawing a direction needs.
+  Slots spread_{};
 };
 
 }  // namespace umbra::render::backend::guiding
