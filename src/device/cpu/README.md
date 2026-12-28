@@ -97,7 +97,8 @@ Sources (`src/device/cpu/`):
 - `zone_render.h`: the render of a product's blocks. The device's own thread
   takes the blocks from the counter, and starts a worker, a task of the arena,
   for each image tile of them. A worker renders its image tile through the
-  passes of its block in steps of `kStepPasses`, then takes the next image
+  passes of its block in steps of `kStepPasses`
+  (`include/umbra/contract/pass/pass_feed.h`), then takes the next image
   tile. No thread of the arena waits for a block. Between two steps, a worker
   pauses while the film goes to the host, when a `CopyRequest` asks, or gives
   its image tile back when the run stops. The film also goes at the end, and

@@ -238,14 +238,18 @@ class FramePasses {
   // How many passes a block of `product_frame`'s product holds for `member`.
   // In a run on CPU devices, it is every pass left of the zone
   // (ProductFrameState::Blocks). In one on GPUs, it is as many as the render
-  // node renders in one film interval T at its rate r:
+  // node renders in one film interval T at its rate r, which counts passes of
+  // the whole image. A block is of one zone, a part of the image, so its
+  // passes make that work when there are z zones in the image:
   //
-  //   passes = max(1, ⌊r · T⌋)
+  //   passes = max(1, ⌊⌊r · T⌋ · z⌋)
   //
-  // ⌊ ⌋ rounds down. For example, 8 passes per second with T = 4 s give 32.
-  // Without a rate, the block holds one pass for each device with room for the
-  // frame, or for each device when the render node has not committed the frame.
-  // The ledger gives fewer when fewer are left.
+  // ⌊ ⌋ rounds down, and z is the image's image tiles over a zone's. For
+  // example, 8 passes per second with T = 4 s give 32 passes of the image. In
+  // an image of 2 zones, that is 64 passes of a zone. Without a rate, the
+  // block holds the work of one pass of the image for each device with room
+  // for the frame, or for each device when the render node has not committed
+  // the frame. The ledger gives fewer when fewer are left.
   [[nodiscard]] base::quantity::PassCount BlockSize(
       const Member& member, const ProductFrameState& product_frame) const;
 

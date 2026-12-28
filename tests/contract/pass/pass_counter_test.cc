@@ -282,5 +282,30 @@ TEST(PassCounterTest, ADeviceAheadOfTheOthersTakesOnePassFirst) {
   EXPECT_EQ(log.passes(), PassCount(16));
 }
 
+// Without a feed, a counter hands out the zones of the image, of the size the
+// device asks for, each with every pass. An image of 600 image tiles gives a
+// GPU zones of 256, 256 and 88 image tiles, and then nothing.
+TEST(PassCounterTest, HandsOutZonesOfTheSizeAsked) {
+  PassCounter passes(SampleCount(32));
+  const product::Zone image{
+      .first = base::quantity::ImageTileIndex(0),
+      .end = base::quantity::ImageTileIndex(600),
+  };
+  std::vector<Block> blocks;
+  for (Block block = passes.TryTakeBlock(image, product::kGpuZoneImageTiles);
+       !block.IsEmpty();
+       block = passes.TryTakeBlock(image, product::kGpuZoneImageTiles)) {
+    blocks.push_back(block);
+  }
+
+  ASSERT_EQ(blocks.size(), 3U);
+  EXPECT_EQ(blocks.at(0).zone.end, base::quantity::ImageTileIndex(256));
+  EXPECT_EQ(blocks.at(1).zone.first, base::quantity::ImageTileIndex(256));
+  EXPECT_EQ(blocks.at(2).zone.first, base::quantity::ImageTileIndex(512));
+  EXPECT_EQ(blocks.at(2).zone.end, base::quantity::ImageTileIndex(600));
+  EXPECT_EQ(blocks.at(2).passes.first, PassIndex(0));
+  EXPECT_EQ(blocks.at(2).passes.end, PassIndex(32));
+}
+
 }  // namespace
 }  // namespace umbra::contract::pass

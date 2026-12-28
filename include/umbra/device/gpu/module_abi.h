@@ -66,6 +66,7 @@
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi_version.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 
@@ -252,20 +253,20 @@ struct ModuleLiveFigures {
   ModuleShare others;
 };
 
-// What a GPU counted as it rendered a batch.
-struct RenderedBatch {
-  // The samples the batch dropped as not finite
+// What a GPU counted as it rendered a step of a zone.
+struct RenderedStep {
+  // The samples the step dropped as not finite
   // (include/umbra/render/backend/integrator/pixel_sums.h).
   base::quantity::SampleTotal dropped;
-  // The rays the batch traced, by kind.
+  // The rays the step traced, by kind.
   contract::pass::RayCounts rays;
 };
 
 // What a GPU counted as it traced a batch of a learning phase
 // (include/umbra/contract/pass/learning.h).
 struct LearnedBatch {
-  // What it counted as a render of the batch would.
-  RenderedBatch rendered;
+  // What it counted as a step of the batch's passes would.
+  RenderedStep rendered;
   // The light samples it kept.
   contract::pass::LightSampleCount kept;
 };
@@ -314,24 +315,28 @@ struct ModuleApi {
 
   // Prepares `gpu` to render the render product that `frame` describes,
   // from what it committed. It sets the camera model. It makes a device film
-  // in the GPU's memory for the product's vars. The device keeps the device
-  // film across products while it is large enough. At the first render, it
-  // compiles the programs, uploads the tables they read, and allocates the
-  // paths. It reads `frame` only during the call. Fails
+  // in the GPU's memory for the product's vars, with every float at 0. It
+  // numbers the image tiles of the data window in the frame's image tile
+  // order, and uploads where each lies. The device keeps the device film and
+  // the image tiles' table across products while they are large enough. At
+  // the first render, it compiles the programs, uploads the tables they read,
+  // and allocates the paths. It reads `frame` only during the call. Fails
   // with the cause when it cannot.
   ModuleStatus (*prepare_render)(
       ModuleDevice* gpu, const contract::product::FrameParameters* frame);
 
-  // Renders the passes of `batch` over every pixel of the data window, in
-  // waves of paths, into the device film of the prepared product. The device
-  // film holds the mean of the `rendered` passes before. Each pixel's samples
-  // of the batch are brought into that mean. The call waits for the
-  // batch. It writes into *counted the samples the batch dropped as not
-  // finite, and the rays it traced.
-  ModuleStatus (*render_passes)(ModuleDevice* gpu,
-                                contract::film::PassBatch batch,
-                                base::quantity::PassCount rendered,
-                                RenderedBatch* counted);
+  // Renders the passes `passes` of every pixel of the image tiles of `zone`,
+  // in waves of paths, into the device film of the prepared product. Each
+  // pixel's samples join the mean that the pixel's count in the film says it
+  // holds. The call waits for the step. It writes into *counted the samples
+  // the step dropped as not finite, and the rays it traced.
+  ModuleStatus (*render_step)(ModuleDevice* gpu, contract::product::Zone zone,
+                              contract::film::PassBatch passes,
+                              RenderedStep* counted);
+
+  // Sets every float of the device film of the prepared product to 0, so
+  // that no pixel holds a sample. The call waits for it.
+  ModuleStatus (*clear_film)(ModuleDevice* gpu);
 
   // Holds `field`, the guiding field of the frame that `gpu` committed last,
   // or no field when `field` is null. It copies the field's arrays into the
@@ -347,12 +352,13 @@ struct ModuleApi {
 
   // Traces the passes of `batch` of the prepared product, the small image of
   // a learning phase, over every pixel of its data window, guided by the field
-  // that `gpu` holds, if any. The device film then holds the mean of the
-  // batch's passes alone. It keeps a light sample of each of the first
-  // contract::pass::kMostSampledBounces bounces of each path, and copies them
-  // into `samples`, which has room for that many of every sample of the
-  // batch. The call waits for the batch and the copy. It writes into
-  // *learned how many samples it kept, and what render_passes would count.
+  // that `gpu` holds, if any. It sets the device film to zero first, so the
+  // film then holds the mean of the batch's passes alone. It keeps a light
+  // sample of each of the first contract::pass::kMostSampledBounces bounces of
+  // each path, and copies them into `samples`, which has room for that many of
+  // every sample of the batch. The call waits for the batch and the copy. It
+  // writes into *learned how many samples it kept, and what render_step would
+  // count.
   ModuleStatus (*learn)(ModuleDevice* gpu, contract::film::PassBatch batch,
                         std::span<contract::pass::LightSample> samples,
                         LearnedBatch* learned);

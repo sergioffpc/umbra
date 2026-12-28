@@ -316,18 +316,22 @@ base::quantity::PassCount FramePasses::BlockSize(
   if (product_frame.blocks == ProductFrameState::Blocks::kWholeZones) {
     return base::quantity::PassCount(std::numeric_limits<std::uint32_t>::max());
   }
+  // The zones of a product are of one size, but for the last, so the first
+  // gives how many of a zone's passes make one pass of the whole image.
+  const double zones_per_image =
+      static_cast<double>(product_frame.zone.size().Value()) /
+      static_cast<double>(product_frame.zones.front().size().Value());
   const auto rate =
       pace_->rates.find({member.figures.number, product_frame.figures.product});
-  if (rate == pace_->rates.end()) {
-    return base::quantity::PassCount(std::max<std::uint32_t>(
-        member.fit.value_or(
-            static_cast<std::uint32_t>(member.figures.devices.size())),
-        1));
-  }
-  const double passes =
-      std::floor(rate->second * member.film_interval.interval.count());
-  return base::quantity::PassCount(
-      static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost)));
+  const double image_passes =
+      rate == pace_->rates.end()
+          ? static_cast<double>(std::max<std::uint32_t>(
+                member.fit.value_or(
+                    static_cast<std::uint32_t>(member.figures.devices.size())),
+                1))
+          : std::floor(rate->second * member.film_interval.interval.count());
+  return base::quantity::PassCount(static_cast<std::uint32_t>(
+      std::clamp(std::floor(image_passes * zones_per_image), 1.0, kMost)));
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,

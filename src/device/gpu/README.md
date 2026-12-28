@@ -35,18 +35,20 @@ It comes in two parts:
 2. **Commit.** For every frame, the host hands the device what changed in the
    scene. The device copies it into the GPU's memory, and builds the GASes and
    the IAS from it (`backend/device.h`).
-3. **Take a batch.** The device's host thread takes some sample passes from the
-   counter that all devices share. A pass is one sample of every pixel.
-4. **Queue the batch.** The host splits the batch into waves, and queues seven
-   kinds of launch for each: start the wave, make the camera rays, trace them,
-   shade what they met, trace the shadow rays, finish the last paths, and gather
-   the samples into the film. The three in the middle run once per bounce
-   (`backend/render.h`).
+3. **Take a zone.** The device's host thread takes a zone, a run of image tiles,
+   with the sample passes it renders of it, from the counter that all devices
+   share. A pass is one sample of every pixel (`zone_steps.h`).
+4. **Queue a step.** The host renders the zone's passes in steps of 16. It
+   splits a step into waves, and queues seven kinds of launch for each: start
+   the wave, make the camera rays, trace them, shade what they met, trace the
+   shadow rays, finish the last paths, and gather the samples into the film.
+   The three in the middle run once per bounce (`backend/render.h`).
 5. **Follow the paths.** On the GPU, each launch takes its paths from the queue
-   that the launch before it filled (`backend/paths.h`).
-6. **Wait, and go on.** The host thread sleeps until the batch is done, then
-   takes the next one. After the last batch, the module copies the film into the
-   host's memory.
+   that the launch before it filled (`backend/paths.h`). Each path finds its
+   pixel in the zone's image tiles (`backend/zone_pixels.h`).
+6. **Wait, and go on.** The host thread sleeps until the step is done, then
+   queues the next one, or takes the next zone. After the last zone, the module
+   copies the film into the host's memory.
 
 ## The loader
 
@@ -58,12 +60,13 @@ Public headers (`include/umbra/device/gpu/`):
   - `DescribeGpus` gives what `umbra devices` lists.
   - `CreateDevice` makes the `pipeline::Device` of a GPU, `gpu<ordinal>`. The
     device commits and renders through the module.
-  - The device's host thread takes batches that each last about `kBatchTarget`.
-    The device keeps its `BatchSize`, and so its time per sample, for the whole
-    run. The host waits once per batch, and records each into the device's
-    `BatchLog`.
-  - The module copies the film into host memory once after the last batch. It
-    also copies the film after a batch when a `CopyRequest` asks.
+  - The device's host thread takes zones of `kGpuZoneImageTiles` image tiles,
+    and renders each in steps of `kStepPasses` passes. A step of a whole zone
+    fills one wave of paths. The host waits once per step, and records the
+    render into the device's `BatchLog`.
+  - The module copies the film into host memory once after the last zone. It
+    also copies the film after a step when a `CopyRequest` asks, and sets it to
+    zero after a hand-over takes it.
 - `module_abi.h`: the table of functions that the module exports through its
   one C symbol, `umbra_gpu_module`.
   - The table carries an ABI version: a hash of `module_abi.h` and of every
@@ -76,8 +79,8 @@ Public headers (`include/umbra/device/gpu/`):
   - Through the table, the module describes every GPU, usable or not. It
     creates and destroys a device on a GPU, and commits a change set to it. It
     hands the device a frame's guiding field. It prepares the render of a
-    product, renders a batch of its passes, traces a batch of a learning phase,
-    and copies its film to the host. It gives the figures of a device's last
+    product, renders a step of a zone, traces a batch of a learning phase, and
+    copies or clears its film. It gives the figures of a device's last
     commit, and the GPU's live figures.
   - The change set crosses as the view of plain data that
     `umbra/contract/prim/change_set.h` describes. The module reads it only
@@ -94,6 +97,10 @@ Public headers (`include/umbra/device/gpu/`):
   - A GPU's `ComputeCapability`, the driver's `CudaVersion` and the module's
     `OptixVersion` cross as the numbers CUDA and OptiX encode. Each type's
     formatter writes the release: "sm_120", "13.4", "9.1.0".
+
+`zone_steps.h`, beside the loader, holds the loop of zones and steps. It runs
+on the device's host thread, and calls the module once per step. So its tests
+run without a GPU.
 
 ## The module
 
@@ -114,13 +121,14 @@ first renders. The module describes the GPUs, and which of them are usable:
 | `accel.h` | The build of a GAS or an IAS |
 | `pipeline.h` | The OptiX pipeline and its shader binding table |
 | `paths.h` | The paths, their queues and the stages |
-| `launch.h` | The parameters that every launch of a batch reads |
+| `launch.h` | The parameters that every launch of a step reads |
 | `field.h` | The device's copy of the guiding field |
 | `learning.h` | The records that the paths of a learning phase keep |
 | `wavefront.cu` | The programs that run on the GPU |
 | `optix_values.cuh` | How the programs carry points, vectors and transforms into OptiX and back |
 | `learning_records.cuh` | What the stages of a learning render do to keep their light samples |
-| `render.h` | The render of a product: the launches of a batch, and the device film |
+| `render.h` | The render of a product: the launches of a step, and the device film |
+| `zone_pixels.h` | The table of the image tiles, and the pixel at each place of a zone |
 | `nvml.h` | The GPU's live figures: its memory, its load and its slowdown |
 | `accounts.h` | What the bytes of the GPU's memory are for |
 | `support.h` | The module's log and errors |
@@ -135,7 +143,7 @@ them its log function. The programs call OptiX's device intrinsics directly
 
 Each device that the module creates has its own stream and OptiX context. The
 module makes the GPU's context with `cudaDeviceScheduleBlockingSync`. So the
-device's host thread sleeps while it waits for a batch, and leaves its core to
+device's host thread sleeps while it waits for a step, and leaves its core to
 the CPU devices
 (`docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md`). Each
 call makes the device's GPU current on the calling thread, so every device
@@ -199,10 +207,10 @@ wavefront
 - The paths live in arrays of a fixed capacity, `kPathCapacity`, 2²⁰ paths. The
   arrays take `kPathBytes` per path, 276 bytes, so 276 MiB in all. They are
   allocated at the device's first render, and kept for every product.
-- A batch's samples are numbered pass after pass. A wave takes as many of them
-  as the paths hold: whole passes when a pass fits, or a part of one pass
-  (`WaveSamples`). So a larger product renders in more waves, over the same
-  memory.
+- A step's samples are numbered pass after pass, over the pixels of its zone. A
+  wave takes as many of them as the paths hold: whole passes when a pass fits,
+  or a part of one pass (`WaveSamples`). A zone of 256 image tiles has 65,536
+  pixels, so a step of its 16 passes is one wave of 2²⁰ paths.
 - Each stage is a ray generation program, launched on the device's stream. A
   stage takes only the paths still going, from a queue that the stage before
   filled. The queues' lengths stay in the GPU's memory, so the host never reads
@@ -214,9 +222,11 @@ wavefront
   infinite lights.
 - The gathering sums each pixel's samples of the wave in one thread, and takes
   their mean into the film's running mean, as
-  `umbra/render/backend/pixel/accumulation.h` does on every device. A wave
-  holds each pixel the same number of times, so no two threads update a pixel
-  at once. The host waits once per batch, for its last wave.
+  `umbra/render/backend/pixel/accumulation.h` does on every device. The count
+  plane of the film says how many samples each pixel's mean holds, so the zones
+  of one film may hold different passes. A wave holds each pixel the same
+  number of times, so no two threads update a pixel at once. The host waits
+  once per step, for its last wave.
 - A closest-hit program for triangles writes what the path met: the point's
   distance, its normal, the instance's reach and the triangle's index. The
   shading finds the base color of the triangle's material by the prototype's id
@@ -264,7 +274,8 @@ The module makes each product's camera model on the host, from the device's copy
 of the camera. It uses the camera code of `src/render/backend/camera`, which it
 builds in. At its first render, a device compiles the pipeline. It uploads the
 sampler's cache and the spectral tables. Its film, in its memory, grows to the
-largest product it renders. The film code of `src/contract/film`, also built in,
+largest product it renders, as does the table of its image tiles, which the
+host numbers in the product's image tile order. The film code of `src/contract/film`, also built in,
 plans the film's layout on the host. The layout travels in each launch's
 parameters.
 

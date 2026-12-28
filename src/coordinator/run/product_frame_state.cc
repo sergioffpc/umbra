@@ -368,8 +368,9 @@ void HandOut(ProductFrameState& product_frame,
   product_frame.zone =
       contract::product::WholeImageOf(product_frame.product.window);
   const bool on_cpus = kind == contract::metric::DeviceKind::kCpu;
-  product_frame.zones = on_cpus ? contract::product::ZonesOf(product_frame.zone)
-                                : std::vector{product_frame.zone};
+  product_frame.zones = contract::product::ZonesOf(
+      product_frame.zone, on_cpus ? contract::product::kCpuZoneImageTiles
+                                  : contract::product::kGpuZoneImageTiles);
   product_frame.blocks = on_cpus ? ProductFrameState::Blocks::kWholeZones
                                  : ProductFrameState::Blocks::kByRate;
   const contract::film::ZonePasses held = product_frame.resumed != nullptr

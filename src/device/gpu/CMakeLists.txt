@@ -8,6 +8,7 @@ umbra_add_module(
   device/gpu
   SOURCES
   module.cc
+  zone_steps.cc
   DEPENDS
   base::core
   base::diagnostic

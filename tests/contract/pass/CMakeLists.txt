@@ -9,6 +9,7 @@ umbra_add_test(
   learning_test.cc
   other_devices_test.cc
   pass_counter_test.cc
+  pass_feed_test.cc
   pass_ledger_test.cc
   product_passes_test.cc
   takers_test.cc

@@ -457,13 +457,15 @@ base::quantity::ImageTileCount ImageTilesIn(const PixelWindow& window) {
       static_cast<std::int64_t>(columns) * static_cast<std::int64_t>(rows)));
 }
 
-std::vector<Zone> ZonesOf(Zone image) {
+std::vector<Zone> ZonesOf(Zone image, base::quantity::ImageTileCount size) {
+  UMBRA_EXPECTS(size > base::quantity::ImageTileCount(),
+                "a zone holds at least one image tile");
   std::vector<Zone> zones;
   for (base::quantity::ImageTileIndex first = image.first; first < image.end;
-       first += kZoneImageTiles) {
+       first += size) {
     zones.push_back({
         .first = first,
-        .end = std::min(first + kZoneImageTiles, image.end),
+        .end = std::min(first + size, image.end),
     });
   }
   return zones;

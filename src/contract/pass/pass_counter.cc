@@ -125,17 +125,20 @@ film::PassBatch PassCounter::TakeMissing(base::quantity::PassCount size) {
   }
 }
 
-Block PassCounter::TakeBlock(product::Zone image, FeedIdle& idle) {
+Block PassCounter::TakeBlock(product::Zone image,
+                             base::quantity::ImageTileCount size,
+                             FeedIdle& idle) {
   if (IsStopped()) {
     return {};
   }
   if (feed_ != nullptr) {
     return feed_->TakeBlock(image, idle);
   }
-  return TryTakeBlock(image);
+  return TryTakeBlock(image, size);
 }
 
-Block PassCounter::TryTakeBlock(product::Zone image) {
+Block PassCounter::TryTakeBlock(product::Zone image,
+                                base::quantity::ImageTileCount size) {
   if (IsStopped()) {
     return {};
   }
@@ -151,8 +154,7 @@ Block PassCounter::TryTakeBlock(product::Zone image) {
   const std::uint32_t block =
       next_block_.fetch_add(1, std::memory_order_relaxed);
   const std::uint64_t zone = block / ranges.size();
-  const std::uint64_t first =
-      image.first.Value() + (zone * product::kZoneImageTiles.Value());
+  const std::uint64_t first = image.first.Value() + (zone * size.Value());
   if (first >= image.end.Value()) {
     // Every block is handed out: every pass is taken.
     next_.store(count_.Value(), std::memory_order_relaxed);
@@ -165,7 +167,7 @@ Block PassCounter::TryTakeBlock(product::Zone image) {
                   static_cast<std::uint32_t>(first)),
               .end = std::min(base::quantity::ImageTileIndex(
                                   static_cast<std::uint32_t>(first)) +
-                                  product::kZoneImageTiles,
+                                  size,
                               image.end),
           },
       .passes = ranges.subspan(block % ranges.size()).front(),

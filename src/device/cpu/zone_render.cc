@@ -400,7 +400,8 @@ Took ZoneRender::TakeImageTile(Slot& slot) {
     return Took::kNothing;
   }
   if (blocks_.empty() && taking_ == Taking::kNo) {
-    Queue(counter_->TryTakeBlock(image_));
+    Queue(
+        counter_->TryTakeBlock(image_, contract::product::kCpuZoneImageTiles));
   }
   return blocks_.empty() ? Took::kNothing : StartImageTile(slot);
 }
@@ -428,7 +429,8 @@ Took ZoneRender::StartImageTile(Slot& slot) {
   // The last image tile of the queue: the next block comes now, when the
   // feed has one at hand, so that the threads find it as they finish.
   if (blocks_.empty() && taking_ == Taking::kNo) {
-    Queue(counter_->TryTakeBlock(image_));
+    Queue(
+        counter_->TryTakeBlock(image_, contract::product::kCpuZoneImageTiles));
   }
   Spawn();
   return Took::kImageTile;
@@ -438,7 +440,8 @@ void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
   taking_ = Taking::kYes;
   lock.unlock();
   Idle idle(*this);
-  const contract::pass::Block block = counter_->TakeBlock(image_, idle);
+  const contract::pass::Block block =
+      counter_->TakeBlock(image_, contract::product::kCpuZoneImageTiles, idle);
   if (const auto began = idle.began(); began.has_value()) {
     log_->Waited(std::chrono::steady_clock::now() - *began);
   }
@@ -504,7 +507,7 @@ Then ZoneRender::Render(Slot& slot, PathBuffer& paths) {
 void ZoneRender::RenderStep(Slot& slot, PathBuffer& paths) {
   const contract::film::PassBatch passes{
       .first = slot.reached,
-      .end = StepEnd(slot.reached, slot.passes.end),
+      .end = contract::pass::StepEnd(slot.reached, slot.passes.end),
   };
   base::quantity::PassCount& held = held_.at(slot.tile.Position());
   RenderImageTile(
@@ -664,13 +667,6 @@ void ZoneRender::Restart() {
 }
 
 }  // namespace
-
-base::quantity::PassIndex StepEnd(base::quantity::PassIndex pass,
-                                  base::quantity::PassIndex end) {
-  const std::uint32_t step = kStepPasses.Value();
-  const std::uint32_t next = ((pass.Value() / step) + 1) * step;
-  return std::min(base::quantity::PassIndex(next), end);
-}
 
 std::expected<void, base::core::Error> RenderZones(
     RenderState& state, const contract::product::FrameParameters& frame,

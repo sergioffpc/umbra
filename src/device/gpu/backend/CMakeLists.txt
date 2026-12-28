@@ -15,13 +15,14 @@ find_package(OpenQMC CONFIG REQUIRED)
 umbra_add_loadable_module(umbra_device_gpu_backend
   SOURCES module.cc accel.cc device.cc field.cc held.cc instances.cc light.cc
           light_record.cc nvml.cc pipeline.cc prototype.cc render.cc rows.cc
-          support.cc
+          support.cc zone_pixels.cc
           # The decision to refit or rebuild a prototype's GAS, the base
           # color of each material, resolved as it is committed, the
           # emitters of each light and the tint of their color temperature,
           # made as it is committed, the camera
           # model, which the host makes for each render product, the film's
-          # layout, which it plans for it, the copy of the spectral tables,
+          # layout, which it plans for it, the image tiles, which it numbers
+          # for it, the copy of the spectral tables,
           # which it uploads, and the words of the messages every device
           # fails a commit with.
           "${PROJECT_SOURCE_DIR}/src/render/backend/camera/camera_rays.cc"
@@ -29,6 +30,7 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           "${PROJECT_SOURCE_DIR}/src/contract/film/film_layout.cc"
           "${PROJECT_SOURCE_DIR}/src/device/memory/held_prims.cc"
           "${PROJECT_SOURCE_DIR}/src/contract/product/image.cc"
+          "${PROJECT_SOURCE_DIR}/src/contract/product/image_tiles.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/light/emitter.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/material/base_color.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/blackbody.cc"

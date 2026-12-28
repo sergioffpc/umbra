@@ -18,9 +18,10 @@
 // last. Then it takes the next one. A thread never waits for another while
 // there is an image tile to take.
 //
-// Steps. A thread renders an image tile in steps of kStepPasses passes. A step
-// ends at a multiple of kStepPasses, or at the image tile's last pass. Between
-// two steps, the thread looks at what the device has to do besides:
+// Steps. A thread renders an image tile in steps of kStepPasses passes
+// (include/umbra/contract/pass/pass_feed.h). A step ends at a multiple of
+// kStepPasses, or at the image tile's last pass. Between two steps, the thread
+// looks at what the device has to do besides:
 //
 // - When the host asked for a copy of the film, the thread pauses. The last
 //   thread to pause hands the film over, with the passes each image tile holds.
@@ -47,24 +48,12 @@
 #include "render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
-
-// The passes a thread renders of an image tile at a time, at most. Each step
-// is long enough that the checks between two steps cost nothing next to it,
-// and short enough that a copy of the film waits little for it: 16 passes of
-// an image tile of 16 × 16 pixels are 4,096 paths.
-inline constexpr base::quantity::PassCount kStepPasses(16);
-
-// The end of the step that starts at `pass`, of passes that end at `end`: the
-// multiple of kStepPasses after `pass`, or `end` when it comes first.
-[[nodiscard]] base::quantity::PassIndex StepEnd(base::quantity::PassIndex pass,
-                                                base::quantity::PassIndex end);
 
 // Renders the blocks it takes from `passes`' counter into the device film of
 // `state`, as the file description says, until the counter has no block left

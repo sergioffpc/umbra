@@ -79,10 +79,11 @@ struct ProductFrameState {
   // The zone of the whole image of the product's window
   // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
   contract::product::Zone zone;
-  // The zones that its ledger hands out, in their order: those of
-  // contract::product::ZonesOf in a run on CPU devices, whose threads each
-  // render an image tile through its passes, and the whole image in a run on
-  // GPUs, which render every pixel at once. HandOut sets them.
+  // The zones that its ledger hands out, in their order, those of
+  // contract::product::ZonesOf: of kCpuZoneImageTiles in a run on CPU
+  // devices, whose threads each render an image tile through its passes, and
+  // of kGpuZoneImageTiles in a run on GPUs, which fill a wave with a zone's
+  // pixels and 16 of its passes. HandOut sets them.
   std::vector<contract::product::Zone> zones;
   // How many passes a block of a zone holds (FramePasses::BlockSize):
   // - kWholeZones: every pass of the zone that is left, in a run on CPU

@@ -62,9 +62,10 @@
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "zone_pixels.h"
 
 // The launch's parameters, the same for every thread (launch.h). OptiX fills
-// them from what the host wrote before the batch. The name is the one
+// them from what the host wrote before the step. The name is the one
 // that the pipeline's compile options give (pipeline.cc).
 extern "C" {
 __constant__ umbra::device::gpu::backend::LaunchParams params;
@@ -129,19 +130,16 @@ __device__ integrator::ShadingScene SceneOf() {
   return {.lights = Emitters(), .tables = &Tables(), .field = Field()};
 }
 
-// The pixels of the data window.
-__device__ std::uint64_t PixelCount() {
-  return static_cast<std::uint64_t>(params.window.width()) *
-         static_cast<std::uint64_t>(params.window.height());
-}
+// The pixels of the step's zone.
+__device__ std::uint64_t PixelCount() { return params.zone_pixels; }
 
-// The pixel at `position` in the data window, counted along its rows.
+// The pixel at `position` of the step's zone, counted image tile after image
+// tile (zone_pixels.h).
 __device__ base::math::Point2i<base::math::Raster> PixelAt(
     std::uint64_t position) {
-  const auto width = static_cast<std::uint64_t>(params.window.width());
-  return params.window.first + base::math::Vector2i<base::math::Raster>(
-                                   static_cast<std::int32_t>(position % width),
-                                   static_cast<std::int32_t>(position / width));
+  return ZonePixelAt({ArrayAt<const ImageTileSpan>(params.image_tiles),
+                      params.image_tile_count},
+                     params.zone, position);
 }
 
 // The base color of the triangle `triangle` of the prototype `prototype`:
@@ -433,7 +431,7 @@ __device__ void ReportHit(PathHit hit) {
 }
 
 // Adds the bounce and shadow rays a thread of stage 6 traced to the
-// batch's. Few paths reach stage 6, so the atomics are few.
+// step's. Few paths reach stage 6, so the atomics are few.
 __device__ void AddFinishedRays(std::uint64_t bounce_rays,
                                 std::uint64_t shadow_rays) {
   static_assert(kWavefrontBounces > 0,
@@ -444,9 +442,10 @@ __device__ void AddFinishedRays(std::uint64_t bounce_rays,
             static_cast<unsigned long long>(shadow_rays));
 }
 
-// Takes `sums`, the wave's samples of the pixel of the batch's sample
-// `sample`, into the device film. The film holds the passes the device
-// rendered before the batch, and the batch's passes before the sample's.
+// Takes `sums`, the wave's samples of the pixel of the step's sample
+// `sample`, into the device film. The pixel's count in the film says how many
+// samples its means hold: the host has the film set to zero before the first
+// step of a product, and after each hand-over (src/device/gpu/zone_steps.h).
 // Counts the samples dropped.
 __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
                              std::uint64_t sample) {
@@ -455,23 +454,24 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
     atomicAdd(reinterpret_cast<unsigned long long*>(&Control().tally.dropped),
               static_cast<unsigned long long>(sums.dropped().Value()));
   }
-  const std::uint64_t pixels = PixelCount();
   const base::math::Point2i<base::math::Raster> pixel =
-      PixelAt(sample % pixels);
-  const auto earlier = static_cast<std::uint32_t>(sample / pixels);
+      PixelAt(sample % PixelCount());
+  const base::quantity::PixelIndex index =
+      contract::film::PixelIndexOf(params.window, pixel);
+  const std::span<float> film{reinterpret_cast<float*>(params.film),
+                              params.layout.floats.Value()};
   render::backend::pixel::AccumulatePixel(
       render::backend::pixel::Exposed(sums.Mean(),
                                       params.camera.exposure_scale),
-      {.before = base::quantity::SamplesIn(params.rendered) +
-                 base::quantity::SampleCount(earlier),
+      {.before =
+           contract::film::SamplesOf(film.subspan(index.Position(), 1).front()),
        .batch = sums.samples()},
-      contract::film::PixelIndexOf(params.window, pixel), params.layout,
-      {reinterpret_cast<float*>(params.film), params.layout.floats.Value()});
+      index, params.layout, film);
 }
 
-// The sampler of sample `sample` of the batch, at its pixel and its pass.
-// A sample's pixel is sample % pixels, and its pass is the batch's
-// pass sample / pixels.
+// The sampler of sample `sample` of the step, at its pixel and its pass.
+// A sample's pixel is the zone's pixel sample % pixels, and its pass is the
+// step's pass sample / pixels.
 __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
   const std::uint64_t pixels = PixelCount();
   const base::math::Point2i<base::math::Raster> pixel =
@@ -498,7 +498,7 @@ __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
 
 namespace backend = umbra::device::gpu::backend;
 
-// Stage 1, in one thread: starts the next wave of the batch. It takes the
+// Stage 1, in one thread: starts the next wave of the step. It takes the
 // samples that WaveSamples gives, queues every path for the first bounce,
 // and empties the other queues.
 extern "C" __global__ void __raygen__wave() {
@@ -520,7 +520,7 @@ extern "C" __global__ void __raygen__wave() {
 
 // Stage 2: starts each path of the wave. A path starts with its sampler,
 // its camera ray and its wavelengths, no light, and the weight of a path
-// that has bounced nowhere. Path i is sample first + i of the batch.
+// that has bounced nowhere. Path i is sample first + i of the step.
 extern "C" __global__ void __raygen__camera() {
   namespace integrator = umbra::render::backend::integrator;
   const backend::WaveControl& control = backend::Control();

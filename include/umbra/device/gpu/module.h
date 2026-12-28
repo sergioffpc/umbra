@@ -121,11 +121,11 @@ class UMBRA_OWNER Module {
   // A device on the usable GPU of CUDA ordinal `ordinal`, named gpu<ordinal>.
   // The device commits into the GPU's memory and renders through the module.
   // The module must stay loaded while the device lives. The device renders a
-  // product in batches of passes that each take about
-  // contract::pass::kBatchTarget. Each batch runs over the whole data window,
-  // in waves of paths (src/device/gpu/backend/paths.h). The device copies its
+  // product zone by zone, each in steps of 16 passes
+  // (src/device/gpu/zone_steps.h). A step runs over the pixels of its zone, in
+  // waves of paths (src/device/gpu/backend/paths.h). The device copies its
   // film into host memory once the counter is exhausted. It also copies after
-  // a batch when a copy request asks (contract::product::CopyRequest). Fails
+  // a step when a copy request asks (contract::product::CopyRequest). Fails
   // with kUnavailable, and the cause, when the GPU cannot be used.
   [[nodiscard]] std::expected<std::unique_ptr<pipeline::Device>,
                               base::core::Error>

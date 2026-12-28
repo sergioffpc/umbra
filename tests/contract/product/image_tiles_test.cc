@@ -205,14 +205,28 @@ TEST(ZoneTest, TheWholeImageHoldsEveryImageTile) {
 // last, each of 64 image tiles but the last: 8160 image tiles make 127 zones of
 // 64 and one of 32. An empty image has no zone.
 TEST(ZoneTest, CutsAnImageIntoZonesOfAFewImageTiles) {
-  const std::vector<Zone> zones = ZonesOf(WholeImageOf(WindowOf(1920, 1080)));
+  const std::vector<Zone> zones =
+      ZonesOf(WholeImageOf(WindowOf(1920, 1080)), kCpuZoneImageTiles);
   ASSERT_EQ(zones.size(), 128U);
   EXPECT_EQ(zones.front().first, base::quantity::ImageTileIndex(0));
   EXPECT_EQ(zones.front().end, base::quantity::ImageTileIndex(64));
   EXPECT_EQ(zones.at(1).first, base::quantity::ImageTileIndex(64));
   EXPECT_EQ(zones.back().first, base::quantity::ImageTileIndex(8128));
   EXPECT_EQ(zones.back().end, base::quantity::ImageTileIndex(8160));
-  EXPECT_TRUE(ZonesOf(WholeImageOf(WindowOf(0, 1080))).empty());
+  EXPECT_TRUE(
+      ZonesOf(WholeImageOf(WindowOf(0, 1080)), kCpuZoneImageTiles).empty());
+}
+
+// A GPU takes zones of 256 image tiles: 8160 image tiles make 31 zones of 256
+// and one of 224.
+TEST(ZoneTest, CutsTheLargerZonesOfAGpu) {
+  const std::vector<Zone> zones =
+      ZonesOf(WholeImageOf(WindowOf(1920, 1080)), kGpuZoneImageTiles);
+  ASSERT_EQ(zones.size(), 32U);
+  EXPECT_EQ(zones.front().end, base::quantity::ImageTileIndex(256));
+  EXPECT_EQ(zones.at(1).first, base::quantity::ImageTileIndex(256));
+  EXPECT_EQ(zones.back().first, base::quantity::ImageTileIndex(7936));
+  EXPECT_EQ(zones.back().end, base::quantity::ImageTileIndex(8160));
 }
 
 // Two zones overlap when they share an image tile. Zones that touch, an empty

@@ -17,7 +17,7 @@
 // 1. Commit. The host hands it what changed in the scene. The device copies
 //    that into the GPU's memory, and builds the acceleration structures that
 //    rays walk (pipeline.h).
-// 2. Render. The device renders the sample passes that its host thread gives
+// 2. Render. The device renders the steps of zones that its host thread gives
 //    it, into a device film in the GPU's memory (render.h, paths.h).
 //
 // While the GPU renders, it reads only its own memory
@@ -61,6 +61,7 @@
 #include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/id_table.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
@@ -135,9 +136,9 @@ class ModuleDevice {
 
   // Prepares the render of the product that `frame` describes, from what
   // the device committed. It prepares the camera model of the frame's
-  // camera, and the device film of the product's vars. Fails when the
-  // frame's camera is not held, or when the device film cannot be laid out
-  // or allocated.
+  // camera, the device film of the product's vars, at zero, and the table of
+  // the product's image tiles. Fails when the frame's camera is not held, or
+  // when the device film or the table cannot be laid out or allocated.
   [[nodiscard]] backend::Result<void> PrepareRender(
       const contract::product::FrameParameters& frame);
 
@@ -151,20 +152,22 @@ class ModuleDevice {
       const render::backend::guiding::GuidingField* UMBRA_NULLABLE field);
 
   // Traces the passes of `batch` of the small image of a learning phase,
-  // which the product prepared is, and copies the light samples of its paths
-  // into `samples` (backend/learning.h). Gives how many it kept, and what it
-  // counted.
+  // which the product prepared is, over the whole image, and copies the light
+  // samples of its paths into `samples` (backend/learning.h). Gives how many
+  // it kept, and what it counted.
   [[nodiscard]] backend::Result<LearnedBatch> Learn(
       const contract::film::PassBatch& batch,
       std::span<contract::pass::LightSample> samples);
 
-  // Renders the passes of `batch` in waves of paths, and waits for them
-  // once. The samples go into the device film of the product prepared.
-  // That device film already holds `rendered` passes. Gives the samples
-  // dropped as not finite, and the rays traced.
-  [[nodiscard]] backend::Result<RenderedBatch> RenderPasses(
-      const contract::film::PassBatch& batch,
-      base::quantity::PassCount rendered);
+  // Renders the passes `passes` of the pixels of `zone` in waves of paths,
+  // and waits for them once. The samples go into the device film of the
+  // product prepared. Gives the samples dropped as not finite, and the rays
+  // traced.
+  [[nodiscard]] backend::Result<RenderedStep> RenderStep(
+      contract::product::Zone zone, const contract::film::PassBatch& passes);
+
+  // Sets the device film of the product prepared to zero, and waits for it.
+  [[nodiscard]] backend::Result<void> ClearFilm();
 
   // Copies the device film of the product prepared into `film`, in host
   // memory, and waits for the copy.

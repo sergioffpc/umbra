@@ -144,35 +144,36 @@ product's samples per pixel are taken
 _Owner:_ `include/umbra/contract/pass/pass_counter.h`
 
 **Batch**:
-A batch is the consecutive sample passes that a GPU takes at once. The GPU
-renders them over the whole data window before it takes more. A batch holds as
-many passes as the GPU renders in about 100 ms. Between two batches, off the
-hot path, the GPU may copy its device film or stop
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). A CPU
-device takes no batches: its threads render image tiles in steps.
+A batch is the consecutive sample passes of the whole data window that a device
+takes at once from the pass counter, sized to last about 100 ms. CPU and GPU
+devices take no batches: they take zones, and render them in steps
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/pass/batch_size.h`
-_Avoid:_ image tile; step, which is the passes a CPU thread renders of one
-image tile at a time
+_Avoid:_ image tile; step, which is the passes a device renders of a zone or
+an image tile at a time
 
 **Image tile**:
 An image tile is a square of pixels of a product's data window. One thread of a
 CPU device renders an image tile through every pass of its block, in steps,
 then takes another. The image tiles of a window are numbered along the image
-tile order. In a run on CPU devices, the devices share the image tiles of a
-product, a zone each at a time; a GPU has no image tiles
+tile order. The devices share the image tiles of a product, a zone each at a
+time. A GPU renders all the image tiles of its zone at once
 (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ tile alone, which may be a texture tile or a UDIM tile; bucket; image
 tile for a batch
 
 **Step**:
-A step is the sample passes that a thread of a CPU device renders of one image
-tile at a time: 16, or fewer when the image tile's last pass comes first. A
-step ends at a multiple of 16. Between two steps the thread may pause while the
-device hands its film over, or give its image tile back when the run stops
+A step is the sample passes that a device renders at a time: a thread of a CPU
+device of one image tile, a GPU of every pixel of its zone. A step holds 16
+passes, or fewer when the last pass comes first, and ends at a multiple of 16.
+Between two steps the device may hand its film over, or stop when the run
+stops. A GPU waits once per step, and a step of a whole zone of a GPU fills one
+wave
 (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
-_Owner:_ `src/device/cpu/zone_render.h`
-_Avoid:_ batch, which is what a GPU takes
+_Owner:_ `include/umbra/contract/pass/pass_feed.h`
+_Avoid:_ batch, which is passes of the whole data window
 
 **Image tile order**:
 The image tile order is the path along which the image tiles of a data window
@@ -190,8 +191,9 @@ A zone is a run of a product's image tiles with consecutive numbers in its
 image tile order, so a patch of the image. The coordinator node hands out the
 work of a product as zones, each with a range of passes, and a film says which
 passes it holds in each zone. In a run on CPU devices, a zone holds 64 image
-tiles, and its block holds every pass left of it. In a run on GPUs, the one
-zone is the whole image
+tiles, and its block holds every pass left of it. In a run on GPUs, a zone
+holds 256 image tiles, so that 16 passes of its pixels fill a GPU's wave, and
+its blocks hold passes by rate
 (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ region, which is a region of a guiding field; bucket
@@ -216,8 +218,8 @@ _Owner:_ `include/umbra/base/core/single_source.h`
 **Wavefront path tracer**:
 The wavefront path tracer is umbra's integrator. It splits a path tracer into
 wavefront stages joined by path queues. Each wavefront stage processes a whole
-path queue at a time. A GPU device runs one wavefront over the whole data
-window. A CPU device runs one in each thread, over an image tile. The math of a
+path queue at a time. A GPU device runs one wavefront over the pixels of a
+zone. A CPU device runs one in each thread, over an image tile. The math of a
 path is the same code on both
 (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md,
 docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
@@ -541,8 +543,7 @@ The coordinator node hands it to one render node at once. In a run on GPUs, a
 block holds as many passes as the render node renders in its film interval,
 and the coordinator node measures that rate from the render node's partial
 films. In a run on CPU devices, a block holds every pass left of its zone. The
-render node's devices take their batches, or their image tiles, from its
-blocks. The render node asks for the next block before they run out
+render node's devices take their zones from its blocks. The render node asks for the next block before they run out
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/pass/blocks.h`

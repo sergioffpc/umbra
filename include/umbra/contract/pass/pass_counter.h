@@ -248,19 +248,18 @@ class PassCounter {
   // of ForEachBatch is. Called once, before any device takes a pass.
   void SetImage(product::Zone image) { image_ = image; }
 
-  // The next block for a device that renders each image tile through all
-  // its passes, as a CPU device does
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
-  // `image` is the zone of the product's whole image.
-  // - With a feed, the feed's next block (PassFeed::TakeBlock). It calls
-  //   `idle` before it waits.
-  // - Without one, the next zone of `image` (product::ZonesOf), with every
-  //   pass the counter hands out. A resumed counter with gaps gives each zone
-  //   once per missing range.
-  // An empty block once none is left, or once the counter is stopped.
-  [[nodiscard]] Block TakeBlock(product::Zone image, FeedIdle& idle);
+  // The next block of `image`, the product's whole image, for a CPU device or
+  // a GPU. With a feed, the feed's next block (PassFeed::TakeBlock), which
+  // calls `idle` before it waits. Without one, its next zone of `size` image
+  // tiles (product::ZonesOf), with every pass the counter hands out. A resumed
+  // counter with gaps gives each zone once per missing range. An empty block
+  // once none is left, or once the counter is stopped.
+  [[nodiscard]] Block TakeBlock(product::Zone image,
+                                base::quantity::ImageTileCount size,
+                                FeedIdle& idle);
   // The next block, as TakeBlock gives it, when one is at hand. Never waits.
-  [[nodiscard]] Block TryTakeBlock(product::Zone image);
+  [[nodiscard]] Block TryTakeBlock(product::Zone image,
+                                   base::quantity::ImageTileCount size);
 
   // Says that a device rendered the passes of `step`, some passes of some
   // image tiles of a block, of an image of `image_tiles`. Counts them into
@@ -279,7 +278,7 @@ class PassCounter {
     return IsStopped() || (feed_ != nullptr && feed_->IsStopping());
   }
 
-  // The loop every device renders a product with. It runs on the thread
+  // The loop of a device that takes batches. It runs on the thread
   // that drives the device, in the device's own memory, with the device's
   // own BatchSize, which lasts the run:
   //

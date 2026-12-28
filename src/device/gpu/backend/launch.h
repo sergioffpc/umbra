@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The parameters that every launch of a batch reads: the camera, where the
+// The parameters that every launch of a step reads: the camera, where the
 // tables of the scene and the frame's guiding field lie in the GPU's memory,
-// and which passes to render.
+// and which pixels and passes to render.
 // pipeline.h says what a launch is.
 //
 // A thread of a launch gets no arguments. It knows its own number, and it can
 // read one block of memory that all threads share, the launch parameters. The
-// host fills in the block once per batch, and writes it into the GPU's memory.
+// host fills in the block once per step, and writes it into the GPU's memory.
 // At each launch, OptiX copies it into the programs' constant memory. That is
 // memory which no thread can change while the launch runs, and which the GPU
-// reads fast. Every stage of the batch reads the same block. What changes from
+// reads fast. Every stage of the step reads the same block. What changes from
 // one stage to the next, the wave and its bounce, lies in the paths'
 // WaveControl (paths.h).
 //
@@ -32,6 +32,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/light/emitter.h"
 
@@ -79,8 +80,8 @@ struct EmitterAddresses {
   render::backend::light::SceneSphere scene;
 };
 
-// The parameters of the launches of a batch of sample passes over the whole
-// data window.
+// The parameters of the launches of a step: some sample passes of the pixels
+// of a zone.
 struct LaunchParams {
   // The camera model of the product's camera. It makes each sample's ray
   // (include/umbra/render/backend/camera/camera_rays.h).
@@ -134,15 +135,19 @@ struct LaunchParams {
   contract::film::FilmLayout layout;
   // The data window, which the device film covers.
   contract::product::PixelWindow window;
+  // The table of the product's image tiles, an ImageTileSpan each, in the
+  // image tile order (zone_pixels.h).
+  CUdeviceptr image_tiles = 0;
+  std::uint32_t image_tile_count = 0;
   // The frame's number in the run. The samples are drawn by it
   // (contract::product::FrameParameters).
   base::quantity::FrameIndex frame;
-  // The passes of the batch. Each pixel draws one sample per pass.
+  // The zone of the step, whose image tiles lie in `image_tiles`, and the
+  // pixels of those image tiles.
+  contract::product::Zone zone;
+  std::uint64_t zone_pixels = 0;
+  // The passes of the step. Each pixel of the zone draws one sample per pass.
   contract::film::PassBatch passes{};
-  // The passes the device film holds before the batch. When it is 0, every
-  // pixel's count is 0, whatever the count plane holds (see AccumulatePixel
-  // in include/umbra/render/backend/pixel/accumulation.h).
-  base::quantity::PassCount rendered;
   // The paths and their queues.
   PathArrays paths;
   // Where a learning render keeps its records and its light samples, or

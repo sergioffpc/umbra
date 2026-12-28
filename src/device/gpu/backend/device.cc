@@ -38,12 +38,13 @@
 //    GPU's memory (field.h), and count the bytes held again. The commit drops
 //    the field too, before it counts.
 // 4. PrepareRender. Make the product's camera model from the held camera. The
-//    renderer lays out the device film and fills in the launch's parameters,
-//    with the address of the guiding field.
-// 5. RenderPasses. Run the batch's waves over the data window, and wait once.
-//    Learn runs them too, keeping the paths' light samples, and copies the
-//    samples into host memory (learning.h).
+//    renderer lays out the device film, numbers the image tiles, and fills in
+//    the launch's parameters, with the address of the guiding field.
+// 5. RenderStep. Run the step's waves over the zone's pixels, and wait once.
+//    Learn runs the waves of a batch over every image tile, keeping the paths'
+//    light samples, and copies the samples into host memory (learning.h).
 // 6. CopyFilm. Copy the device film into host memory.
+// 7. ClearFilm. Set the device film to zero.
 //
 // Each commit rebuilds the IAS, and never refits it. Instances come and go, and
 // a refit cannot change how many records the IAS was built over.
@@ -81,7 +82,6 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
@@ -89,6 +89,7 @@
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/memory/held_prims.h"
@@ -391,7 +392,7 @@ Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
       !usable.has_value()) {
     return std::unexpected(usable.error());
   }
-  // The host thread sleeps while a batch renders, and leaves its core to the
+  // The host thread sleeps while a step renders, and leaves its core to the
   // CPU devices. A GPU whose waits cannot sleep still renders, and its host
   // thread spins while it waits.
   if (auto sleeps = base::bridge::cuda::SleepWhileWaiting(
@@ -685,11 +686,15 @@ Result<LearnedBatch> ModuleDevice::Learn(
       [&] { return renderer_.Learn(batch, samples, stream_.get()); });
 }
 
-Result<RenderedBatch> ModuleDevice::RenderPasses(
-    const contract::film::PassBatch& batch,
-    base::quantity::PassCount rendered) {
+Result<RenderedStep> ModuleDevice::RenderStep(
+    contract::product::Zone zone, const contract::film::PassBatch& passes) {
   return MakeCurrent().and_then(
-      [&] { return renderer_.RenderPasses(batch, rendered, stream_.get()); });
+      [&] { return renderer_.RenderStep(zone, passes, stream_.get()); });
+}
+
+Result<void> ModuleDevice::ClearFilm() {
+  return MakeCurrent().and_then(
+      [&] { return renderer_.ClearFilm(stream_.get()); });
 }
 
 Result<void> ModuleDevice::CopyFilm(std::span<float> film) {

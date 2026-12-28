@@ -49,6 +49,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -56,7 +57,10 @@
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
@@ -133,6 +137,69 @@ TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
   node.SendFilm(frame, 0, 2);
   EXPECT_EQ(node.Ask(frame), (Passes{2, 4}));
   node.SendFilm(frame, 2, 4);
+  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  ASSERT_TRUE(run.Result().has_value());
+}
+
+// A run on GPUs hands out zones of 256 image tiles, and a block holds the
+// passes of one zone that make as much work as the passes of the whole image
+// that the rule gives. The image is 32 × 16 image tiles, so 2 zones, each half
+// of it. A render node of 1 device gets:
+//
+// 1. With no rate yet, 1 pass of the whole image: 2 passes of the first zone.
+// 2. Its partial film brings those after 1 s, half of the image's 2 passes.
+//    That is 1 pass of the image per second, so with T = 1 s the next block
+//    holds 1 pass of the image, again 2 of a zone.
+// 3. Once the first zone has all its 4 passes, the next block is of the second
+//    zone.
+TEST_F(BlocksTest, AGpuBlockHoldsAsMuchWorkInAZoneAsInTheWholeImage) {
+  constexpr std::uint32_t kSamples = 4;
+  constexpr scripted::Resolution kImage{.width = 32 * 16, .height = 16 * 16};
+  auto stage = StageRender::Open(StageOf(kSamples, 1, kImage));
+  ASSERT_TRUE(stage.has_value()) << stage.error().message();
+  CoordinatorNodeRun run(*std::move(stage), 1);
+  FakeRenderNode node(run, 1);
+  node.SetPixels(std::size_t{kImage.width} * kImage.height);
+  ASSERT_TRUE(node.Join().has_value());
+  const std::uint32_t frame = node.AwaitFrame();
+  const auto zone = [](std::uint32_t first, std::uint32_t end) {
+    return contract::product::Zone{
+        .first = base::quantity::ImageTileIndex(first),
+        .end = base::quantity::ImageTileIndex(end),
+    };
+  };
+  const auto film = [&](contract::product::Zone of, std::uint32_t first,
+                        std::uint32_t end) {
+    node.SendZonesFilm(frame,
+                       contract::film::ZonePasses(
+                           of, contract::film::PassRanges{BatchOf(first, end)}),
+                       static_cast<float>(end));
+  };
+
+  network::protocol::PassBlock block = node.AskProduct(frame);
+  EXPECT_EQ(block.zone, zone(0, 256));
+  EXPECT_EQ(Passes(block.passes.first.Value(), block.passes.end.Value()),
+            (Passes{0, 2}));
+  run.clock().Advance(std::chrono::milliseconds(1000));
+  film(zone(0, 256), 0, 2);
+  block = node.AskProduct(frame);
+  EXPECT_EQ(block.zone, zone(0, 256));
+  EXPECT_EQ(Passes(block.passes.first.Value(), block.passes.end.Value()),
+            (Passes{2, 4}));
+  run.clock().Advance(std::chrono::milliseconds(1000));
+  film(zone(0, 256), 2, 4);
+  block = node.AskProduct(frame);
+  EXPECT_EQ(block.zone, zone(256, 512));
+  EXPECT_EQ(Passes(block.passes.first.Value(), block.passes.end.Value()),
+            (Passes{0, 2}));
+  run.clock().Advance(std::chrono::milliseconds(1000));
+  film(zone(256, 512), 0, 2);
+  block = node.AskProduct(frame);
+  EXPECT_EQ(block.zone, zone(256, 512));
+  EXPECT_EQ(Passes(block.passes.first.Value(), block.passes.end.Value()),
+            (Passes{2, 4}));
+  film(zone(256, 512), 2, 4);
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   ASSERT_TRUE(run.Result().has_value());

@@ -164,11 +164,21 @@ struct Zone {
 // image are many: a window of 1920 × 1080 pixels has 8160 image tiles, and 128
 // zones, which spread over the render nodes. A zone of 64 image tiles of 16 ×
 // 16 is a square of 128 × 128 pixels along the Hilbert path.
-inline constexpr base::quantity::ImageTileCount kZoneImageTiles(64);
+inline constexpr base::quantity::ImageTileCount kCpuZoneImageTiles(64);
 
-// The zones of `image` in order, each of kZoneImageTiles image tiles but the
-// last, which holds those left.
-[[nodiscard]] std::vector<Zone> ZonesOf(Zone image);
+// How many image tiles a zone of a GPU run holds, the last zone of an image
+// excepted. A GPU renders a zone in steps of 16 passes, and each step of all
+// the zone's pixels at once, as one wave of paths
+// (src/device/gpu/backend/paths.h). A wave holds 2²⁰ paths, and 16 passes of
+// 256 image tiles of 16 × 16 pixels are 16 × 256 × 256 = 2²⁰ samples. So a
+// step of a whole zone fills one wave. A window of 3840 × 2160 pixels has
+// 32,400 image tiles, and 127 zones.
+inline constexpr base::quantity::ImageTileCount kGpuZoneImageTiles(256);
+
+// The zones of `image` in order, each of `size` image tiles but the last,
+// which holds those left. `size` is at least 1.
+[[nodiscard]] std::vector<Zone> ZonesOf(Zone image,
+                                        base::quantity::ImageTileCount size);
 
 }  // namespace umbra::contract::product
 

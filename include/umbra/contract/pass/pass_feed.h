@@ -38,6 +38,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -73,6 +74,26 @@ struct Block {
                            passes.size().Value());
   }
 };
+
+// The passes a device renders of a block before it looks at what else it has
+// to do: whether the host asks for its film, and whether the run stops. A CPU
+// thread renders an image tile, and a GPU a whole zone, in steps of 16 passes
+// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The
+// sampler spreads its samples evenly over each group of 16 passes, so a step
+// holds whole groups. Each step is long enough that the checks between two
+// steps cost nothing next to it, and short enough that a copy of the film
+// waits little for it: 16 passes of an image tile of 16 × 16 pixels are 4,096
+// paths.
+inline constexpr base::quantity::PassCount kStepPasses(16);
+
+// The end of the step that starts at `pass`, of passes that end at `end`: the
+// multiple of kStepPasses after `pass`, or `end` when it comes first.
+[[nodiscard]] inline base::quantity::PassIndex StepEnd(
+    base::quantity::PassIndex pass, base::quantity::PassIndex end) {
+  const std::uint32_t step = kStepPasses.Value();
+  const std::uint32_t next = ((pass.Value() / step) + 1) * step;
+  return std::min(base::quantity::PassIndex(next), end);
+}
 
 // What a device does just before its feed makes it wait for passes. See
 // PassFeed::TakeOrIdle.
