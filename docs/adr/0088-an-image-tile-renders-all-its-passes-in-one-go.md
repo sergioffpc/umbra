@@ -443,6 +443,21 @@ tiles on demand.
   surface directly, and the bounces that the field takes from the material find
   less. Guiding is on unless a stage turns it off, and these figures leave that
   default to be decided.
+- **#1460 found where the time and the noise went, and fixed it.** Russian
+  roulette judged a guided bounce by a β that the mix's large density makes
+  small, and ended most of the paths that the field sent toward the light. The
+  reader summed one lobe at a time, and turned every lobe toward the point again
+  for each density. The field drew many of its directions into the surface. Now
+  roulette judges a guided bounce by its material's own β, a region turns its
+  lobes once and sums eight at a time, and a guided bounce draws from the field
+  times the cosine. Measured again on a shared machine, at 4K but for the
+  island scene, at 1920 × 804:
+
+  | scene                          | noise of a pass | time of a pass | noise at equal time, 64 / 256 / 1024 passes |
+  | ------------------------------ | --------------- | -------------- | ------------------------------------------- |
+  | the sunlit room of examples/   | 70% less        | 1.76 times     | 42% / 46% / 47% less                        |
+  | ALab                           | 29% less        | 1.10 times     | 19% / 21% / 22% less                        |
+  | the island scene, sunlit       | 1% more         | 1.01 times     | 8% / 4% / 3% more                           |
 - **A larger learning phase lowers the noise of a pass a little.** In the room,
   16 times the samples lower it by 2% more, and take a minute and 12 GiB on the
   coordinator node, which holds 60 to 155 bytes for each sample of a round. In

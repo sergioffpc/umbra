@@ -821,9 +821,11 @@ one step, a **wavefront stage**, before the next:
    compute how much of its light the surface sends on. Then draw the direction
    in which the path goes on, unless Russian roulette ends it, a random draw
    that stops paths of little light. On a CPU device that holds a guiding
-   field, half of these directions come from the field and half from the
-   material, and both the light and the direction are weighed by the density
-   of that mix (`include/umbra/render/backend/integrator/guided_bsdf.h`).
+   field, half of these directions come from the field, times the cosine with
+   the surface's normal, and half from the material. Both the light and the
+   direction are weighed by the density of that mix, and roulette judges the
+   path by the light that the material alone would give it
+   (`include/umbra/render/backend/integrator/guided_bsdf.h`).
 4. *Shadow*: add the light chosen in stage 3 where nothing stands between the
    surface and the light.
 5. *Gather*: add each path's sample to its pixel: its light, and what its

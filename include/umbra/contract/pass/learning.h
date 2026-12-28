@@ -108,9 +108,10 @@ using StepCount = base::quantity::Count<Guidance>;
 // node of the frame, so a share would cost more the more render nodes a frame
 // has. And a field learns most of what it can from few samples. In the sunlit
 // room of examples/ at 4K, these numbers trace 19 million samples in 4 s, half
-// of it training, and the field lowers the noise of a pass by 11%. 16 times as
-// many samples lower it by 2% more, take a minute, and hold 12 GiB on the
-// coordinator node.
+// of it training, and the field lowers the noise of a pass by 70%. 16 times as
+// many samples take a minute, and hold 12 GiB on the coordinator node. In a
+// sunlit scene of foliage, 4 times as many samples lower the noise of a pass
+// by 2% more.
 
 // The rounds of a learning phase. A round is guided by the field of the round
 // before it, so a round finds light that the one before it found rarely. Each
