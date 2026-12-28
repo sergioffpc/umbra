@@ -33,6 +33,7 @@ umbra_add_test(
   direct_light_test.cc
   guided_bsdf_test.cc
   indirect_light_test.cc
+  light_samples_test.cc
   path_throughput_test.cc
   pixel_sums_test.cc
   reciprocity_test.cc
@@ -43,6 +44,7 @@ umbra_add_test(
   base::math
   base::quantity
   contract::film
+  contract::pass
   contract::prim
   render::backend::camera
   render::backend::density

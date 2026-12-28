@@ -45,8 +45,8 @@ through these steps, in its own way
 The module is header-only and single-source. Clang compiles it into the CPU
 devices, and nvcc into the GPU devices' kernels. It is the one rendering module
 that depends on the others: `sampler`, `density`, `spectrum`, `camera`,
-`pixel`, `light`, `material` and `guiding`. It also depends on `film`, `product`,
-`colorimetry`, `math`, `quantity` and `core`. The device backends depend on it.
+`pixel`, `light`, `material` and `guiding`. It also depends on `film`,
+`pass`, `product`, `colorimetry`, `math`, `quantity` and `core`. The device backends depend on it.
 They supply the trace of a ray: Embree on a CPU, and OptiX on a GPU. See
 `docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`.
 
@@ -95,6 +95,10 @@ Public headers (`include/umbra/render/backend/integrator/`):
 - `light_met.h`: the light that a path's own ray meets. `EscapedLight` is the
   light of the infinite emitters, which a ray sees when it leaves the scene.
   `EmitterLight` is the light of an emitter's shape that a ray meets.
+- `light_samples.h`: how the bounces of a path give the light samples of a
+  learning phase. This file owns the bounce record. `RecordOf` keeps a bounce,
+  and `LightSampleOf` turns a record into a light sample once the path has
+  ended.
 - `pixel_sums.h`: `PixelSums` adds up the samples of one pixel. `PathSampleOf`
   makes each `PathSample` from the light that a path found. A sample that is
   not finite is dropped whole, and counted. `PixelSums` gives the mean of the

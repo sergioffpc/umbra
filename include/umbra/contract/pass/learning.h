@@ -57,13 +57,13 @@
 
 #pragma once
 
-#include <cmath>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/index.h"
@@ -174,17 +174,19 @@ inline constexpr float kUnitTolerance = 1e-3F;
 // Whether `sample` keeps the rules of LightSample: every number finite but
 // the distance, the light at least 0, the density above 0, the distance above
 // 0, and the direction of unit length within kUnitTolerance. A device calls
-// it on the hot path.
-[[nodiscard]] inline bool IsLightSample(const LightSample& sample)
-    UMBRA_NONBLOCKING {
-  const float distance = sample.distance.Value();
-  const float squared = base::math::Dot(sample.direction, sample.direction);
+// it on the hot path. It is single-source
+// (include/umbra/base/core/single_source.h). A NaN fails every comparison, so
+// a distance that is NaN is not above 0.
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsLightSample(
+    const LightSample& sample) UMBRA_NONBLOCKING {
+  const float off_unit =
+      base::math::Dot(sample.direction, sample.direction) - 1.0F;
   return base::math::IsFinite(sample.position) &&
          base::math::IsFinite(sample.direction) &&
-         std::abs(squared - 1.0F) <= kUnitTolerance &&
-         std::isfinite(sample.light) && sample.light >= 0.0F &&
-         std::isfinite(sample.density) && sample.density > 0.0F &&
-         !std::isnan(distance) && distance > 0.0F;
+         off_unit >= -kUnitTolerance && off_unit <= kUnitTolerance &&
+         base::math::IsFinite(sample.light) && sample.light >= 0.0F &&
+         base::math::IsFinite(sample.density) && sample.density > 0.0F &&
+         sample.distance.Value() > 0.0F;
 }
 
 // The small image that a learning phase traces of a product's `image`: one

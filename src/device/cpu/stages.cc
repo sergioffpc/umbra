@@ -75,11 +75,11 @@
 #include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
-#include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
 #include "umbra/render/backend/integrator/light_met.h"
+#include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/integrator/pixel_sums.h"
 #include "umbra/render/backend/integrator/surface_met.h"
@@ -323,21 +323,10 @@ void KeepBounce(BounceRecords* UMBRA_NULLABLE records, const PathBuffer& paths,
     return;
   }
   const Ray& ray = At(paths.rays, path);
-  const float density = At(paths.scatterings, path)
-                            .density.Visit(
-                                [](const auto& drawn) [[clang::nonblocking]] {
-                                  return drawn.Mean().Value();
-                                },
-                                [](render::backend::density::Delta /*delta*/)
-                                    [[clang::nonblocking]] { return 0.0F; });
-  At(At(records->bounces, path), bounces) = {
-      .position = ray.origin,
-      .direction = ray.direction,
-      .density = density,
-      .distance = {},
-      .throughput = At(paths.throughputs, path),
-      .light = {},
-  };
+  At(At(records->bounces, path), bounces) =
+      render::backend::integrator::RecordOf(ray.origin, ray.direction,
+                                            At(paths.scatterings, path),
+                                            At(paths.throughputs, path));
   At(records->recorded, path) = static_cast<std::uint8_t>(bounces + 1);
 }
 
@@ -357,27 +346,6 @@ void KeepLight(BounceRecords* UMBRA_NULLABLE records, const PathBuffer& paths,
   }
 }
 
-// The light that came back along the direction of `record`, in a path whose
-// light ended as `light`: the mean over the wavelengths whose throughput is
-// above 0 of what the path gained after the record, over that throughput. It
-// is not finite when no wavelength counts.
-float LightAfter(const BounceRecord& record,
-                 const render::backend::spectrum::SampledSpectrum& light)
-    [[clang::nonblocking]] {
-  float sum = 0.0F;
-  float counted = 0.0F;
-  for (std::size_t lane = 0; lane < light.Lanes().size(); ++lane) {
-    const float throughput = record.throughput.Lanes().at(lane);
-    if (throughput > 0.0F) {
-      sum +=
-          (light.Lanes().at(lane) - record.light.Lanes().at(lane)) / throughput;
-      counted += 1.0F;
-    }
-  }
-  return counted > 0.0F ? std::max(sum / counted, 0.0F)
-                        : std::numeric_limits<float>::quiet_NaN();
-}
-
 // Turns the records of `path`, whose light ended as `light`, into light
 // samples, after the `kept` samples of the wave. A record whose numbers break
 // the rules of a light sample gives none. Returns the samples of the wave
@@ -386,19 +354,15 @@ std::size_t KeepSamplesOf(
     BounceRecords& records, std::uint32_t path,
     const render::backend::spectrum::SampledSpectrum& light, std::size_t kept)
     [[clang::nonblocking]] {
-  const std::span<const BounceRecord> bounces =
-      std::span<const BounceRecord>(At(records.bounces, path))
+  const std::span<const render::backend::integrator::BounceRecord> bounces =
+      std::span<const render::backend::integrator::BounceRecord>(
+          At(records.bounces, path))
           .first(At(records.recorded, path));
-  for (const BounceRecord& record : bounces) {
-    const contract::pass::LightSample sample{
-        .position = record.position,
-        .direction = record.direction,
-        .light = LightAfter(record, light),
-        .density = record.density,
-        .distance = record.distance,
-    };
-    if (contract::pass::IsLightSample(sample)) {
-      At(records.samples, kept) = sample;
+  for (const render::backend::integrator::BounceRecord& record : bounces) {
+    const std::optional<contract::pass::LightSample> sample =
+        render::backend::integrator::LightSampleOf(record, light);
+    if (sample.has_value()) {
+      At(records.samples, kept) = *sample;
       ++kept;
     }
   }

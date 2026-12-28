@@ -1187,6 +1187,13 @@ bounce was, the direction it went in, the light that came back from there, the
 density it was drawn with, and how far the light came from.
 _Owner:_ `include/umbra/contract/pass/learning.h`
 
+**Bounce record**:
+A bounce record is what a path of a learning phase keeps of one of its first
+bounces until it ends: where the bounce was, the direction it drew, the density
+of that direction, the path throughput after it, the path's light so far, and
+how far the next ray went. Once the path ends, each record gives a light sample.
+_Owner:_ `include/umbra/render/backend/integrator/light_samples.h`
+
 **Own render node**:
 The own render node is the render node that `umbra render` starts on the
 coordinator node's machine. It joins marked as such, and it alone traces a

@@ -13,6 +13,7 @@ umbra_add_module(
   base::math
   base::quantity
   contract::film
+  contract::pass
   contract::product
   render::backend::camera
   render::backend::density
