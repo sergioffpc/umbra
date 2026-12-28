@@ -26,6 +26,7 @@
 
 #include <optix.h>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -413,24 +414,13 @@ template <typename Space>
 __device__ base::math::Transformf<Space, World> ObjectToWorld() {
   float rows[12];
   optixGetObjectToWorldTransformMatrix(rows);
-  return base::math::Transformf<Space, World>::FromRows({
-      rows[0],
-      rows[4],
-      rows[8],
-      0.0F,  //
-      rows[1],
-      rows[5],
-      rows[9],
-      0.0F,  //
-      rows[2],
-      rows[6],
-      rows[10],
-      0.0F,  //
-      rows[3],
-      rows[7],
-      rows[11],
-      1.0F,
-  });
+  const std::array<float, 16> numbers{
+      rows[0], rows[4], rows[8],  0.0F,  //
+      rows[1], rows[5], rows[9],  0.0F,  //
+      rows[2], rows[6], rows[10], 0.0F,  //
+      rows[3], rows[7], rows[11], 1.0F,
+  };
+  return base::math::Transformf<Space, World>::FromRows(numbers);
 }
 
 // The world's direction of the current ray.
