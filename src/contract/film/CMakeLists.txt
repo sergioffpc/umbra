@@ -9,6 +9,7 @@ umbra_add_module(
   host_film.cc
   pass_ranges.cc
   product_film.cc
+  zone_passes.cc
   DEPENDS
   base::core
   base::identity

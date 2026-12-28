@@ -36,7 +36,11 @@ concepts in full:
   How a device takes its samples into the film is in
   `include/umbra/render/backend/pixel/accumulation.h`.
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted ranges with
-  gaps between them. A checkpoint keeps them with each film.
+  gaps between them.
+- `zone_passes.h`: `ZonePasses`, the passes a film holds in each zone of its
+  image. `CanJoin` says whether two films may be joined, and `LeastPasses`
+  the fewest passes that an image tile holds. A partial film, the product film
+  and a checkpoint carry them.
 - `host_film.h`: the copy of a device film in host memory, and the merge.
   - `HostFilm` is the copy. A lock guards it, and its count of passes is read
     without the lock.

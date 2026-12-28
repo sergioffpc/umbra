@@ -10,6 +10,10 @@
 // grids of docs/adr/0088 are the expected numbers of each order. A Hilbert
 // path also steps from each image tile to one that shares a side with it, on
 // every window up to 40 × 40 image tiles.
+//
+// A zone is checked against image tiles counted by hand: the whole image of
+// 1920 × 1080 pixels is 120 × 68 image tiles, and two zones overlap only when
+// they share an image tile.
 
 #include "umbra/contract/product/image_tiles.h"
 
@@ -182,6 +186,33 @@ TEST(NumberImageTilesTest, StepsToANeighborInHilbertOrder) {
       }
     }
   }
+}
+
+// The whole image is one zone of every image tile, from 0: 120 × 68 of them
+// for 1920 × 1080 pixels, whose last row is cut. A window that starts away
+// from (0, 0) counts its own image tiles, and an empty one has none.
+TEST(ZoneTest, TheWholeImageHoldsEveryImageTile) {
+  const Zone whole = WholeImageOf(WindowOf(1920, 1080));
+  EXPECT_EQ(whole.first, base::quantity::ImageTileIndex(0));
+  EXPECT_EQ(whole.end, base::quantity::ImageTileIndex(120 * 68));
+  EXPECT_EQ(whole.size(), base::quantity::ImageTileCount(8160));
+  EXPECT_EQ(ImageTilesIn({.first = {8, 8}, .end = {40, 24}}),
+            base::quantity::ImageTileCount(2));
+  EXPECT_TRUE(WholeImageOf(WindowOf(0, 1080)).IsEmpty());
+}
+
+// Two zones overlap when they share an image tile. Zones that touch, an empty
+// zone, and zones far apart do not.
+TEST(ZoneTest, IsOverlappingWhenAnImageTileIsShared) {
+  const auto zone = [](std::uint32_t first, std::uint32_t end) {
+    return Zone{.first = base::quantity::ImageTileIndex(first),
+                .end = base::quantity::ImageTileIndex(end)};
+  };
+  EXPECT_TRUE(IsOverlapping(zone(0, 8), zone(7, 9)));
+  EXPECT_TRUE(IsOverlapping(zone(2, 3), zone(0, 8)));
+  EXPECT_FALSE(IsOverlapping(zone(0, 8), zone(8, 16)));
+  EXPECT_FALSE(IsOverlapping(zone(0, 8), zone(4, 4)));
+  EXPECT_FALSE(IsOverlapping(zone(20, 30), zone(0, 8)));
 }
 
 }  // namespace

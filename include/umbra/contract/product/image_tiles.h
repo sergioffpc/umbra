@@ -53,6 +53,23 @@
 // The image is the same in every order, up to the rounding of floats. Only the
 // time and the reads change. include/umbra/contract/product/settings_products.h
 // reads the setting.
+//
+// Zones. The coordinator node hands out the work of a product as zones, each
+// with a range of passes (include/umbra/contract/pass/blocks.h). A zone is a
+// run of image tiles with consecutive numbers, [first, end). Along the path,
+// consecutive image tiles lie side by side, so a zone is one patch of the
+// image, and its textures are those of that patch. On a window of 4 × 4 image
+// tiles in hilbert order, the zone [4, 8) is the patch of the numbers 5 to 8
+// above, in its bottom left corner:
+//
+//    ·  ·  ·  ·
+//    ·  ·  ·  ·
+//    5  8  ·  ·
+//    6  7  ·  ·
+//
+// The coordinator node numbers the image tiles of every product with
+// kImageTileSize, whatever image tiles a device renders. The zone of the whole
+// image holds every image tile, from 0.
 
 #pragma once
 
@@ -63,6 +80,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -108,6 +126,36 @@ inline constexpr std::string_view kImageTileOrderName = "umbra:imageTileOrder";
     const PixelWindow& window,
     base::math::Vector2i<base::math::Raster> image_tile_size,
     ImageTileOrder order);
+
+// A zone: the image tiles numbered first to end, end excluded (see the file's
+// description).
+struct Zone {
+  // The zone's first image tile.
+  base::quantity::ImageTileIndex first;
+  // The image tile after its last.
+  base::quantity::ImageTileIndex end;
+
+  // Whether the zone holds no image tile.
+  [[nodiscard]] bool IsEmpty() const { return end <= first; }
+  // The image tiles the zone holds.
+  [[nodiscard]] base::quantity::ImageTileCount size() const {
+    return IsEmpty() ? base::quantity::ImageTileCount() : end - first;
+  }
+
+  [[nodiscard]] friend bool operator==(Zone left, Zone right) = default;
+};
+
+// Whether `one` and `other` share an image tile.
+[[nodiscard]] bool IsOverlapping(Zone one, Zone other);
+
+// How many image tiles of kImageTileSize cover `window`. The last column and
+// the last row count, cut or not. A window without pixels has none.
+[[nodiscard]] base::quantity::ImageTileCount ImageTilesIn(
+    const PixelWindow& window);
+
+// The zone of the whole image of `window`: each of its image tiles of
+// kImageTileSize, from 0.
+[[nodiscard]] Zone WholeImageOf(const PixelWindow& window);
 
 }  // namespace umbra::contract::product
 

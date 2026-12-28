@@ -8,6 +8,7 @@ umbra_add_test(
   film_layout_test.cc
   host_film_test.cc
   product_film_test.cc
+  zone_passes_test.cc
   DEPENDS
   base::core
   base::identity

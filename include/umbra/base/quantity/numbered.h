@@ -126,6 +126,14 @@ struct Pixel {
   using Rep = std::uint64_t;
 };
 
+// Is the tag of the image tiles of a data window: the squares of pixels that
+// a CPU thread renders, numbered along the product's image tile order
+// (include/umbra/contract/product/image_tiles.h). Image tile 0 is the first of
+// the path.
+struct ImageTile {
+  using Rep = std::uint32_t;
+};
+
 // Is the tag of the channels of a render var: the floats of its value at
 // one pixel. A depth has 1, a color 3 and a color with its alpha 4
 // (include/umbra/contract/product/render_vars.h).
@@ -168,6 +176,10 @@ using SampleTotal = Count<SummedSample>;
 using PixelIndex = Index<Pixel>;
 // How many pixels there are.
 using PixelCount = Count<Pixel>;
+// An image tile's number in its product's image tile order.
+using ImageTileIndex = Index<ImageTile>;
+// How many image tiles there are.
+using ImageTileCount = Count<ImageTile>;
 // How many channels there are.
 using ChannelCount = Count<Channel>;
 // How many TCP segments there are.

@@ -173,6 +173,15 @@ run. The image is the same in every order, up to rounding
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ tile order, bucket order, scan order
 
+**Zone**:
+A zone is a run of a product's image tiles with consecutive numbers in its
+image tile order, so a patch of the image. The coordinator node hands out the
+work of a product as zones, each with a range of passes, and a film says which
+passes it holds in each zone. In a run, every zone is still the whole image
+(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+_Owner:_ `include/umbra/contract/product/image_tiles.h`
+_Avoid:_ region, which is a region of a guiding field; bucket
+
 **Texture tile**:
 A texture tile is a block of neighboring texels that a texture cache reads from
 the texture's file at once. A GPU has no texture cache, so it has no texture
@@ -331,6 +340,12 @@ disjoint, half-open ranges of pass numbers, written with the means. So a merge
 of films copied while the devices render knows exactly the passes it holds.
 _Owner:_ `include/umbra/contract/film/pass_ranges.h`
 _Avoid:_ pass count, for which passes
+
+**Zone passes**:
+Zone passes say which sample passes a film holds in each zone of its image: a
+zone, and the pass ranges of that zone. No two zones of one set share an image
+tile. Two films may be joined when no pixel would hold a pass twice.
+_Owner:_ `include/umbra/contract/film/zone_passes.h`
 
 **Display**:
 The display shows the render products while they render: tev, with

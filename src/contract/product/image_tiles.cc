@@ -66,6 +66,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
 
 namespace umbra::contract::product {
@@ -438,6 +439,29 @@ std::vector<PixelWindow> NumberImageTiles(
     image_tiles.push_back(ImageTileAt(window, image_tile_size, cell));
   }
   return image_tiles;
+}
+
+bool IsOverlapping(Zone one, Zone other) {
+  return !one.IsEmpty() && !other.IsEmpty() && one.first < other.end &&
+         other.first < one.end;
+}
+
+base::quantity::ImageTileCount ImageTilesIn(const PixelWindow& window) {
+  const std::int32_t columns =
+      ImageTilesAcross(window.width(), kImageTileSize.x());
+  const std::int32_t rows =
+      ImageTilesAcross(window.height(), kImageTileSize.y());
+  // An image of 65,536 × 65,536 pixels has 2²⁴ image tiles of 16 × 16, far
+  // below the 2³² that 32 bits count.
+  return base::quantity::ImageTileCount(static_cast<std::uint32_t>(
+      static_cast<std::int64_t>(columns) * static_cast<std::int64_t>(rows)));
+}
+
+Zone WholeImageOf(const PixelWindow& window) {
+  return {
+      .first = base::quantity::ImageTileIndex(0),
+      .end = base::quantity::ImageTileIndex(0) + ImageTilesIn(window),
+  };
 }
 
 }  // namespace umbra::contract::product
