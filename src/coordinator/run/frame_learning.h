@@ -31,9 +31,11 @@
 //
 // The phase fails, and the run with it, when the own render node is lost or
 // leaves before the field is trained, when none of its devices has room for
-// the frame, or when the training fails inside Open PGL. A run that suspends
-// or cancels stops the phase, which is no failure. A phase whose samples carry
-// no light renders the frame unguided: there is nothing to guide toward.
+// the frame, or when Open PGL refuses or fails a training, in any round. A run
+// that suspends or cancels stops the phase, which is no failure. A phase
+// whose first round's samples carry no light renders the frame unguided:
+// there is nothing to guide toward. A later round whose samples carry no
+// light teaches nothing, and leaves the field of the rounds before.
 
 #pragma once
 
@@ -78,10 +80,10 @@ namespace umbra::coordinator::run {
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
 // Whether a frame whose umbra:pathGuiding is `guiding` is guided in the run
-// of `request`, or why not: it is guided when it renders on CPUs, and has the
-// coordinator node's own render node to learn on. A run on GPUs renders
-// unguided. kGuided says that it learns; whether it is guided in the end
-// depends on its learning phase.
+// of `request`, or why not: it is guided when it has the coordinator node's
+// own render node to learn on, whichever kind of device the run uses.
+// kGuided says that it learns; whether it is guided in the end depends on its
+// learning phase.
 [[nodiscard]] GuidingOutcome GuidingOf(const RunRequest& request,
                                        contract::product::PathGuiding guiding);
 

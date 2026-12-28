@@ -164,7 +164,8 @@ scene through the same camera, and keeps the samples of its bounces:
   kind. Training stays on the CPU.
 - **A failed learning phase ends the run with an error.** It fails
   when the own render node is lost before the field is trained, when none of its
-  devices has room for the frame, or when Open PGL fails to train. The frame does
+  devices has room for the frame, or when Open PGL refuses or fails to train, in
+  any round. The frame does
   not fall back to rendering unguided: a frame of a shot that renders unguided
   has other noise than its neighbors, which a viewer sees as flicker. The
   checkpoints of the frames before stay, so the run resumes at that frame.
@@ -172,7 +173,10 @@ scene through the same camera, and keeps the samples of its bounces:
   stops, and the run suspends or cancels as it does in the middle of a frame.
   Nothing of the phase goes into a checkpoint: a resumed frame learns again.
 - **Samples that carry no light render the frame unguided**, with a warning. There
-  is nothing to guide toward, as in a scene with no light.
+  is nothing to guide toward, as in a scene with no light. The coordinator
+  decides it from the samples themselves: none carries light. A later round whose
+  samples carry no light teaches nothing, and the field of the rounds before
+  stays.
 
 A field that learned badly gives more noise, and never a wrong image: each bounce
 is divided by the density it was drawn with.

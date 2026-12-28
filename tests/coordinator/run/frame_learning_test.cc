@@ -11,7 +11,9 @@
 //
 // - The own render node traces four rounds, and every render node gets the
 //   field before any pass. A render node that joins later gets it too.
-// - Samples with no light render the frame unguided.
+// - Samples with no light render the frame unguided, and a later round
+//   with no light keeps the field of the rounds before. A training that
+//   fails for any other cause, in any round, fails the run.
 // - Losing the own render node while it learns fails the run; a suspend or a
 //   cancel does not.
 // - Only a CPU run with a render node of its own is guided.
@@ -26,6 +28,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -39,6 +42,7 @@
 #include "product_frame_state.h"
 #include "stage_render.h"
 #include "umbra/base/bridge/openpgl/field.h"
+#include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
@@ -331,6 +335,99 @@ TEST_F(FrameLearningTest, SamplesWithNoLightRenderTheFrameUnguided) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->frames.size(), 1U);
   EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kNoLight);
+}
+
+// FloorSamples(1.0F), but for one sample whose light over its density is
+// larger than any float: a light sample by its rules, which Open PGL cannot
+// train on.
+std::vector<LightSample> UntrainableSamples() {
+  std::vector<LightSample> samples = FloorSamples(1.0F);
+  samples.front().light = 3e38F;
+  samples.front().density = 1e-3F;
+  return samples;
+}
+
+// Whether `figures`, the result of a run, is the failure of frame 0's
+// learning phase.
+bool IsLearningFailure(
+    const std::expected<RunFigures, base::core::Error>& figures) {
+  return !figures.has_value() &&
+         figures.error().message().find(
+             "the learning phase of frame 0 failed") != std::string::npos;
+}
+
+// Samples that carry light, but that Open PGL refuses, fail the run: only
+// samples with no light at all render the frame unguided.
+TEST_F(FrameLearningTest, ATrainingThatFailsOnSamplesWithLightFailsTheRun) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+
+  own.SendSamples(0, 0, UntrainableSamples());
+
+  const auto figures = run.Result();
+  EXPECT_TRUE(IsLearningFailure(figures))
+      << (figures.has_value() ? "the run succeeded"
+                              : figures.error().message());
+}
+
+// A round after the first whose training fails fails the run too: the frame
+// does not render with the field of the rounds before, nor unguided.
+TEST_F(FrameLearningTest, ALaterRoundThatFailsToTrainFailsTheRun) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+  own.SendSamples(0, 0, FloorSamples(1.0F));
+  const auto learning = own.AwaitField();
+  ASSERT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+
+  own.SendSamples(0, 1, UntrainableSamples());
+
+  const auto figures = run.Result();
+  EXPECT_TRUE(IsLearningFailure(figures))
+      << (figures.has_value() ? "the run succeeded"
+                              : figures.error().message());
+}
+
+// A round after the first whose samples carry no light has nothing to add:
+// the field of the rounds before goes on, and the frame renders guided.
+TEST_F(FrameLearningTest,
+       ALaterRoundWithNoLightKeepsTheFieldOfTheRoundsBefore) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+  own.SendSamples(0, 0, FloorSamples(1.0F));
+  const auto learning = own.AwaitField();
+  ASSERT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning);
+  for (std::uint32_t round = 1; round < contract::pass::kLearningRounds.Value();
+       ++round) {
+    ASSERT_TRUE(own.AwaitLearn().has_value());
+    own.SendSamples(0, round, FloorSamples(0.0F));
+    if (round + 1 < contract::pass::kLearningRounds.Value()) {
+      ASSERT_TRUE(own.AwaitField().has_value());
+    }
+  }
+
+  const auto field = own.AwaitField();
+
+  ASSERT_TRUE(field.has_value());
+  EXPECT_EQ(field->use, FieldUse::kRendering);
+  EXPECT_EQ(field->bytes, learning->bytes);
+  RenderEveryPass(own, 2);
+  EXPECT_TRUE(EndsOn(own));
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kGuided);
 }
 
 // The own render node lost while it learns fails the run, naming the frame:

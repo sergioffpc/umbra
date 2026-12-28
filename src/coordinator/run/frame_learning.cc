@@ -103,12 +103,26 @@ base::math::Boxf<base::math::World> BoundsOf(
   return {bounds.Min() - reach, bounds.Max() + reach};
 }
 
+// Whether some sample of `samples` carries light.
+bool HasLight(std::span<const openpgl::Sample> samples) {
+  return std::ranges::any_of(
+      samples, [](const openpgl::Sample& sample) { return sample.light > 0; });
+}
+
 // Trains `field` on `samples`, making it first, inside the box of the
-// samples (BoundsOf), when it holds none. Returns the field's bytes. Fails as
-// the bridge's Field::Create, Train or Export fail.
+// samples (BoundsOf), when it holds none. Returns the field's bytes.
+//
+// Samples that carry no light, or none at all, teach nothing. Before any
+// field, the bytes are empty then: the frame renders unguided. After a round
+// that trained one, the field stays as it was, and its bytes are those of the
+// rounds before. Every other refusal of the bridge's Field::Create, Train or
+// Export is a failure.
 std::expected<std::vector<std::byte>, Error> TrainField(
     std::optional<openpgl::Field>& field,
     std::span<const openpgl::Sample> samples) {
+  if (!HasLight(samples)) {
+    return field.has_value() ? field->Export() : std::vector<std::byte>();
+  }
   if (!field.has_value()) {
     auto made = openpgl::Field::Create(BoundsOf(samples));
     if (!made.has_value()) {
@@ -401,18 +415,17 @@ Released FrameLearning::Trained(Training training, Members& members) {
   report_.train += training.time;
   auto& trained = training.field;
   if (!trained.has_value()) {
-    // The samples were checked as they came, so the bridge refuses them only
-    // when there are none, or none carries light: nothing to guide toward.
-    if (trained.error().code() != ErrorCode::kInvalidArgument) {
-      Fail(Error(trained.error().code(),
-                 std::format("the field did not train: {}",
-                             trained.error().message())));
-      return Released::kNo;
-    }
+    Fail(Error(
+        trained.error().code(),
+        std::format("the field did not train: {}", trained.error().message())));
+    return Released::kNo;
+  }
+  if (trained->empty()) {
+    // No sample so far carries light: nothing to guide toward (TrainField).
     UMBRA_LOG_WARNING(kCluster,
                       "Frame {} renders unguided: its learning phase found no "
-                      "light ({})",
-                      frame_, trained.error().message());
+                      "light",
+                      frame_);
     report_.outcome = GuidingOutcome::kNoLight;
     Release(members, {});
     return Released::kYes;
