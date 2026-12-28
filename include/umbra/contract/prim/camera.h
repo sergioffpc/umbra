@@ -78,7 +78,7 @@ struct Camera {
   // (include/umbra/render/frontend/delegate/camera_prim.h). With their defaults
   // it is 1. One of them is an f-number of its own, exposure:fStop. It is not
   // f_stop, so a pinhole has an exposure too.
-  // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
 

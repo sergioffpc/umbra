@@ -304,7 +304,7 @@ COMPONENTS = (
     Component(
         "C++ lint rules",
         {Check.LINT_CPP: Scope.EVERY},
-        (".clang-tidy", ".clang-format", "checks/queries/"),
+        (".clang-tidy", ".clang-format"),
     ),
     Component(
         "fuzz targets",

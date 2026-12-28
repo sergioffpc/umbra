@@ -899,7 +899,7 @@ def lint(options: Options) -> list[Step]:
        file, CLAUDE.md against what it copies, the current branch name, and
        the commit messages since develop.
     2. The formatting check.
-    3. clang-tidy, the clang-query rules, pylint, actionlint and the Python
+    3. clang-tidy with umbra's rules, pylint, actionlint and the Python
        embedded in the workflows (checks/lint.py). They lint every file, or
        with --since the files changed since that commit and what they
        affect.
@@ -919,9 +919,8 @@ def lint_cpp(options: Options) -> list[Step]:
     1. The file validators, on every tracked file of the kind cpp (see
        checks.sources.kind_of).
     2. clang-format's check.
-    3. clang-tidy and the clang-query rules, on every translation unit, or
-       with --since on those that the files changed since that commit
-       affect.
+    3. clang-tidy with umbra's rules, on every translation unit, or with
+       --since on those that the files changed since that commit affect.
     4. The check that every C++ file opens with a description block.
 
     With --json, the steps run inside a Findings.
@@ -2328,7 +2327,7 @@ LINT = Command(
                 "The validators are the file validators on every tracked file,"
                 " CLAUDE.md against what it copies, the current branch name"
                 " and the commit messages since develop; the static analysis is"
-                " clang-tidy, the clang-query rules, pylint, actionlint and the"
+                " clang-tidy with umbra's rules, pylint, actionlint and the"
                 " embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
@@ -2376,15 +2375,15 @@ LINT = Command(
         ),
         Flavor(
             "Lint the C++ code: the file validators on the C++ sources and"
-            " what builds them, clang-format, clang-tidy, the clang-query"
-            " rules and the description blocks.",
+            " what builds them, clang-format, clang-tidy with umbra's rules"
+            " and the description blocks.",
             lint_cpp,
             "--cpp --since HEAD^1",
             flag=switch("--cpp", "", "lint the C++ code"),
             args=(LINT_SINCE, JSON),
             details=(
-                "With --since BASE, clang-tidy and the clang-query rules"
-                " analyze only the translation units that the files changed"
+                "With --since BASE, clang-tidy and umbra's rules analyze"
+                " only the translation units that the files changed"
                 " since BASE affect, or every one when the change reaches them"
                 " all. The validators and clang-format check every file of the"
                 " kind. CI's lint-cpp job runs it."

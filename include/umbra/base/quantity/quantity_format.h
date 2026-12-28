@@ -119,7 +119,7 @@ struct TimeUnit {
   std::string_view symbol;
   // The unit's length in seconds. This table belongs to the formatter,
   // where time becomes text.
-  // NOLINTNEXTLINE(umbra-unit-field,umbra-unit-time): the formatter's table.
+  // NOLINTNEXTLINE(custom-umbra-unit-field,custom-umbra-unit-time): its table.
   double seconds;
 };
 

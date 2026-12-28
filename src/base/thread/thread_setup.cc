@@ -57,7 +57,7 @@ class WorkerSetup final : public tbb::task_scheduler_observer {
   // Starts observing the arena of the calling thread.
   WorkerSetup() { observe(true); }
 
-  // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
+  // NOLINTNEXTLINE(custom-umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_entry(bool is_worker) override {
     if (is_worker) {
       ConfigureThread();

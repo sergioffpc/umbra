@@ -47,7 +47,7 @@ using Matrix = std::array<Triple, 3>;
 
 // `matrix` times `vector`: the dot product of each row with `vector`. This is
 // the left side of three equations, with `vector` in the place of the unknowns.
-// NOLINTNEXTLINE(umbra-unit-time): a product of a matrix, not a time.
+// NOLINTNEXTLINE(custom-umbra-unit-time): a product of a matrix, not a time.
 [[nodiscard]] constexpr Triple Times(const Matrix& matrix,
                                      const Triple& vector) {
   return {

@@ -83,12 +83,12 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   // the node, and saves the policy the thread had. It charges the thread's
   // Embree allocations to the device. It warns once, as the device, when the
   // policy cannot be bound. The pages then lie where the kernel places them.
-  // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
+  // NOLINTNEXTLINE(custom-umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_entry(bool is_worker) override;
 
   // Gives the leaving thread back the memory policy it had on entry. It
   // charges the thread's Embree allocations to no account.
-  // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
+  // NOLINTNEXTLINE(custom-umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_exit(bool is_worker) override;
 
  private:

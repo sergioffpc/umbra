@@ -10,8 +10,8 @@ Only staged files, and the translation units they affect, are analyzed:
 - the shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, #pragma once,
   namespaces, Imath outside umbra::base::math, the limits of lines) on the
   staged content, and the staged CLAUDE.md against what it copies;
-- clang-tidy (in parallel, through run-clang-tidy) and the clang-query rules
-  on the affected translation units, pylint on the staged Python files,
+- clang-tidy (in parallel, through run-clang-tidy), with umbra's rules, on
+  the affected translation units, pylint on the staged Python files,
   actionlint and the embedded Python checks on the staged workflows. These
   read the working tree.
 

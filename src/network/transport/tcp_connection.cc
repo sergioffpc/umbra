@@ -174,7 +174,7 @@ Endpoint ToEndpoint(const sockaddr_in& address) {
 
 // The milliseconds poll waits for `wait`, rounded up. A wait of less than a
 // millisecond then still waits.
-// NOLINTNEXTLINE(umbra-unit-time): poll takes its timeout as an int.
+// NOLINTNEXTLINE(custom-umbra-unit-time): poll takes its timeout as an int.
 int PollMilliseconds(std::chrono::nanoseconds wait) {
   const auto milliseconds =
       std::chrono::ceil<std::chrono::milliseconds>(wait).count();

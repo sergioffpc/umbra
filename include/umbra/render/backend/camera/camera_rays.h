@@ -255,7 +255,7 @@ struct CameraModel {
   // How bright the camera records light: 2 doubles it. It is finite and
   // positive. It scales the light of every sample
   // (include/umbra/render/backend/pixel/accumulation.h), and no ray reads it.
-  // NOLINTNEXTLINE(umbra-unit-field): a linear scale has no unit.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): a linear scale has no unit.
   float exposure_scale = 1.0F;
 };
 // A GPU program reads the model's bytes as the host writes them, so the

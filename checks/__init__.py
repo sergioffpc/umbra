@@ -42,7 +42,7 @@ code. ``forge lint --only comment-only`` runs it.
 Drivers. A driver runs tools that others wrote, and reports what they find:
 
 - ``formatting``: clang-format, pyink and isort, which lay out the code;
-- ``lint``: clang-tidy, the clang-query rules of ``clang_query``, pylint and
+- ``lint``: clang-tidy, with umbra's own rules (``umbra_rules``), pylint and
   actionlint, which look for mistakes in the code. It also checks the Python
   that ``embedded`` finds in the workflows;
 - ``affected``: the C++ files that a change can affect, so that a lint reads
@@ -56,9 +56,9 @@ Helpers. The other modules serve those above:
 - ``report`` prints failures in one way, and writes them as JSON records;
 - ``sources`` lists the repository's files and tells their kind;
 - ``prose`` reads the comments, docstrings and Markdown text of a file;
-- ``clang_tidy_cache``, ``clang_query_cache`` and ``tool_cache`` keep the
-  results of the slow linters, so that a file that did not change is not
-  analyzed again.
+- ``clang_tidy_cache`` and ``tool_cache`` keep the results of clang-tidy,
+  so that a file that did not change is not analyzed again;
+- ``umbra_rules`` says which warnings of umbra's own rules fail the lint.
 
 Only the Python 3 standard library is used.
 """

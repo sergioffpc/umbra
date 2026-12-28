@@ -172,7 +172,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
 // (include/umbra/render/frontend/delegate/camera_prim.h).
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue Exposed(
     PixelValue value,
-    // NOLINTNEXTLINE(umbra-unit-parameter): a linear scale has no unit.
+    // NOLINTNEXTLINE(custom-umbra-unit-parameter): a linear scale has no unit.
     float exposure_scale) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(base::math::IsFinite(exposure_scale) && exposure_scale > 0.0F,
                 "the render delegate gives a camera of an invalid exposure a "

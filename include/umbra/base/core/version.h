@@ -24,7 +24,7 @@ namespace umbra::base::core {
 // declares it. The call is cheap, and the view is of a string literal. This
 // is the one place where the version enters umbra. From here on, a Build
 // carries it, with the commit.
-// NOLINTNEXTLINE(umbra-unit-return): the version enters umbra here, as text.
+// NOLINTNEXTLINE(custom-umbra-unit-return): the version enters here, as text.
 std::string_view Version();
 
 }  // namespace umbra::base::core

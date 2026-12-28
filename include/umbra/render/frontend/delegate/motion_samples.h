@@ -124,7 +124,7 @@ enum class MotionOutcome : std::uint8_t {
 
 // `offset` as Hydra holds a time: a float, in frames relative to the frame.
 // Hydra takes the ends it samples between as such floats.
-// NOLINTNEXTLINE(umbra-unit-time): Hydra's own time, a float.
+// NOLINTNEXTLINE(custom-umbra-unit-time): Hydra's own time, a float.
 [[nodiscard]] inline float HydraTimeOf(base::quantity::FrameOffset offset) {
   return static_cast<float>(offset.Value());
 }
@@ -132,7 +132,7 @@ enum class MotionOutcome : std::uint8_t {
 // The frame offset of `hydra_time`, a sample time as Hydra gives it: a
 // float, in frames relative to the frame.
 [[nodiscard]] inline base::quantity::FrameOffset FrameOffsetOf(
-    // NOLINTNEXTLINE(umbra-unit-time): Hydra's own time, a float.
+    // NOLINTNEXTLINE(custom-umbra-unit-time): Hydra's own time, a float.
     float hydra_time) {
   return base::quantity::FrameOffset(static_cast<double>(hydra_time));
 }

@@ -344,8 +344,8 @@ Three rules go with the types:
 - The values are converted once, where they enter. The render delegate turns
   the stage's units and degrees into meters and radians. A bridge takes and
   gives typed values.
-- The clang-query rules `umbra-unit-*` and `umbra-raw-arithmetic` find raw
-  numbers where a type belongs.
+- The rules `umbra-unit-*` and `umbra-raw-arithmetic`, custom checks of
+  clang-tidy, find raw numbers where a type belongs.
   [CONTRIBUTING.md](../CONTRIBUTING.md#integers-conversions-and-booleans) says
   where each one fails the build and where it warns.
 
@@ -3537,7 +3537,11 @@ A full check takes long, so three things cut the work of a small change:
 - **Less work per job.** Every CMake preset compiles through ccache, so a build
   recompiles only the files whose source, flags or compiler changed. CI keeps
   that cache between runs, and clang-tidy's results too
-  (`checks/clang_tidy_cache.py`). Each compile loads the standard library's
+  (`checks/clang_tidy_cache.py`). umbra's own rules, such as "no parameter is
+  a bool", are custom checks of clang-tidy in `.clang-tidy`. So clang-tidy
+  parses each translation unit once for its checks and the rules together,
+  and its cache keeps what each run printed, the rules' warnings included
+  (`checks/umbra_rules.py`). Each compile loads the standard library's
   headers precompiled, parsed once per build
   (`cmake/UmbraPrecompiledHeaders.cmake`).
 

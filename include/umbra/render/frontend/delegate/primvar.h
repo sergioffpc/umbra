@@ -73,7 +73,7 @@ struct SourcePrimvar {
   // The number of values that make up each element, which may be several
   // per point, face or face-vertex. Only 1 is taken. A primvar with a larger
   // size is dropped. It is Hydra's own number, read as Hydra gives it.
-  // NOLINTNEXTLINE(umbra-unit-field): Hydra's elementSize, an int.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): Hydra's elementSize, an int.
   int element_size = 1;
 };
 
