@@ -18,7 +18,10 @@ has one CPU device. It implements the `Device` interface of
    run of consecutive image tiles, with the sample passes to render of it. A
    sample pass is one sample of every pixel. Each of its threads takes an image
    tile and renders all its passes, in steps of 16, then takes the next one
-   (`zone_render.h`).
+   (`zone_render.h`). The device sizes its zones by its speed. At the end of a
+   product, a thread with nothing left to take helps another: the image tile
+   splits into parts of 8 × 8 pixels, a thread each
+   (`split_image_tiles.cc`).
 3. **Image tile.** A thread follows about a thousand paths of light at once. It
    takes all of them through one step before the next: start at the camera, find
    what each ray meets, shade it, test the shadow rays (`paths.h`, `stages.h`).
@@ -102,5 +105,10 @@ Sources (`src/device/cpu/`):
   tile. No thread of the arena waits for a block. Between two steps, a worker
   pauses while the film goes to the host, when a `CopyRequest` asks, or gives
   its image tile back when the run stops. The film also goes at the end, and
-  on a render node before the device waits for a block. The code within an
-  image tile is `[[clang::nonblocking]]`.
+  on a render node before the device waits for a block. The device takes
+  zones as large as `contract::pass::ZoneSize` says, by the time its steps
+  measure, and steps aside near the end of a product when faster devices end
+  the rest first. An image tile whose thread finds another idle, with nothing
+  left to take, splits into parts that the threads render a step at a time
+  (`split_image_tiles.cc`, `zone_work.h`). The code within an image tile is
+  `[[clang::nonblocking]]`.

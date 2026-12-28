@@ -190,10 +190,11 @@ _Avoid:_ tile order, bucket order, scan order
 A zone is a run of a product's image tiles with consecutive numbers in its
 image tile order, so a patch of the image. The coordinator node hands out the
 work of a product as zones, each with a range of passes, and a film says which
-passes it holds in each zone. In a run on CPU devices, a zone holds 64 image
-tiles, and its block holds every pass left of it. In a run on GPUs, a zone
-holds 256 image tiles, so that 16 passes of its pixels fill a GPU's wave, and
-its blocks hold passes by rate
+passes it holds in each zone. In a run on CPU devices, a zone holds the image
+tiles that a render node, then a device, renders in its share of the time, by
+its speed, and its block holds every pass left of them. In a run on GPUs, a
+zone holds 256 image tiles, so that 16 passes of its pixels fill a GPU's wave,
+and its blocks hold passes by rate
 (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ region, which is a region of a guiding field; bucket

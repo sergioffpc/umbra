@@ -277,22 +277,30 @@ ways:
 | Owner | `src/device/cpu/zone_render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
 
 Both kinds share out the image (`include/umbra/contract/pass/`). The
-coordinator node cuts each product into zones: of 64 image tiles in a run on
-CPU devices, and of 256 in a run on GPUs. The devices of a render node take the
-zones of its blocks
+coordinator node hands each render node zones of a product's image tiles
 ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)):
 
+- In a run on CPU devices, the coordinator node cuts a zone from the image as
+  it hands it out: the next image tiles of the product, with every pass left
+  of them. The zone holds the image tiles that the render node renders in its
+  share of the time, by its rate: half of its share of what is left, as for
+  factoring, and no more than it ends before the faster render nodes end the
+  rest. The first zone, before the rate is known, holds 64 image tiles. The
+  devices of the render node take zones of its blocks by the same rule, by
+  their own speed.
+- In a run on GPUs, the coordinator node cuts each product into zones of 256
+  image tiles, and a block holds as many passes of its zone as the render node
+  renders in its film interval.
 - A CPU device's threads take the image tiles of a zone one at a time. Between
   two steps of an image tile, a thread pauses while the device hands its film
   over, and gives the image tile back when the run stops. So a thread waits at
-  most one step.
+  most one step. At the end of a product, a thread with nothing left to take
+  helps a thread that still renders: that image tile splits into parts of 8 ×
+  8 pixels, which the threads render a step at a time.
 - A GPU renders every pixel of its zone at once, 16 passes at a time. A step of
   a whole zone of 256 image tiles fills one wave of 2²⁰ paths, and the GPU
   waits for it once (`src/device/gpu/zone_steps.h`). Between two steps it may
   hand its film over, or stop.
-- In a run on CPU devices, a block holds every pass left of its zone. In a run
-  on GPUs, a block holds as many passes of its zone as the render node renders
-  in its film interval.
 - A GPU that fails as it renders sits out the rest of the run, while another
   device is left. The passes that it lost go back to be rendered, and another
   GPU takes them.
@@ -1207,8 +1215,9 @@ frame.
 (`include/umbra/contract/pass/pass_ledger.h`) says where each pass is, in each
 zone of the image: a run of image tiles, numbered as the image tile order
 numbers them (`include/umbra/contract/product/image_tiles.h`). A block is a
-zone and a range of passes. A run on CPU devices cuts the image into zones of
-64 image tiles, and a run on GPUs into zones of 256. Films,
+zone and a range of passes. A run on CPU devices cuts zones from the image as
+it hands them out, sized by each render node's rate, and a run on GPUs cuts
+the image into zones of 256 image tiles. Films,
 losses and checkpoints name their passes by zone
 (`include/umbra/contract/film/zone_passes.h`). A render node holds a pass until
 a film with that pass has folded:
@@ -2080,7 +2089,7 @@ tile, so an image tile's textures stay in the caches across its passes
 `src/device/cpu/zone_render.h`):
 
 ```text
- coordinator node: the zones of the image, 64 image tiles each
+ coordinator node: the zones of the image, sized by each render node's rate
 
  render node: zone 0 ─► cpu0 ─► thread a: image tile 0, passes 0–16, 16–32, …
                                thread b: image tile 1, passes 0–16, …

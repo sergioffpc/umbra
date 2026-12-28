@@ -14,15 +14,18 @@ are other processes. A pass goes this way:
 
 1. The coordinator node's ledger gives a render node a block: a zone of the
    image and a range of passes, and writes down who holds them
-   (`PassLedger`). In a run on CPU devices, a zone is 64 image tiles, and its
-   block holds every pass left of it. In a run on GPUs, a zone is 256 image
-   tiles, and a block holds the passes of it that the render node renders in a
-   film interval.
+   (`PassLedger`). In a run on CPU devices, a zone holds the image tiles that
+   the render node renders in its share of the time, by its rate, and its block
+   holds every pass left of them. In a run on GPUs, a zone is 256 image tiles,
+   and a block holds the passes of it that the render node renders in a film
+   interval.
 2. The render node's feed holds the block (`BlockFeed`).
-3. A device takes the block whole (`PassCounter::TakeBlock`). A CPU device's
+3. A device takes a zone of the block (`PassCounter::TakeBlock`). A CPU device
+   takes as many image tiles as its own share says (`ZoneSize`), and its
    threads render each image tile of the zone through the block's passes. A
-   GPU renders every pixel of the zone at once, 16 passes at a time. Both
-   count the passes of image tiles they render (`PassCounter::Rendered`).
+   GPU takes the whole zone, and renders every pixel of it at once, 16 passes
+   at a time. Both count the passes of image tiles they render
+   (`PassCounter::Rendered`).
 4. The render node merges what its devices rendered into a partial film, and
    sends it (`PartialFilms`).
 5. The coordinator node folds the partial film into the image. The ledger
@@ -49,9 +52,10 @@ Public headers (`include/umbra/contract/pass/`):
   - `ForEachBatch` is the loop of a device that takes batches of passes of the
     whole image. It takes a batch, has it rendered and times it, and sizes the
     next one from that time.
-  - `TakeBlock` and `TryTakeBlock` give a CPU device or a GPU its next block.
-    Without a feed, the counter cuts the image into zones itself, of the size
-    that the device asks: `kCpuZoneImageTiles` or `kGpuZoneImageTiles`.
+  - `TakeBlock` and `TryTakeBlock` give a CPU device or a GPU its next zone,
+    of the first block at hand, no larger than the `ZoneLimit` it asks with.
+    Without a feed, the counter cuts the image into zones itself: a CPU device
+    asks for its share, and a GPU for `kGpuZoneImageTiles` image tiles.
   - `Stop` ends the product early, for instance when a device fails.
     `IsStopping` also says when the feed stopped, so that a CPU thread gives
     its image tile back at the end of its step.
@@ -67,6 +71,15 @@ Public headers (`include/umbra/contract/pass/`):
   - the device's share of the passes left, by its speed;
   - the passes that it finishes before the other devices finish the rest
     ([ADR 0078](../../../docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
+- `zone_size.h`: `ZoneSize`, how many image tiles a CPU device's next zone
+  takes. This file owns the rule. A zone is the least of two amounts of work:
+  - the device's share of the work at hand, by its speed: the image tiles it
+    renders in the time the devices take together, halved until every device
+    has a time;
+  - the work that it finishes before the other devices finish the rest
+    ([ADR 0078](../../../docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
+  The first zone of a run, before the device has a time, holds an image tile
+  for each of its threads.
 - `takers.h`: `Takers`, the devices that take a product's passes now, and the
   times they show each other without a lock. This file owns how a slow device
   steps aside, and why the last one never does.
