@@ -26,7 +26,7 @@
 // loopback, no packet leaves the machine. The cases' names and labels say
 // "loopback". Their numbers are those of the kernel's TCP path alone. They
 // bound a real link's throughput from above, and its round trip from
-// below. benchmarks/README.md tells how to measure two machines.
+// below. bench/README.md tells how to measure two machines.
 //
 // Each throughput iteration sends a batch of messages of at least
 // kBatchBytes. The batch is one message when that message is larger. The

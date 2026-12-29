@@ -109,7 +109,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the arch
 ## Documents by audience
 
 - `README.md` is for users: how to use umbra. The manuals `apps/umbra/README.md`, `apps/umbra/diagnostics.md` and `apps/penumbra/README.md` go with it.
-- `CONTRIBUTING.md` is for developers: how to develop umbra. `docs/maintaining.md` covers CI, the dependencies and the releases, and `benchmarks/README.md` the benchmarks.
+- `CONTRIBUTING.md` is for developers: how to develop umbra. `docs/maintaining.md` covers CI, the dependencies and the releases, and `bench/README.md` the benchmarks.
 - `docs/architecture.md` is for how umbra works and is built.
 
 A PR that changes modules, flows, boundaries or deployment updates `docs/architecture.md` in the same PR. See **Pull requests** in `CONTRIBUTING.md`.

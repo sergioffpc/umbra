@@ -25,7 +25,7 @@ row:
 The verdict. Every case ran several times. Its median is the middle time, and
 its band goes from the first quartile Q₁ to the third Q₃. The middle half of
 its times lies in the band, and the width of the band is the interquartile
-range (benchmarks/micro.h). Two rules decide:
+range (bench/micro.h). Two rules decide:
 
 - When the bands overlap, chance alone may give the difference.
 - When the medians differ by less than 2 % of the base's, the difference is

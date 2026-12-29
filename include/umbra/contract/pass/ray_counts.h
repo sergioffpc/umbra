@@ -32,7 +32,7 @@
 // its BatchLog (include/umbra/contract/pass/batch_log.h). The stats report
 // gives them for each device and product, and `umbra stats` shows them
 // (apps/umbra/diagnostics.md). The benchmark BM_Render reports them per second
-// (benchmarks/device/pipeline/render_throughput.h).
+// (bench/device/pipeline/render_throughput.h).
 
 #pragma once
 

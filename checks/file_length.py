@@ -13,7 +13,7 @@ The limits are:
   build configures into one: 800 lines;
 - a header of include/ and src/ (``.h``, ``.cuh``, or the ``.h.in`` a
   build configures into one): 500 lines;
-- tests/, benchmarks/, fuzz/ and every other tree: no limit.
+- tests/, bench/, fuzz/ and every other tree: no limit.
 
 Every line counts, comments and blank lines included, since the reader takes
 them in too. The count is that of ``wc -l``, plus a last line that does not

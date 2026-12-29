@@ -13,7 +13,7 @@
 //
 // BM_Render times how many samples per second the device of NUMA node 0
 // renders, with all the cores of the node.
-// benchmarks/device/pipeline/render_throughput.h describes its scenes, the
+// bench/device/pipeline/render_throughput.h describes its scenes, the
 // plane and the cloud, and its figures. On a machine of one NUMA node, that
 // device is the whole CPU. On a machine of several, umbra renders with one
 // device per node, each from its own memory
@@ -45,7 +45,7 @@
 //
 // BM_CpuBuild, BM_CpuRebuild, BM_CpuRefit and BM_CpuCopy time the parts of a
 // commit, on a CPU device of NUMA node 0.
-// benchmarks/device/pipeline/commit_cases.h describes them, and a GPU device
+// bench/device/pipeline/commit_cases.h describes them, and a GPU device
 // runs them too. Here the trees are Embree's BVHs, and the device builds those
 // of the prototypes in parallel, on the threads of its arena.
 

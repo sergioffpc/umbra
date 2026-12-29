@@ -298,7 +298,7 @@ COMPONENTS = (
             Check.LINT_CPP: Scope.CHANGED,
             Check.CHECK_UMBRA_DEBUG: Scope.EVERY,
         },
-        ("src/", "include/", "apps/umbra/", "tests/", "benchmarks/"),
+        ("src/", "include/", "apps/umbra/", "tests/", "bench/"),
     ),
     Component(
         "build",

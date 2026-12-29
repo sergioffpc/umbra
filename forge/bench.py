@@ -22,7 +22,7 @@ Why a case repeats. The same code never takes the same time twice, because
 the machine does other work meanwhile. So each case runs several times, its
 repetitions. The command files all their times, and three numbers that sum
 them up: the median, which is the middle one, and the quartiles, which bound
-the middle half of them (benchmarks/micro.h).
+the middle half of them (bench/micro.h).
 
 The results file. Every case of both tiers goes into one JSON file,
 build/bench/results/<date>-<commit>-<machine>.json. Its name holds:
@@ -44,7 +44,7 @@ The file holds these fields:
 - ``date``, as ``YYYY-MM-DDTHH:MM:SSZ``, and ``commit``, in full;
 - ``suite``, ``label`` and ``machine``, the machine key;
 - ``context``: what the run measured on, such as the CPU, the build and the
-  file system (benchmarks/main.cc);
+  file system (bench/main.cc);
 - ``cases``: the cases.
 
 Each case holds these fields:
@@ -55,7 +55,7 @@ Each case holds these fields:
   the case times. A repetition makes many and gives their mean time;
 - ``median``, ``q1`` and ``q3`` of those times. When a quartile falls
   between two times, it is interpolated: taken in proportion between them.
-  The rule is Hyndman and Fan's definition 7, as in benchmarks/micro.cc;
+  The rule is Hyndman and Fan's definition 7, as in bench/micro.cc;
 - ``counters``: the median of each counter over the repetitions. A counter
   is another number that a case reports, such as the rays per second.
 
@@ -71,7 +71,7 @@ The suites say how much to run:
   crashes; its numbers mean nothing.
 
 The cases also get the suite in the environment variable UMBRA_BENCH_SUITE
-(benchmarks/micro.h).
+(bench/micro.h).
 
 What the command refuses. Only the numbers of a Release build count, since
 that is the build that users run. The command refuses a run of another build
@@ -122,7 +122,7 @@ LABELS = ("gpu",)
 # The executable of the cases that need a GPU. --label gpu runs only this
 # executable. A run without a label leaves it out.
 GPU_EXECUTABLE = "umbra_device_gpu_benchmarks"
-# The flags of each suite, on top of the defaults of benchmarks/main.cc.
+# The flags of each suite, on top of the defaults of bench/main.cc.
 SUITE_FLAGS = {
     "quick": (),
     "full": ("--benchmark_repetitions=10",),

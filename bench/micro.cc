@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the quantiles and the IQR of benchmarks/micro.h are computed.
+// How the quantiles and the IQR of bench/micro.h are computed.
 //
 // 1. Quantile and Iqr sort a copy of the n values, from x₍₀₎, the least, to
 //    x₍ₙ₋₁₎, the greatest.

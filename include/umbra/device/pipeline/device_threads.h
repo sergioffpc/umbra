@@ -29,7 +29,7 @@
 // Who uses it. The frame pipeline calls it once for a whole render. The work of
 // each device is then a loop over all the frames
 // (include/umbra/device/pipeline/frame_render.h). The benchmarks call it for
-// one render product (benchmarks/device/pipeline/render_throughput.h).
+// one render product (bench/device/pipeline/render_throughput.h).
 
 #pragma once
 

@@ -2356,7 +2356,7 @@ LINT = Command(
             details=(
                 "The description block continues the SPDX header's comment"
                 " after a bare '//' line, in src/, include/, apps/umbra/,"
-                " tests/ and benchmarks/; only its presence is checked, review"
+                " tests/ and bench/; only its presence is checked, review"
                 " judges what it says. The target graph is the one CMake"
                 " writes, modules, executables and tests: CMake accepts cycles"
                 " between static libraries. A loadable module's edges are the"

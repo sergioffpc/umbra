@@ -8,7 +8,7 @@
 //
 // The render. BM_Render measures how many samples per second the first usable
 // GPU renders, over two scenes, the plane and the cloud.
-// benchmarks/device/pipeline/render_throughput.h describes the cases and their
+// bench/device/pipeline/render_throughput.h describes the cases and their
 // figures. The module loads from beside the executable, as umbra loads it. The
 // device renders from the GPU's own memory, and Render itself copies the film
 // to the host. So the time is what umbra's render phase spends on that GPU.
@@ -18,7 +18,7 @@
 // the times. Without a usable GPU, every case is skipped, with the reason. Any
 // other failure fails the case.
 //
-// The commit. The cases of benchmarks/device/pipeline/commit_cases.h run on the
+// The commit. The cases of bench/device/pipeline/commit_cases.h run on the
 // first usable GPU as BM_GpuBuild, BM_GpuRebuild, BM_GpuRefit and BM_GpuCopy.
 // They time the trees of boxes that let a ray skip most of a scene
 // (include/umbra/device/memory/accel_update.h). The BLASes, one per piece of

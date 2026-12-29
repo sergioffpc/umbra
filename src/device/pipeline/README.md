@@ -94,4 +94,4 @@ Private headers (`src/device/pipeline/`):
   frame's products. The frame pipeline makes one per frame it adds.
 
 The tests are in `tests/device/pipeline/`, and the benchmarks in
-`benchmarks/device/pipeline/`.
+`bench/device/pipeline/`.

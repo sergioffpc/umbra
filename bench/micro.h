@@ -13,7 +13,7 @@
 // - An iteration is one turn of the loop.
 // - A repetition is one timing. It runs many iterations, or as few as one when
 //   the work is long, and gives the mean time per iteration.
-// - A case has several repetitions, 5 by default (benchmarks/main.cc).
+// - A case has several repetitions, 5 by default (bench/main.cc).
 //
 // The problem. The same code does not take the same time twice. Most
 // repetitions lie close together, near what the code costs. A few take longer:
@@ -47,7 +47,7 @@
 //
 //   IQR = Q₃ − Q₁
 //
-// A quartile may fall between two repetitions. benchmarks/micro.cc says how it
+// A quartile may fall between two repetitions. bench/micro.cc says how it
 // is computed then.
 //
 // The noise band. Someone changes the code and times it again, and the median
@@ -67,7 +67,7 @@
 // standard deviation and the coefficient of variation, which is the standard
 // deviation over the mean. This file adds the IQR. A case asks for it with
 // `BENCHMARK(BM_Case)->Apply(bench::Micro);`. The warm-up, the count of
-// repetitions and their order are flags of the command line. benchmarks/main.cc
+// repetitions and their order are flags of the command line. bench/main.cc
 // gives them defaults, and `forge bench` sets them for each suite.
 //
 // The suites. A suite is a choice of how much to run. `forge bench` runs one of
@@ -117,7 +117,7 @@ void Micro(benchmark::Benchmark* benchmark);
 // uses it to count those of one piece of its work. Google Benchmark's
 // "allocs_per_iter" counts the whole loop instead.
 //
-// AllocationCount reads the counts of the allocator that benchmarks/main.cc
+// AllocationCount reads the counts of the allocator that bench/main.cc
 // defines. That allocator counts only while a count runs. When none runs,
 // AllocationCount starts one, and stops it as the object ends. Google Benchmark
 // may already be counting. Then AllocationCount reads the difference from where

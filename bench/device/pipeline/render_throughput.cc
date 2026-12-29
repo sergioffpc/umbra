@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The render throughput cases that every kind of device runs.
-// benchmarks/device/pipeline/render_throughput.h says what they measure.
+// bench/device/pipeline/render_throughput.h says what they measure.
 
 #include "device/pipeline/render_throughput.h"
 

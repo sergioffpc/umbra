@@ -77,5 +77,5 @@ A newcomer starts with `guiding_field.h`. Public headers
 The tests are in `tests/render/backend/guiding/`. They compare the reader with
 Open PGL's own code, through the bridge's `Distribution`, on fields that Open
 PGL trained, and the `StreamedRegion` with the `ChosenRegion`. The benchmark
-in `benchmarks/render/backend/guiding/` times the `ChosenRegion` against Open
+in `bench/render/backend/guiding/` times the `ChosenRegion` against Open
 PGL.

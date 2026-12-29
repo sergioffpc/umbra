@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The commit cases that every device runs.
-// benchmarks/device/pipeline/commit_cases.h says what each measures, and why.
+// bench/device/pipeline/commit_cases.h says what each measures, and why.
 //
 // 1. RegisterCommitCases registers each case at each size of the suite that
 //    runs.

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the films of the merge benchmarks are made and copied. See
-// benchmarks/fixtures/films.h.
+// bench/fixtures/films.h.
 //
 // 1. FilmLayoutOf lays out one film as one array of floats. The counts come
 //    first, one float for each of the w·h pixels. The planes of the vars
