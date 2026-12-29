@@ -37,7 +37,8 @@ A newcomer starts with `guiding_field.h`. Public headers
   it, and how a direction is drawn.
   - `GuidingField`: the view of a field's arrays. `Choose` gives the region
     that answers at a point, or none outside the field's box and where the
-    region has no lobes.
+    region has no lobes. `ChooseInto` makes the region in an optional that
+    the bounce holds, so that the bounce never copies it.
   - `FieldSample`: a direction drawn, with its density.
 - `chosen_region.h` explains how a chosen region computes its densities fast.
   - `ChosenRegion`: the region a bounce chose, read at its point. `Density`
@@ -48,8 +49,15 @@ A newcomer starts with `guiding_field.h`. Public headers
     (`FastExp`). `TimesCosine` multiplies the density by the cosine with a
     normal, as a guided bounce asks.
   - `Lobe`: a lobe of a region.
+- `streamed_region.h` explains why a GPU device reads a region otherwise.
+  - `StreamedRegion`: the region a bounce chose, as a GPU reads it. Its
+    `Density`, `Sample` and `TimesCosine` answer as a `ChosenRegion`'s do,
+    with the same math. It keeps nothing per lobe,
+    and reads each lobe from the field's array again at each density, so that
+    a GPU's thread keeps no 900 bytes in its slow local memory.
 - `cosine_product.h` explains how the lobes of a region times the cosine with
-  a normal are lobes again, and computes them eight at a time.
+  a normal are lobes again. It computes them one lobe at a time, and eight at
+  a time for a `ChosenRegion`.
 - `lanes.h` holds the arithmetic of eight lobes at a time: the group's
   numbers, and `FastExp`, an exponential that the processor computes for eight
   numbers at once.
@@ -65,5 +73,6 @@ A newcomer starts with `guiding_field.h`. Public headers
 
 The tests are in `tests/render/backend/guiding/`. They compare the reader with
 Open PGL's own code, through the bridge's `Distribution`, on fields that Open
-PGL trained. The benchmark in `benchmarks/render/backend/guiding/` times the
-two.
+PGL trained, and the `StreamedRegion` with the `ChosenRegion`. The benchmark
+in `benchmarks/render/backend/guiding/` times the `ChosenRegion` against Open
+PGL.

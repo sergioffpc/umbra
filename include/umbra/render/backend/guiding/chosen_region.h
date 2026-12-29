@@ -37,6 +37,11 @@
 // (TimesCosine). include/umbra/render/backend/integrator/guided_bsdf.h says
 // why, and include/umbra/render/backend/guiding/cosine_product.h how.
 //
+// This is how a CPU device reads a region. A GPU device keeps nothing per
+// lobe, and reads the lobes again at each density
+// (include/umbra/render/backend/guiding/streamed_region.h). Both call the
+// functions of one lobe that this file holds.
+//
 // The code is single-source (include/umbra/base/core/single_source.h), and
 // neither allocates nor waits (docs/adr/0003-no-allocations-on-the-hot-path.md,
 // docs/adr/0086-nothing-on-the-hot-path-waits.md).
@@ -110,6 +115,90 @@ inline constexpr std::size_t kMostLobeSlots = kMostLobes.Value();
 static_assert(kMostLobeSlots % kLanes == 0,
               "a region's lobes fill whole groups of kLanes");
 
+// Whether the lobes of a region of pivot `to_pivot` away from the point turn
+// toward it, in a field whose lobes turn as `parallax` says: not when the
+// point is the pivot.
+UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsTurned(
+    Parallax parallax,
+    const base::math::Vectorf<base::math::World>& to_pivot) UMBRA_NONBLOCKING {
+  return parallax == Parallax::kTurned &&
+         base::math::Length(to_pivot) >= kShortest;
+}
+
+// The mean of `lobe` turned toward the point, from which the pivot lies at
+// `to_pivot` (see guiding_field.h). A lobe whose distance is not above 0 and
+// finite keeps its mean, and so does one whose turned mean is too short to
+// have a direction.
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::math::Directionf<base::math::World>
+TurnedMean(const Lobe& lobe,
+           const base::math::Vectorf<base::math::World>& to_pivot)
+    UMBRA_NONBLOCKING {
+  if (!(lobe.distance.Value() > 0.0F) ||
+      !base::math::IsFinite(lobe.distance.Value())) {
+    return lobe.mean;
+  }
+  const base::math::Normalization<base::math::World, float> turned =
+      base::math::Normalized((lobe.distance * lobe.mean) + to_pivot);
+  return turned.length > kShortest ? turned.direction : lobe.mean;
+}
+
+// The part of `rest` inside the lobe whose weight `weight` starts at `before`,
+// the weights laid end to end, stretched back to [0, 1). A uniform may round
+// up to 1, which belongs to no lobe. It then counts as the largest float
+// below 1.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float StretchedInto(
+    float rest, float before, float weight) UMBRA_NONBLOCKING {
+  constexpr float kLargestBelowOne = 0x1.fffffep-1F;
+  return weight > 0.0F ? std::fmin(std::fmax((rest - before) / weight, 0.0F),
+                                   kLargestBelowOne)
+                       : 0.0F;
+}
+
+// cos θ of a direction drawn with `uniform` from a lobe of κ / 2 `half_kappa`
+// and spread `spread`, by inversion (see guiding_field.h). ln(1 + x) is taken
+// by log1p, which keeps its precision for the small x of a wide lobe.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float DrawnCosine(
+    float half_kappa, float spread, float uniform) UMBRA_NONBLOCKING {
+  const float kappa = 2.0F * half_kappa;
+  if (kappa == 0.0F) {
+    return 1.0F - (2.0F * uniform);
+  }
+  const float cosine = 1.0F + (std::log1p(-spread * uniform) / kappa);
+  return std::fmin(std::fmax(cosine, -1.0F), 1.0F);
+}
+
+// d², the square of the gap between the tips of `direction` and of
+// `mean`, drawn from one point (see guiding_field.h).
+UMBRA_HOST_DEVICE [[nodiscard]] inline float SquaredGap(
+    const base::math::Directionf<base::math::World>& direction,
+    const base::math::Vectorf<base::math::World>& mean) UMBRA_NONBLOCKING {
+  const base::math::Vectorf<base::math::World> gap =
+      direction.AsVector() - mean;
+  return base::math::Dot(gap, gap);
+}
+
+// The density per steradian toward `direction` of `lobe`, its weight
+// included: w c e^(κ (cos θ − 1)), with cos θ − 1 taken as −d²/2 (see
+// guiding_field.h).
+UMBRA_HOST_DEVICE [[nodiscard]] inline float WeightedDensity(
+    const base::math::Directionf<base::math::World>& direction,
+    const LobeNumbers& lobe) UMBRA_NONBLOCKING {
+  return lobe.weighted_peak *
+         FastExp(-lobe.half_kappa * SquaredGap(direction, lobe.mean));
+}
+
+// The direction at cos θ `cosine` from `mean`, and at the angle `around`
+// about it.
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::math::Directionf<base::math::World>
+DirectionAbout(const base::math::Vectorf<base::math::World>& mean, float cosine,
+               base::quantity::Radians<float> around) UMBRA_NONBLOCKING {
+  const float sine = std::sqrt(std::fmax(0.0F, 1.0F - (cosine * cosine)));
+  return base::math::AboutAxis(
+      mean, base::math::Vectorf<base::math::World>(
+                sine * base::math::Cos(around), sine * base::math::Sin(around),
+                cosine));
+}
+
 }  // namespace guiding_internal
 
 // The region a bounce chose, read at its point. A bounce keeps it for its
@@ -131,13 +220,11 @@ class ChosenRegion {
     UMBRA_EXPECTS(lobes.size() <= guiding_internal::kMostLobeSlots,
                   "FieldArrays refuses a region of more than 32 lobes");
     const base::math::Vectorf<base::math::World> to_pivot = pivot - point;
-    const bool turns =
-        parallax == Parallax::kTurned &&
-        base::math::Length(to_pivot) >= guiding_internal::kShortest;
+    const bool turns = guiding_internal::IsTurned(parallax, to_pivot);
     LobeIndex slot;
     for (const Lobe& lobe : lobes) {
       const base::math::Directionf<base::math::World> mean =
-          turns ? Turned(lobe, to_pivot) : lobe.mean;
+          turns ? guiding_internal::TurnedMean(lobe, to_pivot) : lobe.mean;
       Slot(mean_x_, slot) = mean.x();
       Slot(mean_y_, slot) = mean.y();
       Slot(mean_z_, slot) = mean.z();
@@ -176,17 +263,15 @@ class ChosenRegion {
                   "the sampler draws its numbers from the unit square");
     float rest = uniform.y();
     const LobeIndex chosen = ChooseLobe(rest);
-    const float cosine = CosineOf(chosen, uniform.x());
-    const float sine = std::sqrt(std::fmax(0.0F, 1.0F - (cosine * cosine)));
-    const base::quantity::Radians<float> around(
-        2.0F * std::numbers::pi_v<float> * rest);
-    const base::math::Vectorf<base::math::World> mean(
-        Slot(mean_x_, chosen), Slot(mean_y_, chosen), Slot(mean_z_, chosen));
     const base::math::Directionf<base::math::World> direction =
-        base::math::AboutAxis(mean,
-                              base::math::Vectorf<base::math::World>(
-                                  sine * base::math::Cos(around),
-                                  sine * base::math::Sin(around), cosine));
+        guiding_internal::DirectionAbout(
+            base::math::Vectorf<base::math::World>(Slot(mean_x_, chosen),
+                                                   Slot(mean_y_, chosen),
+                                                   Slot(mean_z_, chosen)),
+            guiding_internal::DrawnCosine(Slot(half_kappa_, chosen),
+                                          Slot(spread_, chosen), uniform.x()),
+            base::quantity::Radians<float>(2.0F * std::numbers::pi_v<float> *
+                                           rest));
     return {.direction = direction, .density = Density(direction)};
   }
 
@@ -239,24 +324,6 @@ class ChosenRegion {
     return std::span<const float>(slots).subspan(slot.Position(), 1).front();
   }
 
-  // The mean of `lobe` turned toward the point, from which the pivot lies at
-  // `to_pivot` (see guiding_field.h). A lobe whose distance is not
-  // above 0 and finite keeps its mean, and so does one whose turned mean is
-  // too short to have a direction.
-  UMBRA_HOST_DEVICE
-  [[nodiscard]] static base::math::Directionf<base::math::World> Turned(
-      const Lobe& lobe, const base::math::Vectorf<base::math::World>& to_pivot)
-      UMBRA_NONBLOCKING {
-    if (!(lobe.distance.Value() > 0.0F) ||
-        !base::math::IsFinite(lobe.distance.Value())) {
-      return lobe.mean;
-    }
-    const base::math::Normalization<base::math::World, float> turned =
-        base::math::Normalized((lobe.distance * lobe.mean) + to_pivot);
-    return turned.length > guiding_internal::kShortest ? turned.direction
-                                                       : lobe.mean;
-  }
-
   // Adds to `sums` the densities toward `direction` of the kLanes lobes from
   // `first`, one lobe to each sum. cos θ − 1 is −d²/2, as
   // guiding_field.h says.
@@ -275,13 +342,15 @@ class ChosenRegion {
     const std::span<const float> peaks = lanes(weighted_peak_);
     const std::span<float> into(sums);
     for (std::size_t lane = 0; lane < guiding_internal::kLanes; ++lane) {
-      const float gap_x = direction.x() - mean_xs.subspan(lane, 1).front();
-      const float gap_y = direction.y() - mean_ys.subspan(lane, 1).front();
-      const float gap_z = direction.z() - mean_zs.subspan(lane, 1).front();
-      const float squared = (gap_x * gap_x) + (gap_y * gap_y) + (gap_z * gap_z);
-      into.subspan(lane, 1).front() +=
-          peaks.subspan(lane, 1).front() *
-          guiding_internal::FastExp(-kappas.subspan(lane, 1).front() * squared);
+      into.subspan(lane, 1).front() += guiding_internal::WeightedDensity(
+          direction, {
+                         .mean = base::math::Vectorf<base::math::World>(
+                             mean_xs.subspan(lane, 1).front(),
+                             mean_ys.subspan(lane, 1).front(),
+                             mean_zs.subspan(lane, 1).front()),
+                         .half_kappa = kappas.subspan(lane, 1).front(),
+                         .weighted_peak = peaks.subspan(lane, 1).front(),
+                     });
     }
   }
 
@@ -300,28 +369,8 @@ class ChosenRegion {
       }
       before = after;
     }
-    // A uniform may round up to 1, which belongs to no lobe. It then counts
-    // as the largest float below 1.
-    constexpr float kLargestBelowOne = 0x1.fffffep-1F;
-    const float weight = Slot(weight_, chosen);
-    rest = weight > 0.0F ? std::fmin(std::fmax((rest - before) / weight, 0.0F),
-                                     kLargestBelowOne)
-                         : 0.0F;
+    rest = guiding_internal::StretchedInto(rest, before, Slot(weight_, chosen));
     return chosen;
-  }
-
-  // cos θ of a direction drawn from the lobe `slot` with `uniform`, by
-  // inversion (see guiding_field.h). ln(1 + x) is taken by log1p, which keeps
-  // its precision for the small x of a wide lobe.
-  UMBRA_HOST_DEVICE [[nodiscard]] float CosineOf(
-      LobeIndex slot, float uniform) const UMBRA_NONBLOCKING {
-    const float kappa = 2.0F * Slot(half_kappa_, slot);
-    if (kappa == 0.0F) {
-      return 1.0F - (2.0F * uniform);
-    }
-    const float cosine =
-        1.0F + (std::log1p(-Slot(spread_, slot) * uniform) / kappa);
-    return std::fmin(std::fmax(cosine, -1.0F), 1.0F);
   }
 
   // Makes the kLanes lobes from `first` their products with the cosine with

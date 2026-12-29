@@ -244,7 +244,9 @@ wavefront
   that the path drew on a light, once the shadow ray finds nothing in the way,
   and draws the direction the path goes on. A path that meets a light adds its
   `EmitterLight`; one that leaves the scene adds the `EscapedLight` of the
-  infinite lights.
+  infinite lights. A guided bounce reads its region of the guiding field as a
+  `StreamedRegion`, which keeps nothing per lobe in the thread's local memory
+  (`include/umbra/render/backend/guiding/streamed_region.h`).
 - The gathering sums each pixel's samples of the wave in one thread, and takes
   their mean into the film's running mean, as
   `umbra/render/backend/pixel/accumulation.h` does on every device. The count

@@ -24,6 +24,7 @@ umbra_add_test(
   SOURCES
   field_arrays_test.cc
   guiding_field_test.cc
+  streamed_region_test.cc
   DEPENDS
   base::bridge::openpgl
   base::core

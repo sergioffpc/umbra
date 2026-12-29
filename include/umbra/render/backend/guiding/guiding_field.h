@@ -212,12 +212,14 @@ struct GuidingField {
     return chosen;
   }
 
-  // Choose, made in `chosen`, which holds no region before. A ChosenRegion
-  // holds about 900 bytes, and a GPU keeps them in its local memory, which
-  // is its slow main memory. So a bounce makes its region once, where it
-  // keeps it, and never copies it.
+  // Choose, made in `chosen`, which holds no region before. `Kept` is a
+  // ChosenRegion, or the StreamedRegion of a GPU device
+  // (include/umbra/render/backend/guiding/streamed_region.h). A ChosenRegion
+  // holds about 900 bytes, so a bounce makes it once, where it keeps it, and
+  // never copies it.
+  template <typename Kept>
   UMBRA_HOST_DEVICE void ChooseInto(
-      std::optional<ChosenRegion>& chosen,
+      std::optional<Kept>& chosen,
       const base::math::Pointf<base::math::World>& point,
       float uniform) const UMBRA_NONBLOCKING {
     UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),

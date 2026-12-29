@@ -223,13 +223,21 @@ CustomChecks:
       # A guiding field's numbers, as Open PGL lays them out: a lobe's κ and the
       # spread that κ gives, which have no unit, and the largest κ that a
       # field's reader accepts.
-      let kappas allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(chosen_region|cosine_product|field_arrays)[.]h$"), hasAnyName("kappa", "max_kappa", "spread"))
+      let kappas allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(chosen_region|cosine_product|field_arrays|streamed_region)[.]h$"), hasAnyName("kappa", "max_kappa", "spread"))
       # A node of a guiding field: its split, a coordinate on the axis it cuts
       # as a point's x is, beside its packed bits.
       let nodes allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/field_layout[.]h$"), hasAnyName("split", "split_", "bits", "bits_"))
       # The uniform numbers that choose a region and a lobe, each a fraction of
       # an interval, and the rest of one once it has chosen.
-      let choices allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|chosen_region)[.]h$"), hasAnyName("uniform", "rest"))
+      let choices allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|chosen_region|streamed_region)[.]h$"), hasAnyName("uniform", "rest"))
+      # The numbers of one guiding lobe as a region reads it, one lane of the
+      # float arrays that a CPU's region keeps eight at a time: κ / 2; the
+      # lobe's peak c and its weight times c, densities per steradian that the
+      # region types once it has summed them; its weight, a share of the
+      # draws, and the weights laid end to end before it; the scale that makes
+      # a product's weights add up to 1; and the cosine of the angle between a
+      # drawn direction and the lobe's mean.
+      let lobe allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(chosen_region|cosine_product|streamed_region)[.]h$"), hasAnyName("half_kappa", "peak", "weighted_peak", "weight", "before", "scale_", "cosine"))
       # The lanes of a group of eight lobes: the group's numbers, one of them,
       # the exponent that the lanes' exponential takes, and the place of a
       # number in the group, the step of a loop that the processor runs eight at
@@ -240,7 +248,7 @@ CustomChecks:
       # steradian of its direction. contract/ sees neither the radiance's nor
       # the density's type, which render/backend owns.
       let learning allOf(isExpansionInFileMatching("/umbra/contract/pass/learning[.]h$"), hasAnyName("light", "density"))
-      let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, kappas, nodes, choices, lanes, learning)
+      let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, kappas, nodes, choices, lobe, lanes, learning)
       match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(exempt)).bind("umbra-raw-arithmetic")
       match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--"))))), unless(exempt)).bind("umbra-raw-arithmetic")
     Diagnostic:
