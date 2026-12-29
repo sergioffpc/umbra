@@ -216,9 +216,9 @@ toolchain, of the dependencies or of an umbra build tree needs libstdc++,
 libgcc_s or GCC's libatomic (`python3 -m forge audit --no-gcc-runtime`).
 
 The image also carries the NVIDIA development stack under `/opt/cuda`, on
-both architectures: CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1
-headers. They come from NVIDIA's `linux-x86_64` archives on amd64 and
-`linux-sbsa` on arm64
+both architectures: CUDA 13.5 (nvcc, cudart, CCCL), the OptiX 9.1
+headers and the OptiX Toolkit's shader utilities. They come from NVIDIA's
+`linux-x86_64` archives on amd64 and `linux-sbsa` on arm64
 ([ADR 0062](docs/adr/0062-gpu-devices-on-both-architectures.md)). nvcc
 compiles device code only, with clang as its host compiler. The GPU
 backend is a module, `libumbra-gpu.so`, that umbra loads at run time. CI
@@ -1055,6 +1055,20 @@ it is different: `#pragma once` below.
   when a target other than a test or a benchmark reaches a test-support
   library (see [Testing policy](#testing-policy)).
 - Each module has a short README stating its single responsibility.
+
+#### Dependencies
+
+- Where NVIDIA ships a library that does what umbra needs, umbra uses it,
+  rather than code of its own. Code of umbra's that such a library covers
+  is replaced by it. Before writing GPU code, search the CUDA Toolkit's
+  libraries, CCCL, the OptiX SDK and the OptiX Toolkit
+  (docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md).
+- Such a library comes in as the rest of the NVIDIA stack does: a download
+  pinned by version and SHA-256
+  (see [Third-party dependencies](docs/maintaining.md#third-party-dependencies)).
+  Its license must let umbra ship what umbra compiles from it.
+- Its API is called directly, as any dependency's may be, with umbra's
+  rules at the call (docs/adr/0032-a-bridge-is-not-a-gateway.md).
 
 #### Licensing
 

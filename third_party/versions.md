@@ -194,7 +194,10 @@ They are not redistributable, which is why the `umbra-toolchain` image, and
 the `umbra-deps` image built on it, are private packages. Only the CUDA runtime ends up in what umbra ships: `libcudart_static.a`,
 linked into `libumbra-gpu.so` and into OpenSubdiv's osdGPU, is redistributable
 inside an application under the CUDA EULA (Attachment A). The shared
-`libcudart.so` is never used: it needs libstdc++ and libgcc_s.
+`libcudart.so` is never used: it needs libstdc++ and libgcc_s. The OptiX
+Toolkit's ShaderUtil is open source, under the BSD 3-Clause License. Its
+headers are compiled into `libumbra-gpu.so`, so the install of umbra ships its
+license text, in `share/licenses/optix-toolkit/`.
 
 | Name | Version | Source | License |
 |---|---|---|---|
@@ -205,3 +208,4 @@ inside an application under the CUDA EULA (Attachment A). The shared
 | CCCL | 13.3.5.0.6 | NVIDIA CUDA redist archives | CCCL EULA |
 | cuRAND headers (no libraries) | 10.4.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
 | OptiX headers | 9.1.0 | `NVIDIA/optix-dev` release archive | NVIDIA DesignWorks SDK license (BSD-3-Clause for some headers) |
+| OptiX Toolkit (ShaderUtil headers) | 1.3.0 | `NVIDIA/optix-toolkit` release archive | `BSD-3-Clause` |

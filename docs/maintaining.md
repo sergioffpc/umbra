@@ -493,11 +493,15 @@ push to `develop` or `main` lints nothing.
   `cmake/InstallRuntime.cmake` maps them to the dependency. The install
   takes that dependency's license texts. A library the table does not cover
   stops the install.
-- The NVIDIA development stack (CUDA, the OptiX headers) is not a
-  submodule. It is prebuilt downloads, each pinned by version and SHA-256
-  in the `nvidia` stage of `docker/toolchain.Dockerfile`. They are listed
-  under "Proprietary build-time downloads" in `third_party/versions.md`.
-  Nothing of the stack is compiled into umbra except the CUDA runtime. The
+- The NVIDIA development stack (CUDA, the OptiX headers, the OptiX
+  Toolkit) is not a submodule. It is prebuilt downloads, each pinned by
+  version and SHA-256 in the `nvidia` stage of
+  `docker/toolchain.Dockerfile`. They are listed under "Proprietary
+  build-time downloads" in `third_party/versions.md`. A library of NVIDIA's
+  that umbra takes up comes in the same way
+  (docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md). Nothing
+  of the stack is compiled into umbra except the CUDA runtime and the OptiX
+  Toolkit's headers, whose license the install ships. The
   CUDA runtime is linked statically into `libumbra-gpu.so`, as its license
   allows.
 - The images the Dockerfiles build on are pinned by digest:
@@ -539,8 +543,9 @@ push to `develop` or `main` lints nothing.
     submodules, because it follows branch heads, not release tags.
   - The downloads that the Dockerfiles pin by version and SHA-256 get no
     pull request. They are the NVIDIA stack (CUDA, its components, CCCL,
-    the cuRAND and OptiX headers), ISPC, and the prebuilt tools
-    (git-cliff, git-flow-next, actionlint, ShellCheck, scc, ctcache).
+    the cuRAND and OptiX headers, the OptiX Toolkit), ISPC, and the
+    prebuilt tools (git-cliff, git-flow-next, actionlint, ShellCheck, scc,
+    ctcache).
     1. The `submodules` workflow's weekly `downloads` job runs
        `python3 -m forge deps --check-downloads`.
     2. The command reads each pinned version from its Dockerfile `ARG`. It
