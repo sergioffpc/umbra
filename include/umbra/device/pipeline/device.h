@@ -73,7 +73,7 @@
 // the image. Each device takes a few passes, a batch, from a counter that they
 // all share. It renders them, then comes back for more. A device twice as fast
 // comes back twice as often, so the work balances by itself
-// (include/umbra/contract/pass/pass_counter.h).
+// (include/umbra/contract/pass/image_tile_counter.h).
 //
 // Each device film holds the mean of the samples that its device rendered. The
 // host then merges the device films into one image, and weighs each pixel by
@@ -112,8 +112,8 @@
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"  // IWYU pragma: export
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
@@ -205,27 +205,26 @@ class Device {
 
   // Renders the render product that `frame` describes, from what the device
   // committed
-  // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md):
-  // 1. It takes batches of passes from `passes` until `passes` gives it none.
-  //    Other devices take the other passes at the same time.
-  // 2. It renders each batch into its device film, as a running mean over
-  //    the passes it renders.
+  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md):
+  // 1. It takes zones of image tiles from `passes` until `passes` gives it
+  //    none. Other devices take the other image tiles at the same time.
+  // 2. It renders each image tile of a zone through all its passes into its
+  //    device film, as a running mean over the passes it renders.
   // 3. It writes its film into `film`, each pixel's count included, with
-  //    the ranges of its passes. It does so once after its last batch. It
-  //    also does so after the batch it is rendering, whenever `frame`'s copy
-  //    request asks.
+  //    the passes of each zone. It does so once after its last zone. It also
+  //    does so between two steps, whenever `frame`'s copy request asks.
   //
-  // A device that takes no pass leaves `film` as it was. `batches` counts the
-  // batches, the passes and the waits, as PassCounter::ForEachBatch records
-  // them. It also keeps each batch when it has room for records.
+  // A device that takes no zone leaves `film` as it was. `batches` counts the
+  // batches, the passes and the waits of the device. It also keeps each batch
+  // when it has room for records.
   //
   // Fails with the cause when the device cannot render. Before it fails, it
   // tells `passes` the passes it lost: those it took that no film in `film`
-  // holds (PassCounter::Lose). The render then stops, unless the device
+  // holds (ImageTileCounter::Lose). The render then stops, unless the device
   // sits out (CanSitOut).
   [[nodiscard]] virtual std::expected<void, base::core::Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) = 0;
 
   // Whether the device sits out the rest of the run when its render fails

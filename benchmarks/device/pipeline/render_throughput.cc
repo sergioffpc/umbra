@@ -25,7 +25,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
@@ -146,7 +146,7 @@ struct RenderTarget {
 std::expected<std::chrono::steady_clock::duration, base::core::Error>
 TimeRender(const RenderTarget& target,
            const contract::product::FrameParameters& frame) {
-  contract::pass::PassCounter passes(frame.samples_per_pixel);
+  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
   passes.ExpectDevices(base::quantity::DeviceCount(1));
   const auto start = std::chrono::steady_clock::now();
   const std::expected<void, base::core::Error> rendered =

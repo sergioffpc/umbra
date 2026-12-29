@@ -8,8 +8,8 @@
 // The problem. A render may take hours. A wrong camera or a missing lamp shows
 // after a few samples per pixel, and nobody wants to wait for the file to see
 // it. umbra renders an image in sample passes, each one more sample of every
-// pixel (include/umbra/contract/pass/pass_counter.h). So the whole image is
-// there early on, only noisy, and the noise fades as the passes add up.
+// pixel (include/umbra/contract/pass/image_tile_counter.h). So the whole image
+// is there early on, only noisy, and the noise fades as the passes add up.
 //
 // The solution. The coordinator node, the process that directs the render, adds
 // up what the render nodes send into a product film, the image so far

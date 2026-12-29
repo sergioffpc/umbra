@@ -15,13 +15,14 @@
 // 3. TakeFilms folds the films into the render buffers one after another, in
 //    the devices' order. It copies the first film as it is, counts included.
 // 4. TakeFilms reads a film's means and its passes, and empties the film, all
-//    under one hold of the film's lock. So the ranges it gives are exactly the
-//    passes that the merged means average.
+//    under one hold of the film's lock. So the zone passes it gives are
+//    exactly the passes that the merged means average.
 // 5. Release moves the film's two vectors out, and clears its passes. Reuse
 //    moves vectors in only when the film has no memory and holds no pass.
 //    Memory that is refused is freed as Reuse returns, after the lock.
-// 6. Every call that changes a film's ranges also stores how many passes they
-//    are in an atomic, before it releases the lock. passes() reads only that.
+// 6. Every call that changes a film's zone passes also stores how many passes
+//    they are in an atomic, before it releases the lock. passes() reads only
+//    that.
 
 #include "umbra/contract/film/host_film.h"
 
@@ -36,7 +37,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 
@@ -110,11 +111,10 @@ void FoldFilm(std::span<float> into, std::span<const float> added,
   AddCounts(counts.held, counts.added, into.first(pixels));
 }
 
-base::quantity::PassCount MergeFilm(const FilmView& film,
-                                    base::quantity::PassCount merged,
-                                    const FilmLayout& layout,
-                                    const FilmBuffers& into) {
-  constexpr base::quantity::PassCount kNone;
+base::quantity::ImageTilePassTotal MergeFilm(
+    const FilmView& film, base::quantity::ImageTilePassTotal merged,
+    const FilmLayout& layout, const FilmBuffers& into) {
+  constexpr base::quantity::ImageTilePassTotal kNone;
   const auto pixels = static_cast<std::size_t>(layout.pixels.Value());
   if (film.passes == kNone || film.means.size() < pixels ||
       into.counts.size() < pixels) {
@@ -145,7 +145,7 @@ base::quantity::PassCount MergeFilm(const FilmView& film,
 
 FilmStorage HostFilm::Release() {
   const std::scoped_lock lock(mutex_);
-  ranges_.Clear();
+  zone_passes_ = ZonePasses();
   Publish();
   return {
       .means = std::exchange(means_, {}),
@@ -154,31 +154,30 @@ FilmStorage HostFilm::Release() {
 }
 
 void HostFilm::Publish() {
-  passes_.store(ranges_.passes(), std::memory_order_release);
+  passes_.store(ImageTilePasses(zone_passes_), std::memory_order_release);
 }
 
 void HostFilm::Reuse(FilmStorage storage) {
   const std::scoped_lock lock(mutex_);
   if (means_.capacity() != 0 || added_.capacity() != 0 ||
-      ranges_.passes() > base::quantity::PassCount()) {
+      !zone_passes_.IsEmpty()) {
     return;
   }
   means_ = std::move(storage.means);
   added_ = std::move(storage.added);
 }
 
-base::quantity::PassCount TakeFilms(std::span<HostFilm> films,
-                                    const FilmLayout& layout,
-                                    const FilmBuffers& into,
-                                    PassRanges* UMBRA_NULLABLE ranges) {
-  base::quantity::PassCount merged;
+base::quantity::ImageTilePassTotal TakeFilms(
+    std::span<HostFilm> films, const FilmLayout& layout,
+    const FilmBuffers& into, ZonePasses* UMBRA_NULLABLE passes) {
+  base::quantity::ImageTilePassTotal merged;
   const auto merge = [&](const FilmView& view) {
-    const base::quantity::PassCount taken =
+    const base::quantity::ImageTilePassTotal taken =
         MergeFilm(view, merged, layout, into);
     merged += taken;
-    if (ranges != nullptr && taken > base::quantity::PassCount() &&
-        view.ranges != nullptr) {
-      ranges->Add(*view.ranges);
+    if (passes != nullptr && taken > base::quantity::ImageTilePassTotal() &&
+        view.zones != nullptr) {
+      passes->Add(*view.zones);
     }
   };
   for (HostFilm& film : films) {

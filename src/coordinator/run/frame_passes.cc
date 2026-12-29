@@ -4,9 +4,10 @@
 // How the coordinator node hands out the passes of a frame, and folds the films
 // that bring them back. See src/coordinator/run/frame_passes.h.
 //
-// 1. A block request:
-//    a. Go through the products in order, and ask each ledger for as many
-//       passes as BlockSize says. Passes that came back go first.
+// 1. A zone request:
+//    a. Go through the products in order, and ask each ledger for a zone of as
+//       much work as ZoneWork says, with every pass left of its image tiles.
+//       Image tiles that came back go first.
 //    b. When no ledger has any, keep the request. Answer it again when passes
 //       come back, or when a product ends.
 // 2. A film, one at a time per product:
@@ -32,7 +33,6 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -53,10 +53,12 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -107,10 +109,31 @@ void PostDevicesOf(const Member& member,
       std::chrono::steady_clock::now());
 }
 
-// The T that a block carries for the chosen `interval`: its T, to the
+// The T that a zone carries for the chosen `interval`: its T, to the
 // nanosecond, as the protocol holds it.
-std::chrono::nanoseconds BlockIntervalOf(const FilmInterval& interval) {
+std::chrono::nanoseconds ZoneIntervalOf(const FilmInterval& interval) {
   return std::chrono::round<std::chrono::nanoseconds>(interval.interval);
+}
+
+// Whether the passes `lost` that `sender` says a device lost contradict the
+// partial film arriving from it. The passes of that film fold with it, so no
+// device lost them: the render node holds both, or returning the lost ones
+// would hand out passes twice. Without a film arriving, lost passes beyond
+// those the render node holds are folded already, and the ledger returns none
+// of them.
+bool IsLosingItsArrivingFilm(const ProductFrameState& product_frame,
+                             base::identity::RenderNodeId sender,
+                             const contract::film::ZonePasses& lost) {
+  if (product_frame.product_film == nullptr) {
+    return false;
+  }
+  contract::film::ZonePasses both =
+      product_frame.product_film->ArrivingFrom(sender);
+  if (both.IsEmpty()) {
+    return false;
+  }
+  both.Add(lost);
+  return !product_frame.ledger->IsHolding(sender, both);
 }
 
 }  // namespace
@@ -171,12 +194,13 @@ base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
   base::quantity::PassTotal passes;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
-    const contract::film::PassRanges returned =
+    const contract::film::ZonePasses returned =
         product_frame->ledger->Return(number);
-    passes += base::quantity::TotalOf(returned.passes());
-    if (returned.passes() > base::quantity::PassCount()) {
-      UMBRA_LOG_DEBUG(kCluster, "returned: {}, {} passes of {}", member.Name(),
-                      returned.passes(), product_frame->product.file);
+    passes += product_frame->RoundedPassesOf(returned);
+    if (!returned.IsEmpty()) {
+      UMBRA_LOG_DEBUG(kCluster, "returned: {}, {:.3g} passes of {}",
+                      member.Name(), product_frame->ImagePassesOf(returned),
+                      product_frame->product.file);
     }
     product_frame->progress.Lost(number);
     if (product_frame->product_film != nullptr) {
@@ -204,30 +228,25 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
   if (!product_frame.has_value()) {
     return std::unexpected(product_frame.error());
   }
-  // The passes of the film arriving from the render node fold with it, so
-  // no device lost them. Returning them would hand them out twice.
-  if (const contract::film::ProductFilm* const film =
-          (*product_frame)->product_film;
-      film != nullptr &&
-      contract::film::Without(lost->ranges,
-                              film->ArrivingFrom(member.figures.number))
-              .passes() != lost->ranges.passes()) {
+  if (IsLosingItsArrivingFilm(**product_frame, member.figures.number,
+                              lost->passes)) {
     return std::unexpected(
         std::format("passes lost of {} that its film arriving holds",
                     (*product_frame)->product.file));
   }
-  const contract::film::PassRanges returned =
-      (*product_frame)->ledger->Return(member.figures.number, lost->ranges);
+  const contract::film::ZonePasses returned =
+      (*product_frame)->ledger->Return(member.figures.number, lost->passes);
   (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
-  UMBRA_LOG_DEBUG(kCluster, "lost: {}, {} passes of {} returned", member.Name(),
-                  returned.passes(), (*product_frame)->product.file);
+  UMBRA_LOG_DEBUG(kCluster, "lost: {}, {:.3g} passes of {} returned",
+                  member.Name(), (*product_frame)->ImagePassesOf(returned),
+                  (*product_frame)->product.file);
   AnswerWaitingRequests();
-  return base::quantity::TotalOf(returned.passes());
+  return (*product_frame)->RoundedPassesOf(returned);
 }
 
 std::expected<void, Fault> FramePasses::Answer(
     Member& member, std::span<const std::byte> payload) {
-  const auto request = network::protocol::ReadPassRequest(payload);
+  const auto request = network::protocol::ReadZoneRequest(payload);
   if (!request.has_value()) {
     return std::unexpected(Fault(request.error().message()));
   }
@@ -242,7 +261,7 @@ void FramePasses::Serve(Member& member) {
     return;
   }
   TellEnded(member);
-  if (held_ == Held::kNo && HandBlock(member) != nullptr) {
+  if (held_ == Held::kNo && HandZone(member) != nullptr) {
     return;
   }
   const base::identity::RenderNodeId number = member.figures.number;
@@ -266,16 +285,15 @@ void FramePasses::TellEnded(Member& member) {
   }
 }
 
-ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
+ProductFrameState* UMBRA_NULLABLE FramePasses::HandZone(Member& member) {
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::film::PassBatch passes = product_frame->ledger->Take(
-        member.figures.number, BlockSize(member, *product_frame));
-    if (!passes.IsEmpty()) {
-      Hand(member, *product_frame, passes);
+    const contract::pass::TakenZone taken = TakeZone(member, *product_frame);
+    if (!taken.IsEmpty()) {
+      Hand(member, *product_frame, taken);
       return product_frame.get();
     }
   }
@@ -285,8 +303,8 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
 void FramePasses::SendEnd(Member& member,
                           const ProductFrameState& product_frame) {
   const std::chrono::nanoseconds interval =
-      BlockIntervalOf(member.film_interval);
-  members_->Send(member, network::protocol::PassBlock{
+      ZoneIntervalOf(member.film_interval);
+  members_->Send(member, network::protocol::HandedZone{
                              .product =
                                  {
                                      .frame = frame_,
@@ -307,26 +325,78 @@ void FramePasses::AnswerWaitingRequests() {
   }
 }
 
-base::quantity::PassCount FramePasses::BlockSize(
-    const Member& member, const ProductFrameState& product_frame) const {
-  const auto rate =
-      pace_->rates.find({member.figures.number, product_frame.figures.product});
-  if (rate == pace_->rates.end()) {
-    return base::quantity::PassCount(std::max<std::uint32_t>(
-        member.fit.value_or(
-            static_cast<std::uint32_t>(member.figures.devices.size())),
-        1));
+contract::pass::TakenZone FramePasses::TakeZone(
+    const Member& member, ProductFrameState& product_frame) {
+  const base::quantity::PassCount passes = product_frame.ledger->NextPasses();
+  if (passes == base::quantity::PassCount()) {
+    return {};
   }
-  const double passes =
-      std::floor(rate->second * member.film_interval.interval.count());
-  constexpr auto kMost =
-      static_cast<double>(std::numeric_limits<std::uint32_t>::max());
-  return base::quantity::PassCount(
-      static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost)));
+  const std::optional<base::quantity::ImageTilePassTotal> work =
+      ZoneWork(member, product_frame, passes);
+  if (!work.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster,
+                    "assign: {}, product {}: less than an image tile is its "
+                    "share, which a faster render node takes",
+                    member.Name(), product_frame.figures.product);
+    return {};
+  }
+  return product_frame.ledger->TakeZone(member.figures.number, *work);
+}
+
+std::optional<base::quantity::ImageTilePassTotal> FramePasses::ZoneWork(
+    const Member& member, const ProductFrameState& product_frame,
+    base::quantity::PassCount passes) const {
+  const base::quantity::ProductIndex product = product_frame.figures.product;
+  const auto own = pace_->rates.find({member.figures.number, product});
+  if (own == pace_->rates.end()) {
+    return base::quantity::ImageTilePassTotal(
+        std::uint64_t{product_frame.first_zone.Value()} * passes.Value());
+  }
+  const double rate = own->second;
+  double work = rate * member.film_interval.interval.count() *
+                static_cast<double>(product_frame.zone.size().Value());
+  const OtherRates others = OtherRatesOf(member, product);
+  if (others.count > base::quantity::RenderNodeCount()) {
+    const auto left =
+        static_cast<double>(product_frame.ledger->PassesLeft().Value());
+    const double share =
+        others.rated == others.count
+            ? left * rate / (2.0 * (rate + others.together))
+            : left / (2.0 * static_cast<double>(others.count.Value() + 1));
+    if (others.rated == others.count && rate < others.fastest &&
+        share < static_cast<double>(passes.Value())) {
+      return std::nullopt;
+    }
+    work = std::min(work, share);
+  }
+  // A share that ends within a thousandth above a whole number rounds down,
+  // since the excess is a rounding error.
+  constexpr double kRounding = 1e-3;
+  constexpr double kMost = 0x1p62;
+  return base::quantity::ImageTilePassTotal(static_cast<std::uint64_t>(
+      std::clamp(std::ceil(work - kRounding), 1.0, kMost)));
+}
+
+FramePasses::OtherRates FramePasses::OtherRatesOf(
+    const Member& member, base::quantity::ProductIndex product) const {
+  OtherRates others;
+  for (const Member* const other : members_->accepted()) {
+    if (other == &member || !other->IsLive() || other->fit == 0U) {
+      continue;
+    }
+    others.count += base::quantity::RenderNodeCount(1);
+    const auto found = pace_->rates.find({other->figures.number, product});
+    if (found != pace_->rates.end()) {
+      others.rated += base::quantity::RenderNodeCount(1);
+      others.together += found->second;
+      others.fastest = std::max(others.fastest, found->second);
+    }
+  }
+  return others;
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
-                       contract::film::PassBatch passes) {
+                       const contract::pass::TakenZone& taken) {
   const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
@@ -334,23 +404,24 @@ void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
   const FilmInterval& interval = member.film_interval;
   UMBRA_LOG_DEBUG(
       kCluster,
-      "assign: {}, frame {}, product {}, passes {} to {}, {}, T {:.3g} s; "
-      "{} left",
-      member.Name(), frame_, product_frame.figures.product, passes.first,
-      passes.end,
+      "assign: {}, frame {}, product {}, image tiles {} to {}, passes {} to "
+      "{}, {}, T {:.3g} s; {} left",
+      member.Name(), frame_, product_frame.figures.product, taken.zone.first,
+      taken.zone.end, taken.passes.first, taken.passes.end,
       rate == pace_->rates.end()
           ? std::string("no rate yet")
           : std::format("at {:.3g} passes/s", rate->second),
       interval.interval.count(), product_frame.ledger->PassesLeft());
   FrameMeasures::CountInterval(measures_->TakingOf(member), interval);
-  members_->Send(member, network::protocol::PassBlock{
+  members_->Send(member, network::protocol::HandedZone{
                              .product =
                                  {
                                      .frame = frame_,
                                      .product = product_frame.figures.product,
                                  },
-                             .passes = passes,
-                             .film_interval = BlockIntervalOf(interval),
+                             .zone = taken.zone,
+                             .passes = taken.passes,
+                             .film_interval = ZoneIntervalOf(interval),
                          });
 }
 
@@ -453,9 +524,9 @@ std::expected<void, Fault> FramePasses::Begin(
   // The render node holds only passes the ledger handed it, and that no
   // film has folded. A film of any other pass would fold a pass another
   // render node holds, or one folded already.
-  auto begun = into.ledger->IsHolding(member.figures.number, head->ranges)
+  auto begun = into.ledger->IsHolding(member.figures.number, head->passes)
                    ? into.product_film->Begin(member.figures.number,
-                                              head->ranges, head->floats)
+                                              head->passes, head->floats)
                    : std::expected<void, Error>(std::unexpected(
                          Error(ErrorCode::kInvalidArgument,
                                "passes its render node does not hold")));
@@ -464,7 +535,7 @@ std::expected<void, Fault> FramePasses::Begin(
                                        into.product.file,
                                        begun.error().message()));
   }
-  into.arriving = std::move(head->ranges);
+  into.arriving = std::move(head->passes);
   return {};
 }
 
@@ -483,7 +554,6 @@ std::expected<void, Fault> FramePasses::Take(
     return std::unexpected(
         std::format("a chunk of {} that was not let go", into.product.file));
   }
-  const base::quantity::PassCount before = into.product_film->folded().passes();
   const auto start = (*pace_->clock)();
   const auto whole =
       into.product_film->Fold(member.figures.number, chunk->bytes);
@@ -494,25 +564,26 @@ std::expected<void, Fault> FramePasses::Take(
                                        whole.error().message()));
   }
   if (*whole) {
-    Folded(member, into, chunk->product, before);
+    Folded(member, into, chunk->product);
   }
   return {};
 }
 
 void FramePasses::Folded(Member& member, ProductFrameState& into,
-                         network::protocol::ProductFrame product,
-                         base::quantity::PassCount before) {
+                         network::protocol::ProductFrame product) {
   const base::identity::RenderNodeId number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
-                  into.product.file, into.product_film->folded().passes(),
-                  into.wanted, into.product_film->films(), member.Name());
+                  into.product.file, into.FoldedPasses(), into.wanted,
+                  into.product_film->films(), member.Name());
+  const base::quantity::ImageTilePassTotal folded =
+      contract::film::ImageTilePasses(into.arriving);
   into.ledger->Folded(number, into.arriving);
   NodeMeasures& measures = measures_->TakingOf(member).measures;
-  measures.passes += base::quantity::TotalOf(into.arriving.passes());
+  measures.passes += into.RoundedPassesOf(into.arriving);
   measures.films += contract::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);
-  into.progress.Folded(number, into.product_film->folded().passes() - before);
+  into.progress.Folded(number, folded);
   if (product.product == shown_ && shown_film_.has_value()) {
     shown_film_.value().Show(into.product_film->film());
   }
@@ -520,6 +591,10 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
   GrantNext(into);
   if (into.IsDone() && into.ended == ProductFrameState::Told::kNo) {
     End(into);
+  } else {
+    // Passes that a device lost wait for the film of the passes before them,
+    // which may be this one (contract::pass::PassLedger).
+    AnswerWaitingRequests();
   }
 }
 
@@ -556,9 +631,11 @@ void FramePasses::BeginProgress() {
         std::format("Rendering {}", product_frame->product.file), "spp",
         product_frame->wanted.Value(), base::diagnostic::ProgressRate::kShown,
         base::diagnostic::ProgressLine::kLater);
-    product_frame->progress = ProductProgress(product_frame->phase.get());
+    product_frame->progress =
+        ProductProgress(product_frame->zone.size(), product_frame->phase.get());
     if (product_frame->resumed != nullptr) {
-      product_frame->progress.Resumed(product_frame->resumed->ranges.passes());
+      product_frame->progress.Resumed(
+          contract::film::ImageTilePasses(product_frame->resumed->passes));
     }
   }
 }
@@ -614,8 +691,7 @@ FilmDisplay& FramePasses::OpenDisplay(const ProductFrameState& product_frame) {
 std::span<const float> FramePasses::FoldedFilmOf(
     const ProductFrameState& product_frame) {
   if (product_frame.product_film == nullptr ||
-      product_frame.product_film->folded().passes() ==
-          base::quantity::PassCount()) {
+      product_frame.product_film->folded().IsEmpty()) {
     return {};
   }
   return product_frame.product_film->film();

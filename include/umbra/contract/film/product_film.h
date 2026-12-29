@@ -94,7 +94,7 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -124,21 +124,22 @@ class ProductFilm {
   [[nodiscard]] base::quantity::Bytes reserved_bytes() const;
 
   // Starts a product frame whose film is laid out as `layout`. No pass is
-  // folded, every pixel's count is 0, no film is arriving, and no render node
+  // folded, every count and mean is 0, no film is arriving, and no render node
   // waits. Fails with kInvalidArgument when the layout needs more floats than
   // are reserved.
   [[nodiscard]] std::expected<void, base::core::Error> Start(
       const FilmLayout& layout);
 
   // Loads `film`, the counts and means of the checkpoint's film, into the
-  // product frame just started. `film` holds the passes of `folded`. The
+  // product frame just started. `film` holds the passes of `folded`, in each
+  // zone. The
   // product film then holds them as if one film of them had folded. A
   // resumed run takes up its product frame from here.
   //
   // Fails with kInvalidArgument, and holds nothing, in two cases: `film` is
   // not the frame's size, or a film is already folded or arriving.
   [[nodiscard]] std::expected<void, base::core::Error> Resume(
-      const PassRanges& folded, std::span<const float> film);
+      const ZonePasses& folded, std::span<const float> film);
 
   // What a render node with a film ready is told.
   enum class Answer : std::uint8_t {
@@ -159,15 +160,14 @@ class ProductFilm {
   // none while a film is granted, or when no render node waits.
   [[nodiscard]] std::optional<base::identity::RenderNodeId> GrantNext();
 
-  // Begins the film of `sender`, which holds the passes of `ranges`. Its
-  // chunks carry `floats` floats. Fails with kInvalidArgument unless all of
-  // these hold:
-  //
-  // - `sender` is granted, and has no film arriving;
-  // - `floats` is the frame's size;
-  // - none of the passes is folded already.
+  // Begins the film of `sender`, which holds the passes of `passes`, in each
+  // zone. Its chunks carry `floats` floats. Fails with kInvalidArgument unless
+  // `sender` is granted, has no film arriving, and `floats` is the frame's
+  // size. The caller checks that the film holds no pass folded already: the
+  // coordinator node asks its ledger
+  // (include/umbra/contract/pass/pass_ledger.h).
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
-      base::identity::RenderNodeId sender, const PassRanges& ranges,
+      base::identity::RenderNodeId sender, const ZonePasses& passes,
       FilmFloatCount floats);
 
   // Folds the next chunk of the film of `sender` into the second buffer.
@@ -185,19 +185,20 @@ class ProductFilm {
   // longer waits, and its grant is released. The film arriving from it, if
   // any, is forgotten. Returns the passes of that film, which the current
   // buffer does not hold. Returns none when no film was arriving.
-  [[nodiscard]] PassRanges Drop(base::identity::RenderNodeId sender);
+  [[nodiscard]] ZonePasses Drop(base::identity::RenderNodeId sender);
 
   // The passes of the film arriving from `sender`, from its Begin until its
   // last chunk folds or it drops. None when no film of `sender` is arriving.
-  [[nodiscard]] PassRanges ArrivingFrom(
+  [[nodiscard]] ZonePasses ArrivingFrom(
       base::identity::RenderNodeId sender) const;
 
   // The current buffer: the frame's floats, laid out by the frame's layout.
   // They hold each pixel's count of the folded samples, and their means. The
   // span is valid until the next Fold or Start.
   [[nodiscard]] std::span<const float> film() const UMBRA_LIFETIMEBOUND;
-  // The passes folded into the current buffer.
-  [[nodiscard]] const PassRanges& folded() const UMBRA_LIFETIMEBOUND {
+  // The passes folded into the current buffer, in each zone. A pixel that no
+  // zone holds has a count of 0.
+  [[nodiscard]] const ZonePasses& folded() const UMBRA_LIFETIMEBOUND {
     return folded_;
   }
   // The number of partial films folded into the current buffer.
@@ -211,8 +212,8 @@ class ProductFilm {
   struct Arriving {
     // The render node that sends the film.
     base::identity::RenderNodeId sender{};
-    // The passes the film holds.
-    PassRanges ranges;
+    // The passes the film holds, in each zone.
+    ZonePasses passes;
     // The film's floats folded so far.
     FilmFloatCount folded_floats;
   };
@@ -266,7 +267,7 @@ class ProductFilm {
   // chunk.
   std::vector<float> added_;
   // See folded().
-  PassRanges folded_;
+  ZonePasses folded_;
   // See films().
   PartialFilmCount films_;
   // The render node that may send its film now, if any.

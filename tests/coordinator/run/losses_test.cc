@@ -16,10 +16,12 @@
 //
 // 1. A lost render node takes with it only the passes it holds. Those are the
 //    passes handed to it that no folded partial film holds.
-// 2. Those passes answer the next request, before any new pass. The render node
-//    may be lost in the middle of a partial film, in the middle of a block, or
-//    between two partial films. Every pass folds exactly once, and the other
-//    render nodes finish the run.
+// 2. Those passes answer the next request, before any new image tile. The
+//    render node may be lost in the middle of a partial film, in the middle of
+//    a zone, or between two partial films. Every pass folds exactly once, and
+//    the other render nodes finish the run. A render node lost in the middle
+//    of its zone returns the passes of each image tile that no partial film
+//    holds.
 // 3. A render node that leaves sends its partial films first. Only the passes
 //    that no partial film holds return. The coordinator node warns of a leave
 //    for a problem, and logs a leave that was asked for at info. It does the
@@ -71,9 +73,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
@@ -82,6 +86,8 @@
 
 namespace umbra::coordinator::run {
 namespace {
+
+using ::umbra::base::quantity::PassCount;
 
 using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::coordinator::run::scripted::BatchOf;
@@ -141,47 +147,47 @@ std::vector<std::string> SlowStages(
   return lines;
 }
 
-// Has `node`, the only render node left, render the rest of frame 0. The one
-// product has `samples` passes, and `folded` of them are folded. The render
-// node repeats two steps until every pass is folded:
+// Has `node`, the only render node left, render the rest of frame 0's one
+// image tile. The one product has `samples` passes, and `folded` of them are
+// folded. The render node repeats two steps until every pass is folded:
 //
-// 1. It asks for a block.
-// 2. It sends a partial film of the block.
+// 1. It asks for a zone.
+// 2. It sends a partial film of the zone.
 //
 // Expects the coordinator node to say then that no pass is left, and to end the
-// run. Returns the blocks the render node got, in order.
+// run. Returns the passes of the zones the render node got, in order.
 std::vector<Passes> RenderTheRest(FakeRenderNode& node, std::uint32_t samples,
                                   std::uint32_t folded) {
-  std::vector<Passes> blocks;
+  std::vector<Passes> zones;
   while (folded < samples) {
-    const Passes block = node.Ask(0);
-    if (block.first >= block.second) {
-      ADD_FAILURE() << "an empty block with passes left";
+    const Passes taken = node.Ask(0);
+    if (taken.first >= taken.second) {
+      ADD_FAILURE() << "an empty zone with passes left";
       break;
     }
-    blocks.push_back(block);
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
+    zones.push_back(taken);
+    node.SendFilm(0, taken.first, taken.second);
+    folded += taken.second - taken.first;
   }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
-  return blocks;
+  return zones;
 }
 
 // Expects `figures` to hold one product frame of `samples` passes, with
 // each pass folded exactly once.
 void ExpectFoldedOnce(const RunFigures& figures, std::uint32_t samples) {
   ASSERT_EQ(figures.products.size(), 1U);
-  EXPECT_EQ(figures.products.front().folded,
-            contract::film::PassRanges({BatchOf(0, samples)}));
+  EXPECT_EQ(scripted::OneZone(figures.products.front().folded),
+            PassCount(samples));
   EXPECT_EQ(figures.products.front().passes_folded.Value(), samples);
 }
 
 // A render node lost in the middle of a partial film returns the passes of that
-// partial film. The first of two render nodes is lost after it sends the header
-// alone. The coordinator node discards what it received. By then every pass is
-// handed out, so the returned pass answers the second render node's next
-// request.
+// partial film. The first of two render nodes takes the one image tile with its
+// 2 passes, and is lost after it sends the header alone. The coordinator node
+// discards what it received. The returned passes answer the second render
+// node's request.
 TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode lost(run, 1, 0, "render-01");
@@ -191,13 +197,11 @@ TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(lost.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  lost.SendFilmHead(0, 0, 1);
+  EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
+  lost.SendFilmHead(0, 0, 2);
   lost.Vanish();
-  other.SendFilm(0, 1, 2);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -208,9 +212,9 @@ TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
 }
 
 // A render node that sends a message that does not decode is lost. The first of
-// two render nodes holds a pass, and sends a kCommitted of one meaningless
-// byte. The coordinator node closes its connection. The pass it held answers
-// the second render node's next request, which completes the run.
+// two render nodes holds the passes of the image, and sends a kCommitted of one
+// meaningless byte. The coordinator node closes its connection. The passes it
+// held answer the second render node's request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode malformed(run, 1, 0, "render-01");
@@ -220,14 +224,12 @@ TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(malformed.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  EXPECT_EQ(malformed.Ask(0), (Passes{0, 2}));
   const std::array<std::byte, 1> garbage{std::byte{0xFF}};
   malformed.SendRaw(MessageKind::kCommitted, garbage);
   EXPECT_EQ(malformed.Next().kind, MessageKind::kNone);
-  other.SendFilm(0, 1, 2);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -251,14 +253,12 @@ void ExpectLostByChunk(std::size_t floats, std::string_view reason) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(faulty.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  faulty.SendFilmHead(0, 0, 1);
+  EXPECT_EQ(faulty.Ask(0), (Passes{0, 2}));
+  faulty.SendFilmHead(0, 0, 2);
   faulty.SendChunk(0, floats);
   EXPECT_EQ(faulty.Next().kind, MessageKind::kNone);
-  other.SendFilm(0, 1, 2);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -277,7 +277,7 @@ void ExpectLostByChunk(std::size_t floats, std::string_view reason) {
 // 4 channels for each. The chunk holds one pixel of 4 channels too many. It
 // ends on a whole pixel, so its length is all that is wrong with it. The
 // coordinator node loses the render node and discards the partial film. The
-// pass answers the second render node's next request, which completes the run.
+// passes answer the second render node's request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
   ExpectLostByChunk(scripted::kPixels + scripted::kFloats + 4,
                     "beyond the film's floats");
@@ -297,11 +297,11 @@ TEST_F(LossesTest, ARenderNodeThatSendsAChunkThatEndsWithinAPixelIsLost) {
 }
 
 // A render node that sends a pass it does not hold is lost, and no other is.
-// The first of two render nodes holds pass 0, and the second holds pass 1. The
-// first sends the header of a partial film of pass 1. If the coordinator node
-// took it, pass 1 would fold twice. It refuses it, and loses the first render
-// node. The second one's partial film of pass 1 folds. Pass 0 answers its next
-// request, which completes the run.
+// The first of two render nodes holds the 2 passes of the image. It sends a
+// partial film of pass 0, which folds. Then it sends the header of a partial
+// film of passes 0 and 1. If the coordinator node took it, pass 0 would fold
+// twice. It refuses it, and loses the first render node. Pass 1 answers the
+// second render node's request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode taker(run, 1, 0, "render-01");
@@ -311,13 +311,12 @@ TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(taker.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  taker.SendFilmHead(0, 1, 2);
+  EXPECT_EQ(taker.Ask(0), (Passes{0, 2}));
+  taker.SendFilm(0, 0, 1);
+  taker.SendFilmHead(0, 0, 2);
   EXPECT_EQ(taker.Next().kind, MessageKind::kNone);
-  other.SendFilm(0, 1, 2);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 2}}));
   // A coordinator node that wrongly accepted the partial film would now wait
   // for the first render node. Closing the connection makes the test fail then,
   // rather than hang.
@@ -335,10 +334,10 @@ TEST_F(LossesTest, ARenderNodeThatSendsAFilmOfPassesItDoesNotHoldIsLost) {
 // A render node that says it lost passes of the partial film it is sending is
 // lost. The two contradict each other: those passes fold with the partial film,
 // and a lost pass would be rendered again and fold twice. The first of two
-// render nodes sends the header of a partial film of pass 0, then says a device
-// lost pass 0. The coordinator node loses it and discards the partial film. The
-// second render node's partial film of pass 1 folds, and pass 0 answers its
-// next request.
+// render nodes holds the 2 passes of the image. It sends the header of a
+// partial film of pass 0, then says a device lost both passes, pass 0 among
+// them. The coordinator node loses it and discards the partial film. Both
+// passes answer the second render node's request.
 TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode loser(run, 1, 0, "render-01");
@@ -348,14 +347,12 @@ TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(loser.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  EXPECT_EQ(loser.Ask(0), (Passes{0, 2}));
   loser.SendFilmHead(0, 0, 1);
-  loser.Lose(0, contract::film::PassRanges{BatchOf(0, 1)}, 0);
+  loser.Lose(0, PassCount(2), 0);
   EXPECT_EQ(loser.Next().kind, MessageKind::kNone);
-  other.SendFilm(0, 1, 2);
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
   // A coordinator node that wrongly kept the partial film would now wait for
   // its last chunk. Closing the connection makes the test fail then, rather
   // than hang.
@@ -370,11 +367,11 @@ TEST_F(LossesTest, ARenderNodeThatLosesPassesOfItsArrivingFilmIsLost) {
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
-// A render node lost in the middle of a block returns only the passes no
-// partial film holds. The first render node has 2 devices, and gets a block of
-// 2 passes. It sends a partial film of the first pass, then is lost. Only the
-// second pass returns.
-TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
+// A render node lost in the middle of a zone returns only the passes no partial
+// film holds. The first render node gets the one image tile with its 3 passes.
+// It sends a partial film of the first pass, then is lost. Only the other 2
+// passes return.
+TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesItSentNoFilmOf) {
   CoordinatorNodeRun run(3, 1);
   FakeRenderNode lost(run, 2, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
@@ -383,17 +380,73 @@ TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
-  EXPECT_EQ(other.Ask(0), (Passes{2, 3}));
+  EXPECT_EQ(lost.Ask(0), (Passes{0, 3}));
   lost.SendFilm(0, 0, 1);
   lost.Vanish();
-  other.SendFilm(0, 2, 3);
-  const std::vector<Passes> blocks = RenderTheRest(other, 3, 2);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 3, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 3}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 3);
+}
+
+// A render node of a run on CPU devices, lost in the middle of its zone,
+// returns the passes of each image tile that no partial film holds. The image
+// is 65 image tiles in a row: a zone of 64 and a zone of 1. Each render node
+// gets a zone, with all 40 passes. The first sends a partial film in which
+// image tiles 0 to 9 reached pass 40, and the others pass 16, then is lost.
+// The passes 16 to 40 of image tiles 10 to 63 answer the second render node's
+// next request. Every pass of every image tile folds exactly once.
+TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
+  constexpr std::uint32_t kSamples = 40;
+  constexpr scripted::Resolution kRow{.width = 65 * 16, .height = 16};
+  auto stage = StageRender::Open(scripted::StageOf(kSamples, 1, kRow));
+  ASSERT_TRUE(stage.has_value()) << stage.error().message();
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         [](RunRequest& request) {
+                           request.kind = contract::metric::DeviceKind::kCpu;
+                         });
+  FakeRenderNode lost(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  for (FakeRenderNode* const node : {&lost, &other}) {
+    node->SetPixels(std::size_t{kRow.width} * kRow.height);
+    ASSERT_TRUE(node->Join().has_value());
+    ASSERT_EQ(node->AwaitFrame(), 0U);
+  }
+  const auto zone = [](std::uint32_t first, std::uint32_t end) {
+    return contract::product::Zone{
+        .first = base::quantity::ImageTileIndex(first),
+        .end = base::quantity::ImageTileIndex(end),
+    };
+  };
+
+  const network::protocol::HandedZone first = lost.AskProduct(0);
+  EXPECT_EQ(first.zone, zone(0, 64));
+  EXPECT_EQ(first.passes.first.Value(), 0U);
+  EXPECT_EQ(first.passes.end.Value(), kSamples);
+  const network::protocol::HandedZone second = other.AskProduct(0);
+  EXPECT_EQ(second.zone, zone(64, 65));
+  EXPECT_EQ(second.passes.end.Value(), kSamples);
+  contract::film::ZonePasses sent(zone(0, 10), PassCount(kSamples));
+  sent.Add(zone(10, 64), PassCount(16));
+  lost.SendZonesFilm(0, sent, 16.0F);
+  lost.Vanish();
+  other.SendFilm(0, 0, kSamples);
+  const network::protocol::HandedZone returned = other.AskProduct(0);
+  EXPECT_EQ(returned.zone, zone(10, 64));
+  EXPECT_EQ(returned.passes.first.Value(), 16U);
+  EXPECT_EQ(returned.passes.end.Value(), kSamples);
+  other.SendFilm(0, 16, kSamples);
+  EXPECT_TRUE(other.NextZone().IsEmpty());
+  EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->products.size(), 1U);
+  EXPECT_EQ(figures->products.front().folded,
+            contract::film::ZonePasses(zone(0, 65), PassCount(kSamples)));
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), kSamples);
 }
 
 // A lost render node's entry in the frame's report holds only what the
@@ -416,12 +469,10 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
-  EXPECT_EQ(other.Ask(0), (Passes{2, 3}));
+  EXPECT_EQ(lost.Ask(0), (Passes{0, 3}));
   lost.SendFilm(0, 0, 1);
   lost.Vanish();
-  other.SendFilm(0, 2, 3);
-  RenderTheRest(other, 3, 2);
+  RenderTheRest(other, 3, 1);
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -435,13 +486,13 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
   EXPECT_FALSE(gone.figures.has_value());
   EXPECT_EQ(gone.measures.passes.Value(), 1U);
   EXPECT_EQ(gone.measures.films.Value(), 1U);
-  EXPECT_EQ(gone.measures.passes_returned.Value(), 1U);
+  EXPECT_EQ(gone.measures.passes_returned.Value(), 2U);
   EXPECT_GT(gone.measures.received_bytes, base::quantity::Bytes());
   const auto line = base::bridge::json::Serialize(RenderNodeOf(gone));
   ASSERT_TRUE(line.has_value());
   EXPECT_NE(line->find(R"("lost":true)"), std::string::npos) << *line;
   EXPECT_NE(line->find(R"("passes":1,)"), std::string::npos) << *line;
-  EXPECT_NE(line->find(R"("passes_returned":1)"), std::string::npos) << *line;
+  EXPECT_NE(line->find(R"("passes_returned":2)"), std::string::npos) << *line;
   EXPECT_NE(line->find(R"("reason":)"), std::string::npos) << *line;
   EXPECT_EQ(line->find("sync"), std::string::npos) << *line;
   EXPECT_EQ(line->find("devices"), std::string::npos) << *line;
@@ -460,26 +511,25 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorNodesMeasuresOnly) {
       << *kept;
 }
 
-// A render node lost between two partial films returns nothing. The first
-// render node sends a partial film of its whole block, then is lost. It holds
-// no pass by then. The second render node renders the pass that was not handed
-// out yet.
+// A render node lost between two partial films returns nothing. The image is
+// 65 image tiles. The first render node gets a zone of 64 of them, sends a
+// partial film of the whole zone, then is lost. It holds no pass by then. The
+// second render node renders the image tile that was not handed out yet.
 TEST_F(LossesTest, ARenderNodeLostBetweenFilmsReturnsNothing) {
-  CoordinatorNodeRun run(2, 1);
-  FakeRenderNode lost(run, 1, 0, "render-01");
-  FakeRenderNode other(run, 1, 0, "render-02");
-  ASSERT_TRUE(lost.Join().has_value());
-  ASSERT_EQ(lost.AwaitFrame(), 0U);
-  ASSERT_TRUE(other.Join().has_value());
-  ASSERT_EQ(other.AwaitFrame(), 0U);
+  const auto run = scripted::RowRun(2, 65);
+  ASSERT_NE(run, nullptr);
+  const auto lost = scripted::RowNode(*run, 65, "render-01");
+  const auto other = scripted::RowNode(*run, 65, "render-02");
 
-  EXPECT_EQ(lost.Ask(0), (Passes{0, 1}));
-  lost.SendFilm(0, 0, 1);
-  lost.Vanish();
-  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 2}}));
+  EXPECT_EQ(lost->Ask(0), (Passes{0, 2}));
+  lost->SendFilm(0, 0, 2);
+  lost->Vanish();
+  EXPECT_EQ(scripted::TilesOf(other->AskProduct(0)),
+            (scripted::ImageTiles{64, 65}));
+  other->SendFilm(0, 0, 2);
+  EXPECT_EQ(RenderTheRest(*other, 2, 2), std::vector<Passes>{});
 
-  const auto figures = run.Result();
+  const auto figures = run->Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 2);
 }
@@ -500,11 +550,11 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   other.AskOnly(0);
   EXPECT_TRUE(other.StaysQuiet());
   lost.Vanish();
-  const contract::film::PassBatch returned = other.NextBlock();
+  const contract::film::PassBatch returned = other.NextZone();
   EXPECT_EQ((Passes{returned.first.Value(), returned.end.Value()}),
             (Passes{0, 2}));
   other.SendFilm(0, 0, 2);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -513,10 +563,10 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
 }
 
 // A render node that leaves returns only the passes no partial film holds. The
-// render node holds a block of 2 passes. It sends a partial film of the first,
-// then leaves, as it was asked to. The second pass returns, and the other
-// render node renders it. The log says at info that the render node left, and
-// does not warn of it.
+// render node holds the image's 3 passes. It sends a partial film of the
+// first, then leaves, as it was asked to. The other 2 passes return, and the
+// other render node renders them. The log says at info that the render node
+// left, and does not warn of it.
 TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   const base::diagnostic::testing::LogCapture logged;
   CoordinatorNodeRun run(3, 1);
@@ -527,14 +577,12 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(leaving.Ask(0), (Passes{0, 2}));
-  EXPECT_EQ(other.Ask(0), (Passes{2, 3}));
+  EXPECT_EQ(leaving.Ask(0), (Passes{0, 3}));
   leaving.SendFilm(0, 0, 1);
   leaving.Leave("it was asked to stop");
   EXPECT_EQ(leaving.Next().kind, MessageKind::kNone);
-  other.SendFilm(0, 2, 3);
-  const std::vector<Passes> blocks = RenderTheRest(other, 3, 2);
-  EXPECT_EQ(blocks, (std::vector<Passes>{{1, 2}}));
+  const std::vector<Passes> zones = RenderTheRest(other, 3, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 3}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -549,22 +597,21 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
 }
 
 // A render node whose device fails returns the passes the device lost, and
-// renders on. The render node has 2 devices, and holds passes 0 and 1. It sends
-// a partial film of pass 0. Then it says that a device lost both passes. Pass 0
-// is folded, and no longer the render node's, so only pass 1 returns. It comes
-// first in the render node's next block.
+// renders on. The render node holds the image's 4 passes. It sends a partial
+// film of pass 0. Then it says that a device lost all 4. Pass 0 is folded, and
+// no longer the render node's, so only passes 1 to 3 return. They make the
+// render node's next zone.
 TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
   CoordinatorNodeRun run(4, 1);
   FakeRenderNode node(run, 2, 0, "render-01");
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
-  EXPECT_EQ(node.Ask(0), (Passes{0, 2}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 4}));
   node.SendFilm(0, 0, 1);
-  node.Lose(0, contract::film::PassRanges{BatchOf(0, 2)}, 1);
-  const std::vector<Passes> blocks = RenderTheRest(node, 4, 1);
-  ASSERT_FALSE(blocks.empty());
-  EXPECT_EQ(blocks.front().first, 1U);
+  node.Lose(0, PassCount(4), 1);
+  const std::vector<Passes> zones = RenderTheRest(node, 4, 1);
+  EXPECT_EQ(zones, (std::vector<Passes>{{1, 4}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -574,12 +621,12 @@ TEST_F(LossesTest, ARenderNodeReturnsThePassesItsFailedDeviceLost) {
   const RenderNodeFrame& stayed = figures->frames.front().render_nodes.front();
   EXPECT_EQ(stayed.lost, RenderNodeFrame::Lost::kNo);
   EXPECT_TRUE(stayed.gone.empty());
-  EXPECT_EQ(stayed.measures.passes_returned.Value(), 1U);
+  EXPECT_EQ(stayed.measures.passes_returned.Value(), 3U);
 }
 
 // A render node that leaves because its device failed does not fail the run.
 // The run keeps the error it gave and warns of it, and the other render node
-// renders the pass that returns.
+// renders the passes that return.
 TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
   const base::diagnostic::testing::LogCapture logged;
   CoordinatorNodeRun run(2, 1);
@@ -590,11 +637,9 @@ TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(failing.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  EXPECT_EQ(failing.Ask(0), (Passes{0, 2}));
   failing.LeaveForAProblem("it failed to render frame 0", "cpu0: out of luck");
-  other.SendFilm(0, 1, 2);
-  EXPECT_EQ(RenderTheRest(other, 2, 1), (std::vector<Passes>{{0, 1}}));
+  EXPECT_EQ(RenderTheRest(other, 2, 0), (std::vector<Passes>{{0, 2}}));
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -662,30 +707,31 @@ TEST_F(LossesTest, ALeaveForAProblemAfterTheLastPassIsWarnedOf) {
 }
 
 // The coordinator node waits for a render node it hears, however long its first
-// pass takes. Here the pass takes a minute, or 60 times T. The render node
-// sends a heartbeat every second meanwhile, so it is never silent. Once its
-// partial film folds, the run ends.
+// zone takes. The image is 128 image tiles, so each render node gets a zone of
+// 64. The slow one's zone takes a minute, or 60 times T. The render node sends
+// a heartbeat every second meanwhile, so it is never silent. Once its partial
+// film folds, the run ends.
 TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
-  CoordinatorNodeRun run(2, 1);
-  FakeRenderNode slow(run, 1, 0, "render-01");
-  FakeRenderNode other(run, 1, 0, "render-02");
-  ASSERT_TRUE(slow.Join().has_value());
-  ASSERT_EQ(slow.AwaitFrame(), 0U);
-  ASSERT_TRUE(other.Join().has_value());
-  ASSERT_EQ(other.AwaitFrame(), 0U);
+  const auto owned = scripted::RowRun(2, 128);
+  ASSERT_NE(owned, nullptr);
+  CoordinatorNodeRun& run = *owned;
+  const auto slow_node = scripted::RowNode(run, 128, "render-01");
+  const auto other_node = scripted::RowNode(run, 128, "render-02");
+  FakeRenderNode& slow = *slow_node;
+  FakeRenderNode& other = *other_node;
 
-  EXPECT_EQ(slow.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  other.SendFilm(0, 1, 2);
+  EXPECT_EQ(slow.Ask(0), (Passes{0, 2}));
+  EXPECT_EQ(other.Ask(0), (Passes{0, 2}));
+  other.SendFilm(0, 0, 2);
   for (int second = 0; second < 60; ++second) {
     run.clock().Advance(std::chrono::milliseconds(1000));
     slow.Beat(0);
     other.Beat(0);
   }
   EXPECT_TRUE(slow.StaysQuiet());
-  slow.SendFilm(0, 0, 1);
-  EXPECT_TRUE(slow.NextBlock().IsEmpty());
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  slow.SendFilm(0, 0, 2);
+  EXPECT_TRUE(slow.NextZone().IsEmpty());
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(slow.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
@@ -761,14 +807,14 @@ TEST_F(LossesTest, ARunWithoutAClusterFailsOnceItsJoiningRenderNodeIsLost) {
 }
 
 // A run without a cluster fails once it loses its last render node. The error
-// names the render node, and says why it was lost. Here the render node holds a
-// pass, and sends nothing for more than 5 s.
+// names the render node, and says why it was lost. Here the render node holds
+// the image's passes, and sends nothing for more than 5 s.
 TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   CoordinatorNodeRun run(2, 1);
   FakeRenderNode silent(run, 1, 0, "render-01");
   ASSERT_TRUE(silent.Join().has_value());
   ASSERT_EQ(silent.AwaitFrame(), 0U);
-  EXPECT_EQ(silent.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(silent.Ask(0), (Passes{0, 2}));
   run.clock().Advance(std::chrono::milliseconds(6000));
 
   const auto figures = run.Result();
@@ -794,9 +840,9 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithAClusterTheRunWaitsForAnother) {
   FakeRenderNode next(run, 1, 0, "render-02");
   ASSERT_TRUE(next.Join().has_value());
   ASSERT_EQ(next.AwaitFrame(), 0U);
-  EXPECT_EQ(next.Ask(0), (Passes{0, 1}));
-  next.SendFilm(0, 0, 1);
-  RenderTheRest(next, 2, 1);
+  EXPECT_EQ(next.Ask(0), (Passes{0, 2}));
+  next.SendFilm(0, 0, 2);
+  RenderTheRest(next, 2, 2);
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -892,16 +938,19 @@ TEST_F(LossesTest, EachRenderNodeSlowToOpenItsStageIsWarnedOfEverMoreRarely) {
 }
 
 // A render node that joins after its first line gives no other, and renders.
-// The first render node is in the run meanwhile. It holds a pass, and lets the
-// slow one render the other.
+// The first render node is in the run meanwhile. The image is 128 image tiles.
+// The first render node holds a zone of 64, and lets the slow one render the
+// others.
 TEST_F(LossesTest, ARenderNodeThatJoinsAfterItsFirstLineGivesNoOther) {
   const base::diagnostic::testing::LogCapture logged;
-  CoordinatorNodeRun run(2, 1);
-  FakeRenderNode rendering(run, 1, 0, "render-01");
+  const auto owned = scripted::RowRun(2, 128);
+  ASSERT_NE(owned, nullptr);
+  CoordinatorNodeRun& run = *owned;
+  const auto rendering_node = scripted::RowNode(run, 128, "render-01");
+  FakeRenderNode& rendering = *rendering_node;
   FakeRenderNode slow(run, 1, 0, "render-02");
-  ASSERT_TRUE(rendering.Join().has_value());
-  ASSERT_EQ(rendering.AwaitFrame(), 0U);
-  EXPECT_EQ(rendering.Ask(0), (Passes{0, 1}));
+  slow.SetPixels(std::size_t{128} * 16 * 16);
+  EXPECT_EQ(rendering.Ask(0), (Passes{0, 2}));
   ASSERT_TRUE(slow.Connect().has_value());
 
   const std::string line =
@@ -912,11 +961,11 @@ TEST_F(LossesTest, ARenderNodeThatJoinsAfterItsFirstLineGivesNoOther) {
   ASSERT_EQ(slow.AwaitFrame(), 0U);
   BeatFor(run, std::chrono::seconds(40), {&rendering, &slow});
 
-  EXPECT_EQ(slow.Ask(0), (Passes{1, 2}));
-  slow.SendFilm(0, 1, 2);
-  rendering.SendFilm(0, 0, 1);
-  EXPECT_TRUE(slow.NextBlock().IsEmpty());
-  EXPECT_TRUE(rendering.NextBlock().IsEmpty());
+  EXPECT_EQ(slow.Ask(0), (Passes{0, 2}));
+  slow.SendFilm(0, 0, 2);
+  rendering.SendFilm(0, 0, 2);
+  EXPECT_TRUE(slow.NextZone().IsEmpty());
+  EXPECT_TRUE(rendering.NextZone().IsEmpty());
   EXPECT_EQ(slow.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(rendering.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
@@ -1031,23 +1080,26 @@ TEST_F(LossesTest, ARenderNodeIsToldTheKindOfTheRun) {
 // own heartbeats still come. Its connection has room for two unread heartbeats,
 // and the next send to it stalls.
 //
-// The first render node asks for passes. Every pass is handed out, so its
+// The image is 128 image tiles, and each render node holds a zone of 64. The
+// first render node asks for more. Every image tile is handed out, so its
 // request waits. At each second of the clock, it still receives its heartbeat.
 // Once a send to the second one has made no progress for 5 s, the coordinator
-// node loses it. The pass that it held then answers the first one's request.
+// node loses it. The zone that it held then answers the first one's request.
 TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
-  CoordinatorNodeRun run(2, 1);
-  FakeRenderNode other(run, 1, 0, "render-01");
+  const auto owned = scripted::RowRun(2, 128);
+  ASSERT_NE(owned, nullptr);
+  CoordinatorNodeRun& run = *owned;
+  const auto other_node = scripted::RowNode(run, 128, "render-01");
+  FakeRenderNode& other = *other_node;
   FakeRenderNode stalled(run, 1, 0, "render-02");
-  ASSERT_TRUE(other.Join().has_value());
-  ASSERT_EQ(other.AwaitFrame(), 0U);
+  stalled.SetPixels(std::size_t{128} * 16 * 16);
   run.network().SetRoom(base::quantity::Bytes(
       std::uint64_t{2 * network::transport::kFrameHeaderBytes}));
   ASSERT_TRUE(stalled.Join().has_value());
   ASSERT_EQ(stalled.AwaitFrame(), 0U);
-  EXPECT_EQ(other.Ask(0), (Passes{0, 1}));
-  EXPECT_EQ(stalled.Ask(0), (Passes{1, 2}));
-  other.SendFilm(0, 0, 1);
+  EXPECT_EQ(other.Ask(0), (Passes{0, 2}));
+  EXPECT_EQ(stalled.Ask(0), (Passes{0, 2}));
+  other.SendFilm(0, 0, 2);
   other.AskOnly(0);
 
   // The stalled render node reads nothing from here on.
@@ -1058,19 +1110,19 @@ TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
     // Its heartbeat fails once the coordinator node has lost it.
     static_cast<void>(stalled.TryBeat(0));
     scripted::Message next = other.NextAny();
-    if (next.kind == MessageKind::kBlock) {
+    if (next.kind == MessageKind::kZone) {
       answer = std::move(next);
       next = other.NextAny();
     }
     ASSERT_EQ(next.kind, MessageKind::kHeartbeat) << "at second " << second;
   }
   ASSERT_TRUE(answer.has_value());
-  const auto block = network::protocol::ReadBlock(answer->payload);
-  ASSERT_TRUE(block.has_value());
-  EXPECT_EQ(block->passes.first.Value(), 1U);
-  EXPECT_EQ(block->passes.end.Value(), 2U);
-  other.SendFilm(0, 1, 2);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  const auto taken = network::protocol::ReadHandedZone(answer->payload);
+  ASSERT_TRUE(taken.has_value());
+  EXPECT_EQ(scripted::TilesOf(*taken), (scripted::ImageTiles{64, 128}));
+  EXPECT_EQ(scripted::PassesOf(*taken), (Passes{0, 2}));
+  other.SendZonesFilm(0, scripted::TilePasses(64, 128, 0, 2), 2.0F);
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();

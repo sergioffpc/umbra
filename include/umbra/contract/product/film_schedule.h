@@ -15,17 +15,17 @@
 // while the device writes to it, or some pixels would be newer than others. And
 // a device that is stopped for it renders nothing meanwhile.
 //
-// The solution. Nobody stops a device. A device renders in batches of passes,
-// each about 100 ms long (include/umbra/contract/pass/batch_size.h). Between
-// two batches, its film is whole. So the host leaves a request, and each device
-// looks for one after every batch:
+// The solution. Nobody stops a device. A device renders its image tiles in
+// steps of 16 passes (kStepPasses, include/umbra/contract/pass/pass_feed.h).
+// Between two steps, its film is whole. So the host leaves a request, and each
+// device looks for one after every step:
 //
 //   cpu0   ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒ ✓ H ▒▒▒▒▒▒▒▒▒▒▒▒▒▒
 //   cpu1   ▒▒▒▒▒▒▒▒▒▒ ✓ ▒▒▒▒▒▒▒▒▒▒▒▒ ✓ H ▒▒▒▒▒▒▒
 //                            ▲
 //                            cpu0 raises the request
 //
-//   ▒  the device renders a batch
+//   ▒  the device renders a step
 //   ✓  the device looks for a request
 //   H  the device hands its film over
 //
@@ -33,13 +33,13 @@
 //   it. A device that finds a number other than the one it answered last gives
 //   its film. One film answers every request raised before it.
 // - The film schedule says when a partial film is due. The devices themselves
-//   ask it, after each batch, before they look at the counter. So the device
+//   ask it, after each step, before they look at the counter. So the device
 //   that finds a film due raises the request, and is the first to answer it.
-//   In the drawing, that is cpu0. cpu1 answers after the batch it is on.
+//   In the drawing, that is cpu0. cpu1 answers after the step it is on.
 //
 // What a device gives. With a film schedule, a device hands its film over, and
 // starts it again at zero passes. It also hands its film over, unasked, before
-// it waits for passes and after its last batch. Without a film schedule, as in
+// it waits for a zone and after its last step. Without a film schedule, as in
 // the tests and benchmarks of a device, it gives a copy and keeps its passes.
 // include/umbra/contract/film/host_film.h owns both ways, and the merge.
 //
@@ -89,8 +89,9 @@ using CopyRequestCount = base::quantity::Count<RaisedCopy>;
 
 // The copy request of one product: a counter that the host raises, and that
 // each device reads after every batch. A device answers a request with its film
-// (film::FilmHandOff in include/umbra/contract/film/host_film.h). The file's
-// description says how. Any thread may raise it while the devices read it.
+// (film::FilmHandOff in include/umbra/contract/film/film_hand_off.h). The
+// file's description says how. Any thread may raise it while the devices read
+// it.
 class CopyRequest {
  public:
   // Asks every device for its film.

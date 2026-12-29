@@ -53,6 +53,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/prim/prim_id.h"
+#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/validation/change_set_check.h"
 #include "umbra/render/frontend/commit/commit_cameras.h"
 #include "umbra/render/frontend/commit/commit_products.h"
@@ -162,6 +164,25 @@ std::expected<void, Error> CheckDicingRate(
   return {};
 }
 
+// The frame parameters that the settings give every product of the frame that
+// `inputs` commits, seen through `camera` over `shutter`. Each product replaces
+// its image, motion blur and depth of field
+// (include/umbra/render/frontend/delegate/render_pass.h).
+contract::product::FrameParameters SettingsFrame(
+    const CommitInputs& inputs, const contract::product::Shutter& shutter,
+    contract::prim::CameraId camera) {
+  return {
+      .number = inputs.number,
+      .shutter = shutter,
+      .camera = camera,
+      .image = {},
+      .image_tile_order = inputs.image_tile_order,
+      .motion_blur = delegate::MotionBlur::kEnabled,
+      .depth_of_field = delegate::DepthOfField::kEnabled,
+      .vars = {},
+  };
+}
+
 std::expected<Committed, Error> FrameCommit::CommitSettings(
     const delegate::RenderSettingsPrim& settings) {
   if (auto checked = CheckDicingRate(settings, inputs_->settings.GetString());
@@ -190,16 +211,7 @@ std::expected<Committed, Error> FrameCommit::CommitSettings(
               .camera = *camera,
               .products = std::move(*products),
           },
-      .frame =
-          {
-              .number = inputs_->number,
-              .shutter = prims_->shutter,
-              .camera = *camera,
-              .image = {},
-              .motion_blur = delegate::MotionBlur::kEnabled,
-              .depth_of_field = delegate::DepthOfField::kEnabled,
-              .vars = {},
-          },
+      .frame = SettingsFrame(*inputs_, prims_->shutter, *camera),
       .description = {},
       .changes = nullptr,
   };

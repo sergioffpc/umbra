@@ -53,6 +53,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -103,8 +104,11 @@ std::expected<FrameSettings, Error> FrameProductsOf(
       request.time_codes.at(frame.Position());
   return stage
       .ReadSettings(settings, time_code,
-                    contract::product::kSamplesPerPixelName,
-                    contract::product::kPathGuidingName)
+                    {
+                        .samples = contract::product::kSamplesPerPixelName,
+                        .guiding = contract::product::kPathGuidingName,
+                        .image_tile_order = {},
+                    })
       .and_then([&](const base::bridge::usd::SettingsPrim& read)
                     -> std::expected<FrameSettings, Error> {
         auto products = ProductsOf(read, {
@@ -123,6 +127,27 @@ std::expected<FrameSettings, Error> FrameProductsOf(
             .products = *std::move(products),
             .guiding = *guiding,
         };
+      });
+}
+
+// The image tile order of the run of `request`, from the RenderSettings prim at
+// `settings` on `stage`, read at the time code of the run's first frame. Fails
+// as reading the settings or ImageTileOrderOf does.
+std::expected<contract::product::ImageTileOrder, Error> RunImageTileOrder(
+    const base::bridge::usd::Scene& stage, const std::string& settings,
+    const RunRequest& request) {
+  const std::optional<base::quantity::TimeCode> time_code =
+      request.time_codes.empty() ? std::nullopt : request.time_codes.front();
+  return stage
+      .ReadSettings(
+          settings, time_code,
+          {
+              .samples = contract::product::kSamplesPerPixelName,
+              .guiding = {},
+              .image_tile_order = contract::product::kImageTileOrderName,
+          })
+      .and_then([](const base::bridge::usd::SettingsPrim& read) {
+        return ImageTileOrderOf(read);
       });
 }
 
@@ -182,9 +207,27 @@ std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
   return contract::provenance::IdentityOf(sources);
 }
 
+// Reads the products of every frame of `request` into `read`, and whether
+// each frame is guided, from the RenderSettings prim at `read.settings` of
+// `stage`. Fails as FrameProductsOf does.
+std::expected<void, Error> ReadRunProducts(
+    const base::bridge::usd::Scene& stage, const RunRequest& request,
+    StageRead& read) {
+  for (base::quantity::FrameIndex frame;
+       frame.Position() < request.time_codes.size(); ++frame) {
+    auto products = FrameProductsOf(stage, read.settings, request, frame);
+    if (!products.has_value()) {
+      return std::unexpected(products.error());
+    }
+    read.products.push_back(std::move(products->products));
+    read.guiding.push_back(products->guiding);
+  }
+  return {};
+}
+
 // Opens the stage of `request`, reads what the run needs from it, and closes
-// it. Fails as opening the stage, RunSettingsPath, FrameProductsOf and
-// IdentityOfStage do.
+// it. Fails as opening the stage, RunSettingsPath, ReadRunProducts,
+// RunImageTileOrder and IdentityOfStage do.
 std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   const auto stage = base::bridge::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
@@ -196,15 +239,15 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
     return std::unexpected(settings.error());
   }
   read.settings = *std::move(settings);
-  for (base::quantity::FrameIndex frame;
-       frame.Position() < request.time_codes.size(); ++frame) {
-    auto products = FrameProductsOf(*stage, read.settings, request, frame);
-    if (!products.has_value()) {
-      return std::unexpected(products.error());
-    }
-    read.products.push_back(std::move(products->products));
-    read.guiding.push_back(products->guiding);
+  if (auto products = ReadRunProducts(*stage, request, read);
+      !products.has_value()) {
+    return std::unexpected(products.error());
   }
+  const auto order = RunImageTileOrder(*stage, read.settings, request);
+  if (!order.has_value()) {
+    return std::unexpected(order.error());
+  }
+  read.image_tile_order = *order;
   read.time_codes_per_second = stage->time_codes_per_second();
   auto identity = IdentityOfStage(*stage);
   if (!identity.has_value()) {
@@ -262,6 +305,7 @@ network::protocol::RunMessage RunMessageOf(const RunRequest& request,
       .scene = request.scene,
       .settings = read.settings,
       .kind = request.kind,
+      .image_tile_order = read.image_tile_order,
       .time_codes = request.time_codes,
       .current_frame = FirstToRender(start),
   };

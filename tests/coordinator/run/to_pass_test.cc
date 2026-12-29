@@ -24,7 +24,7 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
@@ -38,7 +38,6 @@ namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::base::quantity::PassCount;
-using ::umbra::contract::film::PassRanges;
 using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::Configure;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
@@ -104,19 +103,21 @@ class ToPassTest : public testing::Test {
   }
 
   // The passes that the checkpoint `name` holds of its one product.
-  [[nodiscard]] PassRanges CheckpointPasses(std::string_view name) const {
+  [[nodiscard]] PassCount CheckpointPasses(std::string_view name) const {
     const auto stored = checkpoint::ReadCheckpoint(File(name).string());
     EXPECT_TRUE(stored.has_value()) << stored.error().message();
-    return stored.has_value() ? stored->frame.products.front().ranges
-                              : PassRanges();
+    return stored.has_value()
+               ? stored->frame.products.front().passes.In(scripted::kZone)
+               : PassCount();
   }
 
-  // Writes the checkpoint `name` again, as if its one product held `ranges`.
-  void SetCheckpointPasses(std::string_view name, const PassRanges& ranges) {
+  // Writes the checkpoint `name` again, as if its one product held `passes`.
+  void SetCheckpointPasses(std::string_view name, PassCount passes) {
     const std::string file = File(name).string();
     auto stored = checkpoint::ReadCheckpoint(file);
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    stored->frame.products.front().ranges = ranges;
+    stored->frame.products.front().passes =
+        contract::film::ZonePasses(scripted::kZone, passes);
     ASSERT_TRUE(
         checkpoint::WriteCheckpoint(file, stored->identity, stored->frame)
             .has_value());
@@ -128,13 +129,13 @@ class ToPassTest : public testing::Test {
                      std::uint32_t passes) {
     std::uint32_t folded = 0;
     while (folded < passes) {
-      const Passes block = node.Ask(frame);
-      ASSERT_LT(block.first, block.second);
-      node.SendFilm(frame, block.first, block.second);
-      folded += block.second - block.first;
+      const Passes taken = node.Ask(frame);
+      ASSERT_LT(taken.first, taken.second);
+      node.SendFilm(frame, taken.first, taken.second);
+      folded += taken.second - taken.first;
     }
     EXPECT_EQ(folded, passes);
-    EXPECT_TRUE(node.NextBlock().IsEmpty());
+    EXPECT_TRUE(node.NextZone().IsEmpty());
   }
 
   // Runs `frames` new frames up to pass 4, and expects them all unfinished.
@@ -162,8 +163,8 @@ class ToPassTest : public testing::Test {
 // frame is reported as ended.
 TEST_F(ToPassTest, EachFrameStopsAtThePassWithItsCheckpointAndItsImage) {
   RunToPassFour(2);
-  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassRanges({BatchOf(0, 4)}));
-  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassRanges({BatchOf(0, 4)}));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassCount(4));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassCount(4));
   EXPECT_EQ(ImagePasses("beauty.0001.exr"), 4U);
   EXPECT_EQ(ImagePasses("beauty.0002.exr"), 4U);
   EXPECT_EQ(ended_, 0U);
@@ -186,7 +187,7 @@ TEST_F(ToPassTest, ARunWithoutThePassFinishesEveryFrame) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->unfinished.Value(), 0U);
   ASSERT_EQ(figures->products.size(), 2U);
-  EXPECT_EQ(figures->products.back().folded, PassRanges({BatchOf(0, 8)}));
+  EXPECT_EQ(scripted::OneZone(figures->products.back().folded), PassCount(8));
   EXPECT_EQ(ImagePasses("beauty.0001.exr"), 8U);
   EXPECT_EQ(ImagePasses("beauty.0002.exr"), 8U);
   EXPECT_FALSE(std::filesystem::exists(File("checkpoint.0001")));
@@ -223,8 +224,8 @@ TEST_F(ToPassTest, FramesFarEnoughRenderNothingAndGetTheirMissingImage) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->unfinished.Value(), 2U);
   EXPECT_EQ(ImagePasses("beauty.0002.exr"), 4U);
-  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassRanges({BatchOf(0, 4)}));
-  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassRanges({BatchOf(0, 4)}));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassCount(4));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassCount(4));
   EXPECT_EQ(ended_, 0U);
 }
 
@@ -233,7 +234,7 @@ TEST_F(ToPassTest, FramesFarEnoughRenderNothingAndGetTheirMissingImage) {
 // with no render node, and the frame is finished.
 TEST_F(ToPassTest, ACheckpointOfEveryPassBecomesTheFinalImage) {
   RunToPassFour(1);
-  SetCheckpointPasses("checkpoint.0001", PassRanges({BatchOf(0, 8)}));
+  SetCheckpointPasses("checkpoint.0001", PassCount(8));
   CoordinatorNodeRun run(stage_, 1, Cluster::kNo,
                          With(RunStart::kResume, std::nullopt));
   const auto figures = run.Result();
@@ -289,7 +290,7 @@ TEST_F(ToPassTest, TheCheckpointOfAFinishedFrameGoesOnceTheNextHasOne) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   EXPECT_FALSE(std::filesystem::exists(File("checkpoint.0001")));
-  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassRanges());
+  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassCount());
   Render(node, 1, 8);
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   ASSERT_TRUE(run.Result().has_value());
@@ -312,8 +313,8 @@ TEST_F(ToPassTest, AHigherPassRendersOnlyThePassesThatAreMissing) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->unfinished.Value(), 2U);
-  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassRanges({BatchOf(0, 6)}));
-  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassRanges({BatchOf(0, 6)}));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassCount(6));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0002"), PassCount(6));
   EXPECT_EQ(ImagePasses("beauty.0001.exr"), 6U);
   EXPECT_EQ(ImagePasses("beauty.0002.exr"), 6U);
 }
@@ -333,12 +334,12 @@ TEST_F(ToPassTest, TwoRenderNodesStopAtThePassTogether) {
   second.SendFilm(0, taken.first, taken.second);
   Render(first, 0, 4 - (taken.second - taken.first));
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
-  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_TRUE(second.NextZone().IsEmpty());
   EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->unfinished.Value(), 1U);
-  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassRanges({BatchOf(0, 4)}));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassCount(4));
 }
 
 // A product with fewer passes than the one to stop at gets all of its own. The
@@ -352,19 +353,19 @@ TEST_F(ToPassTest, AProductOfFewerPassesStopsAtItsLast) {
   EXPECT_EQ(node.AwaitFrame(), 0U);
   std::uint32_t folded = 0;
   while (folded < 4 + 2) {
-    network::protocol::PassBlock block = node.AskProduct(0);
-    if (block.passes.IsEmpty()) {
+    network::protocol::HandedZone taken = node.AskProduct(0);
+    if (taken.passes.IsEmpty()) {
       // It says that the other product has no passes left. The answer follows.
-      block = node.NextProductBlock();
+      taken = node.NextProductZone();
     }
-    const std::uint32_t first = block.passes.first.Value();
-    const std::uint32_t end = block.passes.end.Value();
+    const std::uint32_t first = taken.passes.first.Value();
+    const std::uint32_t end = taken.passes.end.Value();
     ASSERT_LT(first, end);
-    node.SendPartialFilm(0, block.product.product.Value(), first, end);
+    node.SendPartialFilm(0, taken.product.product.Value(), first, end);
     folded += end - first;
   }
-  // It sends its figures once it reads the end, after the last empty block.
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  // It sends its figures once it reads the end, after the last empty zone.
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -378,7 +379,7 @@ TEST_F(ToPassTest, AProductOfFewerPassesStopsAtItsLast) {
 // fewer passes than its checkpoint. The next run writes it again.
 TEST_F(ToPassTest, AnImageBehindItsCheckpointIsWrittenAgain) {
   RunToPassFour(1);
-  SetCheckpointPasses("checkpoint.0001", PassRanges({BatchOf(0, 6)}));
+  SetCheckpointPasses("checkpoint.0001", PassCount(6));
   CoordinatorNodeRun run(stage_, 1, Cluster::kNo,
                          With(RunStart::kResume, PassCount(4)));
   const auto figures = run.Result();
@@ -387,12 +388,12 @@ TEST_F(ToPassTest, AnImageBehindItsCheckpointIsWrittenAgain) {
   EXPECT_EQ(ImagePasses("beauty.0001.exr"), 6U);
 }
 
-// A checkpoint may hold passes beyond a gap, when a render node was late with
-// its own. The run up to pass 4 fills the gap before pass 4 alone.
-TEST_F(ToPassTest, OnlyTheGapBeforeThePassIsRendered) {
+// A run up to a pass renders only the passes that its checkpoint lacks before
+// that pass. The checkpoint holds 2 passes, and the run up to pass 4 renders
+// the passes 2 and 3.
+TEST_F(ToPassTest, OnlyThePassesBeforeThePassAreRendered) {
   RunToPassFour(1);
-  SetCheckpointPasses("checkpoint.0001",
-                      PassRanges({BatchOf(0, 2), BatchOf(6, 7)}));
+  SetCheckpointPasses("checkpoint.0001", PassCount(2));
   CoordinatorNodeRun run(stage_, 1, Cluster::kNo,
                          With(RunStart::kResume, PassCount(4)));
   FakeRenderNode node(run, 1);
@@ -401,8 +402,7 @@ TEST_F(ToPassTest, OnlyTheGapBeforeThePassIsRendered) {
   Render(node, 0, 2);
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   ASSERT_TRUE(run.Result().has_value());
-  EXPECT_EQ(CheckpointPasses("checkpoint.0001"),
-            PassRanges({BatchOf(0, 4), BatchOf(6, 7)}));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassCount(4));
 }
 
 // An image that cannot be written fails the run. Its checkpoint is written
@@ -416,7 +416,7 @@ TEST_F(ToPassTest, AnImageThatCannotBeWrittenLeavesTheCheckpoint) {
   std::filesystem::create_directories(File("beauty.0001.exr") / "in the way");
   Render(node, 0, 4);
   EXPECT_FALSE(run.Result().has_value());
-  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassRanges({BatchOf(0, 4)}));
+  EXPECT_EQ(CheckpointPasses("checkpoint.0001"), PassCount(4));
 }
 
 // A render node lost while the run writes images from checkpoints is not waited
@@ -426,7 +426,7 @@ TEST_F(ToPassTest, AnImageThatCannotBeWrittenLeavesTheCheckpoint) {
 // is left to render it.
 TEST_F(ToPassTest, ARenderNodeLostBetweenFramesIsNotWaitedFor) {
   RunToPassFour(1);
-  SetCheckpointPasses("checkpoint.0001", PassRanges({BatchOf(0, 8)}));
+  SetCheckpointPasses("checkpoint.0001", PassCount(8));
   std::atomic<Awaited> outlook{Awaited::kMayJoin};
   std::atomic<bool> held{true};
   const Configure with = With(RunStart::kResume, std::nullopt);

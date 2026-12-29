@@ -262,7 +262,7 @@ std::expected<void, Fault> FrameRun::Act(
   switch (received.kind) {
     case MessageKind::kCommitted:
       return Committed(member, received.payload);
-    case MessageKind::kBlockRequest:
+    case MessageKind::kZoneRequest:
       return passes_.Answer(member, received.payload);
     case MessageKind::kFilmReady:
       return passes_.Authorize(member, received.payload);

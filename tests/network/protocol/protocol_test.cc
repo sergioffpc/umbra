@@ -14,7 +14,7 @@
 //   order, wherever its chunks cut them. So each number lands in its pixel.
 // - A payload that is cut short, has bytes left over, or holds a value that
 //   makes no sense is refused. So a broken message is never taken for another.
-// - A block, a heartbeat and a leave cross as the bytes that the wire format
+// - A zone, a heartbeat and a leave cross as the bytes that the wire format
 //   gives (src/network/protocol/wire.h). The tests write those bytes by hand.
 //   A writer and a reader that shared one mistake would agree with each other,
 //   and these tests would still catch them.
@@ -52,12 +52,12 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -67,6 +67,7 @@ namespace umbra::network::protocol {
 namespace {
 
 using ::umbra::base::quantity::FrameIndex;
+using ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::PassIndex;
 using ::umbra::base::quantity::ProductIndex;
@@ -91,9 +92,10 @@ static_assert(!NamesAProductFrame<PassIndex, ProductIndex>);
 static_assert(!std::is_constructible_v<ProductFrame, ProductIndex, FrameIndex>);
 static_assert(
     !std::is_constructible_v<ProductFrame, std::uint32_t, std::uint32_t>);
-// A heartbeat counts passes, and a block names them by their indices.
-static_assert(
-    std::is_same_v<decltype(NodeHeartbeat::finished), std::vector<PassCount>>);
+// A heartbeat counts passes of image tiles, and a zone names passes by their
+// indices.
+static_assert(std::is_same_v<decltype(NodeHeartbeat::finished),
+                             std::vector<ImageTilePassTotal>>);
 static_assert(
     std::is_same_v<decltype(contract::film::PassBatch::first), PassIndex>);
 
@@ -116,6 +118,17 @@ contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
 
+// The zone of the image tiles [first, end).
+contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
+  return {.first = base::quantity::ImageTileIndex(first),
+          .end = base::quantity::ImageTileIndex(end)};
+}
+
+// `passes` passes, in the zone of the image tiles 0 to 9.
+contract::film::ZonePasses InTenImageTiles(std::uint32_t passes) {
+  return {ZoneOf(0, 10), PassCount(passes)};
+}
+
 // Returns the payload of the next message on `connection`. The message
 // must be of `kind`.
 std::vector<std::byte> Next(transport::Connection& connection,
@@ -131,14 +144,16 @@ std::vector<std::byte> Next(transport::Connection& connection,
 }
 
 // The passes a device of a render node lost read back as sent: the product
-// frame, the ranges, and the passes of them the device finished. A loss
-// with an empty range is malformed.
+// frame, the passes of each zone, and the passes of them the device finished.
+// A loss of a zone of no pass is malformed.
 TEST(ProtocolTest, LostPassesReadBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  contract::film::ZonePasses passes(ZoneOf(0, 3), PassCount(5));
+  passes.Add(ZoneOf(5, 6), PassCount(1));
   const PassesLost sent{
       .product = At(3, 1),
-      .ranges = contract::film::PassRanges{Passes(4, 8), Passes(12, 13)},
-      .finished = PassCount(4),
+      .passes = passes,
+      .finished = ImageTilePassTotal(4),
   };
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
 
@@ -146,61 +161,88 @@ TEST(ProtocolTest, LostPassesReadBackAsSent) {
       ReadPassesLost(Next(*pair.coordinator_node, MessageKind::kPassesLost));
   ASSERT_TRUE(lost.has_value()) << lost.error().message();
   EXPECT_EQ(lost->product, sent.product);
-  EXPECT_EQ(lost->ranges, sent.ranges);
-  EXPECT_EQ(lost->finished, PassCount(4));
+  EXPECT_EQ(lost->passes, sent.passes);
+  EXPECT_EQ(lost->finished, ImageTilePassTotal(4));
 
-  // The product frame, one range [5, 5), and no pass finished.
-  const std::vector<std::byte> empty_range =
-      BytesOf({3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-               5, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-  EXPECT_FALSE(ReadPassesLost(empty_range).has_value());
+  // The product frame, one zone [0, 1) of no pass, and no pass finished.
+  const std::vector<std::byte> no_pass =
+      BytesOf({3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+               1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  EXPECT_FALSE(ReadPassesLost(no_pass).has_value());
 }
 
-// The payload of a kPassesLost message of product frame (0, 0) whose
-// ranges are `ranges`, in that order, with no pass finished.
+// A zone as LostPayloadOf writes it, and its count of passes.
+struct ZoneOnTheWire {
+  contract::product::Zone zone;
+  std::uint64_t passes = 0;
+};
+
+// The payload of a kPassesLost message of product frame (0, 0) whose zones
+// are `zones`, in that order, with no pass finished.
 std::vector<std::byte> LostPayloadOf(
-    std::initializer_list<contract::film::PassBatch> ranges) {
+    std::initializer_list<ZoneOnTheWire> zones) {
   std::vector<std::byte> bytes(8);
   const auto put = [&bytes](auto value) {
     const auto raw = std::bit_cast<std::array<std::byte, sizeof(value)>>(value);
     bytes.insert(bytes.end(), raw.begin(), raw.end());
   };
-  put(static_cast<std::uint64_t>(ranges.size()));
-  for (const contract::film::PassBatch& range : ranges) {
-    put(range.first.Value());
-    put(range.end.Value());
+  put(static_cast<std::uint64_t>(zones.size()));
+  for (const ZoneOnTheWire& zone : zones) {
+    put(zone.zone.first.Value());
+    put(zone.zone.end.Value());
+    put(zone.passes);
   }
   put(std::uint64_t{0});
   return bytes;
 }
 
-// Ranges cross sorted and apart, as a PassRanges holds them. Ranges that
-// come out of order, overlap or touch are malformed. So a payload of many
-// ranges reads in one pass over them.
-TEST(ProtocolTest, RangesOutOfOrderOverlappingOrTouchingAreMalformed) {
+// Zones cross sorted and apart, as a ZonePasses holds them, each with one
+// pass at least. Zones that come out of order or overlap, an empty zone, a
+// zone of no pass, a count of passes past 32 bits, and two zones that meet
+// with as many passes, which a ZonePasses holds as one, are malformed. Zones
+// that meet with other counts are apart.
+TEST(ProtocolTest, ZonesOutOfOrderOverlappingOrEmptyAreMalformed) {
   const auto apart =
-      ReadPassesLost(LostPayloadOf({Passes(0, 2), Passes(3, 4)}));
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 1},
+                                    {.zone = ZoneOf(2, 4), .passes = 2}}));
   ASSERT_TRUE(apart.has_value()) << apart.error().message();
-  EXPECT_EQ(apart->ranges,
-            (contract::film::PassRanges{Passes(0, 2), Passes(3, 4)}));
+  contract::film::ZonePasses expected(ZoneOf(0, 2), PassCount(1));
+  expected.Add(ZoneOf(2, 4), PassCount(2));
+  EXPECT_EQ(apart->passes, expected);
   EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(3, 4), Passes(0, 2)})).has_value());
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(2, 4), .passes = 1},
+                                    {.zone = ZoneOf(0, 2), .passes = 1}}))
+          .has_value());
   EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(0, 3), Passes(2, 4)})).has_value());
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 3), .passes = 1},
+                                    {.zone = ZoneOf(2, 4), .passes = 2}}))
+          .has_value());
   EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(0, 2), Passes(2, 4)})).has_value());
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 1},
+                                    {.zone = ZoneOf(2, 4), .passes = 1}}))
+          .has_value());
   EXPECT_FALSE(
-      ReadPassesLost(LostPayloadOf({Passes(0, 4), Passes(1, 2)})).has_value());
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(3, 3), .passes = 1}}))
+          .has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 0}}))
+          .has_value());
+  EXPECT_FALSE(
+      ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2),
+                                     .passes = std::uint64_t{1} << 32U}}))
+          .has_value());
 }
 
-// A run message reads back as sent. Its scene, settings, kind of device, time
-// codes and current frame all arrive, an absent time code included.
+// A run message reads back as sent. Its scene, settings, kind of device, image
+// tile order, time codes and current frame all arrive, an absent time code
+// included.
 TEST(ProtocolTest, ARunReadsBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const RunMessage sent{
       .scene = "/shots/010/scene.usda",
       .settings = "/Render/final",
       .kind = contract::metric::DeviceKind::kGpu,
+      .image_tile_order = contract::product::ImageTileOrder::kSpiral,
       .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
                      base::quantity::TimeCode(1001.5)},
       .current_frame = FrameIndex(2),
@@ -212,6 +254,7 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->scene, sent.scene);
   EXPECT_EQ(run->settings, sent.settings);
   EXPECT_EQ(run->kind, contract::metric::DeviceKind::kGpu);
+  EXPECT_EQ(run->image_tile_order, contract::product::ImageTileOrder::kSpiral);
   EXPECT_EQ(run->time_codes, sent.time_codes);
   EXPECT_EQ(run->current_frame, FrameIndex(2));
 }
@@ -595,8 +638,8 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
 // The counts 12, 0 and 5 of frame 3 read back in order.
 TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  const std::vector<PassCount> finished{PassCount(12), PassCount(0),
-                                        PassCount(5)};
+  const std::vector<ImageTilePassTotal> finished{
+      ImageTilePassTotal(12), ImageTilePassTotal(0), ImageTilePassTotal(5)};
   ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(3),
                                                     .finished = finished,
                                                     .devices = {},
@@ -624,12 +667,13 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
       .others = base::quantity::Fraction(0.15F),
   };
   const base::machine::LiveFigures none{};
-  ASSERT_TRUE(Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(1),
-                                                    .finished = {PassCount(4)},
-                                                    .devices = {every, none},
-                                                    .sampled_disk = {},
-                                                    .sampled_network = {}})
-                  .has_value());
+  ASSERT_TRUE(
+      Send(*pair.render_node, NodeHeartbeat{.frame = FrameIndex(1),
+                                            .finished = {ImageTilePassTotal(4)},
+                                            .devices = {every, none},
+                                            .sampled_disk = {},
+                                            .sampled_network = {}})
+          .has_value());
   const auto beat =
       ReadHeartbeat(Next(*pair.coordinator_node, MessageKind::kHeartbeat));
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
@@ -648,7 +692,8 @@ TEST(ProtocolTest, AHeartbeatCarriesEachDevicesLiveFigures) {
   EXPECT_EQ(beat->devices.at(1).busy, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).throttled, std::nullopt);
   EXPECT_EQ(beat->devices.at(1).others, std::nullopt);
-  EXPECT_EQ(beat->finished, (std::vector<PassCount>{PassCount(4)}));
+  EXPECT_EQ(beat->finished,
+            (std::vector<ImageTilePassTotal>{ImageTilePassTotal(4)}));
 }
 
 // A heartbeat carries the render node's sampled waits on the disk and on
@@ -665,7 +710,7 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   };
   const NodeHeartbeat absent{
       .frame = FrameIndex(2),
-      .finished = {PassCount(3)},
+      .finished = {ImageTilePassTotal(3)},
       .devices = {base::machine::LiveFigures{}},
       .sampled_disk = std::nullopt,
       .sampled_network = std::nullopt,
@@ -685,7 +730,8 @@ TEST(ProtocolTest, AHeartbeatCarriesTheSampledWaitsPresentAndAbsent) {
   ASSERT_TRUE(second.has_value()) << second.error().message();
   EXPECT_EQ(second->sampled_disk, std::nullopt);
   EXPECT_EQ(second->sampled_network, std::nullopt);
-  EXPECT_EQ(second->finished, (std::vector<PassCount>{PassCount(3)}));
+  EXPECT_EQ(second->finished,
+            (std::vector<ImageTilePassTotal>{ImageTilePassTotal(3)}));
   EXPECT_EQ(second->devices.size(), 1U);
 }
 
@@ -1139,9 +1185,10 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
        .pixels = depth,
        .channels = base::quantity::ChannelCount(1)},
   };
-  const contract::film::PassRanges ranges{Passes(0, 2), Passes(5, 6)};
+  contract::film::ZonePasses passes(ZoneOf(0, 4), PassCount(3));
+  passes.Add(ZoneOf(4, 9), PassCount(1));
   const ProductFrame product = At(3, 1);
-  ASSERT_TRUE(SendFilm(*pair.render_node, product, ranges,
+  ASSERT_TRUE(SendFilm(*pair.render_node, product, passes,
                        {.counts = counts, .vars = planes})
                   .has_value());
 
@@ -1149,7 +1196,7 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
       ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->product, product);
-  EXPECT_EQ(head->ranges, ranges);
+  EXPECT_EQ(head->passes, passes);
   EXPECT_EQ(head->floats, contract::film::FilmFloatCount(
                               counts.size() + color.size() + depth.size()));
   std::vector<float> arrived;
@@ -1190,7 +1237,7 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
       {.source = contract::product::VarSource::kColor,
        .pixels = wide,
        .channels = base::quantity::ChannelCount(kChannels)}};
-  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), {Passes(0, 1)},
+  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), InTenImageTiles(1),
                        {.counts = counts, .vars = planes})
                   .has_value());
   ASSERT_TRUE(
@@ -1207,117 +1254,146 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
   }
 }
 
-// A block carries the film interval T that the coordinator node sized it by.
-// The render node schedules its partial films by that T. A block with
+// A zone carries the film interval T that the coordinator node sized it by.
+// The render node schedules its partial films by that T. A zone with
 // T = 12.5 s reads back with its product frame, its passes and its T.
-TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
+TEST(ProtocolTest, AHandedZoneReadsBackWithItsFilmInterval) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.coordinator_node,
-                   PassBlock{.product = At(3, 1),
-                             .passes = Passes(4, 6),
-                             .film_interval = std::chrono::milliseconds(12500)})
-                  .has_value());
-  const auto block = ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->product, At(3, 1));
-  EXPECT_EQ(block->passes.first, PassIndex(4));
-  EXPECT_EQ(block->passes.end, PassIndex(6));
-  EXPECT_EQ(block->film_interval, std::chrono::duration<double>(12.5));
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node,
+           HandedZone{.product = At(3, 1),
+                      .passes = Passes(4, 6),
+                      .film_interval = std::chrono::milliseconds(12500)})
+          .has_value());
+  const auto taken =
+      ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->product, At(3, 1));
+  EXPECT_EQ(taken->passes.first, PassIndex(4));
+  EXPECT_EQ(taken->passes.end, PassIndex(6));
+  EXPECT_EQ(taken->film_interval, std::chrono::duration<double>(12.5));
 }
 
-// A block's T crosses as its nanoseconds, in 64 bits, the last field of
-// the block. A T of 1.000000001 s is 1 000 000 001 on the wire, and reads
-// back to the nanosecond. A block with a T of zero or below does not read.
+// A zone's T crosses as its nanoseconds, in 64 bits, the last field of
+// the zone. A T of 1.000000001 s is 1 000 000 001 on the wire, and reads
+// back to the nanosecond. A zone with a T of zero or below does not read.
 TEST(ProtocolTest, ABlocksFilmIntervalCrossesAsItsNanoseconds) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.coordinator_node,
-           PassBlock{.product = At(3, 1),
-                     .passes = Passes(4, 6),
-                     .film_interval = std::chrono::nanoseconds(1'000'000'001)})
+           HandedZone{.product = At(3, 1),
+                      .passes = Passes(4, 6),
+                      .film_interval = std::chrono::nanoseconds(1'000'000'001)})
           .has_value());
   const std::vector<std::byte> payload =
-      Next(*pair.render_node, MessageKind::kBlock);
+      Next(*pair.render_node, MessageKind::kZone);
   ASSERT_GE(payload.size(), sizeof(std::int64_t));
   std::array<std::byte, sizeof(std::int64_t)> last{};
   std::ranges::copy(std::span(payload).last(last.size()), last.begin());
   const auto on_the_wire = std::bit_cast<std::int64_t>(last);
   EXPECT_EQ(on_the_wire, 1'000'000'001);
-  const auto block = ReadBlock(payload);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->film_interval, std::chrono::nanoseconds(1'000'000'001));
+  const auto taken = ReadHandedZone(payload);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->film_interval, std::chrono::nanoseconds(1'000'000'001));
 
   for (const std::chrono::nanoseconds interval :
        {std::chrono::nanoseconds(0), std::chrono::nanoseconds(-1),
         std::chrono::nanoseconds::min()}) {
     ASSERT_TRUE(
-        Send(*pair.coordinator_node, PassBlock{.product = At(0, 0),
-                                               .passes = Passes(0, 1),
-                                               .film_interval = interval})
+        Send(*pair.coordinator_node, HandedZone{.product = At(0, 0),
+                                                .passes = Passes(0, 1),
+                                                .film_interval = interval})
             .has_value());
     const auto refused =
-        ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+        ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
     ASSERT_FALSE(refused.has_value()) << interval.count();
     EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
   }
 }
 
-// A block's payload is 24 bytes: its frame, its product, its first pass and
-// the pass after its last, each a little-endian 32-bit number. Then comes
-// its film interval as nanoseconds, a little-endian signed 64-bit count.
-// Every byte of the four numbers differs, so a field out of place or of
-// another width shows. 12.5 s is 12 500 000 000 ns, 0x00000002e90edd00.
-TEST(ProtocolTest, ABlockCrossesAsFourNumbersAndItsFilmInterval) {
+// A zone's payload is 32 bytes: its frame, its product, its zone's first
+// image tile and the image tile after its last, its first pass and the pass
+// after its last, each a little-endian 32-bit number. Then comes its film
+// interval as nanoseconds, a little-endian signed 64-bit count. Every byte of
+// the six numbers differs, so a field out of place or of another width shows.
+// 12.5 s is 12 500 000 000 ns, 0x00000002e90edd00.
+TEST(ProtocolTest, AHandedZoneCrossesAsSixNumbersAndItsFilmInterval) {
   const std::vector<std::byte> bytes = BytesOf({
       0x01, 0x02, 0x03, 0x04,  // The frame, 0x04030201.
       0x05, 0x06, 0x07, 0x08,  // The product, 0x08070605.
+      0x11, 0x12, 0x13, 0x14,  // The first image tile, 0x14131211.
+      0x15, 0x16, 0x17, 0x18,  // The image tile after the last, 0x18171615.
       0x09, 0x0a, 0x0b, 0x0c,  // The first pass, 0x0c0b0a09.
       0x0d, 0x0e, 0x0f, 0x10,  // The pass after the last, 0x100f0e0d.
       0x00, 0xdd, 0x0e, 0xe9, 0x02, 0x00, 0x00, 0x00,  // 12.5 s.
   });
-  const PassBlock sent{.product = At(0x04030201, 0x08070605),
-                       .passes = Passes(0x0c0b0a09, 0x100f0e0d),
-                       .film_interval = std::chrono::milliseconds(12500)};
+  const HandedZone sent{
+      .product = At(0x04030201, 0x08070605),
+      .zone = {.first = base::quantity::ImageTileIndex(0x14131211),
+               .end = base::quantity::ImageTileIndex(0x18171615)},
+      .passes = Passes(0x0c0b0a09, 0x100f0e0d),
+      .film_interval = std::chrono::milliseconds(12500)};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
-  EXPECT_EQ(Next(*pair.render_node, MessageKind::kBlock), bytes);
+  EXPECT_EQ(Next(*pair.render_node, MessageKind::kZone), bytes);
 
-  const auto block = ReadBlock(bytes);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->product, sent.product);
-  EXPECT_EQ(block->passes.first, sent.passes.first);
-  EXPECT_EQ(block->passes.end, sent.passes.end);
-  EXPECT_EQ(block->film_interval, sent.film_interval);
+  const auto taken = ReadHandedZone(bytes);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->product, sent.product);
+  EXPECT_EQ(taken->zone, sent.zone);
+  EXPECT_EQ(taken->passes.first, sent.passes.first);
+  EXPECT_EQ(taken->passes.end, sent.passes.end);
+  EXPECT_EQ(taken->film_interval, sent.film_interval);
 }
 
-// A block keeps its T to the nanosecond, however long. A T of 2⁶³ − 17 ns
+// A handed zone ends at or after its first image tile. One that ends before it
+// does not read.
+TEST(ProtocolTest, AHandedZoneWhoseZoneEndsBeforeItStartsDoesNotRead) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node,
+           HandedZone{.product = At(0, 0),
+                      .zone = {.first = base::quantity::ImageTileIndex(8),
+                               .end = base::quantity::ImageTileIndex(4)},
+                      .passes = Passes(0, 1),
+                      .film_interval = std::chrono::seconds(1)})
+          .has_value());
+  const auto refused =
+      ReadHandedZone(Next(*pair.render_node, MessageKind::kZone));
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
+}
+
+// A zone keeps its T to the nanosecond, however long. A T of 2⁶³ − 17 ns
 // lies where a double of seconds rounds up to 2⁶³ ns, past the largest
-// count. The block reads, and sent again it crosses as the same bytes.
-TEST(ProtocolTest, ABlockOfTheLongestFilmIntervalIsSentAsItWasRead) {
+// count. The zone reads, and sent again it crosses as the same bytes.
+TEST(ProtocolTest, AHandedZoneOfTheLongestFilmIntervalIsSentAsItWasRead) {
   const std::vector<std::byte> bytes = BytesOf({
       0x07, 0x00, 0x00, 0x00,                          // Frame 7.
       0x00, 0x00, 0x00, 0x00,                          // Product 0.
+      0x00, 0x00, 0x00, 0x00,                          // No image tile,
+      0x00, 0x00, 0x00, 0x00,                          // from 0 to 0.
       0x00, 0x00, 0x00, 0x00,                          // No pass, from 0
       0x00, 0x00, 0x00, 0x00,                          // to 0.
       0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f,  // 2⁶³ − 17 ns.
   });
-  const auto block = ReadBlock(bytes);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
+  const auto taken = ReadHandedZone(bytes);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
 
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.coordinator_node, *block).has_value());
+  ASSERT_TRUE(Send(*pair.coordinator_node, *taken).has_value());
   const std::vector<std::byte> sent =
-      Next(*pair.render_node, MessageKind::kBlock);
+      Next(*pair.render_node, MessageKind::kZone);
   EXPECT_EQ(sent, bytes);
-  const auto again = ReadBlock(sent);
+  const auto again = ReadHandedZone(sent);
   ASSERT_TRUE(again.has_value()) << again.error().message();
-  EXPECT_EQ(again->film_interval, block->film_interval);
+  EXPECT_EQ(again->film_interval, taken->film_interval);
 }
 
 // A heartbeat's payload is its frame, a little-endian 32-bit number, then
 // two arrays. Each array is a 64-bit count, then its elements. The passes
-// finished of each product are 64-bit counts, though a product's passes fit
-// 32 bits. The sampled waits on the disk and on the network mounts follow:
+// finished of each product are 64-bit counts of passes of image tiles. The
+// sampled waits on the disk and on the network mounts follow:
 // each a byte, 1 when present, then its nanoseconds in 64 bits. This
 // heartbeat has two products, no device, and a sampled wait on the disk
 // alone.
@@ -1332,11 +1408,12 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
       0x09, 0x0a, 0x0b, 0x0c, 0x00, 0x00, 0x00, 0x00,  // 0x0c0b0a09 ns.
       0x00,                                            // None on the network.
   });
-  const NodeHeartbeat sent{.frame = FrameIndex(0x04030201),
-                           .finished = {PassCount(0x08070605), PassCount(12)},
-                           .devices = {},
-                           .sampled_disk = std::chrono::nanoseconds(0x0c0b0a09),
-                           .sampled_network = std::nullopt};
+  const NodeHeartbeat sent{
+      .frame = FrameIndex(0x04030201),
+      .finished = {ImageTilePassTotal(0x08070605), ImageTilePassTotal(12)},
+      .devices = {},
+      .sampled_disk = std::chrono::nanoseconds(0x0c0b0a09),
+      .sampled_network = std::nullopt};
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
   EXPECT_EQ(Next(*pair.coordinator_node, MessageKind::kHeartbeat), bytes);
@@ -1350,9 +1427,9 @@ TEST(ProtocolTest, AHeartbeatCrossesWithItsPassesAs64BitCounts) {
   EXPECT_EQ(beat->sampled_network, std::nullopt);
 }
 
-// A product has no more passes than 32 bits hold. A heartbeat whose count
-// of passes finished has a higher bit set is malformed.
-TEST(ProtocolTest, AHeartbeatWithMorePassesThan32BitsHoldIsMalformed) {
+// A heartbeat counts the passes of image tiles finished in 64 bits: an image of
+// many image tiles takes past 32 bits at a few passes. 2³² + 12 read back.
+TEST(ProtocolTest, AHeartbeatCountsPassesOfImageTilesIn64Bits) {
   const std::vector<std::byte> bytes = BytesOf({
       0x01, 0x00, 0x00, 0x00,                          // The frame.
       0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // One product.
@@ -1361,8 +1438,9 @@ TEST(ProtocolTest, AHeartbeatWithMorePassesThan32BitsHoldIsMalformed) {
       0x00, 0x00,                                      // No sampled wait.
   });
   const auto beat = ReadHeartbeat(bytes);
-  ASSERT_FALSE(beat.has_value());
-  EXPECT_EQ(beat.error().code(), base::core::ErrorCode::kInvalidArgument);
+  ASSERT_TRUE(beat.has_value()) << beat.error().message();
+  EXPECT_EQ(beat->finished, (std::vector<ImageTilePassTotal>{
+                                ImageTilePassTotal((1ULL << 32U) + 12)}));
 }
 
 // The payload of a leave whose cause is the byte `cause`, for the reason "no",
@@ -1413,27 +1491,27 @@ TEST(ProtocolTest, ALeaveOfACauseOutOfRangeIsRefused) {
   }
 }
 
-// A payload of the wrong length is refused. A block's payload reads back
+// A payload of the wrong length is refused. A zone's payload reads back
 // whole. One byte more, or one byte less, does not read.
 TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.coordinator_node,
-                   PassBlock{.product = At(0, 0),
-                             .passes = Passes(4, 6),
-                             .film_interval = kFirstFilmInterval})
+                   HandedZone{.product = At(0, 0),
+                              .passes = Passes(4, 6),
+                              .film_interval = kFirstFilmInterval})
                   .has_value());
-  std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kBlock);
-  const auto block = ReadBlock(payload);
-  ASSERT_TRUE(block.has_value()) << block.error().message();
-  EXPECT_EQ(block->passes.first, PassIndex(4));
-  EXPECT_EQ(block->passes.end, PassIndex(6));
+  std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kZone);
+  const auto taken = ReadHandedZone(payload);
+  ASSERT_TRUE(taken.has_value()) << taken.error().message();
+  EXPECT_EQ(taken->passes.first, PassIndex(4));
+  EXPECT_EQ(taken->passes.end, PassIndex(6));
 
   payload.push_back(std::byte{0});
-  const auto longer = ReadBlock(payload);
+  const auto longer = ReadHandedZone(payload);
   ASSERT_FALSE(longer.has_value());
   EXPECT_EQ(longer.error().code(), base::core::ErrorCode::kInvalidArgument);
   payload.resize(payload.size() - 2);
-  EXPECT_FALSE(ReadBlock(payload).has_value());
+  EXPECT_FALSE(ReadHandedZone(payload).has_value());
 }
 
 }  // namespace

@@ -21,16 +21,26 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// Renders every pass of the batch that `state` holds, over every pixel of
-// `image_tile`, a part of the product's data window. Takes the mean of each
-// pixel's samples into `film`, the planes of `state`'s device film. `paths` is
-// the calling thread's own path buffer. What it held before does not matter.
-// In a learning render, the buffer points at the thread's own bounce records
-// (PathBuffer::records), and each path's light samples go to the render's
-// output (src/device/cpu/learning.h).
+// Some passes of one image tile, as a thread renders them at once.
+struct ImageTileStep {
+  // The image tile: a part of the product's data window.
+  contract::product::PixelWindow image_tile;
+  // The passes. Each pixel draws one sample per pass.
+  contract::film::PassBatch passes{};
+  // The samples each pixel of the image tile holds in the device film before
+  // the step, and the samples of the step.
+  contract::film::PassCounts counts;
+};
+
+// Renders the passes of `step` over every pixel of its image tile. Takes the
+// mean of each pixel's samples into `film`, the planes of `state`'s device
+// film. `paths` is the calling thread's own path buffer. What it held before
+// does not matter. In a learning render, the buffer points at the thread's own
+// bounce records (PathBuffer::records), and each path's light samples go to
+// the render's output (src/device/cpu/learning.h).
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
-                     const contract::product::PixelWindow& image_tile,
-                     std::span<float> film) [[clang::nonblocking]];
+                     const ImageTileStep& step, std::span<float> film)
+    [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal
 

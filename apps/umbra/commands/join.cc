@@ -292,9 +292,9 @@ std::expected<network::service::RunEnd, Error> ServeOneRun(
   const std::span<device::pipeline::Device* const> devices = created->devices;
   return network::service::ServeRun(
       link, RenderNodeOf(node, origin),
-      [devices](std::string_view scene, std::string_view settings,
+      [devices](const network::protocol::RunMessage& run,
                 contract::pass::ProductPasses& passes) {
-        return OpenNodeStage(scene, settings, passes, devices);
+        return OpenNodeStage(run, passes, devices);
       },
       network::protocol::SteadyClock(), std::move(leave));
 }

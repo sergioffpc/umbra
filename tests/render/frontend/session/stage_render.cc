@@ -58,9 +58,9 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_vars.h"
@@ -117,10 +117,10 @@ std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
   return directory;
 }
 
-// Hands out every pass of one product, in the batches the devices ask for.
-// The passes run from 0 to the product's samples per pixel. Until that
-// count is known, the feed hands out none. No device asks before the frame
-// is committed.
+// Hands out the whole image of one product, with every pass, to the first
+// device that asks. The passes run from 0 to the product's samples per pixel.
+// Until that count is known, the feed hands out none. No device asks before
+// the frame is committed.
 class AllPasses final : public contract::pass::PassFeed {
  public:
   // Hands out passes 0 to `count`, `count` excluded.
@@ -128,24 +128,25 @@ class AllPasses final : public contract::pass::PassFeed {
     count_.store(count.Value(), std::memory_order_release);
   }
 
-  [[nodiscard]] contract::film::PassBatch Take(
-      base::quantity::PassCount size) override {
-    const std::uint64_t count = count_.load(std::memory_order_acquire);
-    const std::uint64_t first = next_.fetch_add(size.Value());
-    if (first >= count) {
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
+      contract::product::Zone image, const contract::pass::ZoneLimit& /*limit*/,
+      contract::pass::FeedIdle& /*idle*/) override {
+    const std::uint32_t count = count_.load(std::memory_order_acquire);
+    if (count == 0 || taken_.exchange(true)) {
       return {};
     }
     return {
-        .first = base::quantity::PassIndex(static_cast<std::uint32_t>(first)),
-        .end = base::quantity::PassIndex(static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(first + size.Value(), count))),
+        .zone = image,
+        .passes = {.first = base::quantity::PassIndex(),
+                   .end = base::quantity::PassIndex(count)},
     };
   }
 
  private:
-  // The number of passes to hand out, and the next pass.
+  // The number of passes to hand out.
   std::atomic<std::uint32_t> count_{0};
-  std::atomic<std::uint64_t> next_{0};
+  // Whether a device took the image.
+  std::atomic<bool> taken_{false};
 };
 
 // A schedule that never asks for a partial film. Each device hands its
@@ -163,8 +164,8 @@ class NoPartialFilms final : public contract::product::FilmSchedule {
 struct ProductPlanes {
   // The pixels of each var, row by row, by the var's source.
   std::map<contract::product::VarSource, std::vector<float>> planes;
-  // The passes that the planes hold.
-  contract::film::PassRanges ranges;
+  // The passes that the planes hold, in each zone.
+  contract::film::ZonePasses passes;
 };
 
 class WholePasses final : public contract::pass::ProductPasses {
@@ -197,12 +198,12 @@ class WholePasses final : public contract::pass::ProductPasses {
     ProductPlanes kept;
     static_cast<void>(
         films->Take([&kept](const contract::film::FilmBuffers& film,
-                            const contract::film::PassRanges& ranges) {
+                            const contract::film::ZonePasses& passes) {
           for (const contract::product::FilmVar& plane : film.vars) {
             kept.planes[plane.source].assign(plane.pixels.begin(),
                                              plane.pixels.end());
           }
-          kept.ranges = ranges;
+          kept.passes = passes;
         }));
     const std::scoped_lock lock(mutex_);
     rendered_[product.Position()] = std::move(kept);

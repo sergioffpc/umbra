@@ -5,9 +5,9 @@
 // long each takes per sample pass, and how long it is still busy. This file
 // owns how a device tells when the others will be done.
 //
-// The problem. Near the end of a product, a device must not start a batch that
+// The problem. Near the end of a product, a device must not start a zone that
 // ends after everyone else has finished
-// (include/umbra/contract/pass/batch_size.h). So it needs two answers about the
+// (include/umbra/contract/pass/zone_size.h). So it needs two answers about the
 // others: how fast they are together, and by when they can render a given
 // number of passes.
 //
@@ -60,8 +60,8 @@ namespace umbra::contract::pass {
 // The most devices of one product whose times are kept. A machine has a few CPU
 // NUMA nodes and GPUs, so 63 are plenty. A device past them renders like any
 // other, and counts among the devices that take. Only its time stays unseen.
-// With 63 seats, the Takers, and the PassCounter that holds them, end at the
-// end of a cache line.
+// With 63 seats, the Takers, and the ImageTileCounter that holds them, end at
+// the end of a cache line.
 inline constexpr base::quantity::DeviceCount kMostTimedTakers{63};
 
 // Whether every device that a product expects has joined it. Until then, a
@@ -104,11 +104,12 @@ class OtherDevices {
   // shows a time.
   [[nodiscard]] std::chrono::duration<double> PassTimeTogether() const;
 
-  // Whether the other devices end the batches they render, then finish `passes`
-  // passes, strictly before `time` from now. An end within a thousandth of a
-  // pass of `time` counts as at `time`, not before it. When no other device
-  // shows a time, they finish none.
-  [[nodiscard]] bool CanFinishBefore(base::quantity::PassCount passes,
+  // Whether the other devices end the zones they render, then finish `work`
+  // passes of image tiles, strictly before `time` from now. Their times are
+  // per pass of an image tile (include/umbra/contract/pass/zone_size.h). An
+  // end within a thousandth of a pass of `time` counts as at `time`, not
+  // before it. When no other device shows a time, they finish none.
+  [[nodiscard]] bool CanFinishBefore(base::quantity::ImageTilePassTotal work,
                                      std::chrono::duration<double> time) const;
 
  private:

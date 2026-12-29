@@ -50,20 +50,20 @@
 //       and has sent its last partial film.
 //    f. Wait for the next frame's announcement. It must be the frame synced. Go
 //       back to step 2b.
-// 3. Meanwhile, on the calling thread, hand each block received to its product
+// 3. Meanwhile, on the calling thread, hand each zone received to its product
 //    frame's feed. Then wake the devices that wait in the other feeds, so that
 //    they can go on to this one (contract::pass::FeedBoard).
-//    a. An empty block ends its own feed alone: the coordinator node holds
+//    a. An empty zone ends its own feed alone: the coordinator node holds
 //       every pass of that product.
 //    b. The announcement of the next frame ends every feed of the frame before,
 //       if devices are still on it.
 // 4. Ask for passes. A device looks before and after each take, and the calling
-//    thread after each block. A request is due when the passes at hand,
+//    thread after each zone. A request is due when the passes at hand,
 //    received and not yet taken, are fewer than the devices that fit the frame,
 //    and no other request is on its way. The outbox's thread sends it. T, the
 //    time between two films, starts as the frame is committed.
 // 5. Send the partial films. Every product uses the same T, that of the last
-//    block received.
+//    zone received.
 //    a. After each batch, the device looks at the clock. Once T has passed
 //       since the product frame's last film was taken, it asks all the devices
 //       to hand their films over.
@@ -330,7 +330,7 @@ std::expected<OpenedStage, EarlyLeave> OpenStage(
     const StageOpener& open, const protocol::RunMessage& run, FrameFeeds& feeds,
     const protocol::Clock& clock, const std::stop_token& leave) {
   const auto start = clock();
-  auto stage = open(run.scene, run.settings, feeds);
+  auto stage = open(run, feeds);
   const auto loaded = clock();
   if (!stage.has_value()) {
     return std::unexpected(EarlyLeave{

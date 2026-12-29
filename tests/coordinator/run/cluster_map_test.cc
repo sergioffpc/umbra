@@ -358,9 +358,9 @@ class ClusterMapRunTest : public testing::Test {
 };
 
 // A render node lost mid-frame keeps in the map the passes of its partial
-// films. Render node 1 has 2 devices, and gets a block of 2 passes. It sends a
-// partial film of 1 of them, then is lost. Render node 2 renders the other 2
-// passes of the frame.
+// films. Render node 1 has 2 devices, and gets the one image tile with its 3
+// passes. It sends a partial film of 1 of them, then is lost. Render node 2
+// renders the other 2 passes of the frame.
 //
 // The map gives render node 1 its folded pass, or 33% of the 3 passes. It still
 // lists both devices of render node 1, which sent no figures of them.
@@ -373,14 +373,12 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
-  EXPECT_EQ(other.Ask(0), (Passes{2, 3}));
+  EXPECT_EQ(lost.Ask(0), (Passes{0, 3}));
   lost.SendFilm(0, 0, 1);
   lost.Vanish();
-  other.SendFilm(0, 2, 3);
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  other.SendFilm(0, 1, 2);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_EQ(other.Ask(0), (Passes{1, 3}));
+  other.SendFilm(0, 1, 3);
+  EXPECT_TRUE(other.NextZone().IsEmpty());
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
@@ -409,12 +407,12 @@ TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   ASSERT_EQ(node.AwaitFrame(), 0U);
   std::uint32_t folded = 0;
   while (folded < 2) {
-    const Passes block = node.Ask(0);
-    ASSERT_LT(block.first, block.second);
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
+    const Passes taken = node.Ask(0);
+    ASSERT_LT(taken.first, taken.second);
+    node.SendFilm(0, taken.first, taken.second);
+    folded += taken.second - taken.first;
   }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   const std::string logged = capture.Text();

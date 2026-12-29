@@ -105,7 +105,7 @@ inline constexpr std::uint64_t kAnswerBytes = 4 + kNonceBytes + kProofBytes;
 inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
 
 // The largest payload of every other message that has one: a render node's
-// join, a block of passes, a chunk of a partial film, a frame's figures. It
+// join, a zone, a chunk of a partial film, a frame's figures. It
 // is 1 MiB, far above any of them, since a film crosses in chunks. kEnd,
 // kAccepted and kStop carry no payload.
 inline constexpr std::uint64_t kSmallPayloadBytes =
@@ -141,12 +141,12 @@ enum class MessageKind : std::uint32_t {
   // A render node's devices have committed the announced frame, or sat it
   // out.
   kCommitted = 6,
-  // A render node's request for a block of passes of the frame.
-  kBlockRequest = 8,
-  // A block of passes, the answer to a request, with the render node's film
-  // interval. An empty block says the product frame has no pass left to
+  // A render node's request for a zone of the frame.
+  kZoneRequest = 8,
+  // A zone, the answer to a request, with the render node's film
+  // interval. An empty zone says the product frame has no pass left to
   // hand out.
-  kBlock = 9,
+  kZone = 9,
   // The coordinator node's run is over. The coordinator node sends it before it
   // closes the connection.
   kEnd = 12,
@@ -170,7 +170,7 @@ enum class MessageKind : std::uint32_t {
   // products.
   kFrame = 19,
   // The header of a render node's partial film of a product frame. It holds
-  // the film's pass ranges and its count of floats. kFilmChunk messages
+  // the film's zone passes and its count of floats. kFilmChunk messages
   // carry the floats after it.
   kFilmHeader = 20,
   // The next bytes of the planes of the partial film whose header came
@@ -203,7 +203,7 @@ enum class MessageKind : std::uint32_t {
   // kVerdictBytes exactly.
   kVerdict = 28,
   // A device of the render node failed as it rendered, and lost passes of a
-  // product frame. The message holds their ranges. The coordinator node
+  // product frame. The message holds them, zone by zone. The coordinator node
   // hands them out again.
   kPassesLost = 29,
   // The coordinator node asks its own render node to trace a round of a

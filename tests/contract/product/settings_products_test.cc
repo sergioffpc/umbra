@@ -8,26 +8,34 @@
 // - the implicit product of settings that name none;
 // - the precedence of umbra:samplesPerPixel, and its default;
 // - the vars left out;
-// - each kind of settings that a render cannot use.
+// - each kind of settings that a render cannot use;
+// - umbra:imageTileOrder, its three values and its default.
 //
 // The render delegate and the coordinator node both convert through these
 // rules. So the rules hold for both.
 
 #include "umbra/contract/product/settings_products.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 
 namespace umbra::contract::product {
 namespace {
+
+using ::testing::HasSubstr;
 
 // A product of one color var, seen through /camera, named beauty.$F4.exr,
 // of an 8 × 4 image.
@@ -277,6 +285,43 @@ TEST(ConformPolicyOfTest, ReadsEachTokenAndFallsBackToExpand) {
   EXPECT_EQ(ConformPolicyOf("adjustPixelAspectRatio"), kAdjustPixelAspectRatio);
   EXPECT_EQ(ConformPolicyOf("expandAperture"), kExpandAperture);
   EXPECT_EQ(ConformPolicyOf(""), kExpandAperture);
+}
+
+// The three image tile orders, and their names in umbra:imageTileOrder.
+constexpr std::array<std::pair<ImageTileOrder, std::string_view>, 3> kOrders{{
+    {ImageTileOrder::kHilbert, "hilbert"},
+    {ImageTileOrder::kScanline, "scanline"},
+    {ImageTileOrder::kSpiral, "spiral"},
+}};
+
+// No value is Hilbert order. Each of the three names gives its order.
+TEST(ImageTileOrderOfTest, ReadsTheThreeNamesAndDefaultsToHilbert) {
+  EXPECT_EQ(ImageTileOrderOf({}, "/Render/final"), ImageTileOrder::kHilbert);
+  for (const auto& [order, name] : kOrders) {
+    EXPECT_EQ(ImageTileOrderOf(
+                  {.authored = TextAuthored::kText, .text = std::string(name)},
+                  "/Render/final"),
+              order);
+  }
+}
+
+// Any other text, or a value of another type, is an error that names the
+// prim, the setting and the three values.
+TEST(ImageTileOrderOfTest, RefusesAnyOtherValue) {
+  for (const AuthoredText& authored :
+       {AuthoredText{.authored = TextAuthored::kText, .text = "morton"},
+        AuthoredText{.authored = TextAuthored::kText, .text = "Hilbert"},
+        AuthoredText{.authored = TextAuthored::kOtherType, .text = {}}}) {
+    SCOPED_TRACE(authored.text);
+    const auto order = ImageTileOrderOf(authored, "/Render/final");
+    ASSERT_FALSE(order.has_value());
+    EXPECT_EQ(order.error().code(), base::core::ErrorCode::kInvalidArgument);
+    EXPECT_THAT(order.error().message(), HasSubstr("/Render/final"));
+    EXPECT_THAT(order.error().message(), HasSubstr("umbra:imageTileOrder"));
+    for (const auto& [value, name] : kOrders) {
+      EXPECT_THAT(order.error().message(), HasSubstr(name));
+    }
+  }
 }
 
 }  // namespace

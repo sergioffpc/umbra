@@ -27,15 +27,15 @@
 //    live figures from NVML when the live progress asks.
 // 4. The device renders a product:
 //    a. It prepares the product once.
-//    b. It takes batches from the counter, each of as many passes as take about
-//       contract::pass::kBatchTarget.
-//    c. It has the module render each batch over the whole data window, and
-//       waits for it.
-//    d. It has the module copy the device film into the host's copy after a
-//       batch when a copy request asks, and once after the last batch.
-//    e. When a launch or a copy fails, it tells the counter the passes lost
-//       with its film, so that other devices render them. The GPU then sits out
-//       the rest of the run (include/umbra/device/pipeline/frame_render.h).
+//    b. It takes zones from the counter, and has the module render each a step
+//       of passes at a time, waiting for each step
+//       (src/device/gpu/zone_steps.h).
+//    c. It has the module copy the device film into the host's copy between two
+//       steps when a copy request asks, and once after the last step. It has
+//       the module set the film to zero after each hand-over by swap and zero.
+//    d. When a step or a copy fails, it tells the counter the passes lost with
+//       its film, so that other devices render them. The GPU then sits out the
+//       rest of the run (include/umbra/device/pipeline/frame_render.h).
 // 5. Guide has the module copy the frame's guiding field into the GPU's
 //    memory, or drop it, and hand back the figures that count it.
 // 6. Learn has the module prepare the small image of a learning phase, trace
@@ -73,13 +73,12 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/batch_size.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
@@ -88,6 +87,7 @@
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/light_samples.h"
+#include "zone_steps.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -206,6 +206,35 @@ base::machine::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
   };
 }
 
+// The steps of a product's zones, as the module renders them on the device
+// `held` through `api`.
+class Steps final : public internal::GpuSteps {
+ public:
+  Steps(const ModuleApi& api UMBRA_LIFETIMEBOUND,
+        ModuleDevice& held UMBRA_LIFETIMEBOUND)
+      : api_(&api), held_(&held) {}
+
+  [[nodiscard]] std::expected<RenderedStep, Error> RenderStep(
+      const contract::pass::TakenZone& step) override {
+    RenderedStep counted;
+    return ResultOf(api_->render_step(held_, step.zone, step.passes, &counted))
+        .transform([&counted] { return counted; });
+  }
+
+  [[nodiscard]] std::expected<void, Error> CopyFilm(
+      std::span<float> film) override {
+    return ResultOf(api_->copy_film(held_, film));
+  }
+
+  [[nodiscard]] std::expected<void, Error> ClearFilm() override {
+    return ResultOf(api_->clear_film(held_));
+  }
+
+ private:
+  const ModuleApi* api_;
+  ModuleDevice* held_;
+};
+
 // A device on a GPU that the module holds. Each call goes through the
 // module's functions.
 class ModuleBackedDevice final : public pipeline::Device {
@@ -300,56 +329,22 @@ class ModuleBackedDevice final : public pipeline::Device {
   // OptiX may fail on one GPU while the other devices render on.
   [[nodiscard]] bool CanSitOut() const override { return true; }
 
-  // Takes batches that each last about kBatchTarget. It renders each in waves
-  // of paths, and waits for the batch before it takes the next one. It has the
-  // module copy the film into `film` as a FilmHandOff decides:
-  // - after the batch that follows a copy request;
-  // - before the feed waits for passes, on a render node;
-  // - once after the last batch, when no copy holds it yet.
-  // The loop runs here, on the host thread that drives the GPU. Each batch
-  // is thus recorded into `batches` on this side of the module, and no
-  // record crosses the boundary. A render that fails tells `passes` the
-  // passes lost with the GPU's film.
+  // Prepares the product, then renders the blocks it takes, a zone at a
+  // time and a step at a time, through the module (internal::RenderZones).
+  // The loop runs here, on the host thread that drives the GPU. So the render
+  // is recorded into `batches` on this side of the module, and no record
+  // crosses the boundary. A render that fails tells `passes` the passes lost
+  // with the GPU's film.
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return prepared;
     }
-    // The module planned the same layout. prepare_render fails without one.
-    const contract::film::FilmLayout layout =
-        contract::film::PlanFilm(frame).value_or(contract::film::FilmLayout());
-    contract::film::FilmHandOff hand_off(frame, layout, film);
-    // Has the module copy its film into the span it is given.
-    const auto copy = [this](std::span<float> into) {
-      return ResultOf(api_->copy_film(held_, into));
-    };
-    batch_size_.ForProduct(layout.pixels);
-    auto result = passes.ForEachBatch(
-        batch_size_, batches,
-        [&](const contract::film::PassBatch& batch)
-            -> std::expected<void, Error> {
-          hand_off.Rendering(batch);
-          RenderedBatch counted;
-          if (auto launched = ResultOf(api_->render_passes(
-                  held_, batch, hand_off.passes(), &counted));
-              !launched.has_value()) {
-            return launched;
-          }
-          batches.Dropped(counted.dropped);
-          batches.Traced(counted.rays);
-          return hand_off.AfterBatch(batch, copy);
-        },
-        [&] { return hand_off.BeforeWait(copy); });
-    if (result.has_value()) {
-      result = hand_off.AtTheEnd(copy);
-    }
-    if (!result.has_value()) {
-      passes.Lose(hand_off.Lost());
-    }
-    return result;
+    Steps steps(*api_, *held_);
+    return internal::RenderZones(steps, frame, passes, film, batches);
   }
 
  protected:
@@ -369,9 +364,6 @@ class ModuleBackedDevice final : public pipeline::Device {
   std::string name_;
   // What the module counted of the last commit.
   contract::metric::CommitFigures last_commit_;
-  // The size of the GPU's batches. It keeps the GPU's time per sample from
-  // one product to the next, for the whole run.
-  contract::pass::BatchSize batch_size_;
   // The light samples that a learning render copies out of the GPU, with room
   // for every sample of the largest one so far. Learn makes it, and makes it
   // again only for a larger render.

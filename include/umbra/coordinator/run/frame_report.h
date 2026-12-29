@@ -131,11 +131,11 @@ struct NodeMeasures {
   // The passes that came back from the render node, to be rendered again: when
   // it was lost or left, or when a GPU of it failed.
   base::quantity::PassTotal passes_returned;
-  // The mean film interval T of the blocks that the render node got over the
+  // The mean film interval T of the zones that the render node got over the
   // frame (include/umbra/coordinator/run/film_interval.h). T is the target that
   // the coordinator node chose. A film goes earlier when a device runs out of
   // passes, so this does not say how often the films came. None when it got no
-  // block.
+  // zone.
   std::optional<std::chrono::duration<double>> film_interval;
   // The mean cost of the render node's films over the frame: the time from when
   // the coordinator node let it send a film until the film was folded whole.

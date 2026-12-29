@@ -35,15 +35,20 @@ concepts in full:
 
   How a device takes its samples into the film is in
   `include/umbra/render/backend/pixel/accumulation.h`.
-- `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted ranges with
-  gaps between them. A checkpoint keeps them with each film.
+- `zone_passes.h`: `ZonePasses`, how many passes a film holds in each zone of
+  its image. Passes of a part of a zone split it. `In` gives the fewest passes
+  that an image tile of a zone holds, `Without` and `OutsideOf` take passes or
+  zones out, and `ImageTilePasses` adds up the passes of every image tile. A
+  partial film, a loss, the product film and a checkpoint carry them.
 - `host_film.h`: the copy of a device film in host memory, and the merge.
   - `HostFilm` is the copy. A lock guards it, and its count of passes is read
     without the lock.
   - `FilmHandOff` decides when a device gives its film to its `HostFilm`: after
-    a batch, when a `CopyRequest` asks
-    (`include/umbra/contract/product/film_schedule.h`), before it waits for
-    passes, and after its last batch.
+    a step, when a `CopyRequest` asks
+    (`include/umbra/contract/product/film_schedule.h`), before it waits for a
+    zone, and after its last step. It knows how many passes the film holds in
+    each image tile, which a CPU device's threads render apart, and how many a
+    failed device loses.
   - On a render node, the device then starts again from zero passes, which is
     called swap and zero. `HostFilm::Add` adds each film to what the host
     holds. So each pass goes into one partial film only.

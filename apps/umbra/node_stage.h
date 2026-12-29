@@ -37,22 +37,23 @@
 #include <expected>
 #include <memory>
 #include <span>
-#include <string_view>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// Opens the scene in the file `scene` as a render node's stage, which renders
-// on `devices`. The arguments are:
-// - `settings`, the path of the RenderSettings prim, the object in the scene
-//   that says what to render. Empty picks the one that the stage names;
+// Opens the scene of `run` as a render node's stage, which renders on
+// `devices`. The arguments are:
+// - `run`, which names the scene's file, the path of the RenderSettings prim
+//   (the object in the scene that says what to render; empty picks the one
+//   that the stage names), and the image tile order of every product;
 // - `passes`, where the passes of each image come from. The passes and the
 //   devices outlive the stage.
 //
@@ -61,7 +62,7 @@ namespace umbra {
 // render::frontend::session::OpenSession does.
 [[nodiscard]] std::expected<std::unique_ptr<network::service::NodeStage>,
                             base::core::Error>
-OpenNodeStage(std::string_view scene, std::string_view settings,
+OpenNodeStage(const network::protocol::RunMessage& run,
               contract::pass::ProductPasses& passes,
               std::span<device::pipeline::Device* const> devices);
 

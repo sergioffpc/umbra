@@ -6,6 +6,7 @@ umbra_add_module(
   SOURCES
   buffer_layout.cc
   image.cc
+  image_tiles.cc
   outputs.cc
   render_vars.cc
   settings_products.cc

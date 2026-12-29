@@ -14,7 +14,8 @@ The module `run` decides when to write it (`src/coordinator/run/checkpoints.h`).
 1. A signal asks the run to suspend. `apps/umbra` hands it to `RunControl`, and
    the coordinator node reads the request there.
 2. The coordinator node gives the module the frame in progress: the film of each
-   product, with the passes that it holds.
+   product, with the passes that it holds in each zone of its image
+   (`include/umbra/contract/film/zone_passes.h`).
 3. The module writes the frame, with the run's identity, to the file
    `checkpoint.<frame>` in the run directory. It replaces the last checkpoint of
    that frame only once the new one is whole on the disk.

@@ -214,6 +214,35 @@ AuthoredValue<Toggle> ToggleOf(const pxr::UsdPrim& prim, std::string_view name,
   };
 }
 
+// The word of `prim`'s attribute `name` at `time`, a token or a string. Not
+// authored when `name` is empty.
+AuthoredValue<std::string> WordOf(const pxr::UsdPrim& prim,
+                                  std::string_view name,
+                                  pxr::UsdTimeCode time) {
+  if (name.empty()) {
+    return {};
+  }
+  const pxr::UsdAttribute attribute =
+      prim.GetAttribute(pxr::TfToken(std::string(name)));
+  pxr::VtValue value;
+  if (!attribute || !attribute.Get(&value, time) || value.IsEmpty()) {
+    return {};
+  }
+  if (value.IsHolding<pxr::TfToken>()) {
+    return {
+        .authored = Authored::kValue,
+        .value = value.UncheckedGet<pxr::TfToken>().GetString(),
+    };
+  }
+  if (value.IsHolding<std::string>()) {
+    return {
+        .authored = Authored::kValue,
+        .value = value.UncheckedGet<std::string>(),
+    };
+  }
+  return {.authored = Authored::kOtherType, .value = {}};
+}
+
 // The var read from the RenderVar `var` at `time`.
 SettingsVar VarOf(const pxr::UsdRenderVar& var, pxr::UsdTimeCode time) {
   const pxr::UsdAttribute data_type = var.GetDataTypeAttr();
@@ -360,8 +389,7 @@ std::expected<std::optional<std::string>, Error> SettingsPathNamed(
 
 std::expected<SettingsPrim, Error> ReadRenderSettings(
     const pxr::UsdStage& stage, std::string_view path,
-    std::optional<quantity::TimeCode> time_code, std::string_view samples_name,
-    std::string_view guiding_name) {
+    std::optional<quantity::TimeCode> time_code, const SettingNames& names) {
   const pxr::SdfPath prim_path = PrimPathOf(path);
   if (prim_path.IsEmpty()) {
     return std::unexpected(Error(
@@ -382,13 +410,14 @@ std::expected<SettingsPrim, Error> ReadRenderSettings(
                                     ? pxr::UsdTimeCode(time_code->Value())
                                     : pxr::UsdTimeCode::Default();
   const pxr::UsdRenderSettings settings(prim);
-  const pxr::TfToken samples{std::string(samples_name)};
+  const pxr::TfToken samples{std::string(names.samples)};
   SettingsPrim read{
       .path = prim_path.GetString(),
       .camera = FirstTarget(settings.GetCameraRel()),
       .framing = FramingOf(settings, time, Framing{}, Unauthored::kFallback),
       .samples_per_pixel = SamplesOf(prim, samples, time),
-      .path_guiding = ToggleOf(prim, guiding_name, time),
+      .path_guiding = ToggleOf(prim, names.guiding, time),
+      .image_tile_order = WordOf(prim, names.image_tile_order, time),
       .products = {},
   };
   for (const pxr::SdfPath& target : Targets(settings.GetProductsRel())) {

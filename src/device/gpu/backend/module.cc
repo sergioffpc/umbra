@@ -48,13 +48,13 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 
@@ -256,17 +256,21 @@ ModuleStatus PrepareRender(
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
-// See ModuleDevice::RenderPasses.
-ModuleStatus RenderPasses(ModuleDevice* const gpu,
-                          contract::film::PassBatch batch,
-                          base::quantity::PassCount rendered,
-                          RenderedBatch* const counted) {
-  const auto rendered_batch = gpu->RenderPasses(batch, rendered);
-  if (!rendered_batch.has_value()) {
-    return FailedStatus(rendered_batch.error());
+// See ModuleDevice::RenderStep.
+ModuleStatus RenderStep(ModuleDevice* const gpu, contract::product::Zone zone,
+                        contract::film::PassBatch passes,
+                        RenderedStep* const counted) {
+  const auto rendered = gpu->RenderStep(zone, passes);
+  if (!rendered.has_value()) {
+    return FailedStatus(rendered.error());
   }
-  *counted = *rendered_batch;
+  *counted = *rendered;
   return {};
+}
+
+// See ModuleDevice::ClearFilm.
+ModuleStatus ClearFilm(ModuleDevice* const gpu) {
+  return StatusOf(gpu->ClearFilm());
 }
 
 // See ModuleDevice::Guide.
@@ -349,7 +353,8 @@ constexpr ModuleApi kApi{
     .destroy_device = DestroyDevice,
     .commit = Commit,
     .prepare_render = PrepareRender,
-    .render_passes = RenderPasses,
+    .render_step = RenderStep,
+    .clear_film = ClearFilm,
     .guide = Guide,
     .learn = Learn,
     .copy_film = CopyFilm,

@@ -1,43 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Where a render node gets the sample passes of a frame's render products, and
-// where it sends what it renders. A pass is one sample of every pixel
-// (include/umbra/contract/pass/pass_counter.h). This file owns the partial
-// film.
+// Where a render node gets the image tiles of a frame's render products, and
+// where it sends what it renders. A pass is one sample of every pixel, and an
+// image tile a square of pixels (include/umbra/contract/product/image_tiles.h).
+// This file owns the partial film.
 //
-// The problem. A render node renders only some passes of a product, and other
-// render nodes render the rest. The coordinator node makes the image from all
-// of them. So it needs the render node's results, and more than once: the user
-// wants to see the image grow, and a render node that is lost takes with it all
-// that it has not sent. Inside the render node, the results lie in several
-// films, one per device.
+// The problem. A render node renders only some image tiles of a product, and
+// other render nodes render the rest. The coordinator node makes the image from
+// all of them. So it needs the render node's results, and more than once: the
+// user wants to see the image grow, and a render node that is lost takes with
+// it all that it has not sent. Inside the render node, the results lie in
+// several films, one per device.
 //
 // The solution. Every so often, the render node merges its devices' films into
 // one, and sends that: a partial film. The film holds, for each pixel, the mean
-// of the samples and how many there are. It also says which passes they are:
+// of the samples and how many there are. It also says how many passes they
+// are, in each zone of image tiles:
 //
-//   gpu1's film   passes 0–2  ─┐
-//                              ├─ merge ─▶ partial film ──▶ coordinator node
-//   gpu0's film   passes 3–11 ─┘           passes 0–11
+//   cpu1's film   image tiles 0–63, 8 passes   ─┐
+//                                               ├─ merge ─▶ partial film
+//   cpu0's film   image tiles 64–79, 64 passes ─┘
+//
+//   partial film  image tiles 0–63, 8 passes; 64–79, 64 passes
 //
 // One partial film, step by step:
 //
 // 1. A partial film is due. Every device hands its film over once it has
-//    rendered the batch it is on, and starts a new one at zero passes: swap and
+//    rendered the step it is on, and starts a new one at zero passes: swap and
 //    zero (include/umbra/contract/film/host_film.h).
 // 2. The render node merges the films that were handed over. Each pixel's mean
-//    is weighted by its number of samples, so 9 samples of gpu0 count three
-//    times as much as 3 of gpu1. The merge then empties those films. So each
-//    pass is in exactly one partial film.
+//    is weighted by its number of samples, so 9 samples of one device count
+//    three times as much as 3 of another. The merge then empties those films.
+//    So each pass is in exactly one partial film.
 // 3. The render node sends the partial film. The coordinator node folds it into
 //    the product film (include/umbra/contract/film/product_film.h). When every
 //    pass is there, the coordinator node denoises the image and writes it.
 //
-// The passes come the other way, in blocks. Each product has a feed that holds
-// them (include/umbra/contract/pass/blocks.h), and the devices take their
-// batches from it. ProductPasses is the interface between the two sides: the
-// render asks it for feeds and gives it films, and the network's side
+// The image tiles come the other way, in zones. Each product has a feed that
+// holds them (include/umbra/contract/pass/zone_feed.h), and the devices take
+// their zones from it. ProductPasses is the interface between the two sides:
+// the render asks it for feeds and gives it films, and the network's side
 // implements it (src/network/service/frame_feeds.h).
 
 #pragma once
@@ -53,9 +56,9 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/product/frame_parameters.h"
 
@@ -63,16 +66,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// What sends a partial film. It gets the film's buffers and its pass ranges,
-// both valid during the call only. The buffers hold each pixel's count of
-// samples, and one plane per render var in the layout's order. A plane holds
-// each pixel's mean over the passes of the ranges.
+// What sends a partial film. It gets the film's buffers and its passes in
+// each zone, both valid during the call only. The buffers hold each pixel's
+// count of samples, and one plane per render var in the layout's order. A
+// plane holds each pixel's mean over those passes.
 using FilmSink = std::function<void(const film::FilmBuffers& film,
-                                    const film::PassRanges& ranges)>;
+                                    const film::ZonePasses& passes)>;
 
 // The partial films of one render product on a render node, made from one
 // HostFilm per device:
-// - Ask has every device hand its film over after the batch it renders.
+// - Ask has every device hand its film over after the step it renders.
 // - Take merges what the devices have handed over since the last Take. It
 //   merges into the render buffers of the product's vars, and into a count
 //   plane of its own. Then it empties the films.
@@ -93,7 +96,7 @@ class PartialFilms {
                product::CopyRequest& requests UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : films_(films), layout_(&layout), vars_(vars), requests_(&requests) {}
 
-  // Asks every device to hand its film over after the batch it renders.
+  // Asks every device to hand its film over after the step it renders.
   void Ask() { requests_->Raise(); }
 
   // Merges the films handed over since the last take into the vars'
@@ -102,14 +105,15 @@ class PartialFilms {
   // buffers. Returns the passes the partial film holds: 0 when no device has
   // handed a pass over since the last take. The first take allocates the
   // counts, off the hot path.
-  base::quantity::PassCount Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
+  base::quantity::ImageTilePassTotal Take(const FilmSink& send)
+      UMBRA_EXCLUDES(mutex_);
 
   // The passes that the devices have handed over since the last take. The next
   // take sends these, and any handed over meanwhile. It takes no lock, so it
   // never waits for a hand-over or a take. A hand-over or a take that has ended
   // counts. For one still in progress on another thread, it gives that film's
   // passes from before.
-  [[nodiscard]] base::quantity::PassCount HandedOver() const;
+  [[nodiscard]] base::quantity::ImageTilePassTotal HandedOver() const;
 
  private:
   // The device films, one per device. See the constructor.

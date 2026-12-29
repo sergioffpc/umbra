@@ -126,7 +126,7 @@ FrameWork WorkOf(const RunRequest& request,
     const base::quantity::SampleCount samples =
         products.at(index).samples_per_pixel;
     const base::quantity::PassCount passes =
-        held.products.at(index).ranges.passes();
+        checkpoint::LeastPassesOf(held.products.at(index));
     if (passes < PassesAsked(samples, request.to_pass)) {
       return FrameWork::kRender;
     }

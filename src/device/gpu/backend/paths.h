@@ -61,22 +61,25 @@
 // the place that it got. So the order of a queue is by chance, and no result
 // depends on it.
 //
-// The waves. A device renders a batch of sample passes at a time, and a pass is
-// one sample of every pixel (include/umbra/contract/pass/pass_counter.h). The
-// samples of a batch are numbered pass after pass. With P pixels, sample s is
-// of pixel s mod P, in the batch's pass number s div P. There may be more
-// samples than paths. So the device takes them in waves, each as many as fit
-// (WaveSamples). Path i of a wave is the sample first + i. For example, with
-// 2²⁰ = 1,048,576 paths:
+// The waves. A device renders a step at a time: some sample passes of the
+// pixels of a zone, a run of image tiles (src/device/gpu/zone_steps.h). A pass
+// is one sample of every pixel
+// (include/umbra/contract/pass/image_tile_counter.h). The samples of a step are
+// numbered pass after pass. With P pixels in the zone, sample s is of the
+// zone's pixel s mod P (zone_pixels.h), in the step's pass number s div P.
+// There may be more samples than paths. So the device takes them in waves, each
+// as many as fit (WaveSamples). Path i of a wave is the sample first + i. For
+// example, with 2²⁰ = 1,048,576 paths:
 //
-//   image                       a wave                    a batch
-//   200 × 130 = 26,000 pixels   40 whole passes           80 passes: 2 waves
-//   1920 × 1080 = 2,073,600     a part of one pass        1 pass: 2 waves
+//   zone                              a wave                 a step
+//   256 image tiles: 65,536 pixels    16 whole passes        16 passes: 1 wave
+//   100 image tiles: 25,600 pixels    40 whole passes        16 passes: 1 wave
+//   8160 image tiles: 2,073,600       a part of one pass     1 pass: 2 waves
 //
 // The stages. Each is one launch, and they run in this order for every wave:
 //
 //   stage        reads                          writes
-//   1 wave       the batch's next sample        the wave's samples; the
+//   1 wave       the step's next sample         the wave's samples; the
 //                                               queues emptied
 //   2 camera     camera, sampler's cache        sampler, ray, wavelengths,
 //                                               light, throughput; every
@@ -145,11 +148,11 @@
 // - A queue must be empty before a stage fills it. The first thread of an
 //   earlier stage empties it, at a time when no thread reads it or adds to it.
 //
-// The stages also count the rays they trace, by kind, into BatchTally. The host
-// waits once per batch, after stage 7 of the last wave, and reads the tally.
+// The stages also count the rays they trace, by kind, into StepTally. The host
+// waits once per step, after stage 7 of the last wave, and reads the tally.
 //
 // The memory. The host allocates the arrays once, at the device's first render.
-// Their size depends on neither the image nor the batch. Each quantity has an
+// Their size depends on neither the image nor the step. Each quantity has an
 // array of its own, over all paths, so a stage reads only what it needs
 // (src/device/cpu/paths.h). The host's compiler and the GPU's both read this
 // file, so it holds plain data, the same bytes to both.
@@ -185,14 +188,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::gpu::backend {
 
 // The most paths that a GPU device carries at once: 2²⁰, about a million. A
-// wave holds at most this many samples, whatever the image and the batch.
+// wave holds at most this many samples, whatever the image and the step.
 inline constexpr std::uint32_t kPathCapacity = 1U << 20U;
 
 // The bounces that stages 3 to 5 run for each wave. Stage 6 carries the
 // paths still going on after them to their end.
 inline constexpr std::uint32_t kWavefrontBounces = 8;
 
-// How many samples the wave holds that starts at sample `first` of a batch of
+// How many samples the wave holds that starts at sample `first` of a step of
 // `total` samples over `pixels` pixels:
 // - When a pass fits the paths, the wave holds whole passes, as many as fit
 //   and are left.
@@ -268,18 +271,18 @@ struct PendingLight {
   render::backend::spectrum::SampledSpectrum light;
 };
 
-// What a batch counts as its waves run, for the host to read once the batch
+// What a step counts as its waves run, for the host to read once the step
 // ends. The counts are plain integers, since the threads add to them with
 // atomic adds, which take plain integers. The host gives them their types as it
 // reads them (render.cc).
-struct BatchTally {
-  // The samples the batch dropped as not finite.
+struct StepTally {
+  // The samples the step dropped as not finite.
   std::uint64_t dropped = 0;
-  // The camera rays the batch traced: one per sample.
+  // The camera rays the step traced: one per sample.
   std::uint64_t camera_rays = 0;
-  // The rays the batch's paths went on along after a surface.
+  // The rays the step's paths went on along after a surface.
   std::uint64_t bounce_rays = 0;
-  // The shadow rays the batch traced.
+  // The shadow rays the step traced.
   std::uint64_t shadow_rays = 0;
   // The light samples that a learning render kept (learning.h). Stage 7's
   // threads add them atomically.
@@ -287,8 +290,8 @@ struct BatchTally {
 };
 
 // The counts that the stages share in the GPU's memory: how long each queue is,
-// and how far the batch and the wave have come. The host zeroes them before
-// each batch.
+// and how far the step and the wave have come. The host zeroes them before
+// each step.
 struct WaveControl {
   // The entries of each of the two queues of paths going on. After an even
   // number of bounces, the stages take the first.
@@ -301,14 +304,14 @@ struct WaveControl {
   std::uint32_t bounces = 0;
   // The samples of the wave.
   std::uint32_t samples = 0;
-  // The first sample of the wave, among the batch's.
+  // The first sample of the wave, among the step's.
   std::uint64_t first = 0;
   // The first sample of the next wave.
   std::uint64_t next = 0;
-  // What the batch counted. Stage 7's threads add the samples they drop
+  // What the step counted. Stage 7's threads add the samples they drop
   // atomically. The first thread of stages 3 and 5 adds the rays of its
   // queue. Stage 6's threads add the rays they trace atomically.
-  BatchTally tally;
+  StepTally tally;
 };
 
 // Where the paths and the queues lie in the GPU's memory, each array of

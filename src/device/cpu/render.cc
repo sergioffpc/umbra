@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders the sample passes of a product, one batch after
-// another. src/device/cpu/render.h explains batches and image tiles.
+// How a CPU device readies the render of a product, and renders the passes of a
+// learning render. src/device/cpu/render.h explains image tiles.
 // src/device/cpu/stages.h says what a thread does within an image tile.
 //
 // How the device renders:
 //
-// 1. MakeRenderState allocates the state that every batch reads. It runs on the
+// 1. MakeRenderState allocates the state that every render reads. It runs on
+// the
 //    device's arena, so the state lies on the device's NUMA node
 //    (src/device/cpu/arena.h).
 // 2. StartProduct readies a product, on the arena too:
@@ -16,30 +17,26 @@
 //    b. It allocates a new device film, when the product needs more floats than
 //       the one there.
 //    c. It makes one buffer of paths per thread of the arena, at the first
-//       render. So a batch allocates nothing.
+//       render. So an image tile allocates nothing.
 //    d. It copies the product's camera model, film layout, window and frame
 //       number into the inputs that the image tiles read, with the view of the
 //       frame's guiding field.
+//    e. It numbers the window's image tiles in the product's image tile order
+//       (include/umbra/contract/product/image_tiles.h). The calling thread
+//       writes them, so they lie on the device's node.
 //    It logs on which node each thing that it allocates lies.
-// 3. RenderBatches takes batches from the counter. Each should last about
-//    contract::pass::kBatchTarget (include/umbra/contract/pass/batch_size.h).
-//    It writes the passes of the batch into the inputs.
-// 4. oneTBB hands the image tiles of the window out to the threads of the
-//    arena. A thread gets a rectangle of image tiles that lie side by side. A
-//    thread that has none left takes some of another's, which is called
-//    stealing.
-// 5. Each thread renders its image tiles in its own buffer of paths, which it
-//    finds by its index in the arena.
-// 6. Between batches, contract::film::FilmHandOff decides whether the device
-//    film goes to the host's film, with the ranges of the passes that it holds.
-//    It does at these times:
-//    a. after the batch that follows a copy request;
-//    b. on a render node, before the device waits for passes;
-//    c. once after the last batch, when no copy holds the film yet.
+// 3. RenderZones renders the product's zones, each image tile through all
+//    the passes of its zone (src/device/cpu/zone_render.h).
+// 4. TraceToLearn renders the passes of a learning render over the whole
+//    image. oneTBB hands the image tiles of the window out to the threads of
+//    the arena, in runs of consecutive numbers. A thread that has none left
+//    takes some of another's, which is called stealing. Each thread renders
+//    its image tiles in its own buffer of paths, which it finds by its index
+//    in the arena.
 
 #include "render.h"
 
-#include <oneapi/tbb/blocked_range2d.h>
+#include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
 
@@ -66,12 +63,11 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_size.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/light_samples.h"
@@ -81,83 +77,26 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// A range of a data window's image tiles: rows and columns of the window's grid
-// of image tiles, numbered from the top left image tile.
-using ImageTileRange = tbb::blocked_range2d<std::int32_t>;
+// A run of a product's image tiles: consecutive numbers in its image tile
+// order.
+using ImageTileRun = tbb::blocked_range<std::size_t>;
 
-// The number of image tiles `image_tile_size` pixels long that cover `pixels`
-// pixels. The last image tile covers pixels only in part when `image_tile_size`
-// does not divide them. It is 0 for no pixel.
-std::int32_t ImageTilesAcross(std::int32_t pixels,
-                              std::int32_t image_tile_size) {
-  return pixels <= 0 ? 0 : ((pixels - 1) / image_tile_size) + 1;
-}
-
-// The grid of image tiles that covers `window`. Each is of size
-// `image_tile_size`, except those cut at the window's right and bottom edges.
-// The grid is empty when the window has no pixel.
-ImageTileRange ImageTilesOf(
-    const contract::product::PixelWindow& window,
-    const base::math::Vector2i<base::math::Raster>& image_tile_size) {
-  return {0, ImageTilesAcross(window.height(), image_tile_size.y()), 0,
-          ImageTilesAcross(window.width(), image_tile_size.x())};
-}
-
-// The pixels of the image tile at `row` and `column` of the grid of image tiles
-// over `window`, of size `image_tile_size`. The image tile is cut at the
-// window's right and bottom edges.
-contract::product::PixelWindow ImageTileAt(
-    const contract::product::PixelWindow& window,
-    const base::math::Vector2i<base::math::Raster>& image_tile_size,
-    std::int32_t row, std::int32_t column) [[clang::nonblocking]] {
-  const base::math::Point2i<base::math::Raster> first =
-      window.first +
-      base::math::Vector2i<base::math::Raster>(column * image_tile_size.x(),
-                                               row * image_tile_size.y());
-  const base::math::Vector2i<base::math::Raster> left = window.end - first;
-  return {
-      .first = first,
-      .end = first + base::math::Vector2i<base::math::Raster>(
-                         std::min(image_tile_size.x(), left.x()),
-                         std::min(image_tile_size.y(), left.y())),
-  };
-}
-
-// Renders the batch's samples of the image tiles of `image_tiles`, one after
-// another. It renders into `film`, the planes of `state`'s device film. `paths`
+// Renders the batch's samples of `image_tiles`, one after another, in their
+// order. It renders into `film`, the planes of `state`'s device film. `paths`
 // is the calling thread's path buffer.
-void RenderImageTiles(const RenderState& state, PathBuffer& paths,
-                      std::span<float> film, const ImageTileRange& image_tiles)
+void RenderImageTiles(
+    const RenderState& state, PathBuffer& paths, std::span<float> film,
+    std::span<const contract::product::PixelWindow> image_tiles)
     [[clang::nonblocking]] {
-  for (std::int32_t row = image_tiles.rows().begin();
-       row < image_tiles.rows().end(); ++row) {
-    for (std::int32_t column = image_tiles.cols().begin();
-         column < image_tiles.cols().end(); ++column) {
-      RenderImageTile(
-          state, paths,
-          ImageTileAt(state.inputs.window, state.image_tile_size, row, column),
-          film);
-    }
+  for (const contract::product::PixelWindow& image_tile : image_tiles) {
+    RenderImageTile(state, paths,
+                    {
+                        .image_tile = image_tile,
+                        .passes = state.inputs.passes,
+                        .counts = state.inputs.counts,
+                    },
+                    film);
   }
-}
-
-// The path buffer of the calling thread, among those of `state`. The
-// thread is one of the device's arena. A thread keeps its index while it
-// runs a task. No other thread of the arena has the same index.
-PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
-  const auto index =
-      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
-  return *state.paths.at(index);
-}
-
-// Copies the device film of `state` into the span it is given. The span is
-// no larger than the film.
-auto CopyOf(const RenderState& state) {
-  return [&state](std::span<float> into) {
-    std::ranges::copy(std::span(state.film.planes).first(into.size()),
-                      into.begin());
-    return std::expected<void, base::core::Error>();
-  };
 }
 
 // Logs the NUMA node of `what`, at debug level. `device` allocated and
@@ -217,28 +156,6 @@ void PreparePaths(RenderState& state, std::string_view name) {
   LogNode(name, "paths", state.paths.front().get());
 }
 
-// The samples that the threads of `state` dropped since the last call. Each
-// thread's count starts again from 0. Runs between two batches, when no
-// thread renders.
-std::uint64_t TakeDropped(const RenderState& state) {
-  std::uint64_t dropped = 0;
-  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
-    dropped += std::exchange(paths->dropped, 0);
-  }
-  return dropped;
-}
-
-// The rays that the threads of `state` traced since the last call, by
-// kind. Each thread's counts start again from 0. Runs between two batches,
-// when no thread renders.
-contract::pass::RayCounts TakeRays(const RenderState& state) {
-  contract::pass::RayCounts rays;
-  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
-    rays += std::exchange(paths->traced, contract::pass::RayCounts());
-  }
-  return rays;
-}
-
 // Makes one buffer of bounce records per thread of the calling thread's
 // arena, the first time, as PreparePaths makes the buffers of paths.
 void PrepareRecords(RenderState& state, std::string_view name) {
@@ -283,7 +200,49 @@ void LinkRecords(RenderState& state, Records records) {
   }
 }
 
+// Renders the batch that `state`'s inputs hold: oneTBB hands the product's
+// image tiles to the threads of the arena, in runs of consecutive numbers. In
+// a learning render, each thread records its bounces in the records its path
+// buffer points at.
+void RenderBatch(RenderState& state) {
+  const RenderState& read = state;
+  const std::span<float> film(state.film.planes);
+  const std::span<const contract::product::PixelWindow> image_tiles(
+      state.inputs.image_tiles);
+  // The threads ask oneTBB for their index and their run here, outside the
+  // code marked nonblocking, since oneTBB's functions have no such mark.
+  // RenderImageTiles is nonblocking, and all the rendering is in it.
+  tbb::parallel_for(ImageTileRun(0, image_tiles.size()),
+                    [&read, film, image_tiles](const ImageTileRun& run) {
+                      RenderImageTiles(
+                          read, PathsOfThisThread(read), film,
+                          image_tiles.subspan(run.begin(), run.size()));
+                    });
+}
+
 }  // namespace
+
+PathBuffer& PathsOfThisThread(const RenderState& state UMBRA_LIFETIMEBOUND) {
+  const auto index =
+      static_cast<std::size_t>(tbb::this_task_arena::current_thread_index());
+  return *state.paths.at(index);
+}
+
+std::uint64_t TakeDropped(const RenderState& state) {
+  std::uint64_t dropped = 0;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    dropped += std::exchange(paths->dropped, 0);
+  }
+  return dropped;
+}
+
+contract::pass::RayCounts TakeRays(const RenderState& state) {
+  contract::pass::RayCounts rays;
+  for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
+    rays += std::exchange(paths->traced, contract::pass::RayCounts());
+  }
+  return rays;
+}
 
 std::unique_ptr<RenderState> MakeRenderState(
     std::string_view name,
@@ -294,6 +253,13 @@ std::unique_ptr<RenderState> MakeRenderState(
       "which CpuDevice requires to be at least 1");
   auto state = std::make_unique<RenderState>();
   state->image_tile_size = image_tile_size;
+  // The first zone holds an image tile for each thread of the arena.
+  state->zone_size = contract::pass::ZoneSize(
+      base::quantity::ImageTileCount(
+          static_cast<std::uint32_t>(tbb::this_task_arena::max_concurrency())),
+      base::quantity::PixelCount(
+          static_cast<std::uint64_t>(image_tile_size.x()) *
+          static_cast<std::uint64_t>(image_tile_size.y())));
   LogNode(name, "render state", state.get());
   return state;
 }
@@ -314,49 +280,8 @@ void StartProduct(RenderState& state,
           ? std::optional<render::backend::guiding::GuidingField>(
                 state.field->View())
           : std::nullopt;
-}
-
-std::expected<void, base::core::Error> RenderBatches(
-    RenderState& state, const contract::product::FrameParameters& frame,
-    const BatchSource& passes, contract::film::HostFilm& host) {
-  contract::film::FilmHandOff hand_off(frame, state.inputs.layout, host);
-  const auto copy = CopyOf(state);
-  const std::span<float> film(state.film.planes);
-  const ImageTileRange image_tiles =
-      ImageTilesOf(state.inputs.window, state.image_tile_size);
-  state.batch_size.ForProduct(state.inputs.layout.pixels);
-  auto result = passes.counter->ForEachBatch(
-      state.batch_size, *passes.log,
-      [&](const contract::film::PassBatch& batch)
-          -> std::expected<void, base::core::Error> {
-        // Between two batches. The image tiles read the batch's passes and
-        // counts from the device's render state, not from this thread's stack.
-        hand_off.Rendering(batch);
-        state.inputs.passes = batch;
-        state.inputs.counts = {
-            .before = base::quantity::SamplesIn(hand_off.passes()),
-            .batch = base::quantity::SamplesIn(batch.size()),
-        };
-        const RenderState& read = state;
-        // The threads ask oneTBB for their index here, outside the code marked
-        // nonblocking, since oneTBB's functions have no such mark.
-        // RenderImageTiles is nonblocking, and all the rendering is in it.
-        tbb::parallel_for(
-            image_tiles, [&read, film](const ImageTileRange& range) {
-              RenderImageTiles(read, PathsOfThisThread(read), film, range);
-            });
-        passes.log->Dropped(base::quantity::SampleTotal(TakeDropped(state)));
-        passes.log->Traced(TakeRays(state));
-        return hand_off.AfterBatch(batch, copy);
-      },
-      [&] { return hand_off.BeforeWait(copy); });
-  if (result.has_value()) {
-    result = hand_off.AtTheEnd(copy);
-  }
-  if (!result.has_value()) {
-    passes.counter->Lose(hand_off.Lost());
-  }
-  return result;
+  state.inputs.image_tiles = contract::product::NumberImageTiles(
+      frame.image.window, state.image_tile_size, frame.image_tile_order);
 }
 
 std::vector<contract::pass::LightSample> TraceToLearn(
@@ -380,13 +305,7 @@ std::vector<contract::pass::LightSample> TraceToLearn(
       .before = base::quantity::SampleCount(0),
       .batch = base::quantity::SamplesIn(passes.size()),
   };
-  const RenderState& read = state;
-  const std::span<float> film(state.film.planes);
-  tbb::parallel_for(ImageTilesOf(window, state.image_tile_size),
-                    [&read, film](const ImageTileRange& range) {
-                      RenderImageTiles(read, PathsOfThisThread(read), film,
-                                       range);
-                    });
+  RenderBatch(state);
   LinkRecords(state, Records::kWithout);
   state.inputs.learning = nullptr;
   std::ignore = TakeDropped(state);

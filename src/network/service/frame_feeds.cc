@@ -52,10 +52,10 @@
 #include "frame_feeds.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -70,12 +70,14 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
-#include "umbra/contract/pass/blocks.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/pass/zone_feed.h"
+#include "umbra/contract/pass/zone_size.h"
 #include "umbra/contract/product/film_schedule.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
@@ -124,7 +126,7 @@ void FrameFeeds::Begin(base::quantity::FrameIndex frame,
     feeds_.push_back(NewFeed(product, board_));
   }
   film_feeds_.resize(feeds_.size());
-  given_.assign(feeds_.size(), base::quantity::PassCount());
+  given_.assign(feeds_.size(), base::quantity::ImageTileCount());
   asking_ = Asking::kNo;
   commit_ = Commit::kPending;
   fit_ = 0;
@@ -149,36 +151,33 @@ void FrameFeeds::StartFilmClocks() {
   }
 }
 
-void FrameFeeds::Give(const protocol::PassBlock& block) {
+void FrameFeeds::Give(const protocol::HandedZone& taken) {
   {
     const std::scoped_lock lock(mutex_);
-    film_interval_ = block.film_interval;
-    // A render node is handed each pass of a product frame once. A block
-    // that takes the count past 32 bits is thus no block of that frame.
-    if (block.product.frame != frame_ ||
-        block.product.product.Position() >= feeds_.size() ||
-        block.passes.size().Value() >
-            std::numeric_limits<std::uint32_t>::max() -
-                given_.at(block.product.product.Position()).Value()) {
-      UMBRA_LOG_DEBUG(kCluster, "a block of frame {}, product {} dropped",
-                      block.product.frame, block.product.product);
+    film_interval_ = taken.film_interval;
+    if (taken.product.frame != frame_ ||
+        taken.product.product.Position() >= feeds_.size()) {
+      UMBRA_LOG_DEBUG(kCluster, "a taken of frame {}, product {} dropped",
+                      taken.product.frame, taken.product.product);
       return;
     }
-    if (block.passes.IsEmpty()) {
-      feeds_.at(block.product.product.Position())->blocks().Give(block.passes);
+    if (taken.passes.IsEmpty()) {
+      feeds_.at(taken.product.product.Position())->zones().Give({});
       return;
     }
-    // A guided frame's first block comes once its learning phase is over,
+    // A guided frame's first zone comes once its learning phase is over,
     // after the commit. The devices render from then, so T runs from here.
-    if (std::ranges::all_of(given_, [](base::quantity::PassCount given) {
-          return given == base::quantity::PassCount();
+    if (std::ranges::all_of(given_, [](base::quantity::ImageTileCount given) {
+          return given == base::quantity::ImageTileCount();
         })) {
       StartFilmClocks();
     }
-    given_.at(block.product.product.Position()) += block.passes.size();
+    given_.at(taken.product.product.Position()) += taken.zone.size();
     asking_ = Asking::kNo;
-    feeds_.at(block.product.product.Position())->blocks().Give(block.passes);
-    NudgeBesides(block.product.product);
+    feeds_.at(taken.product.product.Position())
+        ->zones()
+        .Give({.zone = taken.zone, .passes = taken.passes});
+    NudgeBesides(taken.product.product);
   }
   AskIfDue();
 }
@@ -228,7 +227,7 @@ void FrameFeeds::Announced(base::quantity::FrameIndex frame,
     return;
   }
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-    feed->blocks().Give({});
+    feed->zones().Give({});
   }
 }
 
@@ -272,10 +271,10 @@ void FrameFeeds::Leave() {
     guidance->Stop();
   }
   for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-    feed->blocks().Leave();
+    feed->zones().Leave();
   }
   for (const std::unique_ptr<NodeFeed>& feed : next_) {
-    feed->blocks().Leave();
+    feed->zones().Leave();
   }
   leaving_ = Leaving::kYes;
 }
@@ -284,16 +283,16 @@ void FrameFeeds::Lost(base::quantity::ProductIndex index,
                       const contract::film::LostPasses& lost) {
   protocol::PassesLost message{
       .product = {},
-      .ranges = lost.ranges,
+      .passes = lost.passes,
       .finished = lost.finished,
   };
   {
     const std::scoped_lock lock(mutex_);
     message.product = {.frame = frame_, .product = index};
   }
-  UMBRA_LOG_DEBUG(kCluster, "lost: frame {}, product {}, {} passes",
+  UMBRA_LOG_DEBUG(kCluster, "lost: frame {}, product {}, {} image tile passes",
                   message.product.frame, message.product.product,
-                  message.ranges.passes());
+                  contract::film::ImageTilePasses(lost.passes));
   // A device's thread calls this as its render fails. The outbox's thread
   // sends the message, so the device waits on no send.
   outbox_->Post(
@@ -318,7 +317,7 @@ void FrameFeeds::HandedOverWaiting(base::quantity::ProductIndex index) {
     PartialFilmFeed& feed = film_feeds_.at(index.Position());
     feed.urgent = Urgent::kYes;
     if (feed.films == nullptr || feed.due != Due::kNo ||
-        feed.films->HandedOver() == base::quantity::PassCount()) {
+        feed.films->HandedOver() == base::quantity::ImageTilePassTotal()) {
       return;
     }
     feed.due = Due::kAsked;
@@ -333,10 +332,10 @@ void FrameFeeds::Stop() {
       guidance->Stop();
     }
     for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-      feed->blocks().Stop();
+      feed->zones().Stop();
     }
     for (const std::unique_ptr<NodeFeed>& feed : next_) {
-      feed->blocks().Stop();
+      feed->zones().Stop();
     }
     stopped_ = Stopped::kYes;
   }
@@ -374,7 +373,7 @@ void FrameFeeds::ReadyIfHandedOver(base::quantity::ProductIndex index) {
     const std::scoped_lock lock(mutex_);
     PartialFilmFeed& feed = film_feeds_.at(index.Position());
     if (feed.films == nullptr || !feed.IsWanted() || feed.due != Due::kNo ||
-        feed.films->HandedOver() == base::quantity::PassCount()) {
+        feed.films->HandedOver() == base::quantity::ImageTilePassTotal()) {
       return;
     }
     feed.due = Due::kAsked;
@@ -393,10 +392,10 @@ void FrameFeeds::AskIfDue() {
     asking_ = Asking::kWaiting;
     frame = frame_;
   }
-  // This often runs on a device's thread, between two batches. The
+  // This often runs on a device's thread, between two zones. The
   // outbox's thread sends the request, so the device waits on no send.
   outbox_->Post([frame](transport::Connection& connection) {
-    return protocol::Send(connection, protocol::PassRequest{.frame = frame});
+    return protocol::Send(connection, protocol::ZoneRequest{.frame = frame});
   });
 }
 
@@ -443,7 +442,7 @@ bool FrameFeeds::IsLastFilmDue(base::quantity::ProductIndex index) {
   }
   PartialFilmFeed& feed = film_feeds_.at(index.Position());
   if (stopped_ == Stopped::kYes ||
-      feed.films->HandedOver() == base::quantity::PassCount()) {
+      feed.films->HandedOver() == base::quantity::ImageTilePassTotal()) {
     feed.films = nullptr;
     return false;
   }
@@ -454,7 +453,7 @@ bool FrameFeeds::IsLastFilmDue(base::quantity::ProductIndex index) {
 void FrameFeeds::NudgeBesides(base::quantity::ProductIndex index) {
   for (std::size_t other = 0; other < feeds_.size(); ++other) {
     if (other != index.Position()) {
-      feeds_.at(other)->blocks().Nudge();
+      feeds_.at(other)->zones().Nudge();
     }
   }
 }
@@ -475,9 +474,9 @@ std::unique_ptr<NodeFeed> FrameFeeds::NewFeed(
     const std::shared_ptr<contract::pass::FeedBoard>& board) {
   auto feed = std::make_unique<NodeFeed>(*this, index, board);
   if (stopped_ == Stopped::kYes) {
-    feed->blocks().Stop();
+    feed->zones().Stop();
   } else if (leaving_ == Leaving::kYes) {
-    feed->blocks().Leave();
+    feed->zones().Leave();
   }
   return feed;
 }
@@ -496,7 +495,7 @@ void FrameFeeds::PostReady(base::quantity::ProductIndex index) {
 void FrameFeeds::SendFilms() {
   base::thread::ConfigureThread("films");
   while (const std::optional<Granted> granted = AwaitGranted()) {
-    SendTaken(*granted->films, granted->product);
+    SendTaken(*granted);
     const base::quantity::ProductIndex index = granted->product.product;
     bool next_due = false;
     {
@@ -506,8 +505,8 @@ void FrameFeeds::SendFilms() {
                    "while a film is sending, Finished waits for it and no "
                    "frame begins, so its product still reads the partial "
                    "films it was taken from");
-      next_due = sent.IsWanted() &&
-                 granted->films->HandedOver() > base::quantity::PassCount();
+      next_due = sent.IsWanted() && granted->films->HandedOver() >
+                                        base::quantity::ImageTilePassTotal();
       sent.due = next_due ? Due::kAsked : Due::kNo;
     }
     films_changed_.notify_all();
@@ -568,46 +567,41 @@ void FrameFeeds::EndSending() {
   waits_.EndSending(std::chrono::steady_clock::now());
 }
 
-void FrameFeeds::SendTaken(contract::pass::PartialFilms& partial,
-                           protocol::ProductFrame product) {
+void FrameFeeds::SendTaken(const Granted& granted) {
   StartSending();
-  SendMerged(partial, product);
+  SendMerged(granted);
   EndSending();
 }
 
-void FrameFeeds::SendMerged(contract::pass::PartialFilms& partial,
-                            protocol::ProductFrame product) {
+void FrameFeeds::SendMerged(const Granted& granted) {
+  const protocol::ProductFrame product = granted.product;
   const auto send = [&](const contract::film::FilmBuffers& film,
-                        const contract::film::PassRanges& ranges) {
-    UMBRA_LOG_DEBUG(kCluster, "film: frame {}, product {}, {} passes",
-                    product.frame, product.product, ranges.passes());
+                        const contract::film::ZonePasses& passes) {
+    UMBRA_LOG_DEBUG(kCluster,
+                    "film: frame {}, product {}, {} image tile passes",
+                    product.frame, product.product,
+                    contract::film::ImageTilePasses(passes));
     if (auto sent = outbox_->SendFilm(
-            protocol::FilmSender(product, ranges, film.counts, film.vars));
+            protocol::FilmSender(product, passes, film.counts, film.vars));
         !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
                       product.frame, product.product, sent.error().message());
     }
   };
-  static_cast<void>(partial.Take(send));
+  static_cast<void>(granted.films->Take(send));
 }
 
-base::quantity::PassTotal FrameFeeds::AtHand() const {
-  base::quantity::PassTotal at_hand;
+base::quantity::ImageTileCount FrameFeeds::AtHand() const {
+  base::quantity::ImageTileCount at_hand;
   for (std::size_t feed = 0; feed < feeds_.size(); ++feed) {
-    const base::quantity::PassCount taken = feeds_.at(feed)->blocks().taken();
-    const base::quantity::PassCount given = given_.at(feed);
+    const base::quantity::ImageTileCount taken =
+        feeds_.at(feed)->zones().taken();
+    const base::quantity::ImageTileCount given = given_.at(feed);
     if (given > taken) {
-      at_hand += base::quantity::TotalOf(given - taken);
+      at_hand += given - taken;
     }
   }
   return at_hand;
-}
-
-contract::film::PassBatch NodeFeed::Take(base::quantity::PassCount size) {
-  owner_->AskIfDue();
-  const contract::film::PassBatch batch = blocks_.Take(size);
-  owner_->AskIfDue();
-  return batch;
 }
 
 namespace {
@@ -654,21 +648,46 @@ class Waiting final : public contract::pass::FeedIdle {
 
 }  // namespace
 
-contract::film::PassBatch NodeFeed::TakeOrIdle(base::quantity::PassCount size,
-                                               contract::pass::FeedIdle& idle) {
+contract::pass::TakenZone NodeFeed::TakeZone(
+    contract::product::Zone image, const contract::pass::ZoneLimit& limit,
+    contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle, WaitKind::kForPasses);
-  const contract::film::PassBatch batch = blocks_.TakeOrIdle(size, waiting);
+  const contract::pass::TakenZone taken =
+      zones_.TakeZone(image, limit, waiting);
   waiting.Done();
   owner_->AskIfDue();
-  return batch;
+  return taken;
+}
+
+bool NodeFeed::IsStopping() const { return zones_.IsStopping(); }
+
+void NodeFeed::Rendered(const contract::pass::TakenZone& taken) {
+  finished_.fetch_add(taken.ImageTilePasses().Value(),
+                      std::memory_order_relaxed);
+}
+
+base::quantity::ImageTilePassTotal NodeFeed::finished() const {
+  return base::quantity::ImageTilePassTotal(
+      finished_.load(std::memory_order_relaxed));
+}
+
+base::quantity::ImageTilePassTotal NodeFeed::WorkAtHand() const {
+  return zones_.WorkAtHand();
+}
+
+contract::pass::TakenZone NodeFeed::TryTakeZone(
+    const contract::pass::ZoneLimit& limit) {
+  const contract::pass::TakenZone taken = zones_.TryTakeZone(limit);
+  owner_->AskIfDue();
+  return taken;
 }
 
 contract::pass::AfterRefusal NodeFeed::AwaitChange(
     contract::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle, WaitKind::kAside);
-  const contract::pass::AfterRefusal after = blocks_.AwaitChange(waiting);
+  const contract::pass::AfterRefusal after = zones_.AwaitChange(waiting);
   waiting.Done();
   owner_->AskIfDue();
   return after;

@@ -19,9 +19,10 @@
 // - A render product is one image file of a frame, and a frame may have
 //   several. A product frame is one product of one frame.
 // - A sample pass is one sample of every pixel of a product frame
-//   (include/umbra/contract/pass/pass_counter.h). A product of 64 samples per
-//   pixel has 64 passes. A block is a range of passes, handed to one render
-//   node (include/umbra/contract/pass/blocks.h).
+//   (include/umbra/contract/pass/image_tile_counter.h). A product of 64 samples
+//   per pixel has 64 passes. A zone is a run of the image's image tiles, with
+//   every pass left of them, handed to one render node
+//   (include/umbra/contract/pass/zone_feed.h).
 // - A partial film is the mean, for each pixel, of the passes that a render
 //   node rendered since its last one. The coordinator node folds each into the
 //   product film, which holds the mean of all of them
@@ -82,39 +83,42 @@
 // Handing out passes. A ledger for each product frame says where each pass is:
 // not handed out, held by a render node, returned or folded
 // (include/umbra/contract/pass/pass_ledger.h). A render node asks for passes
-// before its devices run out. The coordinator node answers with a block of the
+// before its devices run out. The coordinator node answers with a zone of the
 // first product of the frame that has passes to hand out. Passes that came back
 // from a lost render node go first. When the frame has none left, the request
 // waits for passes to come back. If the frame ends first, the request is
 // dropped, and the render node asks anew in the next frame.
 //
-// The size of a block. A block keeps its render node busy for about T, the film
+// The size of a zone. A zone keeps its render node busy for about T, the film
 // interval, from 1 s to 60 s. T is also how often the render node sends a
 // partial film, and the coordinator node chooses it for each render node
 // (include/umbra/coordinator/run/film_interval.h). It measures from the films
-// how many passes per second the render node renders of the product, its rate
-// r. A block holds
+// how many passes of image tiles per second the render node renders of the
+// product, its rate r. A zone holds the image tiles whose passes left add up to
 //
-//   b = r · T
+//   work = r · T
 //
-// passes, rounded down, and at least 1. At 4 passes per second and a T of 5 s,
-// that is 20 passes. The next frame starts from the rate of this one, since
-// frames that follow each other render at much the same rate. Without a rate, a
-// block holds one pass for each device whose memory has room for the frame.
+// passes of image tiles, and at least one image tile. At 400 passes of image
+// tiles per second, a T of 5 s and 64 passes left in each image tile, that is
+// 2000 / 64, so 31 image tiles. The next frame starts from the rate of this
+// one, since frames that follow each other render at much the same rate.
+// Without a rate, a zone holds 64 image tiles in a run on CPU devices, and 256
+// in a run on GPUs (include/umbra/contract/product/image_tiles.h).
 //
-// The tail of a frame. At the end of a frame, some render nodes have no passes
-// left, and wait while the others finish theirs. Say that A renders 8 passes
-// per second and B renders 1. If each got a last block of 32 passes at the same
-// moment, A would be done after 4 s, and B after 32 s. A would stand still for
-// 28 s. With blocks for T = 4 s, A gets 32 passes and B gets 4, and both take 4
-// s. So the wait at the end of a frame stays within about T, as far as the rate
-// is right.
+// The tail of a frame. At the end of a frame, some render nodes have no image
+// tiles left, and wait while the others finish theirs. Say that A renders 8
+// image tiles per second and B renders 1. If each got a last zone of 32 image
+// tiles at the same moment, A would be done after 4 s, and B after 32 s. A
+// would stand still for 28 s. With zones for T = 4 s, A gets 32 image tiles and
+// B gets 4, and both take 4 s. Near the end, each zone holds only a share of
+// what is left. So the wait at the end of a frame stays within about T, as far
+// as the rate is right.
 //
 // Folding. The product film holds the mean of every pass folded, whatever the
 // order in which the films come, up to float rounding. A pass computes the same
 // on any device. So the image is the one that a single render node would give.
 // Once every pass of a product is folded, none can come back. The coordinator
-// node then sends every render node an empty block, which ends the product
+// node then sends every render node an empty zone, which ends the product
 // there.
 //
 // The files record how the camera sees the frame, as the matrices worldToCamera
@@ -188,7 +192,7 @@
 // Suspend. To suspend a run is to stop it so that it can be resumed. SIGTERM or
 // Ctrl-Z asks for it:
 //
-// 1. The coordinator node hands out no more blocks, and asks every render node
+// 1. The coordinator node hands out no more zones, and asks every render node
 //    to stop (kStop).
 // 2. Each render node finishes the passes that its devices are on, sends its
 //    films and leaves.
@@ -247,7 +251,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"

@@ -220,15 +220,17 @@ logs these events:
 
 - each render node that joins, with its host, address and devices, and
   whether the coordinator node accepted it or why it refused it;
-- each block of passes the coordinator node hands to a render node, with the
-  rate it chose the size from, and the passes left to hand out;
+- each zone the coordinator node hands to a render node, with its image
+  tiles and passes, the rate it chose the size from, T, and the passes left to
+  hand out;
 - each render node's commit, with the devices that have room for the frame,
   and those that do not and sit it out;
 - each render node that leaves, with the passes it returned.
 
-A device takes passes a few at a time, in **batches**. At `trace`, each batch
-has a line after the device's line, with its first pass, its number of passes
-and its time. After the line of each commit come lines for what it built,
+A device's log records each render of a product as a **batch**: the passes
+of image tiles it rendered, counted as passes of the whole image, and their
+time. At `trace`, each batch has a line after the device's line, with its
+first pass, its number of passes and its time. After the line of each commit come lines for what it built,
 refitted or rebuilt of each prim.
 
 To report a problem, run umbra with `UMBRA_LOG=debug` and attach what it
@@ -710,7 +712,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].received_bytes` | The bytes the coordinator node received from the render node over the frame, mostly its partial films. |
 | `render_nodes[].rate` | The render node's passes per second, as its partial films measured it. It is null before one measured it. |
 | `render_nodes[].passes_returned` | The passes the render node held that returned to be rendered again: as it went, or as a GPU of it failed and sat out. |
-| `render_nodes[].film_interval_seconds` | The render node's target film interval: how often the coordinator node asked it for a partial film, not how often one came. The coordinator node chooses the interval again as the frame goes, and each block of passes carries it. The value is the mean over the blocks the render node was handed: with three blocks at 1 s and one at 5 s, it is (1 + 1 + 1 + 5) / 4 = 2 s, however long each block took. It is null when it was handed none. How often a film came is `render_seconds` over the render node's `films`, which `umbra stats` shows after `every`. The two differ. A film goes early when a device runs out of passes, and the many short blocks at the start of a run pull the mean down. |
+| `render_nodes[].film_interval_seconds` | The render node's target film interval: how often the coordinator node asked it for a partial film, not how often one came. The coordinator node chooses the interval again as the frame goes, and each zone it hands out carries it. The value is the mean over the zones the render node was handed: with three zones at 1 s and one at 5 s, it is (1 + 1 + 1 + 5) / 4 = 2 s, however long each zone took. It is null when it was handed none. How often a film came is `render_seconds` over the render node's `films`, which `umbra stats` shows after `every`. The two differ. A film goes early when a device runs out of passes, and the many short zones at the start of a run pull the mean down. |
 | `render_nodes[].film_seconds` | What each partial film of the render node cost the coordinator node over the frame. The cost runs from the coordinator node's grant of the film to its fold, receiving included. The value is the mean over the partial films. It is null when none was folded. |
 | `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, whose connection closed or went silent: `true`, and why. Such an entry holds only the fields above, the coordinator node's measures. The render node sent no figures of the frame. |
 | `render_nodes[].left` | Why the render node left cleanly during the frame. It is absent when the render node stayed. |

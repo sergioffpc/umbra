@@ -51,7 +51,7 @@
 //   was stalled (include/umbra/base/machine/io_wait.h).
 // - A pass is one sample of every pixel. The devices, CPUs and GPUs, take the
 //   passes one batch after another
-//   (include/umbra/contract/pass/pass_counter.h).
+//   (include/umbra/contract/pass/image_tile_counter.h).
 // - A film is the image that a render node sends to the coordinator node, which
 //   folds it into the product's image. The film interval is the time between
 //   two films (include/umbra/coordinator/run/film_interval.h).

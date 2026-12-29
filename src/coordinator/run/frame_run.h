@@ -106,7 +106,7 @@ using Settle = std::function<std::expected<void, base::core::Error>()>;
 // - `product_films`: the product film of each product, by index, reserved for
 //   the run;
 // - `previous`: which of them the write of the frame before still holds;
-// - `pace`: what sizes the blocks, kept from frame to frame;
+// - `pace`: what sizes the zones, kept from frame to frame;
 // - `cluster`: whether render nodes may join from a cluster;
 // - `awaited`: without a cluster, whether the render node that the run counts
 //   on may still join;
@@ -233,7 +233,7 @@ class FrameRun {
 
   // Does what is due at the start of a round:
   // - what the run does between two rounds (Settle);
-  // - moves the learning phase on, and answers the block requests it held
+  // - moves the learning phase on, and answers the zone requests it held
   //   once the field has gone out. Fails as the learning phase fails;
   // - moves the display and the progress line on;
   // - starts each product whose product film the write of the frame before has
@@ -253,7 +253,7 @@ class FrameRun {
   // Returns none while the frame goes on.
   [[nodiscard]] std::optional<FrameEnd> Stop();
 
-  // Starts to suspend the run: hands out no more blocks, forgets the requests
+  // Starts to suspend the run: hands out no more zones, forgets the requests
   // that wait, and asks every render node to stop (kStop).
   void StartSuspending();
 
@@ -352,7 +352,7 @@ class FrameRun {
   enum class Viewed : std::uint8_t { kNo, kYes };
   Viewed viewed_ = Viewed::kNo;
   // Whether the run is suspending. Every render node has then been asked
-  // to stop, and no block goes out.
+  // to stop, and no zone goes out.
   enum class Suspending : std::uint8_t { kNo, kYes };
   Suspending suspending_ = Suspending::kNo;
   // Why the run has no render node left, once it has none and no cluster.

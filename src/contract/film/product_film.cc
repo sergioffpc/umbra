@@ -27,9 +27,10 @@
 //       buffer's count less n. The difference is exact, since counts are whole
 //       numbers of at most 2²⁴.
 // 5. The film's last float swaps the two buffers, and adds the film's passes to
-//    the folded ones. Begin checked that none of them was folded already. The
-//    code asserts it too, since a pass folded twice would count its samples
-//    twice.
+//    the folded ones. The coordinator node checks, before Begin, that its
+//    render node holds them (include/umbra/contract/pass/pass_ledger.h), so
+//    none of them is folded already: a pass folded twice would count its
+//    samples twice.
 
 #include "umbra/contract/film/product_film.h"
 
@@ -51,14 +52,13 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 
 namespace umbra::contract::film {
 namespace {
@@ -76,16 +76,6 @@ base::quantity::Bytes MachineMemory() {
   }
   return base::quantity::Bytes(static_cast<std::uint64_t>(page)) *
          static_cast<std::uint64_t>(pages);
-}
-
-// Adds the passes of `ranges`, of a film folded whole, to `folded`.
-// `folded` holds none of them before.
-void AddFolded(const PassRanges& ranges, PassRanges& folded) {
-  const base::quantity::PassCount before = folded.passes();
-  folded.Add(ranges);
-  UMBRA_ASSERT(folded.passes() == before + ranges.passes(),
-               "Begin refused a film holding a pass folded already, and "
-               "nothing else folds while it arrives, so its passes all add");
 }
 
 // A kInvalidArgument error for a film the product cannot take.
@@ -147,8 +137,10 @@ std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {
                     layout.floats, buffers_.front().size())));
   }
   layout_ = layout;
+  // The means too: a pixel that no film of the frame reaches is empty in
+  // its image, not the frame before's.
   std::ranges::fill(std::span(BufferOf(current_))
-                        .first(static_cast<std::size_t>(layout.pixels.Value())),
+                        .first(static_cast<std::size_t>(layout.floats.Value())),
                     0.0F);
   folded_ = {};
   films_ = PartialFilmCount();
@@ -158,14 +150,14 @@ std::expected<void, Error> ProductFilm::Start(const FilmLayout& layout) {
   return {};
 }
 
-std::expected<void, Error> ProductFilm::Resume(const PassRanges& folded,
+std::expected<void, Error> ProductFilm::Resume(const ZonePasses& folded,
                                                std::span<const float> film) {
   if (film.size() != layout_.floats.Value()) {
     return std::unexpected(
         Refused(std::format("a checkpoint's film of {} floats, the frame's {}",
                             film.size(), layout_.floats)));
   }
-  if (folded_.passes() > base::quantity::PassCount() || arriving_.has_value()) {
+  if (!folded_.IsEmpty() || arriving_.has_value()) {
     return std::unexpected(
         Refused("a checkpoint's film after the frame's first film"));
   }
@@ -193,7 +185,7 @@ std::optional<base::identity::RenderNodeId> ProductFilm::GrantNext() {
 }
 
 std::expected<void, Error> ProductFilm::Begin(
-    base::identity::RenderNodeId sender, const PassRanges& ranges,
+    base::identity::RenderNodeId sender, const ZonePasses& passes,
     FilmFloatCount floats) {
   if (granted_ != sender || arriving_.has_value()) {
     return std::unexpected(Refused(
@@ -203,18 +195,9 @@ std::expected<void, Error> ProductFilm::Begin(
     return std::unexpected(Refused(std::format(
         "a film of {} floats for a frame of {}", floats, layout_.floats)));
   }
-  PassRanges all = folded_;
-  all.Add(ranges);
-  // The check subtracts, since the sum of two pass counts may overflow.
-  if (all.passes() - folded_.passes() != ranges.passes()) {
-    return std::unexpected(
-        Refused(std::format("a film from render node {} of passes folded "
-                            "already",
-                            sender)));
-  }
   arriving_ = Arriving{
       .sender = sender,
-      .ranges = ranges,
+      .passes = passes,
       .folded_floats = FilmFloatCount(),
   };
   return {};
@@ -245,14 +228,14 @@ std::expected<bool, Error> ProductFilm::Fold(
     return false;
   }
   current_ = Other(current_);
-  AddFolded(arriving.ranges, folded_);
+  folded_.Add(arriving.passes);
   films_ += PartialFilmCount(1);
   arriving_.reset();
   granted_.reset();
   return true;
 }
 
-PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
+ZonePasses ProductFilm::Drop(base::identity::RenderNodeId sender) {
   std::erase(waiting_, sender);
   if (granted_ != sender) {
     return {};
@@ -261,17 +244,17 @@ PassRanges ProductFilm::Drop(base::identity::RenderNodeId sender) {
   if (!arriving_.has_value()) {
     return {};
   }
-  PassRanges interrupted = std::move(arriving_->ranges);
+  ZonePasses interrupted = std::move(arriving_->passes);
   arriving_.reset();
   return interrupted;
 }
 
-PassRanges ProductFilm::ArrivingFrom(
+ZonePasses ProductFilm::ArrivingFrom(
     base::identity::RenderNodeId sender) const {
   if (!arriving_.has_value() || arriving_->sender != sender) {
     return {};
   }
-  return arriving_->ranges;
+  return arriving_->passes;
 }
 
 std::span<const float> ProductFilm::film() const {

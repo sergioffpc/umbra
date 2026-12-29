@@ -49,10 +49,11 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/learning_messages.h"
@@ -140,6 +141,12 @@ def Scope "Render"
 constexpr std::uint64_t kPixels = 4 * 2;
 constexpr std::uint64_t kBeautyFloats = kPixels * 4;
 constexpr std::uint64_t kAuxFloats = kPixels;
+// The zone of every product: its whole image, the one image tile that it fits
+// in.
+constexpr contract::product::Zone kZone{
+    .first = base::quantity::ImageTileIndex(0),
+    .end = base::quantity::ImageTileIndex(1),
+};
 
 // A display that records each call. At each Update, it also records the first
 // float of the first render var, as the display shows it.
@@ -204,32 +211,32 @@ std::vector<std::byte> Expect(network::transport::Connection& connection,
   return {};
 }
 
-// Asks on `connection` for blocks of frame 0 until they hold `passes` passes,
+// Asks on `connection` for zones of frame 0 until they hold `passes` passes,
 // of any product. The coordinator node accepts a partial film only when its
 // render node holds the passes in it, so the test takes them first.
 void TakePasses(network::transport::Connection& connection,
                 std::uint32_t passes) {
-  std::uint32_t taken = 0;
-  while (taken < passes) {
+  std::uint32_t held = 0;
+  while (held < passes) {
     ASSERT_TRUE(
         network::protocol::Send(connection,
-                                network::protocol::PassRequest{
+                                network::protocol::ZoneRequest{
                                     .frame = base::quantity::FrameIndex(0)})
             .has_value());
-    const auto block = network::protocol::ReadBlock(
-        Expect(connection, network::transport::MessageKind::kBlock));
-    ASSERT_TRUE(block.has_value());
-    ASSERT_FALSE(block->passes.IsEmpty());
-    taken += block->passes.size().Value();
+    const auto taken = network::protocol::ReadHandedZone(
+        Expect(connection, network::transport::MessageKind::kZone));
+    ASSERT_TRUE(taken.has_value());
+    ASSERT_FALSE(taken->passes.IsEmpty());
+    held += taken->passes.size().Value();
   }
 }
 
 // Sends a partial film of `product` once the coordinator node grants it. Each
-// of the kPixels pixels holds the passes of `ranges`. Each of the `floats`
+// of the kPixels pixels holds the passes of `passes`. Each of the `floats`
 // floats of the var plane is `value`.
 void SendFilm(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
-              const contract::film::PassRanges& ranges, std::uint64_t floats,
+              contract::film::PassBatch passes, std::uint64_t floats,
               float value) {
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = product})
@@ -237,15 +244,16 @@ void SendFilm(network::transport::Connection& connection,
   Expect(connection, network::transport::MessageKind::kFilmSend);
   // One plane holds every float. The coordinator node reads the planes as one
   // stream, however the partial film cuts it.
-  std::vector<float> counts(kPixels,
-                            static_cast<float>(ranges.passes().Value()));
+  std::vector<float> counts(kPixels, static_cast<float>(passes.size().Value()));
   std::vector<float> means(floats, value);
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(1)}};
-  ASSERT_TRUE(network::protocol::SendFilm(connection, product, ranges,
-                                          {.counts = counts, .vars = planes})
+  ASSERT_TRUE(network::protocol::SendFilm(
+                  connection, product,
+                  contract::film::ZonePasses(kZone, passes.size()),
+                  {.counts = counts, .vars = planes})
                   .has_value());
 }
 
@@ -360,9 +368,8 @@ constexpr std::size_t kWidePixels = 8 * 4;
 // floats is `value`.
 void SendWideFilm(network::transport::Connection& connection,
                   network::protocol::ProductFrame product,
-                  const contract::film::PassRanges& ranges,
-                  std::vector<float> counts, std::uint32_t channels,
-                  float value) {
+                  contract::film::PassBatch passes, std::vector<float> counts,
+                  std::uint32_t channels, float value) {
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = product})
                   .has_value());
@@ -372,8 +379,10 @@ void SendWideFilm(network::transport::Connection& connection,
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(channels)}};
-  ASSERT_TRUE(network::protocol::SendFilm(connection, product, ranges,
-                                          {.counts = counts, .vars = planes})
+  ASSERT_TRUE(network::protocol::SendFilm(
+                  connection, product,
+                  contract::film::ZonePasses(kZone, passes.size()),
+                  {.counts = counts, .vars = planes})
                   .has_value());
 }
 

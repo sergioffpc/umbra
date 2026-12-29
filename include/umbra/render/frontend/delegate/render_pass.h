@@ -69,7 +69,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_carry.h"
 #include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"

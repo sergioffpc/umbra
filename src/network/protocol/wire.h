@@ -13,7 +13,7 @@
 //
 // The solution. A struct crosses member by member, in an order that the writer
 // and the reader share. Each number has a fixed size, and nothing lies between
-// two of them. This is a block of frame 3, product 1, passes 4 and 5, with a
+// two of them. This is a zone of frame 3, product 1, passes 4 and 5, with a
 // film interval of 1 s, which is 10⁹ ns:
 //
 //   03 00 00 00  01 00 00 00  04 00 00 00  06 00 00 00  00 ca 9a 3b 00 00 00 00

@@ -6,6 +6,7 @@ umbra_add_test(
   SOURCES
   buffer_layout_test.cc
   image_test.cc
+  image_tiles_test.cc
   outputs_test.cc
   render_vars_test.cc
   settings_products_test.cc

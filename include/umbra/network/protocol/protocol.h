@@ -13,7 +13,7 @@
 // what those bytes say, and on who speaks when.
 //
 // The solution. The two ends exchange messages. Each has a kind, such as
-// kBlock (include/umbra/network/transport/message.h), and most carry one
+// kZone (include/umbra/network/transport/message.h), and most carry one
 // struct of this file. The scene never crosses: each render node opens its
 // files itself. Orders go one way, and finished parts of the image come back.
 // The messages start once the handshake has opened the connection:
@@ -28,8 +28,8 @@
 //   each frame
 //     kFrame: its products, the next  ────►  gives the frame to its devices
 //                                     ◄────  kCommitted: which devices fit it
-//                                     ◄────  kBlockRequest: more passes
-//     kBlock: passes to render, T     ────►  renders them
+//                                     ◄────  kZoneRequest: more passes
+//     kZone: passes to render, T     ────►  renders them
 //                                     ◄────  kFilmReady: a film is due
 //     kFilmSend: send that film       ────►
 //                                     ◄────  kFilmHeader, kFilmChunk...
@@ -39,13 +39,13 @@
 //     kEnd                            ────►
 //                                     ◄────  kFigures: of the last frame
 //
-// The exchange from kBlockRequest to kFilmChunk repeats until the frame is
+// The exchange from kZoneRequest to kFilmChunk repeats until the frame is
 // whole. The two overlap: a render node asks for passes while a film goes out.
 //
 // A guided frame (FrameGuiding) starts with a learning phase, after the
 // commits: the coordinator node and its own render node exchange kLearn,
 // kSamples and kField (include/umbra/network/protocol/learning_messages.h).
-// The coordinator node answers no kBlockRequest of the frame before it has
+// The coordinator node answers no kZoneRequest of the frame before it has
 // sent every render node the frame's field.
 //
 // Four kinds may come at other moments:
@@ -58,13 +58,15 @@
 // - kBye, from a render node. It leaves, and says why (LeaveCause). A render
 //   node that was asked to leave first sends the films of what it rendered.
 //
-// Blocks. A product frame is one image file, or render product, of one frame.
-// Its work is cut into sample passes, and a block is a range of them
-// (include/umbra/contract/pass/blocks.h). An empty block says that every pass
-// of the product frame is in the image, so nothing is left to render. Each
-// block also brings T, the film interval: about how often the render node sends
+// Zones. A product frame is one image file, or render product, of one frame.
+// Its work is cut into zones: runs of the image's image tiles, each with the
+// passes left of them (include/umbra/contract/pass/zone_feed.h). A partial
+// film and the passes that a device lost count their passes in each zone
+// (include/umbra/contract/film/zone_passes.h). An empty zone says that every
+// pass of the product frame is in the image, so nothing is left to render. Each
+// zone also brings T, the film interval: about how often the render node sends
 // a film (include/umbra/coordinator/run/film_interval.h). The T of the last
-// block received counts, and kFirstFilmInterval before the first.
+// zone received counts, and kFirstFilmInterval before the first.
 //
 // Chunks. A partial film holds what a render node rendered of a product frame
 // since its last one (include/umbra/contract/pass/product_passes.h). It is
@@ -74,7 +76,7 @@
 // behind it. So it crosses as a header, then chunks of at most 256 KiB, here
 // 190 of 2 ms each. Other messages slip in between:
 //
-//   header │ chunk 1 │ chunk 2 │ kBlockRequest │ chunk 3 │ ...
+//   header │ chunk 1 │ chunk 2 │ kZoneRequest │ chunk 3 │ ...
 //
 // The chunks carry the planes of the film, float32 numbers in the order of
 // include/umbra/contract/film/film_layout.h: the counts, then each var. Each
@@ -113,9 +115,10 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -131,7 +134,7 @@ namespace umbra::network::protocol {
 inline constexpr std::uint64_t kFilmChunkBytes =
     (256U * base::quantity::kKiB).Value();
 
-// T before a render node's first block. It is the shortest T that the
+// T before a render node's first zone. It is the shortest T that the
 // coordinator node chooses (include/umbra/coordinator/run/film_interval.h), so
 // that the first film comes soon. The coordinator node measures that film to
 // choose the next T.
@@ -140,8 +143,7 @@ inline constexpr std::chrono::nanoseconds kFirstFilmInterval =
 
 // One render product at one frame, as the wire names it.
 struct ProductFrame {
-  // The frame's number in the run, from 0, in the order of kRun's time
-  // codes.
+  // The frame's number in the run, from 0, in the order of kRun's time codes.
   base::quantity::FrameIndex frame;
   // The product's index in the RenderSettings' order.
   base::quantity::ProductIndex product;
@@ -159,6 +161,9 @@ struct RunMessage {
   // The kind of device that the run renders on. A render node of the other kind
   // leaves (LeaveCause::kOtherKind).
   contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  // The image tile order that the settings choose (see ImageTileOrder).
+  contract::product::ImageTileOrder image_tile_order =
+      contract::product::ImageTileOrder::kHilbert;
   // The time code of each frame of the run, in order: the moment of the scene
   // that the frame shows. None stands for the default time.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
@@ -290,29 +295,31 @@ struct CommittedFrame {
   std::vector<ProductView> views;
 };
 
-// kBlockRequest: the render node asks for passes of the current frame.
-struct PassRequest {
+// kZoneRequest: the render node asks for passes of the current frame.
+struct ZoneRequest {
   // The frame the render node renders. The coordinator node ignores a request
   // for a frame that is over.
   base::quantity::FrameIndex frame;
 };
 
-// kBlock: passes of a product frame for a render node to render. An empty
-// block says that every pass of the product frame is folded.
-struct PassBlock {
+// kZone: passes of a product frame for a render node to render. An empty
+// zone says that every pass of the product frame is folded.
+struct HandedZone {
   // The product frame.
   ProductFrame product;
-  // The block's passes, [first, end); empty for none left.
+  // The image tiles of the zone
+  // (include/umbra/contract/product/image_tiles.h); empty for none left.
+  contract::product::Zone zone{};
+  // The zone's passes, [first, end); empty for none left.
   contract::film::PassBatch passes{};
   // T, the render node's film interval, above 0. From now on, the render node
   // sends a partial film of each product frame about every T. T is in whole
-  // nanoseconds, as on the wire, so a block that is read and sent again
+  // nanoseconds, as on the wire, so a zone that is read and sent again
   // crosses as the same bytes.
   std::chrono::nanoseconds film_interval{kFirstFilmInterval};
 };
 
-// kFilmReady: the render node has a partial film of a product frame to
-// send.
+// kFilmReady: the render node has a partial film of a product frame to send.
 struct FilmReady {
   // The product frame.
   ProductFrame product;
@@ -337,8 +344,9 @@ struct NodeHeartbeat {
   // The frame of the render node's feeds.
   base::quantity::FrameIndex frame;
   // For each product of the frame, by its index, the passes the devices
-  // have finished so far, sent in a film or not. Each count only grows.
-  std::vector<base::quantity::PassCount> finished;
+  // have finished so far, sent in a film or not, as passes of image tiles:
+  // a pass of a zone of 64 image tiles counts 64. Each count only grows.
+  std::vector<base::quantity::ImageTilePassTotal> finished;
   // Each device's live figures, in the order of the render node's devices
   // (kReady), as the live progress shows them
   // (include/umbra/base/machine/live_devices.h). Each figure may be absent. The
@@ -348,11 +356,9 @@ struct NodeHeartbeat {
   // The time the render node's wait sampler caught its threads waiting on
   // the disk: on a virtiofs mount (include/umbra/base/machine/wait_sampler.h).
   // It counts from the sampler's start in the render node's process, so a
-  // heartbeat that is lost loses no time. Absent when the sampler has no
-  // source.
+  // heartbeat that is lost loses no time. Absent if the sampler has no source.
   std::optional<std::chrono::nanoseconds> sampled_disk;
-  // The same time, caught waiting on the network mounts: on a FUSE network
-  // mount.
+  // The same time, caught waiting on a FUSE network mount.
   std::optional<std::chrono::nanoseconds> sampled_network;
 };
 
@@ -360,8 +366,9 @@ struct NodeHeartbeat {
 struct FilmHead {
   // The product frame.
   ProductFrame product;
-  // The passes the film holds (include/umbra/contract/film/pass_ranges.h).
-  contract::film::PassRanges ranges;
+  // The passes the film holds, in each zone
+  // (include/umbra/contract/film/zone_passes.h).
+  contract::film::ZonePasses passes;
   // How many floats the count plane and the vars' planes hold together. The
   // chunks that follow carry them, so the last chunk is the one that reaches
   // this number.
@@ -382,11 +389,12 @@ struct FilmChunk {
 struct PassesLost {
   // The product frame.
   ProductFrame product;
-  // The passes lost.
-  contract::film::PassRanges ranges;
-  // How many of the lost passes the GPU had finished. The heartbeats counted
-  // them, so the coordinator node takes them off the progress.
-  base::quantity::PassCount finished;
+  // The passes lost, in each zone.
+  contract::film::ZonePasses passes;
+  // How many of the lost passes the device had finished, as passes of image
+  // tiles. The heartbeats counted them, so the coordinator node takes them off
+  // the progress.
+  base::quantity::ImageTilePassTotal finished;
 };
 
 // Why a render node leaves its run.
@@ -431,9 +439,9 @@ struct NodeBye {
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const CommittedFrame& committed);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const PassRequest& request);
+    transport::Connection& connection, const ZoneRequest& request);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
-    transport::Connection& connection, const PassBlock& block);
+    transport::Connection& connection, const HandedZone& taken);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
     transport::Connection& connection, const FilmReady& ready);
 [[nodiscard]] std::expected<void, base::core::Error> Send(
@@ -459,9 +467,9 @@ struct NodeBye {
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<CommittedFrame, base::core::Error> ReadCommitted(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<PassRequest, base::core::Error> ReadPassRequest(
+[[nodiscard]] std::expected<ZoneRequest, base::core::Error> ReadZoneRequest(
     std::span<const std::byte> payload);
-[[nodiscard]] std::expected<PassBlock, base::core::Error> ReadBlock(
+[[nodiscard]] std::expected<HandedZone, base::core::Error> ReadHandedZone(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmReady, base::core::Error> ReadFilmReady(
     std::span<const std::byte> payload);

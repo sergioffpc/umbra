@@ -35,12 +35,14 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
+#include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 
@@ -61,12 +63,13 @@ constexpr std::array<std::string_view, 4> kChannelNames = {
     "A",
 };
 
-// `ranges` as half-open ranges: "[0,4) [12,16)".
-std::string RangesText(const contract::film::PassRanges& ranges) {
+// `passes` as one line per zone: its first image tile and its end, then its
+// count of passes: "0 510: 48".
+std::string ZonePassesText(const contract::film::ZonePasses& passes) {
   std::string text;
-  for (const contract::film::PassBatch& range : ranges.ranges()) {
-    text += std::format("{}[{},{})", text.empty() ? "" : " ", range.first,
-                        range.end);
+  for (const contract::film::ZoneCount& held : passes.zones()) {
+    text += std::format("{}{} {}: {}", text.empty() ? "" : "\n",
+                        held.zone.first, held.zone.end, held.passes);
   }
   return text;
 }
@@ -173,8 +176,8 @@ struct PartVar {
   std::span<const float> pixels;
   // "<product>/<var>".
   std::string name;
-  // The product's passes, as RangesText gives them.
-  std::string ranges;
+  // The product's passes, as ZonePassesText gives them.
+  std::string zone_passes;
   // The product's resolution, as ResolutionText gives it.
   std::string resolution;
   // The matrices of the product's camera, as MatrixText gives them.
@@ -234,9 +237,9 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
   });
   attributes.push_back({
       .name = "umbra:passes",
-      .value = IntOf(product.ranges.passes().Value()),
+      .value = IntOf(LeastPassesOf(product).Value()),
   });
-  attributes.push_back({.name = "umbra:passRanges", .value = part.ranges});
+  attributes.push_back({.name = "umbra:zonePasses", .value = part.zone_passes});
   attributes.push_back(
       {.name = "umbra:worldToCamera", .value = part.world_to_camera});
   attributes.push_back(
@@ -270,7 +273,7 @@ std::vector<PartVar> PartVarsOf(
           .value = value,
           .pixels = pixels,
           .name = std::format("{}/{}", index, var),
-          .ranges = RangesText(product.ranges),
+          .zone_passes = ZonePassesText(product.passes),
           .resolution = ResolutionText(product.resolution),
           .world_to_camera = MatrixText(product.view.world_to_camera.Rows()),
           .world_to_ndc = MatrixText(product.view.world_to_ndc.Rows()),
@@ -299,6 +302,15 @@ base::bridge::oiio::ExrLayer LayerOf(const PartVar& part UMBRA_LIFETIMEBOUND) {
 }
 
 }  // namespace
+
+base::quantity::PassCount LeastPassesOf(const CheckpointProduct& product) {
+  const contract::product::PixelWindow window{
+      .first = base::math::Point2i<base::math::Raster>(0, 0),
+      .end = base::math::Point2i<base::math::Raster>(product.data_size.at(0),
+                                                     product.data_size.at(1)),
+  };
+  return product.passes.In(contract::product::WholeImageOf(window));
+}
 
 std::string CanonicalScenePath(std::string_view path) {
   std::error_code error;

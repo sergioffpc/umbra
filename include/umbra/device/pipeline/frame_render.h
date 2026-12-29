@@ -13,7 +13,7 @@
 // The problem. The devices do not finish a product at the same moment. Say cpu1
 // comes back for more passes and finds none, while cpu0 still has 60 ms of work
 // left in its last batch. The time in which devices wait for the last batches
-// is the product's tail (include/umbra/contract/pass/batch_size.h). If cpu1
+// is the product's tail (include/umbra/contract/pass/zone_size.h). If cpu1
 // stood still, it would lose those 60 ms, and again some time at the end of
 // every product.
 //
@@ -60,10 +60,10 @@
 // the data of two frames.
 //
 // Going back to a product. A product's passes come from a counter of its own
-// (include/umbra/contract/pass/pass_counter.h). On a render node, the
+// (include/umbra/contract/pass/image_tile_counter.h). On a render node, the
 // coordinator node, the process that directs the render, hands out the passes
-// in blocks. A feed holds the blocks for the counter
-// (include/umbra/contract/pass/blocks.h). So a counter may have no pass for
+// in zones. A feed holds the zones for the counter
+// (include/umbra/contract/pass/zone_feed.h). So a counter may have no pass for
 // now, and get more later. For example:
 //
 // 1. The coordinator node gives the last passes of product 0 to another render
@@ -74,8 +74,8 @@
 // 3. The devices go back to product 0 to render them.
 //
 // So a product that has no pass for now is not over
-// (contract::pass::PassCounter::IsOver). Once a device has gone through every
-// product of the frame, it goes back to those it left that are not over:
+// (contract::pass::ImageTileCounter::IsOver). Once a device has gone through
+// every product of the frame, it goes back to those it left that are not over:
 //
 // - it renders the passes that they have got since;
 // - while none of them has a pass, it waits in the first;
@@ -102,7 +102,7 @@
 //
 // - its error is not "out of memory";
 // - the feed of its product takes back the passes it lost
-//   (PassCounter::CanTakeBack). On a render node, they go back to the
+//   (ImageTileCounter::CanTakeBack). On a render node, they go back to the
 //   coordinator node, which hands them out again;
 // - another device is left in the run;
 // - the render is not halted already.
@@ -134,7 +134,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
 
@@ -160,7 +160,7 @@ struct ProductRender {
   // The product's frame parameters.
   const contract::product::FrameParameters* frame;
   // The counter that the devices take the product's passes from.
-  contract::pass::PassCounter* passes;
+  contract::pass::ImageTileCounter* passes;
   // One host film per device, in the devices' order. Each device hands its
   // device film to its host film.
   std::span<contract::film::HostFilm> films;

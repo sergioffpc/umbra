@@ -88,7 +88,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -104,10 +104,11 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The frame parameters of `product`, with the number and the shutter of
-// `frame`. The devices render `vars`, and are asked to hand their films over
-// through `copies`. The frame's parameters are per settings. The product's
-// own camera, image, motion blur, depth of field and samples replace them.
+// The frame parameters of `product`, with the number, the shutter and the image
+// tile order of `frame`. The devices render `vars`, and are asked to hand their
+// films over through `copies`. The frame's parameters are per settings. The
+// product's own camera, image, motion blur, depth of field and samples replace
+// them.
 contract::product::FrameParameters FrameOf(
     const RenderProduct& product,
     const contract::product::FrameParameters& frame,
@@ -118,6 +119,7 @@ contract::product::FrameParameters FrameOf(
       .shutter = frame.shutter,
       .camera = product.camera,
       .image = contract::product::ImageOf(product),
+      .image_tile_order = frame.image_tile_order,
       .motion_blur = product.motion_blur,
       .depth_of_field = product.depth_of_field,
       .samples_per_pixel = product.samples_per_pixel,
@@ -431,7 +433,7 @@ struct RenderPass::Prepared {
   // are read only once the product renders.
   //
   // The counter that the devices take the passes from, fed by the feed.
-  contract::pass::PassCounter passes;
+  contract::pass::ImageTileCounter passes;
   // Where the product's partial films go, and the product's index there.
   contract::pass::ProductPasses* product_passes;
   // What carries the host films' memory to the next frame of the product.

@@ -15,7 +15,8 @@
 // render data. The device receives it with the call that renders the product:
 //
 // - the frame's number, the shutter and the camera;
-// - the image (include/umbra/contract/product/image.h);
+// - the image (include/umbra/contract/product/image.h), and the order of its
+//   image tiles (include/umbra/contract/product/image_tiles.h);
 // - whether motion blur and depth of field are on;
 // - the samples per pixel, and the render vars to fill;
 // - how the host asks for the device's film
@@ -57,6 +58,7 @@
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -114,6 +116,11 @@ struct FrameParameters {
   // The product's resolution and data window, and how the aperture conforms
   // to them (see include/umbra/contract/product/image.h).
   Image image;
+  // The path along which a CPU device numbers the image tiles of the data
+  // window, and starts them. The coordinator node reads it from the render
+  // settings, and each render node gets it with the run. The image is the
+  // same in every order, up to rounding.
+  ImageTileOrder image_tile_order = ImageTileOrder::kHilbert;
   // Whether camera rays sample times within the shutter, or all take the
   // frame's instant.
   MotionBlur motion_blur = MotionBlur::kEnabled;

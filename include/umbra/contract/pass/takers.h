@@ -4,9 +4,9 @@
 // The devices that take passes of a product now, and what each shows the
 // others. This file owns how a slow device steps aside.
 //
-// Why devices look at each other. A device sizes its batch by the other
+// Why devices look at each other. A device sizes its zone by the other
 // devices' speeds, so that no slow device ends long after the rest
-// (include/umbra/contract/pass/batch_size.h). Only a device itself knows how
+// (include/umbra/contract/pass/zone_size.h). Only a device itself knows how
 // long its passes take. So it has to show that to the others.
 //
 // Seats. Each product has 63 seats, places in memory that every device can
@@ -56,8 +56,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// The devices that take a product's passes now. Each PassCounter holds one.
-// Thread-safe, and lock-free.
+// The devices that take a product's passes now. Each ImageTileCounter holds
+// one. Thread-safe, and lock-free.
 class Takers {
  public:
   Takers() = default;
@@ -69,8 +69,8 @@ class Takers {
 
   // Says that `devices` devices are to take the product's passes. Called once,
   // before any device joins. Until as many have joined, a device that starts
-  // the product takes one pass first
-  // (include/umbra/contract/pass/batch_size.h).
+  // the product takes a small zone first
+  // (include/umbra/contract/pass/zone_size.h).
   void Expect(base::quantity::DeviceCount devices) {
     expected_.store(devices.Value(), std::memory_order_relaxed);
   }
@@ -131,12 +131,9 @@ class Taker {
   // Leaves the takers, then wakes the devices that wait on the feed.
   ~Taker();
 
-  // Shows the other devices that the device renders `passes` passes from
-  // `start`, at `pass_time` each. Nothing when it has no time yet.
-  void Renders(std::chrono::steady_clock::time_point start,
-               base::quantity::PassCount passes,
-               std::optional<std::chrono::duration<double>> pass_time);
-
+  // Shows the other devices that the device renders until `end`, as a device
+  // of zones does: it holds zones, and renders their image tiles side by side.
+  void RendersUntil(std::chrono::steady_clock::time_point end);
   // Shows `pass_time` to the other devices, while the device takes, and
   // that it renders no batch.
   void Publish(std::optional<std::chrono::duration<double>> pass_time);

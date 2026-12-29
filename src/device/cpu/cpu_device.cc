@@ -70,8 +70,8 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -81,6 +81,7 @@
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "zone_render.h"
 
 namespace umbra::device::cpu {
 
@@ -298,7 +299,7 @@ std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
 
 std::expected<void, Error> CpuDevice::Render(
     const contract::product::FrameParameters& frame,
-    contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+    contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
     contract::pass::BatchLog& batches) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
@@ -321,8 +322,8 @@ std::expected<void, Error> CpuDevice::Render(
   // layout, window and frame number.
   state.arena.Execute([&] {
     internal::StartProduct(render, *camera, *layout, frame, state.name);
-    status = internal::RenderBatches(
-        render, frame, {.counter = &passes, .log = &batches}, film);
+    status = internal::RenderZones(render, frame,
+                                   {.counter = &passes, .log = &batches}, film);
   });
   return status;
 }

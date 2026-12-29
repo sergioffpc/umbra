@@ -35,7 +35,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
@@ -288,10 +290,10 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .data_origin = {0, 0},
       .data_size = {1, 1},
       .samples_per_pixel = base::quantity::SampleCount(4),
-      .ranges = {{
-          .first = base::quantity::PassIndex(0),
-          .end = base::quantity::PassIndex(2),
-      }},
+      .passes = contract::film::ZonePasses(
+          {.first = base::quantity::ImageTileIndex(0),
+           .end = base::quantity::ImageTileIndex(1)},
+          base::quantity::PassCount(2)),
       .view = {},
       .samples = {2.0F},
       .vars = {{.name = "color",

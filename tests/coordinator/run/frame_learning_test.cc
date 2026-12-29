@@ -101,13 +101,15 @@ std::vector<LightSample> FloorSamples(float light, float height = 0.0F) {
   return samples;
 }
 
-// Makes a run's frames learn on the own render node, and stop through
-// `control`, if any.
+// Makes a run on CPU devices, whose frames learn on the own render node, and
+// stop through `control`, if any.
 scripted::Configure Learning(
     checkpoint::RunControl* UMBRA_NULLABLE control = nullptr) {
   return [control](RunRequest& request) {
     request.own = OwnRenderNode::kForked;
     request.control = control;
+    // A run on GPUs learns nothing.
+    request.kind = contract::metric::DeviceKind::kCpu;
   };
 }
 
@@ -123,16 +125,16 @@ bool EndsOn(FakeRenderNode& node) {
 }
 
 // Has `node` render every pass of frame 0, of `samples` passes, asking
-// for each block.
+// for each zone.
 void RenderEveryPass(FakeRenderNode& node, std::uint32_t samples) {
   for (std::uint32_t folded = 0; folded < samples;) {
-    const scripted::Passes block = node.Ask(0);
-    if (block.first >= block.second) {
-      ADD_FAILURE() << "no block";
+    const scripted::Passes taken = node.Ask(0);
+    if (taken.first >= taken.second) {
+      ADD_FAILURE() << "no taken";
       return;
     }
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
+    node.SendFilm(0, taken.first, taken.second);
+    folded += taken.second - taken.first;
   }
 }
 
@@ -208,10 +210,10 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const auto others = other.AwaitField();
   ASSERT_TRUE(others.has_value());
   EXPECT_EQ(others->bytes, field->bytes);
-  const contract::film::PassBatch block = other.NextBlock();
-  ASSERT_FALSE(block.IsEmpty());
-  other.SendFilm(0, block);
-  RenderEveryPass(other, 2 - block.size().Value());
+  const contract::film::PassBatch taken = other.NextZone();
+  ASSERT_FALSE(taken.IsEmpty());
+  other.SendFilm(0, taken);
+  RenderEveryPass(other, 2 - taken.size().Value());
   EXPECT_TRUE(EndsOn(own));
   EXPECT_TRUE(EndsOn(other));
   const auto figures = run.Result();
@@ -504,6 +506,7 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   CoordinatorNodeRun run(4, 1, Cluster::kYes, [](RunRequest& request) {
     request.own = OwnRenderNode::kForked;
     request.to_pass = base::quantity::PassCount(2);
+    request.kind = contract::metric::DeviceKind::kCpu;
   });
   FakeRenderNode own(run, 1);
   own.BeOwn();
@@ -512,7 +515,7 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   ASSERT_TRUE(LearnEveryRound(own, FloorSamples(1.0F)).has_value());
 
   RenderEveryPass(own, 2);
-  EXPECT_TRUE(own.NextBlock().IsEmpty());
+  EXPECT_TRUE(own.NextZone().IsEmpty());
   EXPECT_TRUE(EndsOn(own));
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -521,9 +524,12 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 2U);
 }
 
-// A run without a render node of its own announces its frames unguided.
+// A run on CPU devices without a render node of its own announces its frames
+// unguided.
 TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes);
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, [](RunRequest& request) {
+    request.kind = contract::metric::DeviceKind::kCpu;
+  });
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);

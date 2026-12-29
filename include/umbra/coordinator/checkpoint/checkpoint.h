@@ -74,21 +74,26 @@
 // - the means: for each pixel and each quantity of the image, such as the
 //   color, the mean of the samples rendered so far;
 // - the counts: how many samples each pixel's means average;
-// - the pass ranges: which sample passes those samples come from
-//   (include/umbra/contract/film/pass_ranges.h). A sample pass is one sample of
-//   every pixel (include/umbra/contract/pass/pass_counter.h).
+// - the zone passes: how many sample passes those samples come from, in each
+//   zone of the image (include/umbra/contract/film/zone_passes.h). A sample
+//   pass is one sample of every pixel, and a zone is a run of image tiles
+//   (include/umbra/contract/product/image_tiles.h). A pixel in no zone holds no
+//   sample.
 //
 // Why that is enough. The passes are numbered, and a pass computes the same
-// values whoever renders it, and whenever. So the pass ranges say exactly what
-// is left to do. For example, a product has 16 passes, and its checkpoint holds
-// [0, 4) and [8, 12):
+// values whoever renders it, and whenever. The passes of a pixel are rendered
+// in order, so the passes that an image tile holds are its first ones, and the
+// count says what is left to do. For example, a product has 16 passes, and its
+// checkpoint holds 8 in the image tiles 0 to 3, and 4 in the image tiles 4 to
+// 7:
 //
-//   pass      0       4       8       12      16
-//   held      ████████        ████████            in the checkpoint
-//   missing           ████████        ████████    for the resumed run
+//   pass             0       4       8       12      16
+//   image tiles 0–3  ████████████████                    in the checkpoint
+//   image tiles 4–7  ████████                            in the checkpoint
 //
-// The resumed run renders the 8 missing passes. The counts then say how to join
-// them with the means. Say that a pixel's mean is 0.5 over 8 samples, and that
+// The resumed run renders the passes 8 to 15 of the image tiles 0 to 3, and 4
+// to 15 of the image tiles 4 to 7. The counts then say how to join them with
+// the means. Say that a pixel's mean is 0.5 over 8 samples, and that
 // the 8 new samples have a mean of 0.7. Both halves weigh the same, so the
 // pixel becomes 0.6. That is the mean of all 16 samples, as if the run had
 // never stopped, up to the rounding of the additions.
@@ -151,7 +156,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/film_value.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -297,8 +302,8 @@ struct CheckpointProduct {
   std::array<std::int32_t, 2> data_size{};
   // The product's samples per pixel: the passes it renders in all.
   base::quantity::SampleCount samples_per_pixel;
-  // The passes that the product's means average.
-  contract::film::PassRanges ranges;
+  // The passes that the product's means average, in each zone of its image.
+  contract::film::ZonePasses passes;
   // How its camera sees the frame. It means nothing for a product of no pass.
   CheckpointView view;
   // The count plane of the product film: how many samples each pixel's means
@@ -310,6 +315,10 @@ struct CheckpointProduct {
   // buffers.
   std::vector<CheckpointVar> vars;
 };
+
+// The fewest passes that a pixel of `product` holds: 0 when one holds none.
+[[nodiscard]] base::quantity::PassCount LeastPassesOf(
+    const CheckpointProduct& product);
 
 // The size and modification time of a file that a render read besides the
 // stage's layers, such as a texture, an image laid over a surface. When either

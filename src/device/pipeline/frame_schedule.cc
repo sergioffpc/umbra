@@ -26,7 +26,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 
@@ -134,12 +134,12 @@ void FrameSchedule::LeaveSlot(Slot& slot, const ProductRender& render,
     return;
   }
   slot.returned = now;
-  // A counter stopped after every pass was taken leaves the product whole. A
-  // counter with a feed counts no pass as taken, so its product then counts as
-  // stopped, whole or not.
+  // A counter stopped after every image tile was handed out leaves the
+  // product whole. A counter with a feed counts nothing as handed out, so its
+  // product then counts as stopped, whole or not.
   if (slot.stage == Stage::kStarted) {
     slot.end = render.passes->IsStopped() &&
-                       render.passes->taken() < render.passes->count()
+                       !render.passes->HasHandedOutEveryImageTile()
                    ? ProductEnd::kStopped
                    : ProductEnd::kRendered;
   } else if (slot.stage == Stage::kFailed) {

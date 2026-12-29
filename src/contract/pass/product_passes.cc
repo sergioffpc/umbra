@@ -20,25 +20,25 @@
 
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 
 namespace umbra::contract::pass {
 
-base::quantity::PassCount PartialFilms::Take(const FilmSink& send) {
+base::quantity::ImageTilePassTotal PartialFilms::Take(const FilmSink& send) {
   const std::scoped_lock lock(mutex_);
   counts_.resize(static_cast<std::size_t>(layout_->pixels.Value()));
   const film::FilmBuffers buffers{.counts = counts_, .vars = vars_};
-  film::PassRanges ranges;
-  const base::quantity::PassCount taken =
-      film::TakeFilms(films_, *layout_, buffers, &ranges);
-  if (taken > base::quantity::PassCount()) {
-    send(buffers, ranges);
+  film::ZonePasses passes;
+  const base::quantity::ImageTilePassTotal taken =
+      film::TakeFilms(films_, *layout_, buffers, &passes);
+  if (taken > base::quantity::ImageTilePassTotal()) {
+    send(buffers, passes);
   }
   return taken;
 }
 
-base::quantity::PassCount PartialFilms::HandedOver() const {
-  base::quantity::PassCount passes;
+base::quantity::ImageTilePassTotal PartialFilms::HandedOver() const {
+  base::quantity::ImageTilePassTotal passes;
   for (const film::HostFilm& film : films_) {
     passes += film.passes();
   }

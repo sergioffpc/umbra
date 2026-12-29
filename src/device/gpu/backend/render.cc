@@ -1,32 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a GPU renders a product's sample passes. See render.h for what the
-// renderer keeps, and paths.h for the stages of a wave.
+// How a GPU renders the steps of a product's zones. See render.h for what the
+// renderer keeps, zone_pixels.h for how a thread finds its pixel, and paths.h
+// for the stages of a wave.
 //
 // 1. At the first render, make the pipeline. Upload the sampler's cache, which
 //    the host computes, and the spectral tables. Allocate the paths and their
 //    queues, and the counts the stages share.
 // 2. Prepare a product:
 //    a. Lay out the device film for the product's vars.
-//    b. Grow the device film and the parameters' buffer when they are too
-//       small.
-//    c. Fill the launch's parameters for the product.
-// 3. Render a batch:
-//    a. Write the parameters, with the batch's passes and the count of passes
-//       that the device film holds. Zero the counts the stages share.
+//    b. Number the image tiles of the data window, and make their table.
+//    c. Grow the device film, the table and the parameters' buffer when they
+//       are too small. Upload the table, and set the device film to zero.
+//    d. Fill the launch's parameters for the product.
+// 3. Render a step:
+//    a. Write the parameters, with the step's zone, its pixels and its passes.
+//       Zero the counts the stages share.
 //    b. Queue the launches of each wave: the wave and the camera rays, then
 //       kWavefrontBounces times intersect, shade and shadow, then the finish
 //       and the gather. That is 2 + 8 · 3 + 2 = 28 launches. The host knows
-//       each wave's samples from the batch alone (WaveSamples), so it waits for
+//       each wave's samples from the step alone (WaveSamples), so it waits for
 //       none.
-//    c. Copy the batch's counts back, the samples dropped and the rays traced.
+//    c. Copy the step's counts back, the samples dropped and the rays traced.
 //       Then wait, once.
 // 4. Copy the device film. Copy each plane's rows into host memory, at the same
 //    offsets, then wait for the copies.
-// 5. Trace a batch of a learning phase (learning.h): grow the records of the
-//    paths and the output of their samples when they are too small, render
-//    the batch as in 3, with the records' addresses in the parameters, then
+// 5. Clear the device film: set its bytes to 0, then wait.
+// 6. Trace a batch of a learning phase (learning.h): grow the records of the
+//    paths and the output of their samples when they are too small, set the
+//    device film to zero, render the batch's passes as in 3 over a zone of
+//    every image tile, with the records' addresses in the parameters, then
 //    copy the samples that the batch kept into host memory, and wait, once.
 
 #include "render.h"
@@ -63,9 +67,11 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
@@ -74,6 +80,7 @@
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "zone_pixels.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -82,6 +89,32 @@ namespace integrator = render::backend::integrator;
 namespace spectrum = render::backend::spectrum;
 
 namespace {
+
+static_assert(
+    std::uint64_t{contract::product::kGpuZoneImageTiles.Value()} *
+            contract::pass::kStepPasses.Value() *
+            static_cast<std::uint64_t>(contract::product::kImageTileSize.x()) *
+            static_cast<std::uint64_t>(contract::product::kImageTileSize.y()) ==
+        kPathCapacity,
+    "a step of a whole zone of a GPU fills one wave");
+
+// Whether a renderer can render a step of `zone`: it has made `pipeline`, so
+// a product is prepared, and the zone lies within the product's `image_tiles`
+// image tiles.
+Result<void> CanRenderStep(const std::optional<Pipeline>& pipeline,
+                           contract::product::Zone zone,
+                           std::size_t image_tiles) {
+  if (!pipeline.has_value()) {
+    return std::unexpected(
+        std::string("cannot render a step: no product is prepared"));
+  }
+  if (zone.end.Position() > image_tiles) {
+    return std::unexpected(
+        std::format("cannot render image tiles {} to {} of an image of {}",
+                    zone.first.Value(), zone.end.Value(), image_tiles));
+  }
+  return {};
+}
 
 // Makes `buffer` hold at least `size`, and reallocates it in `account` when
 // it holds less. Buffers only grow, so a smaller product allocates nothing.
@@ -205,7 +238,7 @@ Result<void> AllocateOnce(DeviceBuffer& buffer, base::quantity::Bytes size) {
 }
 
 // Gives the typed counts of `tally`. The GPU's stages count them raw.
-RenderedBatch TypedCounts(const BatchTally& tally) {
+RenderedStep TypedCounts(const StepTally& tally) {
   return {
       .dropped = base::quantity::SampleTotal(tally.dropped),
       .rays =
@@ -262,13 +295,28 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
                                        contract::film::kMaxFilmPlanes,
                                        frame.vars.size()));
   }
+  image_tiles_ = SpansOf(contract::product::NumberImageTiles(
+      frame.image.window, contract::product::kImageTileSize,
+      frame.image_tile_order));
   using enum contract::metric::MemoryKind;
   return Reserve(film_, base::quantity::BytesOf<float>(layout->floats.Value()),
                  AccountOf(kFilms))
       .and_then([&] {
+        return Reserve(
+            image_tile_table_,
+            base::quantity::BytesOf<ImageTileSpan>(image_tiles_.size()),
+            AccountOf(kFilms));
+      })
+      .and_then([&] {
         return Reserve(params_, base::quantity::BytesOf<LaunchParams>(1),
                        AccountOf(kPaths));
       })
+      .and_then([&] {
+        // The table is a member, so it lives until the stream has copied it.
+        return image_tile_table_.Write(std::as_bytes(std::span(image_tiles_)),
+                                       {}, stream);
+      })
+      .and_then([&] { return film_.Zero(stream); })
       .transform([&] { launch_ = ParamsOf(frame, scene, *layout); });
 }
 
@@ -293,9 +341,12 @@ LaunchParams Renderer::ParamsOf(
       .film = film_.address(),
       .layout = layout,
       .window = frame.image.window,
+      .image_tiles = image_tile_table_.address(),
+      .image_tile_count = static_cast<std::uint32_t>(image_tiles_.size()),
       .frame = frame.number,
+      .zone = {},
+      .zone_pixels = 0,
       .passes = {},
-      .rendered = {},
       .paths = LayOutPaths(paths_, control_),
       .learning = {},
   };
@@ -321,22 +372,20 @@ Result<void> Renderer::LaunchWave(std::uint32_t samples, std::uint64_t pixels,
       .and_then([&] { return launch(Stage::kGather, leads); });
 }
 
-Result<void> Renderer::QueueBatch(const contract::film::PassBatch& batch,
-                                  base::quantity::PassCount rendered,
-                                  QueuedBatch& queued_batch,
-                                  cudaStream_t stream) {
-  const contract::product::PixelWindow& window = launch_.window;
-  launch_.passes = batch;
-  launch_.rendered = rendered;
-  queued_batch.params = {launch_};
-  const auto pixels = static_cast<std::uint64_t>(window.width()) *
-                      static_cast<std::uint64_t>(window.height());
-  const std::uint64_t total = pixels * batch.size().Value();
+Result<void> Renderer::QueueStep(contract::product::Zone zone,
+                                 const contract::film::PassBatch& passes,
+                                 QueuedStep& queued_step, cudaStream_t stream) {
+  const std::uint64_t pixels = ZonePixelCount(image_tiles_, zone);
+  launch_.zone = zone;
+  launch_.zone_pixels = pixels;
+  launch_.passes = passes;
+  queued_step.params = {launch_};
+  const std::uint64_t total = pixels * passes.size().Value();
   // Everything below only joins the stream's queue, which runs it in order.
-  // The copies read the parameters and write the tally of `queued_batch`
-  // when their turn comes. So it lives until the caller's wait.
+  // The copies read the parameters and write the tally of `queued_step` when
+  // their turn comes. So it lives until the caller's wait.
   Result<void> queued =
-      params_.Write(std::as_bytes(std::span(queued_batch.params)), {}, stream)
+      params_.Write(std::as_bytes(std::span(queued_step.params)), {}, stream)
           .and_then([&] { return control_.Zero(stream); });
   for (std::uint64_t first = 0; queued.has_value() && first < total;) {
     const std::uint32_t samples = WaveSamples(first, pixels, total);
@@ -344,29 +393,31 @@ Result<void> Renderer::QueueBatch(const contract::film::PassBatch& batch,
     first += samples;
   }
   return queued.and_then([&] {
-    return control_.Read(std::as_writable_bytes(std::span(queued_batch.tally)),
+    return control_.Read(std::as_writable_bytes(std::span(queued_step.tally)),
                          base::quantity::Bytes(offsetof(WaveControl, tally)),
                          stream);
   });
 }
 
-Result<RenderedBatch> Renderer::RenderPasses(
-    const contract::film::PassBatch& batch, base::quantity::PassCount rendered,
+Result<RenderedStep> Renderer::RenderStep(
+    contract::product::Zone zone, const contract::film::PassBatch& passes,
     cudaStream_t stream) {
-  if (!pipeline_.has_value()) {
-    return std::unexpected(
-        std::string("cannot render passes: no product is prepared"));
+  if (Result<void> renders =
+          CanRenderStep(pipeline_, zone, image_tiles_.size());
+      !renders.has_value()) {
+    return std::unexpected(renders.error());
   }
-  if (batch.IsEmpty() || launch_.window.IsEmpty()) {
-    return RenderedBatch();
+  const std::uint64_t pixels = ZonePixelCount(image_tiles_, zone);
+  if (passes.IsEmpty() || pixels == 0) {
+    return RenderedStep();
   }
   // A render of an image keeps no light sample.
   launch_.learning = {};
-  QueuedBatch queued;
-  return QueueBatch(batch, rendered, queued, stream)
+  QueuedStep queued;
+  return QueueStep(zone, passes, queued, stream)
       .and_then([&] {
         return base::bridge::cuda::Synchronize(stream,
-                                               "cannot render the passes");
+                                               "cannot render the step");
       })
       .transform([&] { return TypedCounts(queued.tally.front()); });
 }
@@ -422,13 +473,13 @@ Result<LearnedBatch> Renderer::Learn(
         std::format("cannot keep {} light samples in room for {}",
                     LearningRoom(total), samples.size()));
   }
-  QueuedBatch queued;
+  // The small image renders whole, from a device film that holds no pass.
+  const contract::product::Zone whole = contract::product::WholeImageOf(window);
+  QueuedStep queued;
   Result<std::uint64_t> kept =
       PrepareLearning(total)
-          .and_then([&] {
-            return QueueBatch(batch, base::quantity::PassCount(), queued,
-                              stream);
-          })
+          .and_then([&] { return film_.Zero(stream); })
+          .and_then([&] { return QueueStep(whole, batch, queued, stream); })
           .and_then([&] { return CopySamples(queued, samples, stream); });
   // The products rendered next keep no light sample.
   launch_.learning = {};
@@ -441,7 +492,7 @@ Result<LearnedBatch> Renderer::Learn(
 }
 
 Result<std::uint64_t> Renderer::CopySamples(
-    const QueuedBatch& queued, std::span<contract::pass::LightSample> samples,
+    const QueuedStep& queued, std::span<contract::pass::LightSample> samples,
     cudaStream_t stream) {
   // The samples that stage 7 kept, once the batch is traced. It asserts that
   // they fit in the room it has.
@@ -461,6 +512,16 @@ Result<std::uint64_t> Renderer::CopySamples(
             stream, "cannot copy the light samples into host memory");
       })
       .transform([&] { return kept; });
+}
+
+Result<void> Renderer::ClearFilm(cudaStream_t stream) {
+  if (!pipeline_.has_value()) {
+    return std::unexpected(
+        std::string("cannot clear the film: no product is prepared"));
+  }
+  return film_.Zero(stream).and_then([&] {
+    return base::bridge::cuda::Synchronize(stream, "cannot clear the film");
+  });
 }
 
 Result<void> Renderer::CopyFilm(std::span<float> film,

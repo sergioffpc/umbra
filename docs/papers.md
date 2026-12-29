@@ -104,7 +104,7 @@ why umbra runs paths in waves. PBRT, chapters 6.8, 7 and 15.
 | 43 | Eisenacher et al., [*Sorted Deferred Shading for Production Path Tracing*](https://doi.org/10.1111/cgf.12158), CGF 32(4), 2013 | Rays sorted for coherent memory in huge scenes | The wavefront on the CPU |
 | 44 | Wald et al., [*Embree: A Kernel Framework for Efficient CPU Ray Tracing*](https://doi.org/10.1145/2601097.2601199), TOG 33(4), 2014 | The CPU device's SIMD kernels and their API | code: `device/cpu/trace.h` |
 | 45 | Lee et al., [*Vectorized Production Path Tracing*](https://doi.org/10.1145/3105762.3105768), HPG 2017 | MoonRay: a production path tracer vectorized with ISPC | ADR 0071, `device/cpu` |
-| 46 | Polychronopoulos and Kuck, [*Guided Self-Scheduling*](https://doi.org/10.1109/TC.1987.5009495), IEEE Trans. Computers, 1987; Hummel, Schonberg and Flynn, [*Factoring*](https://doi.org/10.1145/135226.135232), CACM, 1992 | Batches that shrink, so no device ends last | code: `contract/pass/batch_size.h`, ADR 0078 |
+| 46 | Polychronopoulos and Kuck, [*Guided Self-Scheduling*](https://doi.org/10.1109/TC.1987.5009495), IEEE Trans. Computers, 1987; Hummel, Schonberg and Flynn, [*Factoring*](https://doi.org/10.1145/135226.135232), CACM, 1992 | Zones that shrink, so no device ends last | code: `contract/pass/zone_size.h`, ADR 0078 |
 
 ## Level 7: production geometry
 

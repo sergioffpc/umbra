@@ -172,14 +172,6 @@ Some cases need a word here. Their files explain the rest:
   `BM_Render` of a CPU device that holds a guiding field, trained by Open PGL
   on samples over the scene. Its rate against `BM_Render`'s is what guiding
   costs a sample.
-- **`BM_PassTail`** (`benchmarks/device/pipeline/device_benchmark.cc`) times
-  the end of an image. The devices that find no pass left wait for the last
-  batches of the others, and that wait is the tail. The case simulates 2 to 64
-  devices of different speeds, as threads that sleep for each batch. They take
-  a product's passes from one `PassCounter`, in batches of a fixed size and in
-  batches sized as a render's. The case reports the occupancy, which the tail
-  lowers. Occupancy is a ratio of two times, so it stays stable on a shared CI
-  runner.
 - **`BM_HeartbeatDelay`**
   (`benchmarks/network/service/render_node_benchmark.cc`) measures how late a
   render node's heartbeats reach its coordinator node while partial films fill

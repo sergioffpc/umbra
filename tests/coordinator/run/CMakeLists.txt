@@ -11,7 +11,6 @@
 umbra_add_test(
   umbra_coordinator_run_tests
   SOURCES
-  blocks_test.cc
   cancel_confirmation_test.cc
   checkpoints_test.cc
   cluster_map_test.cc
@@ -26,6 +25,7 @@ umbra_add_test(
   product_progress_test.cc
   render_phase_test.cc
   to_pass_test.cc
+  zones_test.cc
   layer_registry.cc
   "${PROJECT_SOURCE_DIR}/tests/render/frontend/session/stage_render.cc"
   DEPENDS

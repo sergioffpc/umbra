@@ -24,9 +24,8 @@
 // - A decoder gives a message or fails with kInvalidArgument.
 // - A message of a kind that the protocol has an encoder for makes a round
 //   trip. Encoded, it decodes again, and encodes into the same bytes.
-// - The first encoding need not equal the payload's bytes. A decoder merges
-//   the pass ranges that a payload lists apart. So the check is that the
-//   encoding is stable, not that it gives the input back.
+// - The check is that the encoding is stable, not that it gives the input
+//   back: the first encoding need not equal the payload's bytes.
 // - A film chunk's bytes are whole floats, the payload's last bytes.
 //
 // 1. Pick the decoder of the first byte's kind, and decode the rest.
@@ -132,17 +131,19 @@ constexpr std::array kDecoders = {
                                        network::protocol::ReadFrame>},
     Decoder{MessageKind::kCommitted, Check<network::protocol::CommittedFrame,
                                            network::protocol::ReadCommitted>},
-    Decoder{MessageKind::kBlockRequest,
-            Check<network::protocol::PassRequest,
-                  network::protocol::ReadPassRequest>},
-    Decoder{MessageKind::kBlock,
-            Check<network::protocol::PassBlock, network::protocol::ReadBlock>},
+    Decoder{MessageKind::kZoneRequest,
+            Check<network::protocol::ZoneRequest,
+                  network::protocol::ReadZoneRequest>},
+    Decoder{MessageKind::kZone, Check<network::protocol::HandedZone,
+                                      network::protocol::ReadHandedZone>},
     Decoder{
         MessageKind::kFilmReady,
         Check<network::protocol::FilmReady, network::protocol::ReadFilmReady>},
     Decoder{
         MessageKind::kFilmSend,
         Check<network::protocol::FilmGrant, network::protocol::ReadFilmGrant>},
+    Decoder{MessageKind::kPassesLost, Check<network::protocol::PassesLost,
+                                            network::protocol::ReadPassesLost>},
     Decoder{MessageKind::kBye,
             Check<network::protocol::NodeBye, network::protocol::ReadBye>},
     Decoder{MessageKind::kHeartbeat, Check<network::protocol::NodeHeartbeat,

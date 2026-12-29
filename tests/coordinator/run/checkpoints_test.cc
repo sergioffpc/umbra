@@ -43,7 +43,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -57,7 +57,8 @@
 namespace umbra::coordinator::run {
 namespace {
 
-using ::umbra::contract::film::PassRanges;
+using ::umbra::base::quantity::PassCount;
+
 using ::umbra::coordinator::run::scripted::BatchOf;
 using ::umbra::coordinator::run::scripted::Configure;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
@@ -107,54 +108,62 @@ bool AwaitFile(const std::filesystem::path& path) {
   return false;
 }
 
-// Returns the pass ranges of the one product of the checkpoint at `path`.
-PassRanges PassesIn(const std::filesystem::path& path) {
+// Returns the passes of `zone` of the one product of the checkpoint at
+// `path`.
+PassCount PassesIn(const std::filesystem::path& path,
+                   contract::product::Zone zone = scripted::kZone) {
   const auto stored = checkpoint::ReadCheckpoint(path.string());
   EXPECT_TRUE(stored.has_value()) << stored.error().message();
   if (!stored.has_value() || stored->frame.products.size() != 1) {
     ADD_FAILURE() << "not one product";
     return {};
   }
-  return stored->frame.products.front().ranges;
+  return stored->frame.products.front().passes.In(zone);
 }
 
 // A periodic checkpoint holds what has folded, and costs no render node a
-// message. The interval is 2 s, and the test moves the clock on by 3 s. The
-// checkpoint holds pass 0, the one pass folded, and not the passes the render
-// node still holds. The run then completes, and deletes the checkpoint. The
-// frame's report says that the checkpoint was written.
+// message. The image is 65 image tiles of 8 passes. The render node takes a
+// zone of 64, and sends a partial film of their pass 0. The interval is 2 s,
+// and the test moves the clock on by 3 s. The checkpoint holds pass 0 of those
+// image tiles, the one pass folded, and not the passes the render node still
+// holds. The run then completes, and deletes the checkpoint. The frame's
+// report says that the checkpoint was written.
 TEST_F(CheckpointsTest,
        AnIntervalWritesWhatIsFoldedWithNoMessageToARenderNode) {
-  auto stage = StageRender::Open(scripted::StageOf(8));
+  constexpr scripted::Resolution kRow{.width = 65 * 16, .height = 16};
+  auto stage = StageRender::Open(scripted::StageOf(8, 1, kRow));
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   const std::filesystem::path checkpoint = directory / "checkpoint.0001";
   CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
                          WithCheckpoints(directory, std::chrono::seconds(2)));
   FakeRenderNode node(run, 1);
+  node.SetPixels(std::size_t{kRow.width} * kRow.height);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
   node.SendFilm(0, 0, 1);
   // The coordinator node reads a render node's messages in order. So once it
-  // answers this request, it has folded the partial film sent before.
-  const Passes held = node.Ask(0);
+  // answers this request, with the image tile left, it has folded the partial
+  // film sent before.
+  EXPECT_EQ(scripted::TilesOf(node.AskProduct(0)),
+            (scripted::ImageTiles{64, 65}));
 
   run.clock().Advance(std::chrono::seconds(3));
   node.Beat(0);
   ASSERT_TRUE(AwaitFile(checkpoint));
   EXPECT_TRUE(node.StaysQuiet());
-  EXPECT_EQ(PassesIn(checkpoint), PassRanges({BatchOf(0, 1)}));
+  const contract::product::Zone held{
+      .first = base::quantity::ImageTileIndex(0),
+      .end = base::quantity::ImageTileIndex(64),
+  };
+  EXPECT_EQ(PassesIn(checkpoint, held), PassCount(1));
 
   // The run completes, and the coordinator node deletes its checkpoint.
-  node.SendFilm(0, held.first, held.second);
-  std::uint32_t folded = held.second;
-  while (folded < 8) {
-    const Passes block = node.Ask(0);
-    node.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
-  }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  contract::film::ZonePasses rest = scripted::TilePasses(0, 64, 1, 8);
+  rest.Add(scripted::TilePasses(64, 65, 0, 8));
+  node.SendZonesFilm(0, rest, 8.0F);
+  EXPECT_TRUE(node.NextZone().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -194,7 +203,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
   node.SendFilm(0, 0, 1);
   node.Leave("the test is done with it");
   EXPECT_EQ(node.Next().kind, MessageKind::kNone);
@@ -219,12 +228,12 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   // The run writes two checkpoints: the periodic one and the suspend's.
   EXPECT_EQ(figures->checkpoints.written.Value(), 2U);
-  EXPECT_EQ(PassesIn(checkpoint), PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(PassesIn(checkpoint), PassCount(1));
 }
 
 // A suspend stops the render nodes, folds the partial films they still send,
-// writes a checkpoint, and then the image so far. The render node holds pass 1
-// when the suspend comes. It sends that pass before it leaves, so the
+// writes a checkpoint, and then the image so far. The render node holds passes
+// 1 to 7 when the suspend comes. It sends pass 1 before it leaves, so the
 // checkpoint and the image hold passes 0 and 1.
 TEST_F(CheckpointsTest,
        ASuspendStopsTheRenderNodesFoldsTheirFilmsAndCheckpoints) {
@@ -238,13 +247,12 @@ TEST_F(CheckpointsTest,
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
   node.SendFilm(0, 0, 1);
-  EXPECT_EQ(node.Ask(0), (Passes{1, 2}));
 
   control.Request(checkpoint::RunStop::kSuspend);
   EXPECT_EQ(node.Next().kind, MessageKind::kStop);
-  // A suspended run hands out no more blocks. The request goes unanswered.
+  // A suspended run hands out no more zones. The request goes unanswered.
   node.AskOnly(0);
   EXPECT_TRUE(node.StaysQuiet());
   node.SendFilm(0, 1, 2);
@@ -255,8 +263,7 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
   EXPECT_TRUE(figures->products.empty());
-  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
-            PassRanges({BatchOf(0, 2)}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(2));
   EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
             base::quantity::PassCount(2));
 }
@@ -276,7 +283,7 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndLeavesTheCheckpointAsItWas) {
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
 
   control.Request(checkpoint::RunStop::kCancel);
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
@@ -306,10 +313,8 @@ TEST_F(CheckpointsTest, ACancelOfAResumedRunLeavesTheFrameAsItWas) {
     FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
-    EXPECT_EQ(node.Ask(0), (Passes{pass, pass + 1}));
+    EXPECT_EQ(node.Ask(0), (Passes{pass, 8}));
     node.SendFilm(0, pass, pass + 1);
-    // The answer to the next request comes once the pass is folded.
-    EXPECT_EQ(node.Ask(0), (Passes{pass + 1, pass + 2}));
     if (start == RunStart::kNew) {
       control.Request(checkpoint::RunStop::kSuspend);
       EXPECT_EQ(node.Next().kind, MessageKind::kStop);
@@ -319,8 +324,7 @@ TEST_F(CheckpointsTest, ACancelOfAResumedRunLeavesTheFrameAsItWas) {
       EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
     }
     ASSERT_TRUE(run.Result().has_value());
-    EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
-              PassRanges({BatchOf(0, 1)}));
+    EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(1));
     EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
               base::quantity::PassCount(1));
   }
@@ -340,7 +344,7 @@ TEST_F(CheckpointsTest, ASuspendGoesOnWithoutTheImagesItCannotWrite) {
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
   node.SendFilm(0, 0, 1);
   std::filesystem::create_directories(directory / "beauty.exr" / "in the way");
   node.AskOnly(0);
@@ -355,16 +359,17 @@ TEST_F(CheckpointsTest, ASuspendGoesOnWithoutTheImagesItCannotWrite) {
       checkpoint::ReadCheckpoint((directory / "checkpoint.0001").string());
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ASSERT_EQ(stored->frame.products.size(), 2U);
-  EXPECT_EQ(stored->frame.products.front().ranges, PassRanges({BatchOf(0, 1)}));
-  EXPECT_EQ(stored->frame.products.back().ranges, PassRanges());
+  EXPECT_EQ(stored->frame.products.front().passes,
+            contract::film::ZonePasses(scripted::kZone, PassCount(1)));
+  EXPECT_TRUE(stored->frame.products.back().passes.IsEmpty());
   EXPECT_FALSE(std::filesystem::exists(directory / "second.exr"));
 }
 
 // When a run without a cluster loses its last render node, it writes a
 // checkpoint and fails. A resumed run hands out only the passes the checkpoint
-// lacks. The first run folds pass 0 and loses pass 1. The second run hands out
-// passes 1 to 7 between two render nodes. In the end, each of the 8 passes has
-// folded once.
+// lacks. The first run folds pass 0 and loses passes 1 to 7. Two render nodes
+// join the second run. The first to ask gets passes 1 to 7, and the other
+// none. In the end, each of the 8 passes has folded once.
 TEST_F(CheckpointsTest,
        TheLastRenderNodeLostLeavesACheckpointTheRunResumesFrom) {
   auto opened = StageRender::Open(scripted::StageOf(8));
@@ -377,9 +382,8 @@ TEST_F(CheckpointsTest,
     FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
-    EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+    EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
     node.SendFilm(0, 0, 1);
-    EXPECT_EQ(node.Ask(0), (Passes{1, 2}));
     node.Vanish();
     const auto figures = run.Result();
     ASSERT_FALSE(figures.has_value());
@@ -387,8 +391,7 @@ TEST_F(CheckpointsTest,
     EXPECT_NE(figures.error().message().find("checkpoint"), std::string::npos)
         << figures.error().message();
   }
-  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"),
-            PassRanges({BatchOf(0, 1)}));
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(1));
 
   // Two render nodes join the resumed run.
   CoordinatorNodeRun resumed(
@@ -400,18 +403,11 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(first.AwaitFrame(), 0U);
   ASSERT_TRUE(second.Join().has_value());
   EXPECT_EQ(second.AwaitFrame(), 0U);
-  EXPECT_EQ(first.Ask(0), (Passes{1, 2}));
-  EXPECT_EQ(second.Ask(0), (Passes{2, 3}));
-  first.SendFilm(0, 1, 2);
-  second.SendFilm(0, 2, 3);
-  std::uint32_t folded = 3;
-  while (folded < 8) {
-    const Passes block = first.Ask(0);
-    first.SendFilm(0, block.first, block.second);
-    folded += block.second - block.first;
-  }
-  EXPECT_TRUE(first.NextBlock().IsEmpty());
-  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_EQ(first.Ask(0), (Passes{1, 8}));
+  second.AskOnly(0);
+  first.SendFilm(0, 1, 8);
+  EXPECT_TRUE(first.NextZone().IsEmpty());
+  EXPECT_TRUE(second.NextZone().IsEmpty());
   // Each render node sends its figures as it reads the end. The run waits for
   // them.
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
@@ -419,7 +415,7 @@ TEST_F(CheckpointsTest,
   const auto figures = resumed.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().folded, PassRanges({BatchOf(0, 8)}));
+  EXPECT_EQ(scripted::OneZone(figures->products.front().folded), PassCount(8));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 8U);
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint.0001"));
 }
@@ -448,7 +444,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                     .data_origin = {0, 0},
                     .data_size = {2, 2},
                     .samples_per_pixel = base::quantity::SampleCount(8),
-                    .ranges = PassRanges({BatchOf(0, 1)}),
+                    .passes = contract::film::ZonePasses(scripted::kZone,
+                                                         PassCount(1)),
                     .view = {},
                     .samples = std::vector<float>(4, 1.0F),
                     .vars = {{.name = "color",
@@ -491,9 +488,8 @@ TEST_F(CheckpointsTest, RefusesToResumeUnderAnotherColorConfiguration) {
     FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
-    EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+    EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
     node.SendFilm(0, 0, 1);
-    EXPECT_EQ(node.Ask(0), (Passes{1, 2}));
     node.Vanish();
     ASSERT_FALSE(run.Result().has_value());
   }
@@ -543,9 +539,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
     FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
-    EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+    EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
     node.SendFilm(0, 0, 1);
-    EXPECT_EQ(node.Ask(0), (Passes{1, 2}));
     node.Vanish();
     ASSERT_FALSE(run.Result().has_value());
   }

@@ -333,15 +333,15 @@ struct CommitStatistics {
 
 // One device's part of a product's render: the sample passes it took from the
 // counter that the devices share. A pass is one sample of every pixel
-// (include/umbra/contract/pass/pass_counter.h).
+// (include/umbra/contract/pass/image_tile_counter.h).
 struct DeviceRenderStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;
   // The passes the device rendered. Its share of the product's passes is its
   // share of the work.
   base::quantity::PassCount passes;
-  // The batches the device took the passes in, each about 100 ms long
-  // (include/umbra/contract/pass/batch_size.h).
+  // The batches of the device's log, one per render of a product
+  // (include/umbra/contract/pass/batch_log.h).
   base::quantity::BatchCount batches;
   // The mean time of a batch. Zero without any batch.
   PhaseTime batch_time{};

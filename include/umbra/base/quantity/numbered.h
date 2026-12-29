@@ -17,7 +17,7 @@
 // - A render product is rendered in sample passes. A sample is one try at the
 //   light that a pixel receives. One try is rough, so a pixel averages many.
 // - A sample pass takes one sample of every pixel: pass s takes sample s
-//   (include/umbra/contract/pass/pass_counter.h).
+//   (include/umbra/contract/pass/image_tile_counter.h).
 //
 //   run ─► frames ─► render products ─► sample passes ─► one sample per pixel
 //
@@ -107,8 +107,8 @@ struct SummedPass {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the batches a device takes its passes in
-// (include/umbra/contract/pass/batch_size.h). A batch holds at least one
+// Is the tag of the batches that a device's log records
+// (include/umbra/contract/pass/batch_log.h). A batch holds at least one
 // pass, so 32 bits hold every batch of a product.
 struct Batch {
   using Rep = std::uint32_t;
@@ -123,6 +123,22 @@ struct SummedSample {
 
 // Is the tag of the pixels of an image: of a data window, or of a film.
 struct Pixel {
+  using Rep = std::uint64_t;
+};
+
+// Is the tag of the image tiles of a data window: the squares of pixels that
+// a CPU thread renders, numbered along the product's image tile order
+// (include/umbra/contract/product/image_tiles.h). Image tile 0 is the first of
+// the path.
+struct ImageTile {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of the passes of image tiles, summed over the image tiles: one
+// pass of one image tile each. A pass of an image of 1000 image tiles is 1000
+// of them. A sum over a large image and many passes may outgrow 32 bits, so it
+// is 64 bits wide.
+struct ImageTilePass {
   using Rep = std::uint64_t;
 };
 
@@ -168,6 +184,12 @@ using SampleTotal = Count<SummedSample>;
 using PixelIndex = Index<Pixel>;
 // How many pixels there are.
 using PixelCount = Count<Pixel>;
+// An image tile's number in its product's image tile order.
+using ImageTileIndex = Index<ImageTile>;
+// How many image tiles there are.
+using ImageTileCount = Count<ImageTile>;
+// How many passes of image tiles there are, over several image tiles.
+using ImageTilePassTotal = Count<ImageTilePass>;
 // How many channels there are.
 using ChannelCount = Count<Channel>;
 // How many TCP segments there are.

@@ -69,6 +69,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 
@@ -89,6 +90,10 @@ struct CommitInputs {
   // The frame's number in the run. The devices draw the frame's samples by
   // it (contract::product::FrameParameters).
   base::quantity::FrameIndex number;
+  // The path along which the devices number the image tiles of every product
+  // (include/umbra/contract/product/image_tiles.h).
+  contract::product::ImageTileOrder image_tile_order =
+      contract::product::ImageTileOrder::kHilbert;
 };
 
 // Builds the change set of what changed in the synced prims since the

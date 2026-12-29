@@ -42,12 +42,14 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -194,7 +196,7 @@ checkpoint::CheckpointProduct CheckpointProductOf(
       .data_origin = {product.window.first.x(), product.window.first.y()},
       .data_size = {product.window.width(), product.window.height()},
       .samples_per_pixel = product.samples_per_pixel,
-      .ranges = {},
+      .passes = {},
       .view =
           {
               .world_to_camera = product.world_to_camera,
@@ -206,22 +208,35 @@ checkpoint::CheckpointProduct CheckpointProductOf(
   };
   if (product_frame.product_film == nullptr &&
       product_frame.resumed != nullptr) {
-    out.ranges = product_frame.resumed->ranges;
+    out.passes = product_frame.resumed->passes;
     out.samples = product_frame.resumed->samples;
     out.vars = product_frame.resumed->vars;
     return out;
   }
   std::span<const float> folded;
   if (product_frame.product_film != nullptr) {
-    out.ranges = product_frame.product_film->folded();
+    out.passes = product_frame.product_film->folded();
     folded = product_frame.product_film->film();
   }
   KeepPlanes(product_frame,
-             out.ranges.passes() > base::quantity::PassCount()
-                 ? folded
-                 : std::span<const float>(),
-             out);
+             !out.passes.IsEmpty() ? folded : std::span<const float>(), out);
   return out;
+}
+
+// Whether `passes`, a checkpoint's passes, lie in the image of `product`, with
+// no more passes than the product's. Its image tiles may hold different
+// passes: some every pass, some a few, some none.
+bool IsOfTheImage(const contract::film::ZonePasses& passes,
+                  const contract::product::RenderProduct& product) {
+  const contract::product::Zone image =
+      contract::product::WholeImageOf(product.window);
+  const base::quantity::PassCount most =
+      base::quantity::PassesOf(product.samples_per_pixel);
+  return std::ranges::all_of(
+      passes.zones(), [image, most](const contract::film::ZoneCount& held) {
+        return image.first <= held.zone.first && held.zone.end <= image.end &&
+               held.passes <= most;
+      });
 }
 
 // The film that `product_frame` starts from when it is resumed: the
@@ -285,7 +300,7 @@ std::string HeldPasses(const checkpoint::CheckpointFrame& frame) {
     const checkpoint::CheckpointProduct& product = frame.products.at(index);
     held += std::format(
         "{}{} of the {} passes of {}", index == 0 ? "" : ", ",
-        product.ranges.passes(), product.samples_per_pixel,
+        checkpoint::LeastPassesOf(product), product.samples_per_pixel,
         product.file.empty() ? std::format("product {}", index) : product.file);
   }
   return held;
@@ -294,7 +309,7 @@ std::string HeldPasses(const checkpoint::CheckpointFrame& frame) {
 std::expected<void, Error> Resume(
     ProductFrameState& product_frame,
     std::shared_ptr<const checkpoint::CheckpointProduct> resumed) {
-  if (resumed->ranges.passes() == base::quantity::PassCount()) {
+  if (resumed->passes.IsEmpty()) {
     return {};
   }
   const contract::product::RenderProduct& product = product_frame.product;
@@ -309,10 +324,7 @@ std::expected<void, Error> Resume(
                  resumed->data_size == size &&
                  resumed->samples.size() == pixels &&
                  resumed->vars.size() == planes.size() &&
-                 (resumed->ranges.ranges().empty() ||
-                  resumed->ranges.ranges().back().end <=
-                      base::quantity::PassIndex() +
-                          base::quantity::PassesOf(product.samples_per_pixel));
+                 IsOfTheImage(resumed->passes, product);
   for (std::size_t index = 0; matches && index < planes.size(); ++index) {
     const checkpoint::CheckpointVar& var = resumed->vars.at(index);
     const contract::film::FilmPlane& plane = planes.at(index).plane;
@@ -343,27 +355,26 @@ base::quantity::PassCount PassesAsked(
 }
 
 void HandOut(ProductFrameState& product_frame,
-             std::optional<base::quantity::PassCount> to_pass) {
+             std::optional<base::quantity::PassCount> to_pass,
+             contract::metric::DeviceKind kind) {
   const base::quantity::PassCount end =
       PassesAsked(product_frame.product.samples_per_pixel, to_pass);
-  const contract::film::PassBatch until_end{
-      .first = base::quantity::PassIndex(),
-      .end = base::quantity::PassIndex() + end,
-  };
-  const contract::film::PassRanges asked({until_end});
-  const contract::film::PassRanges held = product_frame.resumed != nullptr
-                                              ? product_frame.resumed->ranges
-                                              : contract::film::PassRanges();
-  if (held.passes() >= end) {
-    product_frame.wanted = held.passes();
-    product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-        base::quantity::SamplesIn(end), asked);
-    return;
-  }
-  product_frame.wanted =
-      held.passes() + contract::film::Without(asked, held).passes();
+  product_frame.zone =
+      contract::product::WholeImageOf(product_frame.product.window);
+  // The ledger has one zone, the whole image, from which TakeZone cuts zones
+  // sized by rate, on CPU devices and on GPUs alike.
+  product_frame.first_zone = kind == contract::metric::DeviceKind::kCpu
+                                 ? contract::product::kCpuZoneImageTiles
+                                 : contract::product::kGpuZoneImageTiles;
+  const contract::film::ZonePasses held = product_frame.resumed != nullptr
+                                              ? product_frame.resumed->passes
+                                              : contract::film::ZonePasses();
+  // Each image tile ends with the passes it holds and those asked.
+  contract::film::ZonePasses ends_with(product_frame.zone, end);
+  ends_with.Add(contract::film::Without(held, ends_with));
+  product_frame.wanted = ends_with.In(product_frame.zone);
   product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
-      base::quantity::SamplesIn(end), held);
+      base::quantity::SamplesIn(end), std::span(&product_frame.zone, 1), held);
 }
 
 std::expected<void, Error> StartFilm(
@@ -378,7 +389,7 @@ std::expected<void, Error> StartFilm(
   product_frame.product_film = &product_films.at(index);
   auto started = product_frame.product_film->Start(product_frame.layout);
   if (started.has_value() && product_frame.resumed != nullptr) {
-    started = product_frame.product_film->Resume(product_frame.resumed->ranges,
+    started = product_frame.product_film->Resume(product_frame.resumed->passes,
                                                  ResumedFilmOf(product_frame));
   }
   if (!started.has_value()) {

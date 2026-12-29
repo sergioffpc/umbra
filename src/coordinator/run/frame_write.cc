@@ -196,7 +196,7 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
   contract::product::RenderedProduct rendered{
       .product = &product_frame.product,
       .vars = {},
-      .passes = product_frame.product_film->folded().passes(),
+      .passes = product_frame.FoldedPasses(),
   };
   for (std::size_t index = 0; index < product_frame.product.vars.size();
        ++index) {
@@ -238,7 +238,7 @@ std::expected<ProductReport, Error> WriteImage(ProductFrameState& product_frame,
           static_cast<std::uint64_t>(product_frame.product.window.width()) *
           static_cast<std::uint64_t>(product_frame.product.window.height())),
       .samples_per_pixel = product_frame.product.samples_per_pixel,
-      .passes = product_frame.product_film->folded().passes(),
+      .passes = product_frame.FoldedPasses(),
       .films = product_frame.product_film->films(),
       .denoise = std::nullopt,
       .write = {},
@@ -255,8 +255,7 @@ std::expected<ProductReport, Error> WriteImage(ProductFrameState& product_frame,
     report.denoise = *std::move(denoised);
   }
   product_frame.figures.folded = product_frame.product_film->folded();
-  product_frame.figures.passes_folded =
-      product_frame.product_film->folded().passes();
+  product_frame.figures.passes_folded = product_frame.FoldedPasses();
   product_frame.figures.films = product_frame.product_film->films();
   auto written = Write(product_frame, buffers, frame.time_code,
                        frame.time_codes_per_second);

@@ -98,6 +98,7 @@
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
@@ -612,11 +613,11 @@ Buffers Render(pipeline::Device& device, const Product& product,
       .samples_per_pixel = base::quantity::SampleCount(product.samples),
       .vars = vars,
   };
-  contract::pass::PassCounter passes(frame.samples_per_pixel);
+  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
   std::array<contract::film::HostFilm, 1> films;
   const auto rendered = device.Render(frame, passes, films.front(), log);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
-  EXPECT_EQ(passes.taken(), passes.count());
+  EXPECT_TRUE(passes.HasHandedOutEveryImageTile());
   const auto layout = contract::film::PlanFilm(frame);
   EXPECT_TRUE(layout.has_value());
   std::vector<float> counts(layout.has_value() ? layout->pixels.Value() : 0,
@@ -624,7 +625,9 @@ Buffers Render(pipeline::Device& device, const Product& product,
   EXPECT_EQ(contract::film::TakeFilms(
                 films, layout.value_or(contract::film::FilmLayout()),
                 {.counts = counts, .vars = vars}),
-            passes.count());
+            base::quantity::ImageTilePassTotal(
+                std::uint64_t{passes.count().Value()} *
+                contract::product::ImageTilesIn(frame.image.window).Value()));
   return buffers;
 }
 
@@ -726,9 +729,9 @@ TEST(GpuRenderTest, SamplesEveryKindOfLightAsTheCpuDevice) {
   EXPECT_GT(std::ranges::max(expected.color), 0.0F);
 }
 
-// A product of more pixels than a GPU's paths renders in waves. A pass
-// splits over two waves. The GPU's light matches the CPU's within the
-// agreement of the product's pixels.
+// A product of more pixels than a GPU's paths renders zone after zone: its
+// 4140 image tiles make 17 zones. The GPU's light matches the CPU's within
+// the agreement of the product's pixels.
 TEST(GpuRenderTest, RendersAProductLargerThanItsPaths) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -760,9 +763,10 @@ base::quantity::Bytes HeldBytes(pipeline::Device& device,
 }
 
 // A GPU's paths take the same memory whatever the product, and a render
-// allocates nothing once a product has rendered. A product renders twice,
-// and the device holds the same bytes after each. A larger product grows
-// only the device film, by the bytes of its pixels.
+// allocates nothing once a product has rendered, from one zone to the next.
+// A product renders twice, and the device holds the same bytes after each. A
+// larger product grows only the device film, by the bytes of its pixels, and
+// the table of its image tiles, by 24 bytes for each.
 TEST(GpuRenderTest, HoldsTheSameMemoryForProductsOfAnySize) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
@@ -786,9 +790,14 @@ TEST(GpuRenderTest, HoldsTheSameMemoryForProductsOfAnySize) {
   // The film's planes: the count, the depth, and three channels each of
   // the normal, the color and the albedo.
   constexpr std::size_t kFilmFloats = 11;
+  // The image tiles of 16 × 16 pixels: 69 × 60 of the large product, and
+  // 13 × 9 of the small one.
+  constexpr std::size_t kImageTileBytes = 24;
+  constexpr std::size_t kMoreImageTiles = (69 * 60) - (13 * 9);
   EXPECT_EQ(
       large_held - small_held,
-      base::quantity::BytesOf<float>(kFilmFloats * (large.pixels() - kPixels)));
+      base::quantity::BytesOf<float>(kFilmFloats * (large.pixels() - kPixels)) +
+          base::quantity::Bytes(kImageTileBytes * kMoreImageTiles));
 }
 
 // A GPU's kinds sum to its held bytes, so no buffer it holds goes unnamed.

@@ -17,9 +17,11 @@ This decision revises five others:
   Its limits hold between devices of one kind that differ in speed, and count
   image tiles where they counted passes.
 
-The choice of one kind of device for each run is built, and so is path
-guiding, with its learning phase and its small image on the display, on CPU
-and on GPU devices. The rest is decided and not built.
+Everything that this decision decides is built, on CPU and on GPU devices,
+except adaptive sampling (#233). That includes the choice of one kind of device for
+each run, the zones of image tiles that every device takes, the image tile
+order, and path guiding (#1417), with its learning phase and its small image on
+the display.
 
 Two words are kept apart here. An **image tile** is a square of pixels that a
 CPU thread renders. A **texture tile** is a block of texels that a texture
@@ -220,11 +222,11 @@ The numbers follow one of three paths. Code names them by an enum,
 | Value | Enumerator | The path | For |
 | --- | --- | --- | --- |
 | `hilbert`, the default | `kHilbert` | a Hilbert curve, which stays close to where it was | the fewest reads in most scenes |
-| `rows` | `kRows` | row after row, from the top | a landscape, whose textures lie in bands |
+| `scanline` | `kScanline` | row after row, from the top | a landscape, whose textures lie in bands |
 | `spiral` | `kSpiral` | from the center outwards | seeing the middle of the image first |
 
 ```text
- hilbert             rows                spiral
+ hilbert             scanline            spiral
   1  2 15 16          1  2  3  4          7  8  9 10
   4  3 14 13          5  6  7  8          6  1  2 11
   5  8  9 12          9 10 11 12          5  4  3 12

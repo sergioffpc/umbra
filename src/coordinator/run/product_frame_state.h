@@ -30,6 +30,7 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <map>
@@ -46,10 +47,12 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -73,6 +76,14 @@ struct ProductFrameState {
   // Where each pass of the product is: not handed out yet, held by a
   // render node, returned, or folded. HandOut makes it.
   std::unique_ptr<contract::pass::PassLedger> ledger;
+  // The zone of the whole image of the product's window
+  // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
+  contract::product::Zone zone;
+  // The image tiles of the first zone that a render node with no rate yet
+  // gets (FramePasses::TakeZone): kCpuZoneImageTiles in a run on CPU devices,
+  // and kGpuZoneImageTiles in a run on GPUs, whose wave a zone of that size
+  // fills with 16 of its passes. HandOut sets it.
+  base::quantity::ImageTileCount first_zone;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
   contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;
@@ -84,21 +95,21 @@ struct ProductFrameState {
   base::quantity::PassCount wanted;
   // What has been folded, with the product's file, frame and index.
   ProductFrameFigures figures;
-  // The passes of the partial film that is arriving, from its header. Only
-  // one film of a product arrives at a time (ProductFilm).
-  contract::film::PassRanges arriving;
+  // The passes of the partial film that is arriving, in each zone, from its
+  // header. Only one film of a product arrives at a time (ProductFilm).
+  contract::film::ZonePasses arriving;
   // When the coordinator node let the last film come (kFilmSend), on its clock,
   // and how long the chunks of that film have taken to fold so far. The cost of
   // the film comes from both (include/umbra/coordinator/run/film_interval.h).
   std::chrono::steady_clock::time_point granted;
   std::chrono::duration<double> folding{0.0};
-  // Whether every render node was sent the empty block that ends the product.
+  // Whether every render node was sent the empty zone that ends the product.
   // By then, every pass is folded.
   enum class Told : std::uint8_t { kNo, kYes };
   Told ended = Told::kNo;
   // From when on the next rate of each render node on the product is measured,
-  // by the number of the render node. It is the time of its first block, and
-  // then of its last film folded. A render node that got no block has no entry.
+  // by the number of the render node. It is the time of its first zone, and
+  // then of its last film folded. A render node that got no zone has no entry.
   std::map<base::identity::RenderNodeId, std::chrono::steady_clock::time_point>
       since;
   // The phase that shows the line "Rendering <file>", and the progress that
@@ -106,9 +117,37 @@ struct ProductFrameState {
   std::unique_ptr<base::diagnostic::ProgressPhase> phase;
   ProductProgress progress;
 
+  // The fewest passes that a pixel of the product film holds; 0 before the
+  // film starts, or while a pixel holds none.
+  [[nodiscard]] base::quantity::PassCount FoldedPasses() const {
+    return product_film != nullptr ? product_film->folded().In(zone)
+                                   : base::quantity::PassCount();
+  }
+
+  // `passes` as passes of the whole image: its passes of image tiles over the
+  // image tiles of the image. A pass of half the image is half a pass.
+  // NOLINTNEXTLINE(custom-umbra-unit-return): rates divide its fraction.
+  [[nodiscard]] double ImagePassesOf(
+      const contract::film::ZonePasses& passes) const {
+    const base::quantity::ImageTileCount tiles = zone.size();
+    return tiles == base::quantity::ImageTileCount()
+               ? 0.0
+               : static_cast<double>(
+                     contract::film::ImageTilePasses(passes).Value()) /
+                     static_cast<double>(tiles.Value());
+  }
+
+  // ImagePassesOf `passes`, rounded to whole passes, as the figures of a frame
+  // count them.
+  [[nodiscard]] base::quantity::PassTotal RoundedPassesOf(
+      const contract::film::ZonePasses& passes) const {
+    return base::quantity::PassTotal(
+        static_cast<std::uint64_t>(std::llround(ImagePassesOf(passes))));
+  }
+
   // Whether every pass that this run renders of the product is folded.
   [[nodiscard]] bool IsDone() const {
-    return product_film != nullptr && product_film->folded().passes() >= wanted;
+    return product_film != nullptr && FoldedPasses() >= wanted;
   }
 
   // Whether the product is finished once IsDone: no pass of it is left for
@@ -161,18 +200,26 @@ std::expected<void, base::core::Error> Resume(
     base::quantity::SampleCount samples_per_pixel,
     std::optional<base::quantity::PassCount> to_pass);
 
-// Decides which passes the run renders of `product_frame`, and makes the ledger
-// that hands them out. Call it after Resume. The run renders the passes that
-// the checkpoint lacks. With `to_pass`, it renders none from that pass on, and
-// none at all when the checkpoint holds that many already. For example, a
-// product has 1024 passes, and its checkpoint holds [0, 64):
+// Decides which passes the run renders of `product_frame`, and makes the
+// ledger that hands them out. Call it after Resume. The zones are those of a
+// run on devices of `kind` (ProductFrameState::zones). The run
+// renders the passes that the checkpoint lacks, image tile by image tile. With
+// `to_pass`, it renders none from that pass on, and none at all in an image
+// tile that holds that many already. For example, a product has 1024 passes,
+// and its checkpoint holds [0, 64) of each image tile:
 //
 //   to_pass    renders       holds in the end
 //   none       [64, 1024)    1024 passes
 //   256        [64, 256)     256 passes
 //   32         nothing       64 passes
+//
+// A checkpoint of a run suspended mid-frame may hold [0, 1024) of its first
+// image tiles, [0, 48) of the next, and nothing of the rest. Without
+// `to_pass`, the run renders [48, 1024) of the second ones, and every pass of
+// the others.
 void HandOut(ProductFrameState& product_frame,
-             std::optional<base::quantity::PassCount> to_pass);
+             std::optional<base::quantity::PassCount> to_pass,
+             contract::metric::DeviceKind kind);
 
 // Starts the product film of `product_frame`: the one of its product among
 // `product_films`, which nothing else reads. It holds the passes of the

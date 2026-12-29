@@ -17,6 +17,8 @@
 
 #include "umbra/contract/product/settings_products.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -30,6 +32,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/product/render_vars.h"
@@ -279,6 +282,29 @@ std::expected<SettingsProducts, Error> ProductsOf(
     converted.products.push_back(std::move(*one));
   }
   return converted;
+}
+
+std::expected<ImageTileOrder, base::core::Error> ImageTileOrderOf(
+    const AuthoredText& authored, std::string_view settings_path) {
+  if (authored.authored == TextAuthored::kNo) {
+    return ImageTileOrder::kHilbert;
+  }
+  constexpr std::array kOrders{
+      ImageTileOrder::kHilbert,
+      ImageTileOrder::kScanline,
+      ImageTileOrder::kSpiral,
+  };
+  const auto* const named =
+      std::ranges::find_if(kOrders, [&authored](ImageTileOrder order) {
+        return authored.text == ImageTileOrderLabel(order);
+      });
+  if (authored.authored == TextAuthored::kText && named != kOrders.end()) {
+    return *named;
+  }
+  return std::unexpected(base::core::Error(
+      base::core::ErrorCode::kInvalidArgument,
+      std::format("render settings {}: {} must be hilbert, scanline or spiral",
+                  settings_path, kImageTileOrderName)));
 }
 
 }  // namespace umbra::contract::product

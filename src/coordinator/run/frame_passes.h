@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The passes of one frame on the coordinator node: from the block that hands a
+// The passes of one frame on the coordinator node: from the zone that hands a
 // pass out until the film that brings it back is folded.
-// include/umbra/coordinator/run/coordinator_node.h explains blocks, films and
+// include/umbra/coordinator/run/coordinator_node.h explains zones, films and
 // losses. This file does the work.
 //
 // What this file answers, by the message that asks:
 //
 //   the render node sends      the coordinator node
-//   kBlockRequest              hands out a block, or keeps the request
+//   kZoneRequest              hands out a zone, or keeps the request
 //   kFilmReady                 grants the film, or lets it wait
 //   kFilmHeader, kFilmChunk    folds the film
 //   kPassesLost                takes back the passes that a GPU lost
@@ -17,7 +17,7 @@
 //
 // What waits, and for what:
 //
-// - A block request waits when the frame has no pass to hand out. It is
+// - A zone request waits when the frame has no pass to hand out. It is
 //   answered when passes come back. If none do, the request is dropped with the
 //   frame, and the render node asks anew in the next one.
 // - A film waits in two cases. Another film of the product may be arriving,
@@ -59,6 +59,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/pass/zone_feed.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/network/protocol/protocol.h"
@@ -79,7 +80,7 @@ class FramePasses {
   // - the render nodes of `members` render them;
   // - each product film comes from `product_films` once `previous`, the write
   //   of the frame before, frees it;
-  // - `pace` sizes the blocks;
+  // - `pace` sizes the zones;
   // - `control`, if any, stops the hand-out when the run is asked to stop;
   // - `display`, if any, shows the films;
   // - `measures` receives what the coordinator node measures of the frame.
@@ -130,13 +131,13 @@ class FramePasses {
   [[nodiscard]] std::expected<base::quantity::PassTotal, Fault> ReturnLost(
       const Member& member, std::span<const std::byte> payload);
 
-  // Answers the block request of `member` (Serve). A request for another frame
+  // Answers the zone request of `member` (Serve). A request for another frame
   // gets no answer. Fails when the request does not decode.
   [[nodiscard]] std::expected<void, Fault> Answer(
       Member& member, std::span<const std::byte> payload);
 
-  // Answers the block requests that waited, in the order in which they came.
-  // One that still gets no block waits on.
+  // Answers the zone requests that waited, in the order in which they came.
+  // One that still gets no zone waits on.
   void AnswerWaitingRequests();
 
   // Handles kFilmReady: `member` has a film to send. Grants it, or lets it
@@ -184,10 +185,10 @@ class FramePasses {
   // Whether the run has been asked to stop: to suspend, or to cancel.
   [[nodiscard]] bool IsStopping() const;
 
-  // Forgets the block requests that wait, as the run starts to suspend.
+  // Forgets the zone requests that wait, as the run starts to suspend.
   void DropWaitingRequests() { waiting_requests_.clear(); }
 
-  // Holds every block request from now on, until Release: a guided frame's
+  // Holds every zone request from now on, until Release: a guided frame's
   // passes go out only once the render nodes have the field to render with
   // (include/umbra/contract/pass/learning.h).
   // The products' progress lines wait meanwhile, so that their times leave
@@ -213,9 +214,9 @@ class FramePasses {
   // product film is still not free waits on.
   void AnswerWaiting();
 
-  // Answers a block request of `member`:
+  // Answers a zone request of `member`:
   // 1. Tells it which products have ended, if it does not know (TellEnded).
-  // 2. Hands it a block of the first product that has passes to hand out.
+  // 2. Hands it a zone of the first product that has passes to hand out.
   // 3. When no product has any, keeps the request.
   // A product whose passes are all handed out, and not all folded, holds nobody
   // up. The devices go on to the next product, and come back if passes of this
@@ -223,38 +224,76 @@ class FramePasses {
   void Serve(Member& member);
 
   // Tells `member` of each product that has ended without its knowing. That
-  // happens when it joined, or began the frame, after the empty block went out.
+  // happens when it joined, or began the frame, after the empty zone went out.
   void TellEnded(Member& member);
 
-  // Hands `member` a block of the first product with passes to hand out.
+  // Hands `member` a zone of the first product with passes to hand out.
   // Returns that product frame, or null when there is none.
-  ProductFrameState* UMBRA_NULLABLE HandBlock(Member& member);
+  ProductFrameState* UMBRA_NULLABLE HandZone(Member& member);
 
-  // Sends `member` an empty block of `product_frame`'s product, which ends the
+  // Sends `member` an empty zone of `product_frame`'s product, which ends the
   // product on the render node.
   void SendEnd(Member& member, const ProductFrameState& product_frame);
 
-  // How many passes a block of `product_frame`'s product holds for `member`: as
-  // many as it renders in one film interval T at its rate r.
-  //
-  //   passes = max(1, ⌊r · T⌋)
-  //
-  // ⌊ ⌋ rounds down. For example, 8 passes per second with T = 4 s give 32.
-  // Without a rate, the block holds one pass for each device with room for the
-  // frame, or for each device when the render node has not committed the frame.
-  // The ledger gives fewer when fewer are left.
-  [[nodiscard]] base::quantity::PassCount BlockSize(
-      const Member& member, const ProductFrameState& product_frame) const;
+  // The next zone of `product_frame`'s product for `member`, with every pass
+  // left of its image tiles, on CPU devices and on GPUs alike. The zone holds
+  // the passes of image tiles of ZoneWork, at least one image tile. Empty when
+  // no pass is left, or when ZoneWork gives none.
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
+      const Member& member, ProductFrameState& product_frame);
 
-  // Sends `member` the block `passes` of `product_frame`'s product, with the
-  // render node's T. The rate of the first film counts from the first block.
+  // How much work, in passes of image tiles, the next zone of
+  // `product_frame`'s product holds for `member`, whose image tiles hold
+  // `passes` passes each. The zone keeps the render node busy about one film
+  // interval T at its rate r, which counts passes of the whole image. So it
+  // holds r · T passes of the whole image, as passes of image tiles:
+  //
+  //   by T = r · T · I
+  //
+  // with I the image tiles of the image. While other render nodes R take part
+  // in the frame, the zone is also at most half of the render node's share of
+  // the passes of image tiles left, L:
+  //
+  //   share = L · r / (2 · (r + R))
+  //
+  // R adds up the other render nodes' rates. Until each of them has a rate,
+  // the share is L / (2 · N), with N the render nodes. The share shrinks the
+  // zones towards the end of the product, where the time of an image tile is
+  // the roughest guess: one of sky is fast, and one of foliage slow. Halving
+  // the share, as factoring does (include/umbra/contract/pass/zone_size.h),
+  // leaves a render node that guessed too low the time to catch up.
+  //
+  // A render node whose share is less than one image tile gets none, unless
+  // it is the fastest: the faster ones render the last image tiles. Its
+  // request waits, and ZoneWork gives nothing. A render node without a rate
+  // gets the image tiles of the product's first zone
+  // (ProductFrameState::first_zone).
+  [[nodiscard]] std::optional<base::quantity::ImageTilePassTotal> ZoneWork(
+      const Member& member, const ProductFrameState& product_frame,
+      base::quantity::PassCount passes) const;
+
+  // The render nodes other than `member` that render the frame, and their
+  // rates on `product`, in passes of the whole image per second.
+  struct OtherRates {
+    // The render nodes, and those of them with a rate.
+    base::quantity::RenderNodeCount count;
+    base::quantity::RenderNodeCount rated;
+    // Their rates added up, and the largest.
+    double together = 0.0;
+    double fastest = 0.0;
+  };
+  [[nodiscard]] OtherRates OtherRatesOf(
+      const Member& member, base::quantity::ProductIndex product) const;
+
+  // Sends `member` the zone `taken` of `product_frame`'s product, with the
+  // render node's T. The rate of the first film counts from the first zone.
   void Hand(Member& member, ProductFrameState& product_frame,
-            contract::film::PassBatch passes);
+            const contract::pass::TakenZone& taken);
 
   // Ends `product_frame`'s product, of which every pass is folded. Sends every
-  // render node an empty block of it, and answers the requests that wait. A
+  // render node an empty zone of it, and answers the requests that wait. A
   // render node that has not committed the frame has no feed for the product
-  // yet, and may drop the block. So Serve tells it again when it asks.
+  // yet, and may drop the zone. So Serve tells it again when it asks.
   void End(ProductFrameState& product_frame);
 
   // The state of the product frame `product`. Fails when `product` is not
@@ -281,10 +320,11 @@ class FramePasses {
   // 2. The rate of `member` and the cost of the film are measured.
   // 3. The progress and the display move on.
   // 4. The next film that waits is granted.
-  // 5. The product ends when every pass of it is folded.
+  // 5. The product ends when every pass of it is folded. Otherwise the
+  //    requests that wait are served again: the film may free passes that a
+  //    device lost.
   void Folded(Member& member, ProductFrameState& into,
-              network::protocol::ProductFrame product,
-              base::quantity::PassCount before);
+              network::protocol::ProductFrame product);
 
   // Shows the progress line of `product_frame`, and its image on the display,
   // if there is one.
@@ -319,10 +359,10 @@ class FramePasses {
   // The films that wait for the write of the frame before, in the order in
   // which they came.
   std::vector<WaitingFilm> waiting_;
-  // The render nodes whose block request waits, by their ids, in the order
+  // The render nodes whose zone request waits, by their ids, in the order
   // they asked.
   std::vector<base::identity::RenderNodeId> waiting_requests_;
-  // Whether the block requests are held (Hold).
+  // Whether the zone requests are held (Hold).
   enum class Held : std::uint8_t { kNo, kYes };
   Held held_ = Held::kNo;
   // Which render nodes know of which products' ends, as pairs of the render

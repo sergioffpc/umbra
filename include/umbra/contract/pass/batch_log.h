@@ -3,7 +3,8 @@
 //
 // What one device did for one render product: how many batches of sample passes
 // it rendered, and how its time went.
-// include/umbra/contract/pass/pass_counter.h says what passes and batches are.
+// include/umbra/contract/pass/image_tile_counter.h says what passes and batches
+// are.
 //
 // What it is for. When a render is slow, the user wants to know which device
 // was slow, and whether it rendered or waited. So the device writes a log, in
@@ -61,14 +62,14 @@ struct BatchRecord {
 // cases.
 //
 // The memory. The device allocates the records itself, before its first batch,
-// as PassCounter::ForEachBatch starts. That is on the thread that drives the
+// as it starts the product. That is on the thread that drives the
 // device. On a CPU device, this thread runs on the cores of the device's NUMA
 // node, so the records lie in that node's memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
-// The cost. Recording a batch is a few additions and one store. The loop reads
-// the clock for each batch anyway, to size the next one
-// (include/umbra/contract/pass/batch_size.h).
+// The cost. Recording a batch is a few additions and one store. The device
+// reads the clock for each batch anyway, to size its next zone
+// (include/umbra/contract/pass/zone_size.h).
 class BatchLog {
  public:
   // A log that keeps no record, only its counts.
@@ -106,7 +107,7 @@ class BatchLog {
   }
 
   // Adds `wait` to the time the device waited for passes while its feed had
-  // none for it (PassFeed::TakeOrIdle, PassFeed::AwaitChange). When
+  // none for it (PassFeed::TakeZone, PassFeed::AwaitChange). When
   // CountWaitsIn gave a WaitClock, the wait ends there too.
   void Waited(std::chrono::steady_clock::duration wait) {
     waited_ += wait;
@@ -161,7 +162,7 @@ class BatchLog {
   }
 
   // The time the device waited for passes of the product. On a render node,
-  // the device waits for blocks from the coordinator node, or for the product's
+  // the device waits for zones from the coordinator node, or for the product's
   // end. None on a counter of its own, which never waits.
   [[nodiscard]] std::chrono::steady_clock::duration waited() const {
     return waited_;

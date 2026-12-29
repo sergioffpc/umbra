@@ -209,7 +209,7 @@ namespace umbra::device::gpu::backend {
 // (paths.h). Each is a ray generation program of wavefront.cu, and a launch
 // runs one of them.
 enum class Stage : std::uint8_t {
-  // Starts the next wave of the batch, a million paths or fewer, in one
+  // Starts the next wave of the step, a million paths or fewer, in one
   // thread.
   kWave,
   // Casts each path's camera ray.

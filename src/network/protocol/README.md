@@ -18,11 +18,11 @@ is handed, and sends back the image in parts
 
 ## The way of a message
 
-1. One end fills a struct, such as `PassBlock`, and calls `Send`.
+1. One end fills a struct, such as `HandedZone`, and calls `Send`.
 2. `WireWriter` writes the members one after another, each at a fixed size.
 3. `transport` sends the bytes, with the message's kind and length before them.
 4. The other end receives the kind and the bytes, and calls the reader of that
-   kind, such as `ReadBlock`.
+   kind, such as `ReadHandedZone`.
 5. `WireReader` reads the members in the same order. A message that is cut
    short, has bytes left over, or holds a value that makes no sense is refused.
 
@@ -50,9 +50,12 @@ Public headers (`include/umbra/network/protocol/`):
     with its devices and its stage identity (`kReady`), and the acceptance or
     the refusal.
   - The messages of a frame: the frame's announcement, each device's commit, the
-    requests and the blocks of passes, and the partial films with their grants.
-    A render node also says which passes a failed GPU lost (`kPassesLost`), so
-    that the coordinator node hands them out again.
+    requests and the zones that answer them (`kZoneRequest`, `kZone`), and
+    the partial films with their grants. A zone goes as its first and end image
+    tile and its count of passes, and an empty zone says that the product frame
+    has no pass left to hand out. A render node also says how many passes a
+    failed GPU lost in each zone (`kPassesLost`), so that the coordinator node
+    hands them out again.
   - A render node's heartbeat, which also carries its progress, its devices'
     live figures and its waits for files
     ([ADR 0077](../../../docs/adr/0077-a-hello-names-the-render-nodes-host.md)).
@@ -99,6 +102,6 @@ Private headers (`src/network/protocol/`):
 - `figures_wire.h`: writes and reads the figures of a frame, for the two
   messages that carry them.
 - `message_wire.h`: what the readers of every message share: reading a payload
-  whole, and writing a product frame and pass ranges.
+  whole, and writing a product frame and zone passes.
 
 The tests are in `tests/network/protocol/`.

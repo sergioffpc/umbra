@@ -32,6 +32,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/hints.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
@@ -59,6 +60,10 @@ struct StageRead {
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.
   contract::provenance::StageIdentity identity;
+  // The path along which the devices number the image tiles of every product,
+  // from the settings' umbra:imageTileOrder at the run's first frame.
+  contract::product::ImageTileOrder image_tile_order =
+      contract::product::ImageTileOrder::kHilbert;
 };
 
 // The report of a frame that is not made yet, with what it needs: what is known
@@ -353,7 +358,7 @@ class Run {
   // The product film of each product, by product index, reserved for the
   // run.
   std::vector<contract::film::ProductFilm> product_films_;
-  // What sizes the blocks, from frame to frame.
+  // What sizes the zones, from frame to frame.
   Pace pace_;
   // What is left to do of each frame, and the checkpoints to go on from.
   RunStartAt from_;

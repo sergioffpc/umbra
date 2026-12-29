@@ -314,6 +314,20 @@ The scene says what to render in prims of the types that OpenUSD's
   straight by its lights gains little from guiding, and a scene whose light
   comes in through a gap gains much (see
   [Path guiding](#path-guiding)).
+- **`umbra:imageTileOrder`**: the order in which a CPU device renders the
+  image. It cuts the image into squares of 16 × 16 pixels, the image tiles,
+  and numbers them along a path. umbra reads it on the render settings, as a
+  token or a string:
+
+  | Value | The path | For |
+  | --- | --- | --- |
+  | `hilbert`, the default | a Hilbert curve, which goes from each image tile to one beside it | the fewest texture reads in most scenes |
+  | `scanline` | row after row, from the top | a landscape, whose textures lie in bands |
+  | `spiral` | from the middle outwards | seeing the middle of the image first |
+
+  The image is the same with each order. Only the time changes. umbra refuses
+  any other value before anything renders, and names the prim and the three
+  values.
 
 What umbra renders:
 
@@ -636,7 +650,8 @@ For each frame that has more passes than that, the run writes two things:
 1. its checkpoint, from which the frame goes on (see
    [Suspending and cancelling a render](#suspending-and-cancelling-a-render));
 2. its images, with the names of the final ones, denoised as those are. The
-   header of each image says how many passes it holds, in `umbra:passes`.
+   header of each image says how many passes it holds, in `umbra:passes`: the
+   fewest passes that any of its pixels holds.
 
 The pass is counted from the first pass of the frame. So `--to-pass=256` after
 `--to-pass=64` renders 192 more. A frame that is far enough already renders
@@ -1401,9 +1416,10 @@ holds:
   the product, its file, and the var;
 - `umbra:resolution`: the size of the product's image;
 - `umbra:samplesPerPixel`: the samples per pixel that the product asks for;
-- `umbra:passes`: the number of passes rendered;
-- `umbra:passRanges`: which passes. `[0,36) [40,52)` means the passes 0 to 35
-  and 40 to 51, which are 48 passes;
+- `umbra:passes`: the fewest passes that a pixel holds;
+- `umbra:zonePasses`: how many passes each zone holds, one line for each zone,
+  a run of image tiles numbered as the image tile order numbers them.
+  `0 510: 48` means the first 48 passes of the image tiles 0 to 509;
 - `umbra:value`, on a part that holds light, such as `color`'s. It says
   `CIE XYZ`: the part's R, G and B channels then hold the three numbers of
   CIE XYZ, a standard way to write a color, and not red, green and blue.

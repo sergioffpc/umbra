@@ -7,8 +7,8 @@ umbra_add_module(
   film_carry.cc
   film_layout.cc
   host_film.cc
-  pass_ranges.cc
   product_film.cc
+  zone_passes.cc
   DEPENDS
   base::core
   base::identity

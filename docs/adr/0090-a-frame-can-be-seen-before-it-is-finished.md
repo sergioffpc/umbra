@@ -53,7 +53,11 @@ see. The two are independent, so a frame may have both.
   product, from the same scene, with fewer passes. It goes through the same
   steps, denoising included. So everything that reads the images of a run finds
   it. The checkpoint beside it is what tells it from a final image, and its
-  header holds the number of its passes (`umbra:passes`).
+  header holds the number of its passes (`umbra:passes`). The pixels of an
+  image may hold different numbers of passes, since a zone of image tiles
+  holds passes of its own (ADR 0088). `umbra:passes` is then the smallest
+  number of passes that any pixel holds, 0 when a pixel holds none. An image
+  is written as soon as one pixel holds a sample.
 - **The checkpoint is always written before an unfinished image.** So a crash
   between the two never leaves an unfinished frame that looks finished.
 - **An image is written at three moments only**: when the frame is finished,

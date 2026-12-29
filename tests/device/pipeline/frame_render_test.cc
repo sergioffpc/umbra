@@ -3,14 +3,14 @@
 //
 // Tests of FramePipeline, which renders every product of a frame on every
 // device at once (include/umbra/device/pipeline/frame_render.h). Each device
-// goes on to the next product as soon as it finds no pass left in its own. So
-// the devices spread over the products, and the tests check that nothing is
-// lost or counted twice on the way.
+// goes on to the next product as soon as it finds no image tile left in its
+// own. So the devices spread over the products, and the tests check that
+// nothing is lost or counted twice on the way.
 //
-// The main property is that every pass of every product reaches the product's
-// films exactly once, whichever device renders it. So each image is the mean of
-// all its samples, as if every device had stayed on one product. The other
-// properties:
+// The main property is that every image tile of every product reaches the
+// product's films exactly once, whichever device renders it. So each image is
+// the mean of all its samples, as if every device had stayed on one product.
+// The other properties:
 //
 // 1. A device goes on while another device still renders the product before. So
 //    the tail of a product leaves no device idle.
@@ -21,27 +21,29 @@
 // 6. A device that fails halts the render. The pipeline starts no product that
 //    no device has started.
 // 7. A GPU that fails as it renders sits out the rest of the run instead, while
-//    another device is left. Its passes go back to its feed, and the other
+//    another device is left. Its image tiles go back to its feed, and the other
 //    devices render them.
 // 8. The process's wait sampler runs its thread while the pipeline lives.
 //
-// How a test sees which passes were merged. The devices here render no image.
-// Pass s of a product writes the number s into the film's one value. So a film
-// holds the mean of the pass numbers that its device rendered. When each of the
-// passes 0 to n − 1 is merged once, the merged value is the mean of those
-// numbers. For 7 passes, it is (0 + 1 + 2 + 3 + 4 + 5 + 6) / 7 = 3. For n
-// passes:
+// How a test sees which image tiles were merged. A product here is a row of n
+// image tiles, each of one pass. The devices render no image. Image tile s of a
+// product writes the number s into the film's one value. So a film holds the
+// mean of the numbers of the image tiles that its device rendered. When each of
+// the image tiles 0 to n − 1 is merged once, the merged value is the mean of
+// those numbers. For 7 image tiles, it is (0 + 1 + 2 + 3 + 4 + 5 + 6) / 7 = 3.
+// For n image tiles:
 //
 //   (0 + 1 + … + (n − 1)) / n = (n − 1) / 2
 //
-// A missing or doubled pass usually moves that mean. The tests also compare the
-// ranges of the passes merged, and their number, which catch any such pass.
+// A missing or doubled image tile usually moves that mean. The tests also
+// compare the zones of the image tiles merged, and their number, which catch
+// any such image tile.
 //
 // A test that needs the threads in one order makes a device wait for a Signal
 // inside its render or its commit.
 //
-// A range of passes is written [first, end), where `end` is the pass after the
-// last.
+// A zone of image tiles is written [first, end), where `end` is the image tile
+// after the last.
 
 #include "umbra/device/pipeline/frame_render.h"
 
@@ -77,25 +79,43 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/pass_ranges.h"
-#include "umbra/contract/pass/batch_size.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/prim/change_set.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::device::pipeline {
 namespace {
 
-using base::quantity::PassCount;
+using base::quantity::ImageTileCount;
+using base::quantity::ImageTileIndex;
+using base::quantity::ImageTilePassTotal;
 using base::quantity::PassIndex;
 using base::quantity::SampleCount;
 
-// The batch of the passes from `first` up to, and not including, `end`.
-[[maybe_unused]] contract::film::PassBatch Passes(std::uint32_t first,
-                                                  std::uint32_t end) {
-  return {.first = PassIndex(first), .end = PassIndex(end)};
+// The one pass of every image tile of the tests.
+constexpr contract::film::PassBatch kOnePass{.first = PassIndex(0),
+                                             .end = PassIndex(1)};
+
+// The image tiles from `first` up to, and not including, `end`.
+contract::product::Zone TilesOf(std::uint32_t first, std::uint32_t end) {
+  return {.first = ImageTileIndex(first), .end = ImageTileIndex(end)};
+}
+
+// The image tiles from `first` up to, and not including, `end`, with their
+// one pass, as a zone that a feed hands out.
+contract::pass::TakenZone ZoneOf(std::uint32_t first, std::uint32_t end) {
+  return {.zone = TilesOf(first, end), .passes = kOnePass};
+}
+
+// The image tiles from `first` up to, and not including, `end`, with their
+// one pass, as the passes that a film holds.
+contract::film::ZonePasses ZonePassesOf(std::uint32_t first,
+                                        std::uint32_t end) {
+  return contract::film::ZonePasses(TilesOf(first, end), kOnePass.size());
 }
 
 using ::umbra::base::core::Error;
@@ -106,7 +126,7 @@ using ::umbra::base::core::ErrorCode;
 // render fails rather than hangs.
 constexpr std::chrono::seconds kPatience{10};
 
-// A batch's first pass and end, in a form a test can compare.
+// A zone's first image tile and end, in a form a test can compare.
 using Range = std::pair<std::uint32_t, std::uint32_t>;
 
 // A flag one thread raises and another waits for.
@@ -138,10 +158,10 @@ class Signal {
   State state_ = State::kLowered;
 };
 
-// What a device's render calls after each batch. It gets the batch and the
+// What a device's render calls after each zone. It gets the zone and the
 // product's frame parameters, which tell the products apart.
-using BatchHook = std::function<void(const contract::product::FrameParameters&,
-                                     contract::film::PassBatch)>;
+using ZoneHook = std::function<void(const contract::product::FrameParameters&,
+                                    const contract::pass::TakenZone&)>;
 
 // Returns the layout of the device films: one pixel, its count, then its
 // one value.
@@ -155,17 +175,23 @@ contract::film::FilmLayout OnePixel() {
   return layout;
 }
 
-// A device that renders each pass s as the value s, into a film of one value.
-// It renders in batches of a fixed size. It can call a hook as each render
-// starts, and after each batch. It can fail in two ways:
-// - before it takes a pass, on the product given to Fail;
-// - as it renders, as a GPU does, after the number of batches given to
-//   FailAfter. It then tells its counter every pass it took, since it writes
-//   its film only after its last batch.
+// A device that does nothing before it waits for its feed.
+class NoIdle final : public contract::pass::FeedIdle {
+ public:
+  void BeforeWait() override {}
+};
+
+// A device that renders each image tile s as the value s, into a film of one
+// value. It takes zones of a fixed number of image tiles. It can call a hook as
+// each render starts, and after each zone. It can fail in two ways:
+// - before it takes an image tile, on the product given to Fail;
+// - as it renders, as a GPU does, after the number of zones given to
+//   FailAfter. It then tells its counter every image tile it took, since it
+//   writes its film only after its last zone.
 class PassDevice final : public Device {
  public:
-  PassDevice(std::string name, std::uint32_t batch)
-      : name_(std::move(name)), batch_(batch) {}
+  PassDevice(std::string name, std::uint32_t zone)
+      : name_(std::move(name)), zone_(zone) {}
 
   [[nodiscard]] std::string_view name() const UMBRA_LIFETIMEBOUND override {
     return name_;
@@ -190,7 +216,7 @@ class PassDevice final : public Device {
 
   [[nodiscard]] std::expected<void, Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override {
     calls_.emplace_back("render");
     if (before_ != nullptr) {
@@ -199,43 +225,44 @@ class PassDevice final : public Device {
     if (&frame == fails_) {
       return std::unexpected(Error(ErrorCode::kInternal, "out of memory"));
     }
-    contract::film::PassRanges held;
-    contract::film::PassBatch failing{};
+    const contract::product::Zone image =
+        contract::product::WholeImageOf(frame.image.window);
+    const contract::pass::ZoneLimit limit{.image_tiles = ImageTileCount(zone_)};
+    NoIdle idle;
+    contract::film::ZonePasses held;
     double sum = 0.0;
-    auto rendered = passes.ForEachBatch(
-        contract::pass::BatchSize::Fixed(PassCount(batch_)), batches,
-        [&](contract::film::PassBatch batch) -> std::expected<void, Error> {
-          if (fails_after_.has_value() &&
-              held.passes() >= PassCount(*fails_after_ * batch_)) {
-            failing = batch;
-            return std::unexpected(
-                failure_ == ErrorCode::kResourceExhausted
-                    ? Error(failure_, "out of memory")
-                    : Error(failure_, "an illegal memory access"));
-          }
-          held.Add(batch);
-          for (std::uint32_t pass = batch.first.Value();
-               pass < batch.end.Value(); ++pass) {
-            sum += pass;
-          }
-          if (after_ != nullptr) {
-            after_(frame, batch);
-          }
-          return {};
-        });
-    if (!rendered.has_value()) {
-      contract::film::LostPasses lost{.ranges = held,
-                                      .finished = held.passes()};
-      lost.ranges.Add(failing);
-      passes.Lose(lost);
-      return rendered;
+    for (contract::pass::TakenZone zone = passes.TakeZone(image, limit, idle);
+         !zone.IsEmpty(); zone = passes.TakeZone(image, limit, idle)) {
+      const ImageTilePassTotal rendered = ImageTilePasses(held);
+      if (fails_after_.has_value() &&
+          rendered >=
+              ImageTilePassTotal(std::uint64_t{*fails_after_} * zone_)) {
+        contract::film::ZonePasses taken = held;
+        taken.Add(zone.zone, zone.passes.size());
+        passes.Lose({.passes = taken, .finished = rendered});
+        return std::unexpected(
+            failure_ == ErrorCode::kResourceExhausted
+                ? Error(failure_, "out of memory")
+                : Error(failure_, "an illegal memory access"));
+      }
+      held.Add(zone.zone, zone.passes.size());
+      batches.Record({.first = zone.passes.first,
+                      .passes = zone.passes.size(),
+                      .time = {}});
+      for (ImageTileIndex tile = zone.zone.first; tile < zone.zone.end;
+           ++tile) {
+        sum += tile.Value();
+      }
+      if (after_ != nullptr) {
+        after_(frame, zone);
+      }
     }
-    if (held.passes() == PassCount(0)) {
-      return rendered;
+    const ImageTilePassTotal rendered = ImageTilePasses(held);
+    if (rendered == ImageTilePassTotal()) {
+      return {};
     }
-    const auto mean =
-        static_cast<float>(sum / static_cast<double>(held.passes().Value()));
-    const auto count = static_cast<float>(held.passes().Value());
+    const auto count = static_cast<float>(rendered.Value());
+    const auto mean = static_cast<float>(sum / static_cast<double>(count));
     return film.Write(OnePixel(), held, [count, mean](std::span<float> into) {
       into.front() = count;
       into.back() = mean;
@@ -247,10 +274,10 @@ class PassDevice final : public Device {
   // device's thread makes them, so the test reads them once the frame is
   // finished.
   [[nodiscard]] const std::vector<std::string>& calls() const { return calls_; }
-  // Calls `hook` as each render starts, with an empty batch.
-  void BeforeEachRender(BatchHook hook) { before_ = std::move(hook); }
-  // Calls `hook` after each batch the device renders.
-  void AfterEachBatch(BatchHook hook) { after_ = std::move(hook); }
+  // Calls `hook` as each render starts, with an empty zone.
+  void BeforeEachRender(ZoneHook hook) { before_ = std::move(hook); }
+  // Calls `hook` after each zone the device renders.
+  void AfterEachZone(ZoneHook hook) { after_ = std::move(hook); }
   // Fails the render of the product of `frame`.
   void Fail(const contract::product::FrameParameters& frame) {
     fails_ = &frame;
@@ -259,35 +286,40 @@ class PassDevice final : public Device {
   // (Device::CanSitOut).
   enum class SitsOut : std::uint8_t { kNo, kYes };
   // Fails as it renders, as a GPU does: each render fails with `failure` after
-  // `batches` batches of the product. `sits_out` says what CanSitOut returns.
-  void FailAfter(std::uint32_t batches, SitsOut sits_out,
+  // `zones` zones of the product. `sits_out` says what CanSitOut returns.
+  void FailAfter(std::uint32_t zones, SitsOut sits_out,
                  ErrorCode failure = ErrorCode::kUnavailable) {
-    fails_after_ = batches;
+    fails_after_ = zones;
     sits_out_ = sits_out;
     failure_ = failure;
   }
 
  private:
   std::string name_;
-  std::uint32_t batch_;
+  std::uint32_t zone_;
   std::optional<std::uint32_t> fails_after_;
   SitsOut sits_out_ = SitsOut::kNo;
   ErrorCode failure_ = ErrorCode::kUnavailable;
-  BatchHook before_;
-  BatchHook after_;
+  ZoneHook before_;
+  ZoneHook after_;
   const contract::product::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
   std::vector<std::string> calls_;
 };
 
 // One product of the frame and everything its devices render into.
 struct Product {
-  // A product of `passes` passes, rendered by `devices` devices.
-  Product(std::uint32_t passes, std::size_t devices)
-      : counter(SampleCount{passes}), films(devices), runs(devices) {
-    frame.samples_per_pixel = SampleCount{passes};
+  // A product of a row of `image_tiles` image tiles, each of one pass,
+  // rendered by `devices` devices.
+  Product(std::uint32_t image_tiles, std::size_t devices)
+      : counter(SampleCount{1}), films(devices), runs(devices) {
+    frame.samples_per_pixel = SampleCount{1};
+    frame.image.window = {.first = {0, 0},
+                          .end = {static_cast<std::int32_t>(image_tiles) *
+                                      contract::product::kImageTileSize.x(),
+                                  1}};
   }
 
-  contract::pass::PassCounter counter;
+  contract::pass::ImageTileCounter counter;
   // The device films.
   std::vector<contract::film::HostFilm> films;
   std::vector<DeviceRun> runs;
@@ -304,12 +336,12 @@ struct Product {
   }
 };
 
-// Returns the products of a frame, of these numbers of passes, on
+// Returns the products of a frame, of these numbers of image tiles, on
 // `devices` devices. A deque holds them, since a product never moves.
-std::deque<Product> ProductsOf(std::initializer_list<std::uint32_t> passes,
+std::deque<Product> ProductsOf(std::initializer_list<std::uint32_t> image_tiles,
                                std::size_t devices) {
   std::deque<Product> products;
-  for (const std::uint32_t count : passes) {
+  for (const std::uint32_t count : image_tiles) {
     products.emplace_back(count, devices);
   }
   return products;
@@ -478,13 +510,14 @@ class RecordedEvents final : public ProductEvents {
 
 // The result of the merge of a product's device films.
 struct Merged {
-  // The merged value: the mean of the pass numbers merged.
+  // The merged value: the mean of the numbers of the image tiles merged.
   float value = 0.0F;
-  // The passes merged, as one set.
-  contract::film::PassRanges ranges;
-  // The passes of every film added up. The sum equals the passes in
-  // `ranges` only when no pass is in two films.
-  base::quantity::PassTotal passes;
+  // The image tiles merged, with their passes, as one set.
+  contract::film::ZonePasses zones;
+  // The passes of image tiles of every film added up. The sum equals the
+  // passes of image tiles in `zones` only when no image tile is in two
+  // films.
+  ImageTilePassTotal passes;
 };
 
 // Merges `product`'s films through TakeFilms, as the render does.
@@ -492,7 +525,7 @@ Merged Take(Product& product) {
   Merged merged;
   for (const contract::film::HostFilm& film : product.films) {
     film.Read([&merged](const contract::film::FilmView& view) {
-      merged.passes += base::quantity::TotalOf(view.passes);
+      merged.passes += view.passes;
     });
   }
   float count = 0.0F;
@@ -505,24 +538,26 @@ Merged Take(Product& product) {
   };
   contract::film::TakeFilms(product.films, OnePixel(),
                             {.counts = std::span(&count, 1), .vars = vars},
-                            &merged.ranges);
+                            &merged.zones);
   return merged;
 }
 
-// Expects that `product`, of `passes` passes, merged each pass once.
-// Takes the product's films.
-void ExpectEveryPassOnce(Product& product, std::uint32_t passes) {
+// Expects that `product`, of `image_tiles` image tiles, merged each image tile
+// once. Takes the product's films.
+void ExpectEveryImageTileOnce(Product& product, std::uint32_t image_tiles) {
   const Merged merged = Take(product);
-  EXPECT_EQ(merged.ranges, (contract::film::PassRanges{Passes(0, passes)}));
-  EXPECT_EQ(merged.passes, base::quantity::PassTotal(passes));
+  EXPECT_EQ(merged.zones, ZonePassesOf(0, image_tiles));
+  EXPECT_EQ(merged.passes, ImageTilePassTotal(image_tiles));
   // The mean of 0 to n − 1.
-  EXPECT_NEAR(merged.value, (static_cast<float>(passes) - 1.0F) / 2.0F, 1e-4F);
+  EXPECT_NEAR(merged.value, (static_cast<float>(image_tiles) - 1.0F) / 2.0F,
+              1e-4F);
 }
 
-// Every pass of every product merges exactly once, whichever device
-// renders it. Three devices of batch sizes 1, 2 and 5 render four products
-// of 7, 64, 1 and 33 passes. The products finish in their order.
-TEST(FramePipelineTest, MergesEveryPassOfEveryProductExactlyOnce) {
+// Every image tile of every product merges exactly once, whichever device
+// renders it. Three devices of zones of 1, 2 and 5 image tiles render four
+// products of 7, 64, 1 and 33 image tiles. The products finish in their
+// order.
+TEST(FramePipelineTest, MergesEveryImageTileOfEveryProductExactlyOnce) {
   PassDevice cpu0("cpu0", 1);
   PassDevice cpu1("cpu1", 2);
   PassDevice gpu0("gpu0", 5);
@@ -534,10 +569,10 @@ TEST(FramePipelineTest, MergesEveryPassOfEveryProductExactlyOnce) {
   const auto rendered = RenderFrame(devices, renders, events);
 
   ASSERT_TRUE(rendered.has_value());
-  ExpectEveryPassOnce(products.at(0), 7);
-  ExpectEveryPassOnce(products.at(1), 64);
-  ExpectEveryPassOnce(products.at(2), 1);
-  ExpectEveryPassOnce(products.at(3), 33);
+  ExpectEveryImageTileOnce(products.at(0), 7);
+  ExpectEveryImageTileOnce(products.at(1), 64);
+  ExpectEveryImageTileOnce(products.at(2), 1);
+  ExpectEveryImageTileOnce(products.at(3), 33);
   EXPECT_EQ(events.finished(), (std::vector<std::size_t>{0, 1, 2, 3}));
   EXPECT_EQ(events.oldest(), (std::vector<std::size_t>{0, 1, 2, 3}));
   for (std::size_t index = 0; index < products.size(); ++index) {
@@ -546,7 +581,7 @@ TEST(FramePipelineTest, MergesEveryPassOfEveryProductExactlyOnce) {
 }
 
 // A device starts the next product while another device finishes the one
-// before. The slow device holds a batch of product 0 until the fast device
+// before. The slow device holds a zone of product 0 until the fast device
 // starts product 1. If every device stayed on one product at a time, the
 // fast device would wait for the slow one. Neither would ever go on.
 TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
@@ -556,23 +591,23 @@ TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
   std::deque<Product> products = ProductsOf({4, 8}, devices.size());
   const std::vector<ProductRender> renders = RendersOf(products);
   RecordedEvents events(products.size());
-  Signal slow_holds_a_batch;
+  Signal slow_holds_a_zone;
   Signal fast_started_the_next;
   std::atomic<bool> overlapped{false};
   const contract::product::FrameParameters& first = products.at(0).frame;
   const contract::product::FrameParameters& second = products.at(1).frame;
   std::atomic<bool> held{false};
-  slow.AfterEachBatch([&](const contract::product::FrameParameters& frame,
-                          contract::film::PassBatch /*batch*/) {
+  slow.AfterEachZone([&](const contract::product::FrameParameters& frame,
+                         const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &first && !held.exchange(true)) {
-      slow_holds_a_batch.Raise();
+      slow_holds_a_zone.Raise();
       overlapped = fast_started_the_next.IsRaisedInTime();
     }
   });
   fast.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            contract::film::PassBatch /*batch*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &first) {
-      static_cast<void>(slow_holds_a_batch.IsRaisedInTime());
+      static_cast<void>(slow_holds_a_zone.IsRaisedInTime());
     } else if (&frame == &second) {
       fast_started_the_next.Raise();
     }
@@ -582,15 +617,16 @@ TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
 
   ASSERT_TRUE(rendered.has_value());
   EXPECT_TRUE(overlapped);
-  ExpectEveryPassOnce(products.at(0), 4);
-  ExpectEveryPassOnce(products.at(1), 8);
+  ExpectEveryImageTileOnce(products.at(0), 4);
+  ExpectEveryImageTileOnce(products.at(1), 8);
 }
 
-// The feeds of a render node's products. The test hands passes to them and
-// ends them. They act as the feeds of include/umbra/contract/pass/blocks.h do:
+// The feeds of a render node's products. The test hands zones to them and
+// ends them. They act as the feeds of include/umbra/contract/pass/zone_feed.h
+// do:
 // - A device whose feed holds nothing leaves the feed for now, while
-//   another feed holds passes.
-// - Otherwise the device waits in its feed, until the feed gets passes or
+//   another feed holds work.
+// - Otherwise the device waits in its feed, until the feed gets a zone or
 //   ends.
 class ScriptedFeeds {
  public:
@@ -600,14 +636,17 @@ class ScriptedFeeds {
     Feed(ScriptedFeeds& feeds, std::size_t index)
         : feeds_(&feeds), index_(index) {}
 
-    [[nodiscard]] contract::film::PassBatch Take(PassCount size) override {
-      return feeds_->Take(index_, size);
+    [[nodiscard]] contract::pass::TakenZone TakeZone(
+        contract::product::Zone /*image*/,
+        const contract::pass::ZoneLimit& limit,
+        contract::pass::FeedIdle& /*idle*/) override {
+      return feeds_->Take(index_, limit);
     }
     [[nodiscard]] bool IsOver() const override {
       return feeds_->IsOver(index_);
     }
-    [[nodiscard]] PassCount AtHand() const override {
-      return feeds_->AtHand(index_);
+    [[nodiscard]] ImageTilePassTotal WorkAtHand() const override {
+      return feeds_->WorkAtHand(index_);
     }
     [[nodiscard]] bool CanTakeBack() const override { return true; }
     void Lost(const contract::film::LostPasses& lost) override {
@@ -628,11 +667,11 @@ class ScriptedFeeds {
   // Returns the `index`th product's feed.
   [[nodiscard]] Feed& feed(std::size_t index) { return *feeds_.at(index); }
 
-  // Hands `batch` to the `index`th product's feed.
-  void Give(std::size_t index, contract::film::PassBatch batch) {
+  // Hands `taken` to the `index`th product's feed.
+  void Give(std::size_t index, const contract::pass::TakenZone& taken) {
     {
       const std::scoped_lock lock(mutex_);
-      held_.at(index).push_back(batch);
+      held_.at(index).push_back(taken);
     }
     changed_.notify_all();
   }
@@ -648,7 +687,7 @@ class ScriptedFeeds {
   // whether one has in time.
   [[nodiscard]] bool HasLostInTime() { return took_back_.IsRaisedInTime(); }
 
-  // Ends every feed. No more passes come.
+  // Ends every feed. No more zones come.
   void End() {
     {
       const std::scoped_lock lock(mutex_);
@@ -659,33 +698,42 @@ class ScriptedFeeds {
 
  private:
   // Hands the passes of `lost` out again from the `index`th product's feed,
-  // as the coordinator node of a render node does.
+  // as the coordinator node of a render node does. The image tiles of the
+  // products have one pass, so the lost passes of an image tile are its
+  // first ones.
   void TakeBack(std::size_t index, const contract::film::LostPasses& lost) {
     {
       const std::scoped_lock lock(mutex_);
       lost_.push_back(lost);
-      for (const contract::film::PassBatch& range : lost.ranges.ranges()) {
-        held_.at(index).push_back(range);
+      for (const contract::film::ZoneCount& zone : lost.passes.zones()) {
+        held_.at(index).push_back(
+            {.zone = zone.zone,
+             .passes = {.first = PassIndex(0),
+                        .end = PassIndex(0) + zone.passes}});
       }
     }
     changed_.notify_all();
     took_back_.Raise();
   }
 
-  contract::film::PassBatch Take(std::size_t index, PassCount size) {
+  contract::pass::TakenZone Take(std::size_t index,
+                                 const contract::pass::ZoneLimit& limit) {
     std::unique_lock lock(mutex_);
     while (true) {
-      std::deque<contract::film::PassBatch>& held = held_.at(index);
+      std::deque<contract::pass::TakenZone>& held = held_.at(index);
       if (!held.empty()) {
-        contract::film::PassBatch& front = held.front();
-        const contract::film::PassBatch batch{
-            .first = front.first,
-            .end = std::min(front.end, front.first + size)};
-        front.first = batch.end;
-        if (front.IsEmpty()) {
+        contract::pass::TakenZone& front = held.front();
+        const ImageTileCount size =
+            limit.Of(front.zone.size(), front.passes.size());
+        const contract::pass::TakenZone zone{
+            .zone = {.first = front.zone.first, .end = front.zone.first + size},
+            .passes = front.passes,
+        };
+        front.zone.first = zone.zone.end;
+        if (front.zone.IsEmpty()) {
           held.pop_front();
         }
-        return batch;
+        return zone;
       }
       if (ended_ || std::ranges::any_of(held_, [](const auto& other) {
             return !other.empty();
@@ -699,18 +747,18 @@ class ScriptedFeeds {
     const std::scoped_lock lock(mutex_);
     return ended_ && held_.at(index).empty();
   }
-  PassCount AtHand(std::size_t index) const {
+  ImageTilePassTotal WorkAtHand(std::size_t index) const {
     const std::scoped_lock lock(mutex_);
-    PassCount passes;
-    for (const contract::film::PassBatch& batch : held_.at(index)) {
-      passes += batch.size();
+    ImageTilePassTotal work;
+    for (const contract::pass::TakenZone& taken : held_.at(index)) {
+      work += taken.ImageTilePasses();
     }
-    return passes;
+    return work;
   }
 
   mutable std::mutex mutex_;
   std::condition_variable changed_;
-  std::vector<std::deque<contract::film::PassBatch>> held_;
+  std::vector<std::deque<contract::pass::TakenZone>> held_;
   bool ended_ = false;
   std::vector<contract::film::LostPasses> lost_;
   Signal took_back_;
@@ -720,13 +768,15 @@ class ScriptedFeeds {
 // The products of one frame, each fed by a feed of `feeds`, as on a render
 // node. A deque holds them, since a product never moves.
 struct FedProducts {
-  // Products of these numbers of passes, of `feeds`, on `devices` devices.
-  FedProducts(ScriptedFeeds& feeds, std::initializer_list<std::uint32_t> passes,
+  // Products of these numbers of image tiles, of `feeds`, on `devices`
+  // devices.
+  FedProducts(ScriptedFeeds& feeds,
+              std::initializer_list<std::uint32_t> image_tiles,
               std::size_t devices) {
     std::size_t index = 0;
-    for (const std::uint32_t count : passes) {
+    for (const std::uint32_t count : image_tiles) {
       Product& product = products.emplace_back(count, devices);
-      counters.emplace_back(SampleCount(count), feeds.feed(index));
+      counters.emplace_back(SampleCount(1), feeds.feed(index));
       ++index;
       renders.push_back({.frame = &product.frame,
                          .passes = &counters.back(),
@@ -736,23 +786,24 @@ struct FedProducts {
   }
 
   std::deque<Product> products;
-  std::deque<contract::pass::PassCounter> counters;
+  std::deque<contract::pass::ImageTileCounter> counters;
   std::vector<ProductRender> renders;
 };
 
-// A device goes back to a product it left, for passes given later. On a
+// A device goes back to a product it left, for image tiles given later. On a
 // render node, a device leaves a product whose feed holds nothing for a
-// later product that holds passes. The first product then gets passes
-// again, as when a lost render node's passes return. The device goes back
-// to it. A product finishes only once its feed is over and every pass it
-// got is rendered.
-TEST(FramePipelineTest, ADeviceGoesBackToAProductItLeftForPassesGivenLater) {
+// later product that holds image tiles. The first product then gets image
+// tiles again, as when a lost render node's image tiles return. The device
+// goes back to it. A product finishes only once its feed is over and every
+// image tile it got is rendered.
+TEST(FramePipelineTest,
+     ADeviceGoesBackToAProductItLeftForImageTilesGivenLater) {
   PassDevice device("cpu0", 4);
   const std::array<Device*, 1> devices{&device};
   ScriptedFeeds feeds(2);
-  std::array<contract::pass::PassCounter, 2> counters{
-      contract::pass::PassCounter(SampleCount(2), feeds.feed(0)),
-      contract::pass::PassCounter(SampleCount(2), feeds.feed(1))};
+  std::array<contract::pass::ImageTileCounter, 2> counters{
+      contract::pass::ImageTileCounter(SampleCount(1), feeds.feed(0)),
+      contract::pass::ImageTileCounter(SampleCount(1), feeds.feed(1))};
   std::array<contract::product::FrameParameters, 2> frames;
   std::array<std::vector<contract::film::HostFilm>, 2> films{
       std::vector<contract::film::HostFilm>(1),
@@ -767,36 +818,36 @@ TEST(FramePipelineTest, ADeviceGoesBackToAProductItLeftForPassesGivenLater) {
                        .runs = runs.at(index)});
   }
   std::mutex mutex;
-  std::vector<std::pair<std::size_t, Range>> batches;
+  std::vector<std::pair<std::size_t, Range>> zones;
   std::array<Signal, 3> rendered;
-  device.AfterEachBatch([&](const contract::product::FrameParameters& frame,
-                            contract::film::PassBatch batch) {
+  device.AfterEachZone([&](const contract::product::FrameParameters& frame,
+                           const contract::pass::TakenZone& zone) {
     const std::size_t index = &frame == frames.data() ? 0 : 1;
     std::size_t count = 0;
     {
       const std::scoped_lock lock(mutex);
-      batches.emplace_back(index,
-                           Range{batch.first.Value(), batch.end.Value()});
-      count = batches.size();
+      zones.emplace_back(index,
+                         Range{zone.zone.first.Value(), zone.zone.end.Value()});
+      count = zones.size();
     }
     rendered.at(count - 1).Raise();
   });
   RecordedEvents events(2);
   FramePipeline pipeline(devices);
-  feeds.Give(0, Passes(0, 1));
+  feeds.Give(0, ZoneOf(0, 1));
   pipeline.Add(renders, events);
 
   EXPECT_TRUE(rendered.at(0).IsRaisedInTime());
-  feeds.Give(1, Passes(0, 2));
+  feeds.Give(1, ZoneOf(0, 2));
   EXPECT_TRUE(rendered.at(1).IsRaisedInTime());
-  feeds.Give(0, Passes(1, 2));
+  feeds.Give(0, ZoneOf(1, 2));
   const bool went_back = rendered.at(2).IsRaisedInTime();
   feeds.End();
   ASSERT_TRUE(pipeline.Finish().has_value());
 
   EXPECT_TRUE(went_back);
-  EXPECT_EQ(batches, (std::vector<std::pair<std::size_t, Range>>{
-                         {0, {0, 1}}, {1, {0, 2}}, {0, {1, 2}}}));
+  EXPECT_EQ(zones, (std::vector<std::pair<std::size_t, Range>>{
+                       {0, {0, 1}}, {1, {0, 2}}, {0, {1, 2}}}));
   EXPECT_EQ(events.finished(), (std::vector<std::size_t>{0, 1}));
 }
 
@@ -813,11 +864,11 @@ TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
   const std::vector<ProductRender> renders = RendersOf(products);
   RecordedEvents events(products.size());
   const contract::product::FrameParameters& second = products.at(1).frame;
-  contract::pass::PassCounter& second_passes = products.at(1).counter;
+  contract::pass::ImageTileCounter& second_passes = products.at(1).counter;
   gpu0.Fail(second);
   Signal cpu0_left_the_first;
   cpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            contract::film::PassBatch /*batch*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &second) {
       cpu0_left_the_first.Raise();
       const auto deadline = std::chrono::steady_clock::now() + kPatience;
@@ -828,7 +879,7 @@ TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
     }
   });
   gpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            contract::film::PassBatch /*batch*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &second) {
       static_cast<void>(cpu0_left_the_first.IsRaisedInTime());
     }
@@ -840,7 +891,7 @@ TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
   EXPECT_EQ(rendered.error().code(), ErrorCode::kInternal);
   EXPECT_EQ(rendered.error().message(), "device gpu0: out of memory");
   EXPECT_EQ(events.end(0), ProductEnd::kRendered);
-  ExpectEveryPassOnce(products.at(0), 16);
+  ExpectEveryImageTileOnce(products.at(0), 16);
   // The halt leaves alone a product that every device has left. Once that
   // product finishes, its render, counter included, may be gone.
   EXPECT_FALSE(products.at(0).counter.IsStopped());
@@ -850,24 +901,25 @@ TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
 }
 
 // Returns the frames of `frames`, each a list of products, of these
-// numbers of passes, on `devices` devices.
+// numbers of image tiles, on `devices` devices.
 std::deque<std::deque<Product>> FramesOf(
     std::initializer_list<std::initializer_list<std::uint32_t>> frames,
     std::size_t devices) {
   std::deque<std::deque<Product>> out;
-  for (const std::initializer_list<std::uint32_t> passes : frames) {
-    out.push_back(ProductsOf(passes, devices));
+  for (const std::initializer_list<std::uint32_t> image_tiles : frames) {
+    out.push_back(ProductsOf(image_tiles, devices));
   }
   return out;
 }
 
 // Frames, with their renders and their events, for a pipeline.
 struct Frames {
-  // Makes frames of products of these numbers of passes, on `devices`
+  // Makes frames of products of these numbers of image tiles, on `devices`
   // devices.
-  Frames(std::initializer_list<std::initializer_list<std::uint32_t>> passes,
-         std::size_t devices)
-      : products(FramesOf(passes, devices)) {
+  Frames(
+      std::initializer_list<std::initializer_list<std::uint32_t>> image_tiles,
+      std::size_t devices)
+      : products(FramesOf(image_tiles, devices)) {
     for (std::deque<Product>& frame : products) {
       renders.push_back(RendersOf(frame));
       events.emplace_back(frame.size());
@@ -884,9 +936,9 @@ struct Frames {
   }
 };
 
-// The passes of `film`, a device's film of a product.
-PassCount PassesOf(const contract::film::HostFilm& film) {
-  PassCount passes;
+// The passes of image tiles of `film`, a device's film of a product.
+ImageTilePassTotal PassesOf(const contract::film::HostFilm& film) {
+  ImageTilePassTotal passes;
   film.Read([&passes](const contract::film::FilmView& view) {
     passes = view.passes;
   });
@@ -894,15 +946,15 @@ PassCount PassesOf(const contract::film::HostFilm& film) {
 }
 
 // A GPU that fails as it renders sits out the rest of the run, and its
-// passes go back to its feed. The other device renders them, and every
-// pass merges exactly once:
-// 1. In frame 0, gpu0 renders passes [0, 4). It fails on [4, 8), and loses
-//    both batches with its film. Its feed had heard of the first.
+// image tiles go back to its feed. The other device renders them, and every
+// image tile merges exactly once:
+// 1. In frame 0, gpu0 renders image tiles [0, 4). It fails on [4, 8), and
+//    loses both zones with its film. Its feed had heard of the first.
 // 2. cpu0 waits for the loss before it renders. It then renders the 24
-//    passes left and the 8 lost.
+//    image tiles left and the 8 lost.
 // 3. In frame 1, gpu0 commits nothing and renders nothing. cpu0 renders
-//    every pass.
-TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsPassesGoBack) {
+//    every image tile.
+TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsImageTilesGoBack) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
   gpu0.FailAfter(1, PassDevice::SitsOut::kYes);
@@ -913,19 +965,19 @@ TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsPassesGoBack) {
   RecordedEvents first_events(1);
   RecordedEvents second_events(1);
   cpu0.BeforeEachRender([&](const contract::product::FrameParameters& frame,
-                            contract::film::PassBatch /*batch*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     if (&frame == &first.products.at(0).frame) {
       static_cast<void>(feeds.at(0).HasLostInTime());
     }
   });
   FramePipeline pipeline(devices);
 
-  feeds.at(0).Give(0, Passes(0, 32));
+  feeds.at(0).Give(0, ZoneOf(0, 32));
   pipeline.Add(first.renders, first_events);
   ASSERT_TRUE(feeds.at(0).HasLostInTime());
   feeds.at(0).End();
   const auto first_finished = pipeline.Finish();
-  feeds.at(1).Give(0, Passes(0, 16));
+  feeds.at(1).Give(0, ZoneOf(0, 16));
   feeds.at(1).End();
   pipeline.Add(second.renders, second_events);
   const auto second_finished = pipeline.Finish();
@@ -934,20 +986,20 @@ TEST(FramePipelineTest, AGpuThatFailsAsItRendersSitsOutAndItsPassesGoBack) {
   ASSERT_TRUE(second_finished.has_value()) << second_finished.error().message();
   const std::vector<contract::film::LostPasses> lost = feeds.at(0).lost();
   ASSERT_EQ(lost.size(), 1U);
-  EXPECT_EQ(lost.front().ranges, (contract::film::PassRanges{Passes(0, 8)}));
-  EXPECT_EQ(lost.front().finished, PassCount(4));
+  EXPECT_EQ(lost.front().passes, ZonePassesOf(0, 8));
+  EXPECT_EQ(lost.front().finished, base::quantity::ImageTilePassTotal(4));
   EXPECT_EQ(first_events.end(0), ProductEnd::kRendered);
-  EXPECT_EQ(PassesOf(first.products.at(0).films.at(1)), PassCount(0));
-  ExpectEveryPassOnce(first.products.at(0), 32);
+  EXPECT_EQ(PassesOf(first.products.at(0).films.at(1)), ImageTilePassTotal());
+  ExpectEveryImageTileOnce(first.products.at(0), 32);
   EXPECT_EQ(second_events.committed(), (std::vector<std::string>{"cpu0"}));
   EXPECT_EQ(second_events.sat_out(), (std::vector<std::string>{"gpu0"}));
-  EXPECT_EQ(PassesOf(second.products.at(0).films.at(1)), PassCount(0));
-  ExpectEveryPassOnce(second.products.at(0), 16);
+  EXPECT_EQ(PassesOf(second.products.at(0).films.at(1)), ImageTilePassTotal());
+  ExpectEveryImageTileOnce(second.products.at(0), 16);
 }
 
 // A CPU device that fails as it renders halts the render, as a bug of
-// umbra's does. Its passes still go back to its feed. gpu0 waits for that
-// loss, so cpu0 holds a batch when it fails.
+// umbra's does. Its image tiles still go back to its feed. gpu0 waits for that
+// loss, so cpu0 holds a zone when it fails.
 TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
@@ -957,12 +1009,12 @@ TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   FedProducts frame(feeds, {32}, devices.size());
   RecordedEvents events(1);
   gpu0.BeforeEachRender([&](const contract::product::FrameParameters& /*frame*/,
-                            contract::film::PassBatch /*batch*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     static_cast<void>(feeds.HasLostInTime());
   });
   FramePipeline pipeline(devices);
 
-  feeds.Give(0, Passes(0, 32));
+  feeds.Give(0, ZoneOf(0, 32));
   pipeline.Add(frame.renders, events);
   ASSERT_TRUE(feeds.HasLostInTime());
   feeds.End();
@@ -973,13 +1025,12 @@ TEST(FramePipelineTest, ACpuThatFailsAsItRendersHaltsTheRender) {
   EXPECT_EQ(finished.error().message(),
             "device cpu0: an illegal memory access");
   EXPECT_EQ(events.end(0), ProductEnd::kFailed);
-  EXPECT_EQ(feeds.lost().front().ranges,
-            (contract::film::PassRanges{Passes(0, 4)}));
+  EXPECT_EQ(feeds.lost().front().passes, ZonePassesOf(0, 4));
 }
 
 // A GPU that runs out of memory as it renders halts the render, as any
 // device does. Only another error of CUDA or OptiX makes it sit out. Its
-// passes still go back to its feed.
+// image tiles still go back to its feed.
 TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
@@ -989,12 +1040,12 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   FedProducts frame(feeds, {32}, devices.size());
   RecordedEvents events(1);
   cpu0.BeforeEachRender([&](const contract::product::FrameParameters& /*frame*/,
-                            contract::film::PassBatch /*batch*/) {
+                            const contract::pass::TakenZone& /*zone*/) {
     static_cast<void>(feeds.HasLostInTime());
   });
   FramePipeline pipeline(devices);
 
-  feeds.Give(0, Passes(0, 32));
+  feeds.Give(0, ZoneOf(0, 32));
   pipeline.Add(frame.renders, events);
   ASSERT_TRUE(feeds.HasLostInTime());
   feeds.End();
@@ -1004,14 +1055,13 @@ TEST(FramePipelineTest, AGpuOutOfMemoryAsItRendersHaltsTheRender) {
   EXPECT_EQ(finished.error().code(), ErrorCode::kResourceExhausted);
   EXPECT_EQ(finished.error().message(), "device gpu0: out of memory");
   EXPECT_EQ(events.end(0), ProductEnd::kFailed);
-  EXPECT_EQ(feeds.lost().front().ranges,
-            (contract::film::PassRanges{Passes(0, 8)}));
+  EXPECT_EQ(feeds.lost().front().passes, ZonePassesOf(0, 8));
 }
 
 // A GPU that fails as it renders, with no other device left in the run,
 // halts the render. So its render node leaves the run. cpu0 sits out from
 // frame 0 on, because the frames are too large for it. gpu0 renders frame 0's
-// 4 passes in one batch, then fails on its second batch of frame 1.
+// 4 image tiles in one zone, then fails on its second zone of frame 1.
 TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
@@ -1026,18 +1076,18 @@ TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
   second_events.SitOut("cpu0");
   FramePipeline pipeline(devices);
 
-  feeds.at(0).Give(0, Passes(0, 4));
+  feeds.at(0).Give(0, ZoneOf(0, 4));
   feeds.at(0).End();
   pipeline.Add(first.renders, first_events);
   const auto first_finished = pipeline.Finish();
-  feeds.at(1).Give(0, Passes(0, 32));
+  feeds.at(1).Give(0, ZoneOf(0, 32));
   pipeline.Add(second.renders, second_events);
   ASSERT_TRUE(feeds.at(1).HasLostInTime());
   feeds.at(1).End();
   const auto second_finished = pipeline.Finish();
 
   ASSERT_TRUE(first_finished.has_value()) << first_finished.error().message();
-  ExpectEveryPassOnce(first.products.at(0), 4);
+  ExpectEveryImageTileOnce(first.products.at(0), 4);
   ASSERT_FALSE(second_finished.has_value());
   EXPECT_EQ(second_finished.error().message(),
             "device gpu0: an illegal memory access");
@@ -1045,8 +1095,8 @@ TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
 }
 
 // A GPU whose lost passes cannot go back halts the render. A counter of
-// its own, as tests and benchmarks use, hands out no pass twice. gpu0
-// fails before it takes a pass, and the render halts.
+// its own, as tests and benchmarks use, hands out no image tile twice. gpu0
+// fails before it takes an image tile, and the render halts.
 TEST(FramePipelineTest, AGpuWhosePassesCannotGoBackHaltsTheRender) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
@@ -1063,10 +1113,10 @@ TEST(FramePipelineTest, AGpuWhosePassesCannotGoBackHaltsTheRender) {
   EXPECT_EQ(rendered.error().message(), "device gpu0: out of memory");
 }
 
-// Every pass of every product of every frame merges once. Each frame is
+// Every image tile of every product of every frame merges once. Each frame is
 // added once the frame before is finished. The devices keep their threads
 // from one frame to the next.
-TEST(FramePipelineTest, MergesEveryPassOfEveryProductOfEveryFrameOnce) {
+TEST(FramePipelineTest, MergesEveryImageTileOfEveryProductOfEveryFrameOnce) {
   PassDevice cpu0("cpu0", 1);
   PassDevice cpu1("cpu1", 2);
   PassDevice gpu0("gpu0", 5);
@@ -1083,11 +1133,11 @@ TEST(FramePipelineTest, MergesEveryPassOfEveryProductOfEveryFrameOnce) {
   for (const std::expected<void, Error>& each : finished) {
     ASSERT_TRUE(each.has_value()) << each.error().message();
   }
-  ExpectEveryPassOnce(frames.products.at(0).at(0), 7);
-  ExpectEveryPassOnce(frames.products.at(0).at(1), 64);
-  ExpectEveryPassOnce(frames.products.at(1).at(0), 33);
-  ExpectEveryPassOnce(frames.products.at(1).at(1), 1);
-  ExpectEveryPassOnce(frames.products.at(2).at(0), 16);
+  ExpectEveryImageTileOnce(frames.products.at(0).at(0), 7);
+  ExpectEveryImageTileOnce(frames.products.at(0).at(1), 64);
+  ExpectEveryImageTileOnce(frames.products.at(1).at(0), 33);
+  ExpectEveryImageTileOnce(frames.products.at(1).at(1), 1);
+  ExpectEveryImageTileOnce(frames.products.at(2).at(0), 16);
   EXPECT_EQ(frames.events.at(1).finished(), (std::vector<std::size_t>{0, 1}));
   EXPECT_EQ(frames.events.at(2).finished(), (std::vector<std::size_t>{0}));
 }
@@ -1187,7 +1237,8 @@ TEST(FramePipelineTest, HandsTheGuidingFieldAfterTheCommitBeforeAnyProduct) {
 }
 
 // A guide that fails halts the render, as a failed commit does: the device
-// renders no pass, and the frame fails with the error, naming the device.
+// renders no image tile, and the frame fails with the error, naming the
+// device.
 TEST(FramePipelineTest, AFailedGuideHaltsTheRenderWithItsError) {
   PassDevice cpu0("cpu0", 2);
   const std::array<Device*, 1> devices{&cpu0};
@@ -1223,7 +1274,7 @@ TEST(FramePipelineTest, AHaltReachesAGuideThatWaits) {
 }
 
 // A device that the frame does not fit sits the frame out, and halts
-// nothing. The other device renders every pass. The next frame has both
+// nothing. The other device renders every image tile. The next frame has both
 // devices again.
 TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
   PassDevice cpu0("cpu0", 2);
@@ -1240,14 +1291,14 @@ TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
-  ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
-  PassCount sat_out;
+  ExpectEveryImageTileOnce(frames.products.at(0).at(0), 16);
+  base::quantity::ImageTilePassTotal sat_out;
   frames.products.at(0).at(0).films.at(1).Read(
       [&sat_out](const contract::film::FilmView& view) {
         sat_out = view.passes;
       });
-  EXPECT_EQ(sat_out, PassCount(0));
-  ExpectEveryPassOnce(frames.products.at(1).at(0), 16);
+  EXPECT_EQ(sat_out, base::quantity::ImageTilePassTotal(0));
+  ExpectEveryImageTileOnce(frames.products.at(1).at(0), 16);
 }
 
 // A failed commit halts the render, with an error that names the device.
@@ -1268,7 +1319,7 @@ TEST(FramePipelineTest,
   const auto second = pipeline.Finish();
 
   ASSERT_TRUE(first.has_value());
-  ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
+  ExpectEveryImageTileOnce(frames.products.at(0).at(0), 16);
   ASSERT_FALSE(second.has_value());
   EXPECT_EQ(second.error().message(), "device gpu0: no memory left");
 }

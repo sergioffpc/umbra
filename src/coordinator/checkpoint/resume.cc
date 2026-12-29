@@ -36,6 +36,7 @@
 #include "umbra/coordinator/checkpoint/resume.h"
 
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/film/zone_passes.h"
 
 // stat and its struct are POSIX's.
 #include <sys/stat.h>
@@ -64,7 +65,6 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -132,29 +132,35 @@ std::vector<std::string_view> LinesOf(std::string_view text) {
   return lines;
 }
 
-// The passes of `text`, as RangesText writes them: "[0,4) [12,16)".
-// Returns none when `text` does not read as such.
-std::optional<contract::film::PassRanges> RangesOf(std::string_view text) {
-  contract::film::PassRanges ranges;
-  for (const auto token : std::views::split(text, ' ')) {
-    const std::string_view range(token.begin(), token.end());
-    const std::size_t comma = range.find(',');
-    if (range.size() < 5 || range.front() != '[' || range.back() != ')' ||
-        comma == std::string_view::npos) {
+// The passes of `text`, as ZonePassesText writes them: one line per zone, its
+// first image tile and its end, then its count of passes: "0 510: 48".
+// Returns none when `text` does not read as such, or when its zones are empty,
+// hold no pass, are out of order or overlap.
+std::optional<contract::film::ZonePasses> ZonePassesOf(std::string_view text) {
+  contract::film::ZonePasses passes;
+  base::quantity::ImageTileIndex last_end;
+  for (const std::string_view line : LinesOf(text)) {
+    const std::size_t space = line.find(' ');
+    const std::size_t colon = line.find(": ");
+    if (space == std::string_view::npos || colon == std::string_view::npos ||
+        colon < space) {
       return std::nullopt;
     }
-    const auto first = NumberOf<std::uint32_t>(range.substr(1, comma - 1));
-    const auto end = NumberOf<std::uint32_t>(
-        range.substr(comma + 1, range.size() - comma - 2));
-    if (!first.has_value() || !end.has_value() || *end <= *first) {
+    const auto first = NumberOf<std::uint32_t>(line.substr(0, space));
+    const auto end =
+        NumberOf<std::uint32_t>(line.substr(space + 1, colon - space - 1));
+    const auto count = NumberOf<std::uint32_t>(line.substr(colon + 2));
+    if (!first.has_value() || !end.has_value() || !count.has_value() ||
+        *end <= *first || base::quantity::ImageTileIndex(*first) < last_end ||
+        *count == 0) {
       return std::nullopt;
     }
-    ranges.Add({
-        .first = base::quantity::PassIndex(*first),
-        .end = base::quantity::PassIndex(*end),
-    });
+    last_end = base::quantity::ImageTileIndex(*end);
+    passes.Add(
+        {.first = base::quantity::ImageTileIndex(*first), .end = last_end},
+        base::quantity::PassCount(*count));
   }
-  return ranges;
+  return passes;
 }
 
 // The layers of `text`, one per line: "<sha1>  <identifier>". Returns none
@@ -330,12 +336,12 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
                                          CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
   const auto samples = AttributeOf<std::int32_t>(part, "umbra:samplesPerPixel");
-  const auto ranges =
-      RangesOf(AttributeOf<std::string>(part, "umbra:passRanges").value_or(""));
+  const auto passes = ZonePassesOf(
+      AttributeOf<std::string>(part, "umbra:zonePasses").value_or(""));
   auto var = AttributeOf<std::string>(part, "umbra:var");
   const auto resolution = ResolutionOf(part);
   if (!index.has_value() || *index < 0 || !samples.has_value() ||
-      *samples < 0 || !ranges.has_value() || !var.has_value() ||
+      *samples < 0 || !passes.has_value() || !var.has_value() ||
       !resolution.has_value()) {
     return std::unexpected(
         std::format("its part '{}' lacks the product, resolution, samples, "
@@ -356,7 +362,7 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
   product.data_size = part.data_size;
   product.samples_per_pixel =
       base::quantity::SampleCount(static_cast<std::uint32_t>(*samples));
-  product.ranges = *ranges;
+  product.passes = *passes;
   product.view = ViewOf(part);
   return AddValues(*std::move(var), std::move(part), product);
 }

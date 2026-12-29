@@ -26,8 +26,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -35,6 +36,8 @@
 
 namespace umbra::network::service {
 namespace {
+
+using ::umbra::base::quantity::PassCount;
 
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
@@ -45,14 +48,6 @@ protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
   return {
       .frame = base::quantity::FrameIndex(frame),
       .product = base::quantity::ProductIndex(product),
-  };
-}
-
-// The batch of the passes from `first` up to, and not including, `end`.
-contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
-  return {
-      .first = base::quantity::PassIndex(first),
-      .end = base::quantity::PassIndex(end),
   };
 }
 
@@ -95,17 +90,17 @@ void PostHeartbeat(Outbox& outbox) {
   });
 }
 
-// Posts a block request on `outbox`.
+// Posts a zone request on `outbox`.
 void PostRequest(Outbox& outbox) {
   outbox.Post([](transport::Connection& connection) {
     return protocol::Send(
         connection,
-        protocol::PassRequest{.frame = base::quantity::FrameIndex(0)});
+        protocol::ZoneRequest{.frame = base::quantity::FrameIndex(0)});
   });
 }
 
 // The outbox sends what is posted, in order, when no film is going out. A
-// heartbeat and a block request arrive in the order of their posts.
+// heartbeat and a zone request arrive in the order of their posts.
 TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   Outbox outbox(*pair.render_node);
@@ -113,11 +108,11 @@ TEST(OutboxTest, SendsWhatIsPostedWhenNoFilmIsGoingOut) {
   PostRequest(outbox);
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
-                                      MessageKind::kBlockRequest}));
+                                      MessageKind::kZoneRequest}));
 }
 
 // Every message posted goes out on the outbox's thread, not the poster's.
-// A device posts its block requests from its own thread, between two
+// A device posts its zone requests from its own thread, between two
 // batches. A post that sent on that thread would leave the device waiting
 // on a stalled connection. The test checks that the send runs on a thread
 // other than the test's.
@@ -130,7 +125,7 @@ TEST(OutboxTest, SendsWhatIsPostedOnAThreadOtherThanThePosters) {
     sender.set_value(std::this_thread::get_id());
     return protocol::Send(
         connection,
-        protocol::PassRequest{.frame = base::quantity::FrameIndex(0)});
+        protocol::ZoneRequest{.frame = base::quantity::FrameIndex(0)});
   });
   ASSERT_EQ(sent_on.wait_for(kPatience), std::future_status::ready);
   EXPECT_NE(sent_on.get(), std::this_thread::get_id());
@@ -153,14 +148,14 @@ TEST(OutboxTest, APostReturnsWhileASendStalls) {
   release.set_value();
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
-                                      MessageKind::kBlockRequest}));
+                                      MessageKind::kZoneRequest}));
 }
 
-// Heartbeats and block requests go out between a film's chunks, not
+// Heartbeats and zone requests go out between a film's chunks, not
 // behind the whole film. The film holds three chunks. A heartbeat and a
-// block request posted after the header go out before the first chunk. A
+// zone request posted after the header go out before the first chunk. A
 // heartbeat posted after the second chunk goes out before the third.
-TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
+TEST(OutboxTest, HeartbeatsAndZoneRequestsCrossBetweenAFilmsChunks) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   // Enough floats for three chunks.
   std::vector<float> color(3 * protocol::kFilmChunkBytes / sizeof(float), 0.5F);
@@ -169,11 +164,14 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
        .pixels = color,
        .channels = base::quantity::ChannelCount(4)},
   };
-  const contract::film::PassRanges ranges{BatchOf(0, 1)};
+  const contract::film::ZonePasses passes(
+      {.first = base::quantity::ImageTileIndex(0),
+       .end = base::quantity::ImageTileIndex(1)},
+      PassCount(1));
   Outbox outbox(*pair.render_node);
-  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), ranges, {}, planes));
+  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), passes, {}, planes));
 
-  // The header goes out, then a heartbeat and a block request posted
+  // The header goes out, then a heartbeat and a zone request posted
   // meanwhile, then the first chunk.
   auto sent = outbox.SendNext();
   ASSERT_TRUE(sent.has_value());
@@ -186,7 +184,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 4),
             (std::vector<MessageKind>{
                 MessageKind::kFilmHeader, MessageKind::kHeartbeat,
-                MessageKind::kBlockRequest, MessageKind::kFilmChunk}));
+                MessageKind::kZoneRequest, MessageKind::kFilmChunk}));
 
   // A heartbeat goes out between the second and third chunks. Another
   // heartbeat is posted once the film is out.
@@ -214,8 +212,13 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   };
   Outbox outbox(*pair.render_node);
   ASSERT_TRUE(outbox
-                  .SendFilm(protocol::FilmSender(ProductFrameOf(1, 0),
-                                                 {BatchOf(0, 2)}, {}, planes))
+                  .SendFilm(protocol::FilmSender(
+                      ProductFrameOf(1, 0),
+                      contract::film::ZonePasses(
+                          {.first = base::quantity::ImageTileIndex(0),
+                           .end = base::quantity::ImageTileIndex(1)},
+                          PassCount(2)),
+                      {}, planes))
                   .has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kFilmHeader,
@@ -224,7 +227,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
 
 // What is posted goes out even when the outbox is destroyed right after.
 // A render node posts its leave last, just before its run ends. Here a
-// heartbeat and a block request still arrive after the outbox is gone.
+// heartbeat and a zone request still arrive after the outbox is gone.
 TEST(OutboxTest, SendsWhatIsPostedBeforeItIsDestroyed) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   {
@@ -234,7 +237,7 @@ TEST(OutboxTest, SendsWhatIsPostedBeforeItIsDestroyed) {
   }
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kHeartbeat,
-                                      MessageKind::kBlockRequest}));
+                                      MessageKind::kZoneRequest}));
 }
 
 }  // namespace

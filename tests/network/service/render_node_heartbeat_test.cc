@@ -37,12 +37,12 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/batch_size.h"
-#include "umbra/contract/pass/pass_counter.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -95,8 +95,8 @@ class SteppedClock {
 };
 
 // A stage of one product, /beauty, that renders nothing. Its device takes
-// every pass of the product from the feed that its sync took. It takes one
-// pass per batch, until the feed ends.
+// every image tile of the product from the feed that its sync took, and
+// renders it at once, until the feed ends.
 class TakingStage final : public NodeStage {
  public:
   explicit TakingStage(contract::pass::ProductPasses& passes)
@@ -124,17 +124,28 @@ class TakingStage final : public NodeStage {
       return std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no feed"));
     }
-    contract::pass::PassCounter counter(base::quantity::SampleCount(kPasses),
-                                        *feed_);
-    contract::pass::BatchLog unrecorded;
-    return counter.ForEachBatch(
-        contract::pass::BatchSize::Fixed(base::quantity::PassCount(1)),
-        unrecorded,
-        [](contract::film::PassBatch)
-            -> std::expected<void, base::core::Error> { return {}; });
+    contract::pass::ImageTileCounter counter(
+        base::quantity::SampleCount(kPasses), *feed_);
+    // The image is one image tile.
+    const contract::product::Zone image{
+        .first = base::quantity::ImageTileIndex(0),
+        .end = base::quantity::ImageTileIndex(1),
+    };
+    NoIdle idle;
+    for (contract::pass::TakenZone zone = counter.TakeZone(image, {}, idle);
+         !zone.IsEmpty(); zone = counter.TakeZone(image, {}, idle)) {
+      counter.Rendered(zone, image.size());
+    }
+    return {};
   }
 
  private:
+  // A device that hands nothing over before it waits.
+  class NoIdle final : public contract::pass::FeedIdle {
+   public:
+    void BeforeWait() override {}
+  };
+
   contract::pass::ProductPasses* passes_;
   // The feed of the product synced last; null before the first sync.
   contract::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
@@ -179,7 +190,7 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
         {.devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
-        [&open](std::string_view, std::string_view,
+        [&open](const protocol::RunMessage& /*run*/,
                 contract::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           open.get_future().wait();
@@ -224,7 +235,7 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
 }
 
 // A heartbeat says the passes that the devices have finished so far. The
-// render node gets all 4 passes of its product in one block. The counts
+// render node gets all 4 passes of its product in one zone. The counts
 // it sends never fall, and the last one holds all 4 passes.
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
@@ -242,7 +253,7 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
         {.devices = {{.name = "cpu0",
                       .kind = contract::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
-        [](std::string_view, std::string_view,
+        [](const protocol::RunMessage& /*run*/,
            contract::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<TakingStage>(passes);
@@ -260,10 +271,10 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
           .has_value());
 
   // The coordinator node accepts the render node's join and announces the
-  // frame. At the first block request, the coordinator node sends every pass of
-  // the product in one block. Then it sends the empty block that ends the
+  // frame. At the first zone request, the coordinator node sends every pass of
+  // the product in one zone. Then it sends the empty zone that ends the
   // feed.
-  std::vector<std::uint32_t> heard;
+  std::vector<std::uint64_t> heard;
   bool joined = false;
   bool handed = false;
   while (heard.empty() || heard.back() < kPasses) {
@@ -281,19 +292,21 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
                                      .time_code = {},
                                      .products = {"/beauty"}})
                       .has_value());
-    } else if (received.kind == MessageKind::kBlockRequest && !handed) {
+    } else if (received.kind == MessageKind::kZoneRequest && !handed) {
       handed = true;
       const protocol::ProductFrame product = ProductFrameOf(0, 0);
+      ASSERT_TRUE(protocol::Send(
+                      coordinator_node,
+                      protocol::HandedZone{
+                          .product = product,
+                          .zone = {.first = base::quantity::ImageTileIndex(0),
+                                   .end = base::quantity::ImageTileIndex(1)},
+                          .passes = BatchOf(0, kPasses),
+                          .film_interval = protocol::kFirstFilmInterval})
+                      .has_value());
       ASSERT_TRUE(
           protocol::Send(coordinator_node,
-                         protocol::PassBlock{
-                             .product = product,
-                             .passes = BatchOf(0, kPasses),
-                             .film_interval = protocol::kFirstFilmInterval})
-              .has_value());
-      ASSERT_TRUE(
-          protocol::Send(coordinator_node,
-                         protocol::PassBlock{
+                         protocol::HandedZone{
                              .product = product,
                              .passes = BatchOf(0, 0),
                              .film_interval = protocol::kFirstFilmInterval})

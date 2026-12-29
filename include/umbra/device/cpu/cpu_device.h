@@ -32,7 +32,8 @@
 // - src/device/cpu/trace.h: how a ray is traced;
 // - src/device/cpu/paths.h: how a thread carries many paths at once;
 // - include/umbra/device/pipeline/device.h: what every device does;
-// - include/umbra/contract/pass/pass_counter.h: sample passes, and how devices
+// - include/umbra/contract/pass/image_tile_counter.h: sample passes, and how
+// devices
 //   share them.
 
 #pragma once
@@ -60,13 +61,14 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/batch_log.h"
+#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prim_id.h"
 #include "umbra/contract/prim/prototype.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
@@ -150,20 +152,6 @@ struct Hit {
   std::optional<contract::prim::MaterialId> material;
 };
 
-// The size of an image tile, in pixels across and down. An image tile is the
-// square of pixels that one thread renders before it takes another
-// (src/device/cpu/render.h). The size is a balance:
-// - a larger image tile is handed out less often, and each hand-out costs time;
-// - a smaller image tile keeps its pixels, and the boxes that its rays meet, in
-//   the caches close to the core. It also leaves less work to wait for when one
-//   image tile takes long.
-//
-// The value is measured. BM_RenderImageTiles
-// (benchmarks/device/cpu/cpu_device_benchmark.cc) renders with image tiles of 8
-// to 64 pixels.
-inline constexpr base::math::Vector2i<base::math::Raster> kImageTileSize(16,
-                                                                         16);
-
 // The CPU device of a NUMA node, named "cpu<node>". Its threads run on the
 // node's cores, and the memory that they allocate lies on the node
 // (src/device/cpu/arena.h).
@@ -184,11 +172,13 @@ inline constexpr base::math::Vector2i<base::math::Raster> kImageTileSize(16,
 //    (include/umbra/render/backend/light/emitter.h).
 //
 // Render. The device takes a batch of sample passes, renders it, and takes
-// another until none is left. It cuts the image into image tiles, and each of
-// its threads renders one image tile after another. For each sample, a thread
-// follows one path of light, which starts at the camera and goes from surface
-// to surface (include/umbra/render/backend/integrator/indirect_light.h). Each
-// pixel is the mean of its samples. A sample gives these:
+// another until none is left. It cuts the image into image tiles, numbers them
+// in the frame's image tile order
+// (include/umbra/contract/product/image_tiles.h), and each of its threads
+// renders one image tile after another. For each sample, a thread follows one
+// path of light, which starts at the camera and goes from surface to surface
+// (include/umbra/render/backend/integrator/indirect_light.h). Each pixel is the
+// mean of its samples. A sample gives these:
 // - the color is the light that the path finds, in CIE XYZ, with an alpha of 1;
 // - the albedo is the base color of the first thing that the camera ray meets,
 //   in ACEScg;
@@ -228,7 +218,7 @@ class CpuDevice final : public pipeline::Device {
   // benchmark or a test has a reason to give one.
   explicit CpuDevice(base::identity::NumaNode node,
                      base::math::Vector2i<base::math::Raster> image_tile_size =
-                         kImageTileSize);
+                         contract::product::kImageTileSize);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
   CpuDevice(CpuDevice&&) = delete;
@@ -279,10 +269,10 @@ class CpuDevice final : public pipeline::Device {
   // Renders `frame`, and returns when `passes` has no pass left. It fails:
   // - with kInternal, when the device holds no camera of `frame`'s id;
   // - with kInvalidArgument, when `frame` has more vars than kMaxFilmPlanes;
-  // - as contract::pass::PassCounter::ForEachBatch does.
+  // - with the error of a hand-over of its film that failed.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
       const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
+      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
       contract::pass::BatchLog& batches) override;
 
   // The device's arena, its copies of the prims and its BVHs. The source
