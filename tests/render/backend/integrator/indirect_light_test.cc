@@ -299,9 +299,15 @@ PathVertex VertexAt(const Point& point, const Normal& normal,
   return {
       .shaded =
           {
-              .surface = {.point = point,
-                          .normal = normal,
-                          .reach = base::math::Reach(point)},
+              .surface =
+                  {
+                      .point = point,
+                      .normal = normal,
+                      .front = base::math::OffSurface(point, normal,
+                                                      base::math::Reach(point)),
+                      .back = base::math::OffSurface(point, -normal,
+                                                     base::math::Reach(point)),
+                  },
               .outgoing = outgoing,
               .base_color = {},
               .time = {},

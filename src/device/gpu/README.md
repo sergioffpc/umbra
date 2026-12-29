@@ -119,6 +119,7 @@ first renders. The module describes the GPUs, and which of them are usable:
 | `learning.h` | The records that the paths of a learning phase keep |
 | `wavefront.cu` | The programs that run on the GPU |
 | `optix_values.cuh` | How the programs carry points, vectors and transforms into OptiX and back |
+| `triangle_surface.cuh` | Where a ray that leaves a triangle starts, as the OptiX Toolkit bounds the hardware's rounding |
 | `learning_records.cuh` | What the stages of a learning render do to keep their light samples |
 | `render.h` | The render of a product: the launches of a batch, and the device film |
 | `nvml.h` | The GPU's live figures: its memory, its load and its slowdown |
@@ -218,11 +219,17 @@ wavefront
   holds each pixel the same number of times, so no two threads update a pixel
   at once. The host waits once per batch, for its last wave.
 - A closest-hit program for triangles writes what the path met: the point's
-  distance, its normal, the instance's reach and the triangle's index. The
-  shading finds the base color of the triangle's material by the prototype's id
-  and the triangle's index.
+  distance, the point, its normal, where the rays that leave it start, and the
+  triangle's index. NVIDIA's OptiX Toolkit finds the point and the starts. It
+  bounds the rounding of the hardware's triangle test, which grows with the
+  triangle's size (`include/umbra/base/math/reach.h`,
+  `docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md`). The shading
+  finds the base color of the triangle's material by the prototype's id and the
+  triangle's index.
 - An intersection program and a closest-hit program for the lights' shapes meet
-  each light's exact shape, as `light_shapes.h` defines it.
+  each light's exact shape, as `light_shapes.h` defines it. The starts of the
+  rays that leave a light's shape follow from the point's reach, as on a CPU
+  device.
 - A shadow ray stops at the first thing it meets, and runs no closest-hit
   program.
 

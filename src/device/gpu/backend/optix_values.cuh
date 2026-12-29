@@ -64,6 +64,12 @@ __device__ inline base::math::Vectorf<base::math::World> RayDirection() {
       optixGetWorldRayDirection());
 }
 
+// The world's origin of the current ray.
+__device__ inline base::math::Pointf<base::math::World> RayOrigin() {
+  return ValueOf<base::math::Pointf<base::math::World>>(
+      optixGetWorldRayOrigin());
+}
+
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END

@@ -330,19 +330,23 @@ TEST(DirectLightTest, IsAlwaysFinite) {
 }
 
 // Both ends of a shadow ray lie off their surfaces, each moved toward the
-// other. The distance moved grows with the distance from the origin, and stays
+// other: the ray starts at the shaded point's front, and its end moves off the
+// light. The distance moved grows with the distance from the origin, and stays
 // too small to see. At 100 m from the origin, it is at most half a millimeter.
 TEST(ShadowRayTest, LeavesBothSurfaces) {
+  const auto up = base::math::Normalf<base::math::World>::Along(kUp);
   for (const float distance : {0.01F, 1.0F, 100.0F}) {
     const base::math::Pointf<base::math::World> shaded(distance, distance,
                                                        0.0F);
     const base::math::Pointf<base::math::World> on_light(distance, distance,
                                                          distance);
+    const base::math::Reach reach(on_light);
     const ShadowRay ray = ShadowRayBetween(
         {
             .point = shaded,
-            .normal = base::math::Normalf<base::math::World>::Along(kUp),
-            .reach = base::math::Reach(on_light),
+            .normal = up,
+            .front = base::math::OffSurface(shaded, up, reach),
+            .back = base::math::OffSurface(shaded, -up, reach),
         },
         {
             .point = on_light,

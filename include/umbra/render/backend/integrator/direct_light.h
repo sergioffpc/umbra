@@ -267,26 +267,46 @@ struct RayEnd {
   base::math::Reach reach;
 };
 
-// The shadow ray from `shaded` to `on_light`. The function moves each end
-// off its surface, by the most that rounding may have misplaced it
-// (include/umbra/base/math/reach.h). The ray holds its far end as a step from
-// its origin. So the rounding at the far end also grows with the numbers of
-// the shaded point, and the reach there counts them too.
+// A point of a surface that a path met, and where the rays that leave it
+// start. Each start lies a little off the surface, on one side of it, so
+// that a ray that leaves from it toward that side does not meet the surface
+// again (include/umbra/base/math/reach.h). The device that met the surface
+// finds the starts, since how far off they lie depends on how its test of
+// the surface rounds:
+//
+//              front ●        the side of `normal`
+//   ──────────────── ● ────── the surface, at `point`
+//               back ●        the other side
+struct SurfacePoint {
+  base::math::Pointf<base::math::World> point;
+  // The normal of the side the path is on.
+  base::math::Normalf<base::math::World> normal;
+  // Where a ray that leaves toward `normal` starts.
+  base::math::Pointf<base::math::World> front;
+  // Where a ray that leaves away from `normal` starts.
+  base::math::Pointf<base::math::World> back;
+};
+
+// The shadow ray from `shaded` to `on_light`. It starts at the front of the
+// shaded point, and ends off the light's surface, by the most that rounding
+// may have misplaced that end (include/umbra/base/math/reach.h). The ray
+// holds its far end as a step from its origin. So the rounding at the far end
+// also grows with the numbers of the shaded point, and the reach there counts
+// them too.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShadowRay ShadowRayBetween(
-    const RayEnd& shaded, const RayEnd& on_light) UMBRA_NONBLOCKING {
-  const base::math::Pointf<base::math::World> origin =
-      base::math::OffSurface(shaded.point, shaded.normal, shaded.reach);
+    const SurfacePoint& shaded, const RayEnd& on_light) UMBRA_NONBLOCKING {
   const base::math::Pointf<base::math::World> end =
       base::math::OffSurface(on_light.point, on_light.normal,
                              on_light.reach + base::math::Reach(shaded.point));
-  return {.origin = origin, .direction = end - origin};
+  return {.origin = shaded.front, .direction = end - shaded.front};
 }
 
 // A point of a surface that a path met, with what it takes to find how much
 // light leaves it.
 struct ShadedPoint {
-  // The point, and the normal of the side the path is on.
-  RayEnd surface;
+  // The point, the normal of the side the path is on, and where the rays
+  // that leave it start.
+  SurfacePoint surface;
   // Toward where the path came from: ωₒ of the file's description.
   base::math::Directionf<base::math::World> outgoing;
   // The albedo of the surface, the share of the light that it sends back.

@@ -283,7 +283,6 @@ LaunchParams Renderer::ParamsOf(
       .light_shapes = scene.light_shapes,
       .light_colors = scene.light_colors,
       .prototype_materials = scene.prototype_materials,
-      .prototype_boxes = scene.prototype_boxes,
       .prototype_count = scene.prototype_count,
       .base_colors = scene.base_colors,
       .base_color_count = scene.base_color_count,

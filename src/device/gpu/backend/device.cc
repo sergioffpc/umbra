@@ -169,17 +169,6 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
       });
 }
 
-// The bounds of each prototype, by id, in its object space. An id that no
-// prototype holds has an empty box.
-std::vector<base::math::Boxf<base::math::Object>> BoundsOf(
-    const memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>&
-        prototypes,
-    const contract::prim::IdCounts& ids) {
-  return memory::ValuesById(
-      prototypes, ids.prototypes, base::math::Boxf<base::math::Object>(),
-      [](const backend::GpuPrototype& held) { return held.bounds; });
-}
-
 // The base color of each material, by id. An id that no material holds has
 // the fallback material's color.
 std::vector<base::colorimetry::Color> BaseColorsOf(
@@ -442,7 +431,6 @@ ModuleDevice::~ModuleDevice() {
   light_shapes_ = {};
   light_colors_ = {};
   prototype_materials_ = {};
-  prototype_boxes_ = {};
   base_colors_ = {};
   instance_emitters_ = {};
   emitters_ = {};
@@ -588,15 +576,12 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
       LightColorsOf(lights_, ids);
   const std::vector<backend::PrototypeMaterials> prototypes =
       PrototypeMaterialsOf(prototypes_, ids);
-  const std::vector<base::math::Boxf<base::math::Object>> boxes =
-      BoundsOf(prototypes_, ids);
   const std::vector<base::colorimetry::Color> base_colors =
       BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes.Value();
   base_color_count_ = ids.materials.Value();
   using enum contract::metric::MemoryKind;
-  // The materials of each prototype are indices of material networks, and
-  // the boxes of the prototypes bound their structures.
+  // The materials of each prototype are indices of material networks.
   return base::bridge::cuda::Replace(
              light_colors_,
              std::span<const base::colorimetry::Color>(light_colors),
@@ -606,12 +591,6 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
             prototype_materials_,
             std::span<const backend::PrototypeMaterials>(prototypes),
             backend::AccountOf(kIndices), stream_.get());
-      })
-      .and_then([&] {
-        return base::bridge::cuda::Replace(
-            prototype_boxes_,
-            std::span<const base::math::Boxf<base::math::Object>>(boxes),
-            backend::AccountOf(kStructures), stream_.get());
       })
       .and_then([&] {
         return base::bridge::cuda::Replace(
@@ -643,7 +622,6 @@ Result<void> ModuleDevice::PrepareRender(
         .light_shapes = light_shapes_.address(),
         .light_colors = light_colors_.address(),
         .prototype_materials = prototype_materials_.address(),
-        .prototype_boxes = prototype_boxes_.address(),
         .prototype_count = prototype_count_,
         .base_colors = base_colors_.address(),
         .base_color_count = base_color_count_,

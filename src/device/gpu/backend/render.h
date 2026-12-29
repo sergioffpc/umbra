@@ -72,11 +72,10 @@ struct Scene {
   // is a render::backend::light::LightShape.
   CUdeviceptr light_shapes = 0;
   // What the stages look up by id, as LaunchParams holds them: the colors
-  // of the lights, the materials and boxes of the prototypes, the base
+  // of the lights, the materials of the prototypes, the base
   // colors, the emitter of each instance and the table of emitters.
   CUdeviceptr light_colors = 0;
   CUdeviceptr prototype_materials = 0;
-  CUdeviceptr prototype_boxes = 0;
   std::uint32_t prototype_count = 0;
   CUdeviceptr base_colors = 0;
   std::uint32_t base_color_count = 0;

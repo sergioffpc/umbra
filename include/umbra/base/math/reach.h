@@ -80,6 +80,39 @@
 // A ray toward a light ends on the light, which is a surface too. So both of
 // its ends are moved this way.
 //
+// The two devices. The ray that leaves the surface is tested against the
+// surfaces again, and that test rounds too, each device's in its own way. So
+// each device finds where its rays start
+// (include/umbra/render/backend/integrator/surface_met.h):
+//
+// - A CPU tests a triangle in software, with Embree. The bound above covers
+//   its rounding: a ray does not meet the surface it leaves, at scales from a
+//   millimeter to a planet (tests/device/cpu/cpu_device_test.cc).
+// - A GPU tests a triangle in its ray tracing hardware, whose rounding grows
+//   with the size of the triangle, along every axis. The bound above does not
+//   cover it. A camera 5 cm above a floor at y = 0 sees it at grazing angles,
+//   and with the bound above the rays that bounce off the floor meet it again
+//   this often:
+//
+//     the floor                                       bounces met again
+//     2 triangles, 20 m wide in all                   3296 of 11273
+//     2 triangles, 200 m wide in all                  6579 of 14388
+//     800 triangles 0.5 m wide, 20 m wide in all      0 of 8177
+//     the same, modeled 100 km away and moved back    0 of 8177
+//
+//   The floor's numbers along y are 0 in every case, so the bound moves a
+//   bounce only about 2·10⁻⁷ m off it. Only the size of the triangles tells
+//   the cases apart. NVIDIA's OptiX Toolkit bounds the hardware's rounding: it
+//   adds, to every axis, ε times the sum of the triangle's edges along its
+//   longest axis, and rounds each start away from the triangle
+//   (src/device/gpu/backend/wavefront.cu). A GPU device takes its starts on a
+//   triangle from it
+//   (docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md). A bounce
+//   then starts about 5 µm off the floor of 20 m triangles, and none meets the
+//   floor again.
+// - Both devices test the lights' shapes in software, so the bound above
+//   suits those on both.
+//
 // The file is single-source (include/umbra/base/core/single_source.h), and runs
 // on the hot path without allocating
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
@@ -92,6 +125,9 @@
 // - Carsten Wächter and Nikolaus Binder, "A Fast and Robust Method for Avoiding
 //   Self-Intersection", Ray Tracing Gems, Apress, 2019. Chapter 6: why no
 //   constant offset is right.
+// - NVIDIA, OptiX Toolkit, ShaderUtil, "Self-intersection avoidance"
+//   (https://github.com/NVIDIA/optix-toolkit): the bound of the hardware's
+//   triangle test, and the starts on a GPU.
 
 #pragma once
 
@@ -181,9 +217,8 @@ class Reach {
 // the box's farthest coordinates times the transform's numbers, and the
 // translation. The signs are dropped, so numbers that cancel still count.
 //
-// A CPU device runs it as it commits its instances.
-// A GPU device runs it where a ray meets an instance, with the instance's
-// transform at the ray's time.
+// A CPU device runs it as it commits its instances. A GPU device runs it where
+// a ray meets a light's shape, with the light's transform at the ray's time.
 template <typename Space, typename T>
 UMBRA_HOST_DEVICE [[nodiscard]] Reach ReachOf(
     const Boxf<Space>& box,

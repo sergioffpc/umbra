@@ -18,7 +18,11 @@
 // the path's slot. The normal of a triangle comes from its vertices, and that
 // of a light's shape from the intersection program. Both are in the object's
 // own space, and the instance's transform at the ray's time carries them to the
-// world.
+// world. The program also finds where the rays that leave the point start, off
+// the surface (include/umbra/base/math/reach.h). For a triangle, which the
+// hardware tests, NVIDIA's OptiX Toolkit finds them, as it bounds the rounding
+// of that test. For a light's shape, which the intersection program tests in
+// software, they follow from the point's reach, as on a CPU device.
 //
 // A shadow ray only asks whether anything is in the way. So it stops at the
 // first thing it meets, and runs no closest-hit program. The miss program tells
@@ -26,6 +30,7 @@
 
 #include <optix.h>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -35,9 +40,9 @@
 #include "learning_records.cuh"
 #include "optix_values.cuh"
 #include "paths.h"
+#include "triangle_surface.cuh"
 #include "umbra/base/bridge/optix/programs.h"
 #include "umbra/base/colorimetry/color.h"
-#include "umbra/base/math/box.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/reach.h"
@@ -192,8 +197,7 @@ __device__ integrator::SurfaceMet SurfaceMetOf(const PathRay& ray,
       .direction = ray.direction,
       .time = ray.time,
       .parameter = hit.parameter,
-      .normal = hit.normal,
-      .placement = hit.reach,
+      .surface = hit.surface,
       .base_color = BaseColorOf(hit),
   };
 }
@@ -324,7 +328,7 @@ __device__ void AddEmitterLight(std::uint32_t path, std::uint32_t bounces,
                      {
                          .emitter = light::EmitterIndex(hit.element),
                          .side = hit.side,
-                         .normal = hit.normal,
+                         .normal = hit.surface.normal,
                          .origin = ray.origin,
                          .direction = ray.direction,
                          .time = ray.time,
@@ -684,12 +688,13 @@ extern "C" __global__ void __miss__wavefront() { optixSetPayload_1(0); }
 // in object space, at the ray's time for a deforming GAS. The instance's
 // transform at the ray's time carries the normal to the world, which is
 // then turned to face the ray. So a two-sided surface shows the side the
-// ray came from. The instance id is the prototype's id. Its box gives the
-// reach of the point met.
+// ray came from. The instance id is the prototype's id. The OptiX Toolkit
+// finds the point met and the starts of the rays that leave it
+// (TriangleSurfaceAt).
 extern "C" __global__ void __closesthit__triangle() {
   using ObjectPoint = umbra::base::math::Pointf<umbra::base::math::Object>;
-  float3 vertices[3];
-  optixGetTriangleVertexData(vertices);
+  std::array<float3, 3> vertices{};
+  optixGetTriangleVertexData(vertices.data());
   const auto first = backend::ValueOf<ObjectPoint>(vertices[0]);
   const auto second = backend::ValueOf<ObjectPoint>(vertices[1]);
   const auto third = backend::ValueOf<ObjectPoint>(vertices[2]);
@@ -697,22 +702,17 @@ extern "C" __global__ void __closesthit__triangle() {
   const umbra::base::math::Normalf<umbra::base::math::World> world =
       to_world(umbra::base::math::Normalf<umbra::base::math::Object>::Along(
           umbra::base::math::Cross(second - first, third - first)));
-  const unsigned int prototype = optixGetInstanceId();
-  const umbra::base::math::Boxf<umbra::base::math::Object> box =
-      prototype < params.prototype_count
-          ? backend::Load<umbra::base::math::Boxf<umbra::base::math::Object>>(
-                params.prototype_boxes, prototype)
-          : umbra::base::math::Boxf<umbra::base::math::Object>();
   backend::ReportHit({
       .kind = backend::HitKind::kPrototype,
       .side = umbra::render::backend::light::EmitterSide::kFront,
-      .id = prototype,
+      .id = optixGetInstanceId(),
       .element = optixGetPrimitiveIndex(),
       .parameter = umbra::base::bridge::optix::RayMax(),
-      .normal = umbra::base::math::Dot(world, backend::RayDirection()) > 0.0F
-                    ? -world
-                    : world,
-      .reach = umbra::base::math::ReachOf(box, to_world),
+      .surface = backend::TriangleSurfaceAt(
+          vertices,
+          umbra::base::math::Dot(world, backend::RayDirection()) > 0.0F
+              ? -world
+              : world),
   });
 }
 
@@ -753,7 +753,9 @@ extern "C" __global__ void __intersection__light_shape() {
 // intersection program handed over is in the light's space. The light's
 // transform at the ray's time carries it to the world. A light emits from
 // one side, so the side met is kept (light::FacingOf). The instance's index
-// in the IAS names its emitter.
+// in the IAS names its emitter. The point met, and the starts of the rays
+// that leave it, follow from the point's reach, as on a CPU device
+// (integrator::SurfacePointAlong).
 extern "C" __global__ void __closesthit__light() {
   const auto to_world = backend::ObjectToWorld<umbra::base::math::Light>();
   const umbra::render::backend::light::EmitterFacing facing =
@@ -775,9 +777,14 @@ extern "C" __global__ void __closesthit__light() {
       .element = backend::Load<std::uint32_t>(params.instance_emitters,
                                               optixGetInstanceIndex()),
       .parameter = umbra::base::bridge::optix::RayMax(),
-      .normal = facing.normal,
-      .reach = umbra::base::math::ReachOf(
-          umbra::render::backend::light::BoundsOf(shapes[light]), to_world),
+      .surface = umbra::render::backend::integrator::SurfacePointAlong(
+          backend::RayOrigin(),
+          umbra::base::math::Directionf<umbra::base::math::World>::FromUnit(
+              backend::RayDirection()),
+          umbra::base::bridge::optix::RayMax(), facing.normal,
+          umbra::base::math::ReachOf(
+              umbra::render::backend::light::BoundsOf(shapes[light]),
+              to_world)),
   });
 }
 

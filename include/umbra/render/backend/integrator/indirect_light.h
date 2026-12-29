@@ -105,7 +105,6 @@
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
-#include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
@@ -197,13 +196,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Continuation> ContinuePath(
   if (!survivor.has_value()) {
     return std::nullopt;
   }
-  // The ray may leave from either side of the surface. Its start moves to the
-  // side that its direction points to.
-  const base::math::Normalf<base::math::World>& normal = shaded.surface.normal;
-  const bool above = base::math::Cosine(normal, sample->incoming) > 0.0F;
+  // The ray may leave from either side of the surface. It starts on the side
+  // that its direction points to.
+  const bool above =
+      base::math::Cosine(shaded.surface.normal, sample->incoming) > 0.0F;
   return Continuation{
-      .origin = base::math::OffSurface(
-          shaded.surface.point, above ? normal : -normal, shaded.surface.reach),
+      .origin = above ? shaded.surface.front : shaded.surface.back,
       .direction = sample->incoming,
       .bounce = {.path = *survivor, .scattering = scattered->scattering},
   };
