@@ -190,14 +190,14 @@ void FramePasses::AnswerWaiting() {
   }
 }
 
-base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
+double FramePasses::ReturnHeld(const Member& member) {
   const base::identity::RenderNodeId number = member.figures.number;
-  base::quantity::PassTotal passes;
+  double passes = 0.0;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
     const contract::film::ZonePasses returned =
         product_frame->ledger->Return(number);
-    passes += product_frame->RoundedPassesOf(returned);
+    passes += product_frame->ImagePassesOf(returned);
     if (!returned.IsEmpty()) {
       UMBRA_LOG_DEBUG(kCluster, "returned: {}, {:.3g} passes of {}",
                       member.Name(), product_frame->ImagePassesOf(returned),
@@ -216,14 +216,14 @@ base::quantity::PassTotal FramePasses::ReturnHeld(const Member& member) {
   return passes;
 }
 
-std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
+std::expected<double, Fault> FramePasses::ReturnLost(
     const Member& member, std::span<const std::byte> payload) {
   const auto lost = network::protocol::ReadPassesLost(payload);
   if (!lost.has_value()) {
     return std::unexpected(Fault(lost.error().message()));
   }
   if (lost->product.frame != frame_) {
-    return base::quantity::PassTotal();
+    return 0.0;
   }
   auto product_frame = ProductFrameOf(lost->product);
   if (!product_frame.has_value()) {
@@ -242,7 +242,7 @@ std::expected<base::quantity::PassTotal, Fault> FramePasses::ReturnLost(
                   member.Name(), (*product_frame)->ImagePassesOf(returned),
                   (*product_frame)->product.file);
   AnswerWaitingRequests();
-  return (*product_frame)->RoundedPassesOf(returned);
+  return (*product_frame)->ImagePassesOf(returned);
 }
 
 std::expected<void, Fault> FramePasses::Answer(
@@ -579,9 +579,10 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
   const base::quantity::ImageTilePassTotal folded =
       contract::film::ImageTilePasses(into.arriving);
   into.ledger->Folded(number, into.arriving);
-  NodeMeasures& measures = measures_->TakingOf(member).measures;
-  measures.passes += into.RoundedPassesOf(into.arriving);
-  measures.films += contract::film::PartialFilmCount(1);
+  FrameMeasures::Taking& taking = measures_->TakingOf(member);
+  taking.folded_passes += into.ImagePassesOf(into.arriving);
+  taking.measures.passes = WholePassesOf(taking.folded_passes);
+  taking.measures.films += contract::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);
   into.progress.Folded(number, folded);

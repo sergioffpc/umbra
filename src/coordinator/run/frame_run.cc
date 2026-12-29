@@ -280,9 +280,7 @@ std::expected<void, Fault> FrameRun::Act(
       return passes_.Take(member, received.payload);
     case MessageKind::kPassesLost:
       return passes_.ReturnLost(member, received.payload)
-          .transform([&](base::quantity::PassTotal passes) {
-            measures_.TakingOf(member).measures.passes_returned += passes;
-          });
+          .transform([&](double passes) { Returned(member, passes); });
     case MessageKind::kBye:
       return Left(member, received.payload);
     case MessageKind::kHeartbeat:
@@ -387,6 +385,12 @@ std::expected<void, Fault> FrameRun::Left(Member& member,
   return {};
 }
 
+void FrameRun::Returned(const Member& member, double passes) {
+  FrameMeasures::Taking& taking = measures_.TakingOf(member);
+  taking.returned_passes += passes;
+  taking.measures.passes_returned = WholePassesOf(taking.returned_passes);
+}
+
 void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
   if (!member.IsLive()) {
     return;
@@ -399,7 +403,7 @@ void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
   taking.gone = std::string(why);
   members_->Remove(member);
   measures_.Retime();
-  taking.measures.passes_returned += passes_.ReturnHeld(member);
+  Returned(member, passes_.ReturnHeld(member));
   UMBRA_LOG_DEBUG(kCluster, "leave: {}, {}, {} passes returned", member.Name(),
                   why, taking.measures.passes_returned);
   passes_.AnswerWaitingRequests();

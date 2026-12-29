@@ -115,8 +115,10 @@ void FrameMeasures::StartTaking(const Member& member) {
                           .received = connection.figures().received_bytes,
                           .link = connection.link(),
                           .measures = {},
-                          .rated_passes = {},
+                          .rated_passes = 0.0,
                           .rated = {},
+                          .folded_passes = 0.0,
+                          .returned_passes = 0.0,
                           .intervals = {},
                           .zones = 0,
                           .film_costs = {},
@@ -143,8 +145,7 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
   }
   if (taking.rated > std::chrono::duration<double>::zero()) {
     // A rate is passes per second.
-    measures.rate =
-        static_cast<double>(taking.rated_passes.Value()) / taking.rated.count();
+    measures.rate = taking.rated_passes / taking.rated.count();
   }
   if (taking.zones > 0) {
     measures.film_interval =
@@ -222,7 +223,7 @@ void FrameMeasures::Measure(const Member& member,
   const double rate = arrived / elapsed.count();
   pace_->rates[{member.figures.number, product_frame.figures.product}] = rate;
   Taking& taking = TakingOf(member);
-  taking.rated_passes += product_frame.RoundedPassesOf(product_frame.arriving);
+  taking.rated_passes += arrived;
   taking.rated += elapsed;
   UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                   member.Name(), product_frame.figures.product, rate);
