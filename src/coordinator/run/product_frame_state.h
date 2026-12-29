@@ -137,14 +137,6 @@ struct ProductFrameState {
                      static_cast<double>(tiles.Value());
   }
 
-  // ImagePassesOf `passes`, rounded to whole passes, as the figures of a frame
-  // count them.
-  [[nodiscard]] base::quantity::PassTotal RoundedPassesOf(
-      const contract::film::ZonePasses& passes) const {
-    return base::quantity::PassTotal(
-        static_cast<std::uint64_t>(std::llround(ImagePassesOf(passes))));
-  }
-
   // Whether every pass that this run renders of the product is folded.
   [[nodiscard]] bool IsDone() const {
     return product_film != nullptr && FoldedPasses() >= wanted;
@@ -156,6 +148,15 @@ struct ProductFrameState {
     return wanted >= base::quantity::PassesOf(product.samples_per_pixel);
   }
 };
+
+// `image_passes`, a sum of ImagePassesOf, rounded to whole passes, as the
+// figures of a frame count them. A film may hold a part of a pass of the image,
+// so only a sum of them is rounded: rounding each part first would count half
+// a pass as a whole one.
+inline base::quantity::PassTotal WholePassesOf(double image_passes) {
+  return base::quantity::PassTotal(
+      static_cast<std::uint64_t>(std::llround(image_passes)));
+}
 
 // The product frames of `products` in frame `frame`, in their order. Fails
 // as ProductFrameOf does.

@@ -93,8 +93,14 @@ class FrameMeasures {
     // The measures so far, and the passes and the time from which the rate over
     // the frame comes.
     NodeMeasures measures;
-    base::quantity::PassTotal rated_passes;
+    double rated_passes = 0.0;
     std::chrono::duration<double> rated{};
+    // The passes of the image folded from the render node's films, and taken
+    // back from it, each a sum of parts of passes of the image
+    // (ProductFrameState::ImagePassesOf). The measures round only these sums
+    // (WholePassesOf).
+    double folded_passes = 0.0;
+    double returned_passes = 0.0;
     // Sums, for the means of the report: the T of the zones handed to the
     // render node, with the number of zones; the costs of its films, and the
     // part of them spent folding, with the number of films.

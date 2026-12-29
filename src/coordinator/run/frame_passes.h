@@ -119,16 +119,18 @@ class FramePasses {
   // - drops the film that it was sending, and grants the next one that waits;
   // - takes its finished passes that are in no film folded off the progress;
   // - forgets its films and its request that waited.
-  // Returns the number of passes taken back.
-  [[nodiscard]] base::quantity::PassTotal ReturnHeld(const Member& member);
+  // Returns the passes of the image taken back, which may hold a part of a
+  // pass (ProductFrameState::ImagePassesOf).
+  [[nodiscard]] double ReturnHeld(const Member& member);
 
   // Handles kPassesLost: a GPU of `member` failed, and lost passes. Those that
   // `member` holds come back, and go to the requests that wait. Those that the
   // GPU had finished come off the progress. Passes of another frame are
-  // ignored. Returns the number of passes taken back. Fails when the message
+  // ignored. Returns the passes of the image taken back, as ReturnHeld does.
+  // Fails when the message
   // does not decode, or names a pass of the film that is arriving from
   // `member`, which is not lost.
-  [[nodiscard]] std::expected<base::quantity::PassTotal, Fault> ReturnLost(
+  [[nodiscard]] std::expected<double, Fault> ReturnLost(
       const Member& member, std::span<const std::byte> payload);
 
   // Answers the zone request of `member` (Serve). A request for another frame

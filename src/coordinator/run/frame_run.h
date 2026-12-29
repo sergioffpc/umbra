@@ -331,6 +331,10 @@ class FrameRun {
   // neither.
   void Gone(Member& member, std::string_view why, Loss loss);
 
+  // Adds `passes`, passes of the image taken back from `member`, to its
+  // measures, which round only their sum (WholePassesOf).
+  void Returned(const Member& member, double passes);
+
   base::quantity::FrameIndex frame_;
   const network::protocol::FrameAnnouncement* announced_;
   Members* members_;
