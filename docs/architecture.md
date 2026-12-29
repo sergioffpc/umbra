@@ -3471,7 +3471,8 @@ core, and the threads would push each other off the cores. These share it:
   pool's threads that works on one thing;
 - the sync, in which Hydra converts many prims at once, and a subdivision mesh
   many faces at once;
-- OpenImageIO and Open Image Denoise.
+- OpenImageIO and Open Image Denoise;
+- Open PGL, when it trains a guiding field.
 
 The threads that wait, for a network, a disk or a device, are not the pool's.
 umbra starts each of them, and names it for what it does.
@@ -3508,6 +3509,7 @@ The threads of a coordinator node:
 | The one that runs the render | Answers the render nodes, and folds their films |
 | `accept` | Accepts the connections of render nodes |
 | `cancel watch` | Looks for Ctrl-C while the stage opens, until the first round |
+| `training`, one per round of a learning phase | Trains the guided frame's guiding field on the round's light samples, so that the thread that runs the render goes on answering |
 | `heartbeat` | Posts the heartbeats to the outboxes |
 | `outbox`, one per render node | Sends what is posted to that render node, so that no other thread waits on a send |
 | `send watch` | Finds a send that no longer moves |

@@ -38,6 +38,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -428,6 +429,7 @@ void FrameLearning::StartTraining() {
   UMBRA_LOG_DEBUG(kCluster, "train: frame {}, round {}, {} samples", frame_,
                   round_, samples_.size());
   training_ = std::jthread([this, samples = std::exchange(samples_, {})] {
+    base::thread::ConfigureThread("training");
     const auto start = std::chrono::steady_clock::now();
     Training trained{.field = TrainField(field_, samples)};
     trained.time = std::chrono::steady_clock::now() - start;
