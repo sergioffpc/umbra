@@ -65,12 +65,15 @@ step links to the reference section that explains it in full.
    podman login ghcr.io --compat-auth-file ~/.docker/config.json
    ```
 
-3. **Clone and open the devcontainer.** Clone the repository, open it in VS
+3. **Clone and open the devcontainer.** Create `/srv/assets` on the host:
+   the devcontainer mounts it, and does not start without it
+   (see [Environment](#environment)). Clone the repository, open it in VS
    Code, and run "Dev Containers: Reopen in Container". The first start
    pulls the image and configures the debug build. It also sets up the git
    hooks and commit signing for you.
 
    ```sh
+   sudo install -d -o "$USER" /srv/assets
    git clone https://github.com/sergioffpc/umbra.git
    ```
 
@@ -265,6 +268,12 @@ When it is created it:
 
 Your Claude Code and `gh` logins live in the named volumes `umbra-claude` and
 `umbra-gh`, so they survive rebuilds.
+
+The devcontainer mounts the host's `/srv/assets` at the same path, for
+reading and writing. It is the place for the scenes and textures kept
+outside the repository: a path under it names the same file on the host and
+in the container. The directory must exist on the host. Without it, the
+devcontainer stops before it starts, and says how to create it.
 
 umbra requires `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`. Without it,
 OpenUSD may name a stage's native instance prototypes differently in each

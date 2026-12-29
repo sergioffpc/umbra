@@ -84,11 +84,21 @@
   // recorded from here: connect from the host first. A bind mount of a
   // missing directory stops the container from starting, so
   // initializeCommand, which runs on the host, creates it when there is none.
-  "initializeCommand": "mkdir -p -m 700 \"$HOME/.ssh\"",
+  //
+  // The host's /srv/assets holds the scenes and textures kept outside the
+  // repository. It is mounted at the same path, for reading and writing, so
+  // a path under it names the same file on the host and in the container.
+  // The host user cannot create a directory in /srv. So initializeCommand
+  // stops on a host without it, and says how to create it.
+  "initializeCommand": {
+    "ssh": "mkdir -p -m 700 \"$HOME/.ssh\"",
+    "assets": "test -d /srv/assets || { echo 'The devcontainer mounts the /srv/assets of the host, and this host has none. Create it: sudo install -d -o \"$USER\" /srv/assets' >&2; exit 1; }"
+  },
   "mounts": [
     "source=umbra-claude,target=/home/dev/.claude,type=volume",
     "source=umbra-gh,target=/home/dev/.config/gh,type=volume",
-    "source=${localEnv:HOME}/.ssh,target=/home/dev/.ssh,type=bind,readonly"
+    "source=${localEnv:HOME}/.ssh,target=/home/dev/.ssh,type=bind,readonly",
+    "source=/srv/assets,target=/srv/assets,type=bind"
   ],
 
   // Developer-only tools, the GitHub CLI and Claude Code, are installed when
