@@ -16,6 +16,8 @@
 //   fails for any other cause, in any round, fails the run.
 // - Losing the own render node while it learns fails the run; a suspend or a
 //   cancel does not.
+// - A round whose light samples stop coming for 15 s fails the run, though the
+//   own render node still sends heartbeats.
 // - Only a CPU run with a render node of its own is guided.
 
 #include "frame_learning.h"
@@ -454,6 +456,45 @@ TEST_F(FrameLearningTest, LosingTheOwnRenderNodeWhileItLearnsFailsTheRun) {
   EXPECT_NE(
       figures.error().message().find("the learning phase of frame 0 failed"),
       std::string::npos)
+      << figures.error().message();
+}
+
+// A round whose light samples stop coming fails the run. The own render node
+// goes on sending heartbeats, and nothing else: its device hangs, and its
+// heartbeats come from a thread of their own.
+//
+//   clock, s    0           10                   25
+//   own         ├─ kLearn ──┼─ a chunk ──────────┼─ the phase fails
+//
+// A chunk of the round's samples comes after 10 s. After 20 s, 10 s after the
+// chunk, the coordinator node still waits. After 28 s, the run has failed,
+// naming the frame and the round. The coordinator node may read the
+// chunk a second of the clock after the render node sent it, so the test
+// goes well past the 25 s.
+TEST_F(FrameLearningTest, ARoundWithNoLightSampleFor15SecondsFailsTheRun) {
+  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+
+  scripted::BeatFor(run, std::chrono::seconds(10), {&own});
+  own.SendSomeSamples(0, 0, FloorSamples(1.0F));
+  scripted::BeatFor(run, std::chrono::seconds(10), {&own});
+  EXPECT_TRUE(own.StaysQuiet());
+  scripted::BeatFor(run, std::chrono::seconds(8), {&own},
+                    scripted::Heartbeats::kMayFail);
+
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_NE(
+      figures.error().message().find("the learning phase of frame 0 failed"),
+      std::string::npos)
+      << figures.error().message();
+  EXPECT_NE(figures.error().message().find(
+                "sent no light sample of round 0 for 15 s"),
+            std::string::npos)
       << figures.error().message();
 }
 

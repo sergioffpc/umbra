@@ -153,7 +153,9 @@
 // - nothing came from it for more than 5 s, or nothing that goes to it moved
 //   for as long (include/umbra/network/protocol/liveness.h);
 // - it sends something that makes no sense: a message that does not decode, a
-//   film that does not fit its product, or a pass that is not its own.
+//   film that does not fit its product, or a pass that is not its own;
+// - it was asked to stop, and sent no part of its films for more than 15 s
+//   (see Suspend below).
 //
 // It then closes the connection, drops the film that was arriving, and hands
 // out again every pass that the render node held. The passes in films already
@@ -210,7 +212,9 @@
 // 1. The coordinator node hands out no more zones, and asks every render node
 //    to stop (kStop).
 // 2. Each render node finishes the passes that its devices are on, sends its
-//    films and leaves.
+//    films and leaves. The coordinator node loses one that sends no part of
+//    its films for 15 s: its device hangs
+//    (src/coordinator/run/hang_watch.h).
 // 3. Once every render node has left or is lost, the coordinator node writes
 //    the checkpoint of the frame in progress.
 // 4. It then writes the images of that frame, made of the passes so far. A

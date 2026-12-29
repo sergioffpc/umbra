@@ -105,6 +105,9 @@ They are in `src/coordinator/run/`.
     the connections alive.
   - `member_outbox.h`: `MemberOutbox` sends the messages to one render node, on
     a thread of its own. So a render node that stops reading holds up no other.
+  - `hang_watch.h`: `HangWatch` times how long a render node that the
+    coordinator node hears sends nothing of what the run waits for. A suspend
+    loses such a render node, and a learning phase fails.
 - What goes out:
   - `checkpoints.h`: `Checkpoints` decides when a checkpoint is due, and writes
     it, on a thread of its own while the run renders. It deletes those of the

@@ -95,7 +95,11 @@ void NodeGuidance::Send(contract::pass::RoundIndex round,
                         std::vector<contract::pass::LightSample> samples,
                         base::quantity::PassCount traced) {
   std::span<const contract::pass::LightSample> rest(samples);
-  while (!rest.empty()) {
+  // Samples that found no light still make one chunk, with no sample: each
+  // chunk tells the coordinator node that the round moves.
+  const std::size_t chunks = std::max<std::size_t>(
+      1, (samples.size() + kSamplesPerChunk - 1) / kSamplesPerChunk);
+  for (std::size_t sent = 0; sent < chunks; ++sent) {
     const std::span<const contract::pass::LightSample> part =
         rest.first(std::min(kSamplesPerChunk, rest.size()));
     rest = rest.subspan(part.size());

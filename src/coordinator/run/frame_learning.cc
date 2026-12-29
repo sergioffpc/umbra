@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "frame_passes.h"
+#include "hang_watch.h"
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/base/bridge/openpgl/field.h"
@@ -275,6 +276,7 @@ std::expected<void, Fault> FrameLearning::Samples(
                     chunk->frame, chunk->round, member.Name());
     return {};
   }
+  tracing_parts_.Restart(now_);
   for (const contract::pass::LightSample& sample : chunk->samples) {
     samples_.push_back(BridgeSampleOf(sample));
   }
@@ -297,6 +299,7 @@ FrameLearning::SmallImage(const Member& member,
                     chunk->frame, member.Name());
     return std::nullopt;
   }
+  tracing_parts_.Restart(now_);
   auto image = small_image_.Add(*std::move(chunk));
   if (!image.has_value()) {
     return std::unexpected(Fault(image.error().message()));
@@ -304,9 +307,14 @@ FrameLearning::SmallImage(const Member& member,
   return *std::move(image);
 }
 
-std::expected<Released, Error> FrameLearning::Advance(Members& members) {
+std::expected<Released, Error> FrameLearning::Advance(
+    Members& members, std::chrono::steady_clock::time_point now) {
+  now_ = now;
   if (stage_ == Stage::kAwaiting) {
     CheckOwnComing(members);
+  }
+  if (stage_ == Stage::kTracing) {
+    CheckTracing(members);
   }
   if (failed_.has_value()) {
     return std::unexpected(*failed_);
@@ -401,6 +409,18 @@ void FrameLearning::CheckOwnComing(const Members& members) {
   }
 }
 
+void FrameLearning::CheckTracing(const Members& members) {
+  if (tracing_parts_.Judge(now_) != HangWatch::Verdict::kHung) {
+    return;
+  }
+  const Member* const UMBRA_NULLABLE own = members.Find(own_);
+  Fail(Error(ErrorCode::kUnavailable,
+             std::format("{}, which learns the field, sent no light sample of "
+                         "round {} for {} s",
+                         own != nullptr ? own->Name() : "the own render node",
+                         round_, kHang.count())));
+}
+
 void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
   Member* const UMBRA_NULLABLE own = members.Find(own_);
   if (own == nullptr || !own->IsLive()) {
@@ -411,6 +431,7 @@ void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
   round_ = round;
   stage_ = Stage::kTracing;
   tracing_ = std::chrono::steady_clock::now();
+  tracing_parts_.Restart(now_);
   members.Send(*own, network::protocol::LearnRound{
                          .frame = frame_,
                          .round = round,

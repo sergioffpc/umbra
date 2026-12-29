@@ -1030,10 +1030,12 @@ _Avoid:_ restart (a run that starts over from its first frame)
 To suspend is to stop a running run so that it can be resumed. The
 coordinator node asks every render node to stop. The devices of each render
 node finish the step each renders, and the render node sends its partial
-films. Then the coordinator node writes the checkpoint of the frame in progress
-from its product films, and after it the images of the passes so far
+films. A render node that sends no part of them for 15 s is lost. Then the
+coordinator node writes the checkpoint of the frame in progress from its
+product films, and after it the images of the passes so far
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
-docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
+docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md,
+docs/adr/0093-a-suspend-does-not-wait-for-a-render-node-that-hangs.md).
 _Owner:_ `include/umbra/coordinator/run/coordinator_node.h`
 _Avoid:_ pause, for a run that ends its process
 

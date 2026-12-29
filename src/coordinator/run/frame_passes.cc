@@ -190,6 +190,24 @@ void FramePasses::AnswerWaiting() {
   }
 }
 
+bool FramePasses::IsWaitingForItsTurn(const Member& member) const {
+  const base::identity::RenderNodeId number = member.figures.number;
+  bool waits = std::ranges::any_of(waiting_, [number](const WaitingFilm& film) {
+    return film.sender == number;
+  });
+  for (const std::unique_ptr<ProductFrameState>& product_frame :
+       *product_frames_) {
+    if (product_frame->product_film == nullptr) {
+      continue;
+    }
+    if (product_frame->product_film->IsGranted(number)) {
+      return false;
+    }
+    waits = waits || product_frame->product_film->IsWaiting(number);
+  }
+  return waits;
+}
+
 double FramePasses::ReturnHeld(const Member& member) {
   const base::identity::RenderNodeId number = member.figures.number;
   double passes = 0.0;

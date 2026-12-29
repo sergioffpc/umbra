@@ -15,7 +15,8 @@
 // 2. End the frame if one of these holds:
 //    a. every pass of every product is folded;
 //    b. a cancel is confirmed, or the run suspends and no render node is left
-//       in it;
+//       in it. A run that suspends first loses each render node that has sent
+//       no part of its films for kHang (src/coordinator/run/hang_watch.h);
 //    c. the render node that a run without a cluster counts on never comes;
 //    d. no render node is left, and none can join, since the listener has
 //       failed.
@@ -44,10 +45,12 @@
 #include "frame_learning.h"
 #include "frame_measures.h"
 #include "frame_passes.h"
+#include "hang_watch.h"
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
@@ -146,7 +149,7 @@ std::expected<void, Error> FrameRun::BeginRound() {
   if (auto settled = (*settle_)(); !settled.has_value()) {
     return settled;
   }
-  const auto learned = learning_->Advance(*members_);
+  const auto learned = learning_->Advance(*members_, (*pace_->clock)());
   if (!learned.has_value()) {
     return std::unexpected(learned.error());
   }
@@ -176,6 +179,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
   if (suspending_ == Suspending::kNo) {
     StartSuspending();
   }
+  LoseTheHung();
   if (members_->HasLive()) {
     return std::nullopt;
   }
@@ -190,7 +194,46 @@ void FrameRun::StartSuspending() {
                  "Suspending: each render node sends its films and leaves");
   for (Member* const member : members_->accepted()) {
     if (member->IsLive()) {
-      Members::SendEmpty(*member, MessageKind::kStop);
+      AskToStop(*member);
+    }
+  }
+}
+
+void FrameRun::AskToStop(Member& member) const {
+  Members::SendEmpty(member, MessageKind::kStop);
+  member.leaving.Restart((*pace_->clock)());
+}
+
+void FrameRun::NoteLeaving(Member& member, MessageKind kind) const {
+  if (suspending_ == Suspending::kNo ||
+      (kind != MessageKind::kFilmReady && kind != MessageKind::kFilmHeader &&
+       kind != MessageKind::kFilmChunk)) {
+    return;
+  }
+  member.leaving.Restart((*pace_->clock)());
+}
+
+void FrameRun::LoseTheHung() {
+  const auto now = (*pace_->clock)();
+  for (Member* const member : members_->accepted()) {
+    if (!member->IsLive()) {
+      continue;
+    }
+    if (passes_.IsWaitingForItsTurn(*member)) {
+      member->leaving.Restart(now);
+      continue;
+    }
+    const HangWatch::Verdict verdict = member->leaving.Judge(now);
+    if (verdict == HangWatch::Verdict::kHung) {
+      Lose(*member, std::format("it sent no part of its films for {} s after "
+                                "it was asked to leave",
+                                kHang.count()));
+    } else if (verdict == HangWatch::Verdict::kSlow) {
+      UMBRA_LOG_WARNING(
+          kCluster,
+          "{} was asked to leave, and has sent no part of its films for {}",
+          member->Name(),
+          base::diagnostic::FormatDuration(member->leaving.Still(now)));
     }
   }
 }
@@ -247,7 +290,7 @@ void FrameRun::Handle(const MemberEvent& event) {
       measures_.StartTaking(*event.member);
       measures_.Retime();
       if (suspending_ == Suspending::kYes) {
-        Members::SendEmpty(*event.member, MessageKind::kStop);
+        AskToStop(*event.member);
       } else {
         Announce(*event.member);
       }
@@ -256,6 +299,7 @@ void FrameRun::Handle(const MemberEvent& event) {
       Lose(*event.member, event.reason);
       return;
     case MemberEvent::Kind::kMessage:
+      NoteLeaving(*event.member, event.received.kind);
       if (auto acted = Act(*event.member, event.received); !acted.has_value()) {
         Lose(*event.member, acted.error());
       }

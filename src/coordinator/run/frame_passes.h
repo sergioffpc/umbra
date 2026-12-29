@@ -115,6 +115,11 @@ class FramePasses {
   // larger than what was reserved.
   [[nodiscard]] std::expected<void, base::core::Error> StartFree();
 
+  // Whether `member` waits for its turn to send a film: it has one ready, and
+  // holds the grant of none. Then the wait is the coordinator node's doing,
+  // which takes one film of a product at a time, and not the render node's.
+  [[nodiscard]] bool IsWaitingForItsTurn(const Member& member) const;
+
   // Takes back every pass that `member` holds, since it is gone. Also:
   // - drops the film that it was sending, and grants the next one that waits;
   // - takes its finished passes that are in no film folded off the progress;

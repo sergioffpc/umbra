@@ -249,7 +249,8 @@ class FrameGuidance {
   // Sends `samples`, traced in round `round`. `traced` counts the passes of
   // the round traced so far, these included, over every camera. A device
   // traces a pass in parts, so it counts the parts traced, in whole passes,
-  // rounded down.
+  // rounded down. A part that found no light is sent too, with no sample: it
+  // says that the round moves.
   virtual void Send(RoundIndex round, std::vector<LightSample> samples,
                     base::quantity::PassCount traced) = 0;
 

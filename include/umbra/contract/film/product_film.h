@@ -160,6 +160,14 @@ class ProductFilm {
   // none while a film is granted, or when no render node waits.
   [[nodiscard]] std::optional<base::identity::RenderNodeId> GrantNext();
 
+  // Whether `sender` holds the grant: it may send a film, or is sending it.
+  [[nodiscard]] bool IsGranted(base::identity::RenderNodeId sender) const {
+    return granted_ == sender;
+  }
+
+  // Whether `sender` has a film ready and waits for GrantNext.
+  [[nodiscard]] bool IsWaiting(base::identity::RenderNodeId sender) const;
+
   // Begins the film of `sender`, which holds the passes of `passes`, in each
   // zone. Its chunks carry `floats` floats. Fails with kInvalidArgument unless
   // `sender` is granted, has no film arriving, and `floats` is the frame's
