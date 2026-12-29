@@ -55,6 +55,13 @@ foreach(umbra_prefix IN LISTS CMAKE_PREFIX_PATH umbra_env_prefixes)
        "${umbra_prefix}/share/licenses")
 endforeach()
 list(APPEND umbra_license_dirs "${umbra_compiler_bin}/../share/licenses")
+# The OptiX Toolkit's license, which its root, optix-toolkit/, holds next to
+# include/: the directory above that root.
+if(umbra_gpu_module)
+  cmake_path(GET UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR PARENT_PATH umbra_otk_root)
+  cmake_path(GET umbra_otk_root PARENT_PATH umbra_otk_parent)
+  list(APPEND umbra_license_dirs "${umbra_otk_parent}")
+endif()
 
 # The dependencies are scanned in the build tree, whose binaries find the
 # dependency prefix through their build RUNPATH.
