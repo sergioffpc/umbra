@@ -191,6 +191,29 @@ class GuidedBsdf {
         region_(bsdf.HasDeltaLobe() ? std::nullopt : region),
         strategy_(strategy) {}
 
+  // `bsdf` mixed with the region of `field` that the bounce at `point`, seen
+  // from `outgoing`, chooses with `uniforms`, times the cosine (see Guide).
+  // The region is made in place, since a copy of it costs a GPU dearly
+  // (GuidingField::ChooseInto). A BSDF with a delta lobe chooses none.
+  UMBRA_HOST_DEVICE GuidedBsdf(
+      const Bsdf& bsdf, const guiding::GuidingField& field,
+      const base::math::Pointf<base::math::World>& point,
+      const base::math::Directionf<base::math::World>& outgoing,
+      const GuidingUniforms& uniforms) UMBRA_NONBLOCKING
+      : bsdf_(bsdf),
+        strategy_(uniforms.strategy) {
+    if (bsdf.HasDeltaLobe()) {
+      return;
+    }
+    field.ChooseInto(region_, point, uniforms.region.Value());
+    if (region_.has_value()) {
+      const float side =
+          std::copysign(1.0F, base::math::Cosine(bsdf.normal(), outgoing));
+      region_->TimesCosine(base::math::Directionf<base::math::World>::FromUnit(
+          side * bsdf.normal().AsVector()));
+    }
+  }
+
   // f(ωᵢ, ωₒ) per steradian, the BSDF's own.
   UMBRA_HOST_DEVICE [[nodiscard]] spectrum::SampledSpectrum operator()(
       const base::math::Directionf<base::math::World>& incoming,
@@ -365,15 +388,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline GuidedBsdf<Bsdf> Guide(
     const base::math::Pointf<base::math::World>& point,
     const base::math::Directionf<base::math::World>& outgoing,
     const GuidingUniforms& uniforms) UMBRA_NONBLOCKING {
-  std::optional<guiding::ChosenRegion> region =
-      field.Choose(point, uniforms.region.Value());
-  if (region.has_value()) {
-    const float side =
-        std::copysign(1.0F, base::math::Cosine(bsdf.normal(), outgoing));
-    region->TimesCosine(base::math::Directionf<base::math::World>::FromUnit(
-        side * bsdf.normal().AsVector()));
-  }
-  return {bsdf, region, uniforms.strategy};
+  return GuidedBsdf<Bsdf>(bsdf, field, point, outgoing, uniforms);
 }
 
 }  // namespace umbra::render::backend::integrator
