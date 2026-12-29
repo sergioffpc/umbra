@@ -199,6 +199,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/pixel/pixel_filter_cumulative.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -221,20 +222,21 @@ inline constexpr int kStartIntervals = 256;
 // the series). The first term left out, of s⁶⁵, is under 10⁻³⁰ up to s = 1/2.
 inline constexpr std::size_t kStartSeriesTerms = 32;
 
-// The root s of C(s) = `uniform`, in double: the s where C is `uniform`. The
-// root lies between `low` and 1/2. The function runs Newton's method on C's
-// series (`series`), within the bracket [`low`, 1/2]. InverseCumulative says
-// what the bracket is for. A Newton step that would leave the bracket goes to
-// its middle instead. The function stops on the root itself, once a step moves
-// s by less than 10⁻¹⁵, or after 64 steps.
+// The root s of C(s) = `share`, in double: the s that leaves the share `share`
+// of the filter's weight to its left. The root lies between `low` and 1/2. The
+// function runs Newton's method on C's series (`series`), within the bracket
+// [`low`, 1/2]. InverseCumulative says what the bracket is for. A Newton step
+// that would leave the bracket goes to its middle instead. The function stops
+// on the root itself, once a step moves s by less than 10⁻¹⁵, or after 64
+// steps.
 constexpr double SeriesInverse(
-    const CumulativeSeries<double, kStartSeriesTerms>& series, double uniform,
+    const CumulativeSeries<double, kStartSeriesTerms>& series, double share,
     double low) {
   double high = 0.5;
   double across = low;
   for (int iteration = 0; iteration < 64; ++iteration) {
     const CumulativeValue<double> cumulative = SumSeries(series, across);
-    const double error = cumulative.value - uniform;
+    const double error = cumulative.value - share;
     if (error == 0.0) {
       break;
     }
@@ -266,8 +268,8 @@ constexpr std::array<float, kStartIntervals + 1> StartTable() {
   int node = 0;
   double root = 0.0;
   for (float& start : table) {
-    const double uniform = static_cast<double>(node) / (2.0 * kStartIntervals);
-    root = SeriesInverse(kSeries, uniform, root);
+    const double share = static_cast<double>(node) / (2.0 * kStartIntervals);
+    root = SeriesInverse(kSeries, share, root);
     start = static_cast<float>(root);
     ++node;
   }
@@ -295,8 +297,9 @@ static_assert(std::ranges::is_sorted(kStartTable));
 // badly. Beyond that interval, the start lies within 1.7·10⁻³ of the root.
 // From there the solver evaluates C 1.7 times on average, and 12 times at
 // most, over 2²² uniforms spread evenly across [0, 1).
-UMBRA_HOST_DEVICE inline float Start(float uniform) UMBRA_NONBLOCKING {
-  const float position = base::math::Clamp(uniform, 0.0F, 0.5F) *
+UMBRA_HOST_DEVICE inline float Start(base::quantity::UniformNumber uniform)
+    UMBRA_NONBLOCKING {
+  const float position = base::math::Clamp(uniform.Value(), 0.0F, 0.5F) *
                          static_cast<float>(2 * kStartIntervals);
   // The last node ends the last interval, and starts none.
   constexpr int kLastInterval = kStartIntervals - 1;
@@ -353,8 +356,8 @@ UMBRA_HOST_DEVICE inline float NextIterate(float across, float newton,
 //    It is slower, but it always halves the bracket (NextIterate).
 // 5. It repeats steps 2 to 4. It stops on the root itself, once a step moves s
 //    by less than kSolverTolerance, or after 32 steps.
-UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
-    UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline float InverseCumulative(
+    base::quantity::UniformNumber uniform) UMBRA_NONBLOCKING {
   constexpr int kIterations = 32;
   float low = 0.0F;
   float high = 1.0F;
@@ -362,7 +365,7 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
   float across = Start(uniform);
   for (int iteration = 0; iteration < kIterations; ++iteration) {
     const CumulativeValue<float> cumulative = Cumulative(across);
-    const float error = cumulative.value - uniform;
+    const float error = cumulative.value - uniform.Value();
     // `across` is the root. A Newton step would stay on it, at the
     // bracket's end, and bisection would leave it.
     if (error == 0.0F) {
@@ -392,8 +395,8 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
 
 }  // namespace pixel_filter_internal
 
-// The offset along one axis of a sample whose uniform is `uniform`, from 0 to
-// 1. The offset is in pixels from the center, from −0.75 to 0.75. A share u of
+// The offset along one axis of a sample whose uniform number is `uniform`.
+// The offset is in pixels from the center, from −0.75 to 0.75. A share u of
 // all samples lands to the left of it: x = W (C⁻¹(u) − 1/2). So the samples
 // fall with the density p(x) of the file's description.
 //
@@ -413,15 +416,15 @@ UMBRA_HOST_DEVICE inline float InverseCumulative(float uniform)
 // Both bounds are measured over every float of [0, 1/2], with and without
 // FMA contraction. The exact root is C⁻¹ in long double, from the same
 // float coefficients.
-UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
-    UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(
+    base::quantity::UniformNumber uniform) UMBRA_NONBLOCKING {
   using pixel_filter_internal::InverseCumulative;
-  UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
-                "a uniform number is a fraction of the distribution");
   // Whether the offset lies right of the center, mirrored from the lower
-  // half. 1 − u is exact in float there, where u ≥ 1/2.
-  const bool mirrored = uniform > 0.5F;
-  const float lower = mirrored ? 1.0F - uniform : uniform;
+  // half. 1 − u is exact in float there, where u ≥ 1/2, and lies in (0, 1/2).
+  const bool mirrored = uniform.Value() > 0.5F;
+  const base::quantity::UniformNumber lower =
+      mirrored ? base::quantity::UniformNumber(1.0F - uniform.Value())
+               : uniform;
   // From s in [0, 1/2] to the offset in pixels from the center, left of it.
   const float offset = (InverseCumulative(lower) - 0.5F) * kPixelFilterWidth;
   UMBRA_ENSURES(std::fabs(offset) <= 0.5F * kPixelFilterWidth,
@@ -435,7 +438,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
 UMBRA_HOST_DEVICE [[nodiscard]] inline base::math::Vector2f<base::math::Raster>
 SamplePixelFilter(const base::math::Point2f<base::math::UnitSquare>& uniform)
     UMBRA_NONBLOCKING {
-  return {SamplePixelFilter(uniform.x()), SamplePixelFilter(uniform.y())};
+  return {SamplePixelFilter(base::math::UniformX(uniform)),
+          SamplePixelFilter(base::math::UniformY(uniform))};
 }
 
 }  // namespace umbra::render::backend::pixel

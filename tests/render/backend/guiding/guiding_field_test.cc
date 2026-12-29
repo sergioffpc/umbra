@@ -41,6 +41,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::render::backend::guiding {
@@ -52,6 +53,8 @@ using ::umbra::base::math::Pointf;
 using ::umbra::base::math::UnitSquare;
 using ::umbra::base::math::Vectorf;
 using ::umbra::base::math::World;
+using ::umbra::base::quantity::kLargestUniformNumber;
+using ::umbra::base::quantity::UniformNumber;
 
 namespace openpgl = ::umbra::base::bridge::openpgl;
 
@@ -159,7 +162,8 @@ Agreement MatchesOpenPgl(const Trained& trained, PointOf point,
     for (const float choice : {0.125F, 0.375F, 0.625F, 0.875F}) {
       const std::optional<openpgl::Answer> expected = distribution->At(
           at, choice, direction, Point2f<UnitSquare>(0.5F, 0.5F));
-      const std::optional<ChosenRegion> region = field.Choose(at, choice);
+      const std::optional<ChosenRegion> region =
+          field.Choose(at, UniformNumber(choice));
       EXPECT_EQ(region.has_value(), expected.has_value());
       if (!region.has_value() || !expected.has_value()) {
         continue;
@@ -209,7 +213,8 @@ double MatchesOpenPglTimesTheCosine(const Trained& trained,
     for (const float choice : {0.125F, 0.375F, 0.625F, 0.875F}) {
       const std::optional<openpgl::Answer> expected = distribution->At(
           at, choice, direction, Point2f<UnitSquare>(0.5F, 0.5F), normal);
-      std::optional<ChosenRegion> region = field.Choose(at, choice);
+      std::optional<ChosenRegion> region =
+          field.Choose(at, UniformNumber(choice));
       EXPECT_EQ(region.has_value(), expected.has_value());
       if (!region.has_value() || !expected.has_value()) {
         continue;
@@ -304,7 +309,7 @@ TEST(GuidingFieldTest, KeepsItsPrecisionInNarrowLobes) {
       openpgl::kLargestKappa);
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const std::optional<ChosenRegion> region =
-      arrays->View().Choose(Pointf<World>(0, 0, 0), 0.5F);
+      arrays->View().Choose(Pointf<World>(0, 0, 0), UniformNumber(0.5F));
   ASSERT_TRUE(region.has_value());
   const double peak = static_cast<double>(kKappa) / (2 * std::numbers::pi);
   for (const float angle : {0.0005F, 0.001F, 0.0017F, 0.0025F, 0.004F}) {
@@ -402,7 +407,7 @@ constexpr std::array<float, 3> kReadAt = {-0.3F, 0.2F, 0.1F};
 // arrays outlive the choice.
 ChosenRegion ChosenAtReadAt(const FieldArrays& arrays) {
   const std::optional<ChosenRegion> region = arrays.View().Choose(
-      Pointf<World>(kReadAt[0], kReadAt[1], kReadAt[2]), 0.5F);
+      Pointf<World>(kReadAt[0], kReadAt[1], kReadAt[2]), UniformNumber(0.5F));
   EXPECT_TRUE(region.has_value());
   return *region;
 }
@@ -519,11 +524,11 @@ TEST(GuidingFieldTest, HasNoAnswerOutsideItsBox) {
   for (const Pointf<World>& outside :
        {Pointf<World>(1.01F, 0, 0), Pointf<World>(0, -1.01F, 0),
         Pointf<World>(0, 0, 1.01F), Pointf<World>(nan, 0, 0)}) {
-    EXPECT_FALSE(field.Choose(outside, 0.5F).has_value());
+    EXPECT_FALSE(field.Choose(outside, UniformNumber(0.5F)).has_value());
   }
   for (const Pointf<World>& inside :
        {Pointf<World>(0, 0, 0), Pointf<World>(1, -1, 1)}) {
-    EXPECT_TRUE(field.Choose(inside, 0.5F).has_value());
+    EXPECT_TRUE(field.Choose(inside, UniformNumber(0.5F)).has_value());
   }
 }
 
@@ -535,8 +540,9 @@ TEST(GuidingFieldTest, HasNoAnswerInARegionWithoutLobes) {
     const auto arrays = FieldArrays::Read(testing::OneRegionField({}, lookup),
                                           openpgl::kLargestKappa);
     ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
-    EXPECT_FALSE(
-        arrays->View().Choose(Pointf<World>(0, 0, 0), 0.5F).has_value());
+    EXPECT_FALSE(arrays->View()
+                     .Choose(Pointf<World>(0, 0, 0), UniformNumber(0.5F))
+                     .has_value());
   }
 }
 
@@ -558,7 +564,8 @@ TEST(GuidingFieldTest, FindsTheRegionOfAPoint) {
   ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
   const GuidingField field = arrays->View();
   const auto axis_of = [&](const Pointf<World>& point) {
-    const std::optional<ChosenRegion> chosen = field.Choose(point, 0.5F);
+    const std::optional<ChosenRegion> chosen =
+        field.Choose(point, UniformNumber(0.5F));
     EXPECT_TRUE(chosen.has_value());
     return chosen->lobes().front().mean;
   };
@@ -581,8 +588,9 @@ TEST(GuidingFieldTest, DrawsWhatItsDensitySays) {
   for (int point = 0; point < 20'000; ++point) {
     const Pointf<World> at(10 * uniform(generator), 3 * uniform(generator),
                            10 * uniform(generator));
-    const std::optional<ChosenRegion> region =
-        field.Choose(at, uniform(generator));
+    const std::optional<ChosenRegion> region = field.Choose(
+        at, UniformNumber(
+                std::fmin(uniform(generator), kLargestUniformNumber.Value())));
     if (!region.has_value()) {
       continue;
     }

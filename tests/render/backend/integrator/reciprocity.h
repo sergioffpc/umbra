@@ -85,9 +85,10 @@ namespace reciprocity_internal {
 // and so is the angle around the z axis over a full turn.
 template <typename Space>
 base::math::Directionf<Space> UniformDirection(SeededUniforms& uniforms) {
-  const float z = 1.0F - (2.0F * uniforms.Next());
+  const float z = 1.0F - (2.0F * uniforms.Next().Value());
   const float radius = std::sqrt(std::fmax(0.0F, 1.0F - (z * z)));
-  const float angle = 2.0F * std::numbers::pi_v<float> * uniforms.Next();
+  const float angle =
+      2.0F * std::numbers::pi_v<float> * uniforms.Next().Value();
   return base::math::Normalized(
              base::math::Vectorf<Space>(radius * std::cos(angle),
                                         radius * std::sin(angle), z))

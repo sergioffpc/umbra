@@ -93,8 +93,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
-#include "umbra/base/math/scalar.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/spectral_density.h"
 
@@ -131,19 +131,17 @@ Wrapped(base::quantity::Nanometers<float> wavelength) UMBRA_NONBLOCKING {
 
 }  // namespace wavelengths_internal
 
-// The wavelengths of a path, drawn from `uniform` in [0, 1]. The hero lies at
-// that fraction of the visible range: 0.5 gives 595 nm. The other three follow
-// the hero, a quarter of the range apart. A sampler gives numbers below 1, but
-// rounding may turn one into 1, which wraps to the start of the range.
+// The wavelengths of a path, drawn from `uniform`. The hero lies at that
+// fraction of the visible range: 0.5 gives 595 nm. The other three follow the
+// hero, a quarter of the range apart. Rounding may still put the hero at the
+// end of the range, which wraps to its start.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr PathWavelengths SampleWavelengths(
-    float uniform) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
-                "the sampler's uniforms lie in [0, 1)");
+    base::quantity::UniformNumber uniform) UMBRA_NONBLOCKING {
   using wavelengths_internal::Wrapped;
   static_assert(density::kPathWavelengths == 4);
   const base::quantity::Nanometers<float> quarter = kVisibleRange / 4.0F;
   const base::quantity::Nanometers<float> hero =
-      Wrapped(kShortestWavelength + (kVisibleRange * uniform));
+      Wrapped(kShortestWavelength + (kVisibleRange * uniform.Value()));
   const base::quantity::Nanometers<float> second = Wrapped(hero + quarter);
   const base::quantity::Nanometers<float> third = Wrapped(second + quarter);
   const base::quantity::Nanometers<float> fourth = Wrapped(third + quarter);

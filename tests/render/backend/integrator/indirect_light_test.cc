@@ -75,7 +75,7 @@
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
-#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/spectral_density.h"
 #include "umbra/render/backend/guiding/field_layout.h"
@@ -520,7 +520,12 @@ TEST(IndirectLightTest, StaysUnbiasedWhenAFieldGuidesTheBounces) {
                 MixedLambert(albedo, normal, shares),
                 guiding::ChosenRegion(lobes, Point(), Point(),
                                       guiding::Parallax::kFixed),
-                base::quantity::Fraction(uniform(generator)));
+                // The distribution may round a float up to 1, which no
+                // uniform number is. It then counts as the largest float
+                // below 1.
+                base::quantity::UniformNumber(
+                    std::fmin(uniform(generator),
+                              base::quantity::kLargestUniformNumber.Value())));
           },
           100000);
       EXPECT_NEAR(estimate.mean, 0.0, kErrors * estimate.error);
@@ -546,7 +551,7 @@ TEST(IndirectLightTest, JudgesAGuidedBounceAsTheMaterialsOwn) {
   const GuidedBsdf<material::Lambert<base::math::World>> guided(
       matte,
       guiding::ChosenRegion(lobes, Point(), Point(), guiding::Parallax::kFixed),
-      base::quantity::Fraction(0.0F));
+      base::quantity::UniformNumber(0.0F));
   const base::math::Point2f<base::math::UnitSquare> numbers(0.5F, 0.5F);
   const std::optional<material::BsdfSample<base::math::World>> drawn =
       guided.Sample(outgoing, numbers);
@@ -559,9 +564,12 @@ TEST(IndirectLightTest, JudgesAGuidedBounceAsTheMaterialsOwn) {
   ASSERT_GT(mixed, 4.0F);
 
   const std::optional<Continuation> next = ContinuePath(
-      VertexAt(Point(), up, outgoing, spectrum::SampleWavelengths(0.5F),
+      VertexAt(Point(), up, outgoing,
+               spectrum::SampleWavelengths(base::quantity::UniformNumber(0.5F)),
                PathWeight{}),
-      guided, {.direction = numbers, .roulette = 0.5F}, BounceCount(2));
+      guided,
+      {.direction = numbers, .roulette = base::quantity::UniformNumber(0.5F)},
+      BounceCount(2));
 
   ASSERT_TRUE(next.has_value());
   const float expected = 0.8F / kPi * drawn->cosine / mixed / 0.8F;

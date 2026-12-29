@@ -123,7 +123,7 @@
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
@@ -146,28 +146,27 @@ namespace umbra::render::backend::integrator {
 // noise than one half.
 inline constexpr density::Probability kGuidedShare(0.5F);
 
-// The random numbers of a bounce that a guiding field may draw, each spread
-// evenly over [0, 1), and so each a fraction of that interval.
+// The uniform numbers of a bounce that a guiding field may draw
+// (include/umbra/base/quantity/uniform_number.h).
 struct GuidingUniforms {
   // The one that chooses the region of the field (GuidingField::Choose).
-  base::quantity::Fraction region;
+  base::quantity::UniformNumber region;
   // The one that chooses whether the field or the BSDF draws the direction.
-  base::quantity::Fraction strategy;
+  base::quantity::UniformNumber strategy;
 };
 
-// The random numbers with which the bounce from one vertex reads a guiding
+// The uniform numbers with which the bounce from one vertex reads a guiding
 // field. `sampler` is the sampler of the vertex. They draw from a domain of
 // their own (include/umbra/render/backend/sampler/sampler.h). A device without
 // a field never draws them, and the other numbers of the vertex do not depend
 // on them.
 UMBRA_HOST_DEVICE [[nodiscard]] inline GuidingUniforms DrawGuidingUniforms(
     const sampler::Sampler& sampler) UMBRA_NONBLOCKING {
-  std::array<float, 2> drawn{};
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kGuiding))
-      .drawSample<2>(drawn.data());
+  const base::math::Point2f<base::math::UnitSquare> drawn =
+      sampler::DrawUniformPair(sampler, sampler::SampleDomain::kGuiding);
   return {
-      .region = base::quantity::Fraction(drawn.front()),
-      .strategy = base::quantity::Fraction(drawn.back()),
+      .region = base::math::UniformX(drawn),
+      .strategy = base::math::UniformY(drawn),
   };
 }
 
@@ -189,7 +188,7 @@ class GuidedBsdf {
   // the region.
   UMBRA_HOST_DEVICE GuidedBsdf(const Bsdf& bsdf,
                                const std::optional<Region>& region,
-                               base::quantity::Fraction strategy)
+                               base::quantity::UniformNumber strategy)
       UMBRA_NONBLOCKING : bsdf_(bsdf),
                           region_(bsdf.HasDeltaLobe() ? std::nullopt : region),
                           strategy_(strategy) {}
@@ -208,7 +207,7 @@ class GuidedBsdf {
     if (bsdf.HasDeltaLobe()) {
       return;
     }
-    field.ChooseInto(region_, point, uniforms.region.Value());
+    field.ChooseInto(region_, point, uniforms.region);
     if (region_.has_value()) {
       const float side =
           std::copysign(1.0F, base::math::Cosine(bsdf.normal(), outgoing));
@@ -358,7 +357,7 @@ class GuidedBsdf {
   // alone.
   std::optional<Region> region_;
   // Chooses the field when below kGuidedShare.
-  base::quantity::Fraction strategy_;
+  base::quantity::UniformNumber strategy_;
 };
 
 // The density with which `bsdf` drew `sample` for `outgoing`, over the

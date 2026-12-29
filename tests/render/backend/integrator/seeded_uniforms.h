@@ -34,6 +34,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/uniform_number.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -42,24 +43,26 @@ namespace umbra::render::backend::integrator::testing {
 // The seed of every statistical test.
 inline constexpr std::uint64_t kTestSeed = 0x756d627261U;
 
-// Random numbers spread evenly over [0, 1), each drawn without regard to the
-// others, and the same on every run. Such a number is called a uniform.
+// Uniform numbers (include/umbra/base/quantity/uniform_number.h), each drawn
+// without regard to the others, and the same on every run.
 class SeededUniforms {
  public:
   // The stream of kTestSeed.
   SeededUniforms() = default;
 
-  // The next uniform. It keeps the engine's top 24 bits, as many as a float
-  // holds. So no value is rounded, and none rounds up to 1.
-  float Next() {
+  // The next uniform number. It keeps the engine's top 24 bits, as many as a
+  // float holds. So no value is rounded, and none rounds up to 1.
+  base::quantity::UniformNumber Next() {
     constexpr int kDroppedBits = 40;
     constexpr float kStep = 0x1p-24F;
-    return static_cast<float>(engine_() >> kDroppedBits) * kStep;
+    return base::quantity::UniformNumber(
+        static_cast<float>(engine_() >> kDroppedBits) * kStep);
   }
-  // The next two uniforms, as a sampling routine of the plane takes them.
+  // The next two uniform numbers, as a sampling routine of the plane takes
+  // them.
   base::math::Point2f<base::math::UnitSquare> NextPair() {
-    const float first = Next();
-    return {first, Next()};
+    const float first = Next().Value();
+    return {first, Next().Value()};
   }
 
  private:

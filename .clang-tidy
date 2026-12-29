@@ -183,9 +183,12 @@ CustomChecks:
       # The raw value inside a type of its own: a density, a probability, a
       # spectral weight or a spectrum (ADR 0068), and the factor that scales it.
       let wrapped allOf(isExpansionInFileMatching("/umbra/render/backend/(density/(density|spectral_density)|spectrum/sampled_spectrum)[.]h$"), hasAnyName("value", "value_", "contribution", "weight", "number", "factor"))
-      # A uniform number before it is used, a position in [0, 1] and its
-      # harmonics, and a choice among lights. Each is a fraction of an interval.
-      let uniform allOf(isExpansionInFileMatching("/umbra/render/backend/(density/discrete_choice|integrator/path_throughput|spectrum/wavelengths|light/light_sampling|light/shape_sampling|pixel/pixel_filter|pixel/pixel_filter_cumulative)[.]h$"), hasAnyName("uniform", "choice", "across", "around", "newton", "low", "high", "cos_1", "sin_1", "cos_2", "sin_2", "cos_3", "sin_3"))
+      # A place s across the pixel filter, from 0 at its left end to 1 at its
+      # right end: the inversion's iterate, its Newton iterate and the ends of
+      # its bracket; the sines and cosines of the multiples of 2πs; and the
+      # share of the filter's weight left of a root of the start table, which
+      # the compiler solves for in double.
+      let filter allOf(isExpansionInFileMatching("/umbra/render/backend/pixel/(pixel_filter|pixel_filter_cumulative)[.]h$"), hasAnyName("across", "newton", "low", "high", "share", "cos_1", "sin_1", "cos_2", "sin_2", "cos_3", "sin_3"))
       # A cosine, and the dot products that a quadratic in a light's own space
       # takes as its coefficients.
       let cosine allOf(isExpansionInFileMatching("/umbra/render/backend/(material/bsdf_sample|light/emitter|light/light_shapes)[.]h$"), hasAnyName("cosine", "cone_cosine", "spread", "dir_dir", "org_dir", "org_org", "closest_sq"))
@@ -227,9 +230,6 @@ CustomChecks:
       # A node of a guiding field: its split, a coordinate on the axis it cuts
       # as a point's x is, beside its packed bits.
       let nodes allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/field_layout[.]h$"), hasAnyName("split", "split_", "bits", "bits_"))
-      # The uniform numbers that choose a region and a lobe, each a fraction of
-      # an interval, and the rest of one once it has chosen.
-      let choices allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|chosen_region|streamed_region)[.]h$"), hasAnyName("uniform", "rest"))
       # The numbers of one guiding lobe as a region reads it, one lane of the
       # float arrays that a CPU's region keeps eight at a time: κ / 2; the
       # lobe's peak c and its weight times c, densities per steradian that the
@@ -248,7 +248,7 @@ CustomChecks:
       # steradian of its direction. contract/ sees neither the radiance's nor
       # the density's type, which render/backend owns.
       let learning allOf(isExpansionInFileMatching("/umbra/contract/pass/learning[.]h$"), hasAnyName("light", "density"))
-      let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, kappas, nodes, choices, lobe, lanes, learning)
+      let excepted anyOf(wrapped, filter, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, kappas, nodes, lobe, lanes, learning)
       match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(exempt)).bind("umbra-raw-arithmetic")
       match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--"))))), unless(exempt)).bind("umbra-raw-arithmetic")
     Diagnostic:

@@ -38,7 +38,7 @@
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/base/quantity/fraction.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
@@ -111,8 +111,7 @@ TEST(GuidedBsdfTest, IsTheBsdfWhereTheFieldHasNothing) {
   const Lambert bsdf = Matte();
   testing::SeededUniforms uniforms;
   for (int draw = 0; draw < 1000; ++draw) {
-    const GuidedBsdf<Lambert> guided(bsdf, std::nullopt,
-                                     base::quantity::Fraction(uniforms.Next()));
+    const GuidedBsdf<Lambert> guided(bsdf, std::nullopt, uniforms.Next());
     const base::math::Point2f<base::math::UnitSquare> uniform =
         uniforms.NextPair();
     ExpectSame(guided.Sample(kOutgoing, uniform),
@@ -162,7 +161,7 @@ TEST(GuidedBsdfTest, IsTheBsdfOfADeltaLobe) {
   const base::math::Point2f<base::math::UnitSquare> uniform(0.3F, 0.6F);
   for (const float strategy : {0.1F, 0.9F}) {
     const GuidedBsdf<Mirror> guided(Mirror(), RegionOf(lobes),
-                                    base::quantity::Fraction(strategy));
+                                    base::quantity::UniformNumber(strategy));
     ExpectSame(guided.Sample(kOutgoing, uniform),
                Mirror::Sample(kOutgoing, uniform));
     EXPECT_EQ(guided.Density(kOutgoing, kOutgoing).Lanes(),
@@ -212,7 +211,8 @@ TEST(GuidedBsdfTest, DrawsWithTheDensityOfTheMix) {
   const guiding::ChosenRegion region = RegionOf(lobes);
   const Lambert bsdf = Matte();
   const auto mixed = [&](const ChartPoint& point) {
-    const GuidedBsdf<Lambert> guided(bsdf, region, base::quantity::Fraction());
+    const GuidedBsdf<Lambert> guided(bsdf, region,
+                                     base::quantity::UniformNumber());
     return testing::InPolarCoordinates(
         std::get<0>(guided.Density(DirectionAt(point), kOutgoing).Lanes()));
   };
@@ -232,8 +232,13 @@ TEST(GuidedBsdfTest, DrawsWithTheDensityOfTheMix) {
   std::uniform_real_distribution<float> uniform(0.0F, 1.0F);
   const auto sampler =
       [&](const base::math::Point2f<base::math::UnitSquare>& numbers) {
+        // The distribution may round a float up to 1, which no uniform
+        // number is. It then counts as the largest float below 1.
         const GuidedBsdf<Lambert> guided(
-            bsdf, region, base::quantity::Fraction(uniform(generator)));
+            bsdf, region,
+            base::quantity::UniformNumber(
+                std::fmin(uniform(generator),
+                          base::quantity::kLargestUniformNumber.Value())));
         const std::optional<Drawn> sample = guided.Sample(kOutgoing, numbers);
         if (sample.has_value()) {
           return ChartPointOf(sample->incoming);
@@ -259,8 +264,7 @@ TEST(GuidedBsdfTest, NeverFollowsADirectionUnderTheSurface) {
   constexpr int kBounces = 100'000;
   int lost = 0;
   for (int bounce = 0; bounce < kBounces; ++bounce) {
-    const GuidedBsdf<Lambert> guided(Matte(), region,
-                                     base::quantity::Fraction(uniforms.Next()));
+    const GuidedBsdf<Lambert> guided(Matte(), region, uniforms.Next());
     const std::optional<Drawn> sample =
         guided.Sample(kOutgoing, uniforms.NextPair());
     if (!sample.has_value()) {
@@ -305,8 +309,7 @@ double LostByGuide(const Direction& outgoing) {
   for (int bounce = 0; bounce < kBounces; ++bounce) {
     const GuidedBsdf<Lambert> guided =
         Guide(Matte(), field, Point(), outgoing,
-              {.region = base::quantity::Fraction(uniforms.Next()),
-               .strategy = base::quantity::Fraction(uniforms.Next())});
+              {.region = uniforms.Next(), .strategy = uniforms.Next()});
     if (!guided.Sample(outgoing, uniforms.NextPair()).has_value()) {
       ++lost;
     }

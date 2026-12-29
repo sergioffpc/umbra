@@ -52,6 +52,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
@@ -129,7 +130,8 @@ class Sampled {
   std::unique_ptr<spectrum::SpectralTables> tables_ =
       std::make_unique<spectrum::SpectralTables>();
   // The wavelengths of the path.
-  spectrum::PathWavelengths wavelengths_ = spectrum::SampleWavelengths(0.4F);
+  spectrum::PathWavelengths wavelengths_ =
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.4F));
 };
 
 // Returns the density that `sample` was drawn with.
@@ -198,7 +200,9 @@ TEST(SampleLightTest, FollowsItsDensityOverDirections) {
   const Sampled lights({&rect.light});
   const auto sampler =
       [&](const base::math::Point2f<base::math::UnitSquare>& uniform) {
-        return Meet(lights.At({.choice = 0.5F, .point = uniform})).on_rect;
+        return Meet(lights.At({.choice = base::quantity::UniformNumber(0.5F),
+                               .point = uniform}))
+            .on_rect;
       };
   const auto density = [](const ChartPoint& /*point*/) {
     return ChartDensity(1.0F);
@@ -217,7 +221,8 @@ TEST(SampleLightTest, FollowsItsDensityOverDirections) {
   integrator::testing::SeededUniforms uniforms;
   for (int draw = 0; draw < 1000; ++draw) {
     const LightSample sample =
-        lights.At({.choice = 0.5F, .point = uniforms.NextPair()});
+        lights.At({.choice = base::quantity::UniformNumber(0.5F),
+                   .point = uniforms.NextPair()});
     const double expected = Meet(sample).per_steradian;
     EXPECT_NEAR(static_cast<double>(DensityOf(sample)), expected,
                 1e-4 * expected);
@@ -234,11 +239,14 @@ TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
   const Sampled alone({&rect.light});
   const Sampled both({&rect.light, &bright.light});
   const base::math::Point2f<base::math::UnitSquare> point(0.3F, 0.7F);
-  const float density = DensityOf(alone.At({.choice = 0.5F, .point = point}));
-  const LightSample first = both.At({.choice = 0.2F, .point = point});
+  const float density = DensityOf(alone.At(
+      {.choice = base::quantity::UniformNumber(0.5F), .point = point}));
+  const LightSample first =
+      both.At({.choice = base::quantity::UniformNumber(0.2F), .point = point});
   EXPECT_EQ(first.emitter, EmitterIndex(0));
   EXPECT_FLOAT_EQ(DensityOf(first), 0.25F * density);
-  const LightSample second = both.At({.choice = 0.3F, .point = point});
+  const LightSample second =
+      both.At({.choice = base::quantity::UniformNumber(0.3F), .point = point});
   EXPECT_EQ(second.emitter, EmitterIndex(1));
   EXPECT_FLOAT_EQ(DensityOf(second), 0.75F * density);
   EXPECT_FLOAT_EQ(second.radiance.Lanes().front(),
@@ -250,7 +258,9 @@ TEST(SampleLightTest, ReturnsTheProbabilityOfTheChoiceInItsDensity) {
 TEST(SampleLightTest, GivesNothingFromBehind) {
   const PlacedLight away(kSquare, {ToWorld::Translation(0.0, 0.0, -2.0)});
   const LightSample sample =
-      Sampled({&away.light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}});
+      Sampled({&away.light})
+          .At({.choice = base::quantity::UniformNumber(0.5F),
+               .point = {0.5F, 0.5F}});
   EXPECT_EQ(sample.radiance, spectrum::SampledSpectrum());
   EXPECT_FLOAT_EQ(DensityOf(sample), 4.0F);
 }
@@ -267,9 +277,9 @@ TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
   const PlacedLight around(kSquare, {ToWorld()});
   for (const contract::prim::Light* const light :
        {&edge_on.light, &vanishing.light, &around.light}) {
-    const LightSample sample =
-        Sampled({light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}},
-                            base::quantity::ShutterFraction(1.0F));
+    const LightSample sample = Sampled({light}).At(
+        {.choice = base::quantity::UniformNumber(0.5F), .point = {0.5F, 0.5F}},
+        base::quantity::ShutterFraction(1.0F));
     EXPECT_EQ(sample.radiance, spectrum::SampledSpectrum());
     EXPECT_TRUE(std::isinf(DensityOf(sample)));
     EXPECT_TRUE(base::math::IsUnitLength(sample.direction));
@@ -345,7 +355,8 @@ TEST(SampleLightTest, DrawsAPointAsADelta) {
   below.light.intensity = base::quantity::Nits<float>(4.0F);
   below.light.normalization = contract::prim::Normalization::kNormalized;
   const Sampled lights({&above.light, &below.light});
-  const LightSample sample = lights.At({.choice = 0.2F, .point = {0.3F, 0.6F}});
+  const LightSample sample = lights.At(
+      {.choice = base::quantity::UniformNumber(0.2F), .point = {0.3F, 0.6F}});
   EXPECT_EQ(sample.emitter, EmitterIndex(0));
   EXPECT_TRUE(sample.density.Visit(
       [](const density::SpectralDensity<Density>& /*density*/) {
@@ -371,7 +382,9 @@ TEST(SampleLightTest, LightsOnlyWithinASpotsCone) {
     spot.light.cone_angle =
         base::quantity::Radians<float>(std::numbers::pi_v<float> / 6);
     const LightSample sample =
-        Sampled({&spot.light}).At({.choice = 0.5F, .point = {0.5F, 0.5F}});
+        Sampled({&spot.light})
+            .At({.choice = base::quantity::UniformNumber(0.5F),
+                 .point = {0.5F, 0.5F}});
     EXPECT_EQ(sample.radiance == spectrum::SampledSpectrum(), height < 0.0);
   }
 }
@@ -392,7 +405,8 @@ TEST(SampleLightTest, DrawsAParallelDistantLightAsADelta) {
   const Sampled lights({&sun.light},
                        {.center = {1.0F, 0.0F, 0.0F},
                         .radius = base::quantity::Meters<float>(2.0F)});
-  const LightSample sample = lights.At({.choice = 0.5F, .point = {0.5F, 0.5F}});
+  const LightSample sample = lights.At(
+      {.choice = base::quantity::UniformNumber(0.5F), .point = {0.5F, 0.5F}});
   EXPECT_NEAR(sample.direction.y(), -1.0F, 1e-6F);
   EXPECT_NEAR(sample.point.y(), -7.0F, 1e-5F);
   EXPECT_TRUE(std::isinf(1.0F / DensityOf(sample)));

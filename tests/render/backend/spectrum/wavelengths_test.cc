@@ -19,21 +19,25 @@
 #include <cstddef>
 
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/spectral_density.h"
 
 namespace umbra::render::backend::spectrum {
 namespace {
 
-// Evenly spaced uniforms over [0, 1], both ends included.
+// Evenly spaced uniform numbers over [0, 1), from 0 to the largest float below
+// 1.
 constexpr int kSteps = 4096;
 
-// The `step`-th uniform.
-float UniformAt(int step) {
-  return static_cast<float>(step) / static_cast<float>(kSteps);
+// The `step`-th uniform number. Step kSteps gives the largest float below 1.
+base::quantity::UniformNumber UniformAt(int step) {
+  return base::quantity::UniformNumber(
+      std::fmin(static_cast<float>(step) / static_cast<float>(kSteps),
+                base::quantity::kLargestUniformNumber.Value()));
 }
 
-// No wavelength leaves the visible range, whatever the uniform. A uniform of 1
-// is tried too, since rounding may give one.
+// No wavelength leaves the visible range, whatever the uniform number. The
+// largest one, just below 1, is tried too.
 TEST(SampleWavelengthsTest, StaysWithinTheVisibleRange) {
   for (int step = 0; step <= kSteps; ++step) {
     for (const base::quantity::Nanometers<float> wavelength :
@@ -63,8 +67,11 @@ TEST(SampleWavelengthsTest, SpreadsTheFourAQuarterOfTheRangeApart) {
 // The hero comes first, at the fraction of the range that the uniform says: 0
 // is the start of the range, and 0.5 its middle, 595 nm.
 TEST(SampleWavelengthsTest, LeadsWithTheHeroAtItsFractionOfTheRange) {
-  EXPECT_EQ(SampleWavelengths(0.0F).lanes.front(), kShortestWavelength);
-  EXPECT_FLOAT_EQ(SampleWavelengths(0.5F).lanes.front().Value(), 595.0F);
+  using base::quantity::UniformNumber;
+  EXPECT_EQ(SampleWavelengths(UniformNumber(0.0F)).lanes.front(),
+            kShortestWavelength);
+  EXPECT_FLOAT_EQ(SampleWavelengths(UniformNumber(0.5F)).lanes.front().Value(),
+                  595.0F);
 }
 
 // Each wavelength falls as thickly as its density says. The test cuts the range
@@ -85,7 +92,8 @@ TEST(SampleWavelengthsTest, FollowsItsDensity) {
       ++counts.at(lane).at(static_cast<std::size_t>(std::floor(offset)));
     }
   }
-  const PathWavelengths path = SampleWavelengths(0.0F);
+  const PathWavelengths path =
+      SampleWavelengths(base::quantity::UniformNumber(0.0F));
   for (std::size_t lane = 0; lane < counts.size(); ++lane) {
     const float expected = path.densities.at(lane).Value() * width;
     for (const int count : counts.at(lane)) {
@@ -100,22 +108,10 @@ TEST(SampleWavelengthsTest, FollowsItsDensity) {
 // it. An even density adds up to its value times the width of the range.
 TEST(SampleWavelengthsTest, HasADensityThatIntegratesToOne) {
   for (const density::WavelengthDensity density :
-       SampleWavelengths(0.25F).densities) {
+       SampleWavelengths(base::quantity::UniformNumber(0.25F)).densities) {
     EXPECT_FLOAT_EQ(density.Value() * kVisibleRange.Value(), 1.0F);
   }
 }
-
-#ifndef NDEBUG
-
-// A uniform lies in [0, 1]. A debug build stops at 1.5, which would place the
-// hero outside the range.
-TEST(SampleWavelengthsDeathTest, AbortsOnAUniformOutsideTheUnitInterval) {
-  GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_DEATH(static_cast<void>(SampleWavelengths(1.5F)),
-               "fatal: invariant broken: precondition");
-}
-
-#endif
 
 }  // namespace
 }  // namespace umbra::render::backend::spectrum

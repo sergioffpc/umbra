@@ -167,6 +167,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/field_layout.h"
@@ -201,12 +202,12 @@ struct GuidingField {
   // Whether the lobes turn toward the point.
   Parallax parallax = Parallax::kFixed;
 
-  // The region that answers at `point`, chosen with `uniform` in [0, 1) when
-  // the field reads one of the nearest. None outside the box, and where the
+  // The region that answers at `point`, chosen with `uniform` when the field
+  // reads one of the nearest. None outside the box, and where the
   // region chosen has no lobes.
   UMBRA_HOST_DEVICE [[nodiscard]] std::optional<ChosenRegion> Choose(
       const base::math::Pointf<base::math::World>& point,
-      float uniform) const UMBRA_NONBLOCKING {
+      base::quantity::UniformNumber uniform) const UMBRA_NONBLOCKING {
     std::optional<ChosenRegion> chosen;
     ChooseInto(chosen, point, uniform);
     return chosen;
@@ -221,9 +222,7 @@ struct GuidingField {
   UMBRA_HOST_DEVICE void ChooseInto(
       std::optional<Kept>& chosen,
       const base::math::Pointf<base::math::World>& point,
-      float uniform) const UMBRA_NONBLOCKING {
-    UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
-                  "the sampler draws its numbers from [0, 1]");
+      base::quantity::UniformNumber uniform) const UMBRA_NONBLOCKING {
     UMBRA_EXPECTS(!chosen.has_value(), "the region is made where it is kept");
     if (!IsInside(point)) {
       return;
@@ -282,7 +281,7 @@ struct GuidingField {
   // give way to the neighbour's position in the list.
   UMBRA_HOST_DEVICE [[nodiscard]] RegionIndex NearestOf(
       RegionIndex leaf, const base::math::Pointf<base::math::World>& point,
-      float uniform) const UMBRA_NONBLOCKING {
+      base::quantity::UniformNumber uniform) const UMBRA_NONBLOCKING {
     const Region& region = regions.subspan(leaf.Position(), 1).front();
     const std::span<const Neighbour> near = neighbours.subspan(
         region.first_neighbour.Position(), region.neighbour_count.Value());
@@ -302,7 +301,7 @@ struct GuidingField {
         near.size() < kNearestChoices.Value() ? near.size()
                                               : kNearestChoices.Value());
     const NeighbourIndex rank(static_cast<std::uint32_t>(
-        std::fmin(uniform * static_cast<float>(choices),
+        std::fmin(uniform.Value() * static_cast<float>(choices),
                   static_cast<float>(choices - 1))));
     return near
         .subspan(KeyOfRank(keys, rank) & guiding_internal::kPositionMask, 1)

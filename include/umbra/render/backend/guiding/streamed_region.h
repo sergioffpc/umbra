@@ -54,6 +54,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/cosine_product.h"
@@ -104,15 +105,16 @@ class StreamedRegion {
       UMBRA_NONBLOCKING {
     UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
                   "the sampler draws its numbers from the unit square");
-    float rest = uniform.y();
+    base::quantity::UniformNumber rest = base::math::UniformY(uniform);
     const ReadLobe chosen = ChooseLobe(rest);
     const base::math::Directionf<base::math::World> direction =
         guiding_internal::DirectionAbout(
             chosen.numbers.mean,
             guiding_internal::DrawnCosine(chosen.numbers.half_kappa,
-                                          chosen.spread, uniform.x()),
+                                          chosen.spread,
+                                          base::math::UniformX(uniform)),
             base::quantity::Radians<float>(2.0F * std::numbers::pi_v<float> *
-                                           rest));
+                                           rest.Value()));
     return {.direction = direction, .density = Density(direction)};
   }
 
@@ -214,13 +216,13 @@ class StreamedRegion {
   // The lobe that `rest` falls in, the weights laid end to end. The last lobe
   // takes what rounding leaves past the others. `rest` becomes its part
   // inside that lobe, stretched back to [0, 1).
-  UMBRA_HOST_DEVICE [[nodiscard]] ReadLobe ChooseLobe(float& rest) const
-      UMBRA_NONBLOCKING {
+  UMBRA_HOST_DEVICE [[nodiscard]] ReadLobe ChooseLobe(
+      base::quantity::UniformNumber& rest) const UMBRA_NONBLOCKING {
     float before = 0.0F;
     const std::size_t last = lobes_.size() - 1;
     for (std::size_t place = 0; place < last; ++place) {
       const ReadLobe lobe = Read(lobes_.subspan(place, 1).front());
-      if (before + lobe.weight > rest) {
+      if (before + lobe.weight > rest.Value()) {
         rest = guiding_internal::StretchedInto(rest, before, lobe.weight);
         return lobe;
       }

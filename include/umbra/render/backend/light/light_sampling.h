@@ -106,6 +106,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/discrete_choice.h"
 #include "umbra/render/backend/density/sampled_density.h"
@@ -121,11 +122,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::light {
 
-// The random numbers a sample of the lights takes. Each is drawn evenly from 0
-// to 1.
+// The uniform numbers a sample of the lights takes
+// (include/umbra/base/quantity/uniform_number.h).
 struct LightUniforms {
   // The one that chooses the emitter.
-  float choice = 0.0F;
+  base::quantity::UniformNumber choice;
   // The two that place the point on it, or draw the direction toward it.
   base::math::Point2f<base::math::UnitSquare> point;
 };

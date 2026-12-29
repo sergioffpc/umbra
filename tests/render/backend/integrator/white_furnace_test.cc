@@ -43,7 +43,7 @@ std::vector<float> RouletteRender(std::uint32_t samples, float survival) {
     for (const float radiance : kRadiance) {
       double sum = 0.0;
       for (std::uint32_t sample = 0; sample < samples; ++sample) {
-        sum += uniforms.Next() < survival
+        sum += uniforms.Next().Value() < survival
                    ? static_cast<double>(radiance / survival)
                    : 0.0;
       }

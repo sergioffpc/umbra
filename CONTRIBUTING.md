@@ -697,6 +697,9 @@ rules.
     other components share, are in `include/umbra/base/quantity/numbered.h`.
     A tag that one module counts lives beside its concept, in that module;
   - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
+  - a uniform number, the sampler's draw that an inversion turns into a
+    choice, is a `UniformNumber`
+    (`include/umbra/base/quantity/uniform_number.h`). It is not a share;
   - a duration of the host is a `std::chrono` duration. `.count()` appears
     only at a boundary;
   - a time of the devices' code is a `ShutterFraction` or a `FrameOffset`
@@ -846,8 +849,9 @@ give. Review checks these rules; no tool does
   ```
 
 - It expects:
-  1. a uniform number within [0, 1]. The sampler draws from [0, 1), and a
-     function that cannot take 1 expects less than 1;
+  1. a pair of uniform numbers within the unit square. A single uniform
+     number is a `UniformNumber`, whose constructor expects it within
+     [0, 1);
   2. an index within its table: a light's, a material's, an entry of a
      cumulative distribution;
   3. a number that is finite, positive or within a range, where any other

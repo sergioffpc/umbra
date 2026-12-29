@@ -49,6 +49,7 @@
 #include "property_domains.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/uniform_number.h"
 
 namespace umbra::render::backend::pixel {
 namespace {
@@ -122,6 +123,11 @@ double ExactOffset(float uniform) {
   return (0.5 * (low + high) - 0.5) * static_cast<double>(kPixelFilterWidth);
 }
 
+// The offset that SamplePixelFilter gives the uniform number `uniform`.
+float OffsetOf(float uniform) {
+  return SamplePixelFilter(base::quantity::UniformNumber(uniform));
+}
+
 // The filter is 1.5 pixels wide. That width bounds a camera sample's
 // offset to ±0.75 pixels.
 TEST(PixelFilterTest, IsOnePointFiveWide) {
@@ -134,11 +140,12 @@ TEST(PixelFilterTest, DensityIntegratesToOne) {
   EXPECT_NEAR(Integral(0.75F), 1.0, 1e-6);
 }
 
-// The offset stays within ±W/2. That holds even at the ends of [0, 1],
+// The offset stays within ±W/2. That holds even at the ends of [0, 1),
 // where the density is near 0 and a Newton step would overshoot.
 TEST(SamplePixelFilterTest, KeepsToItsWidth) {
-  for (const float uniform : {0.0F, 1e-7F, 0.5F, 0.9999999F, 1.0F}) {
-    const float offset = SamplePixelFilter(uniform);
+  for (const float uniform : {0.0F, 1e-7F, 0.5F, 0.9999999F,
+                              base::quantity::kLargestUniformNumber.Value()}) {
+    const float offset = OffsetOf(uniform);
     EXPECT_GE(offset, -0.75F) << uniform;
     EXPECT_LE(offset, 0.75F) << uniform;
   }
@@ -147,15 +154,14 @@ TEST(SamplePixelFilterTest, KeepsToItsWidth) {
 // The filter is symmetric, so its median is the pixel's center. The
 // uniform 1/2 gives the offset 0.
 TEST(SamplePixelFilterTest, MapsTheMiddleToTheCenter) {
-  EXPECT_NEAR(SamplePixelFilter(0.5F), 0.0F, 1e-6F);
+  EXPECT_NEAR(OffsetOf(0.5F), 0.0F, 1e-6F);
 }
 
 // The offsets follow the density. The offset of u has a share u of the samples
 // to its left, for seven uniforms across [0, 1].
 TEST(SamplePixelFilterTest, FollowsTheDensity) {
   for (const float uniform : {0.01F, 0.1F, 0.25F, 0.4F, 0.6F, 0.75F, 0.99F}) {
-    EXPECT_NEAR(Integral(SamplePixelFilter(uniform)),
-                static_cast<double>(uniform), 1e-5)
+    EXPECT_NEAR(Integral(OffsetOf(uniform)), static_cast<double>(uniform), 1e-5)
         << uniform;
   }
 }
@@ -166,8 +172,8 @@ TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
   const base::math::Vector2f<base::math::Raster> offset =
       SamplePixelFilter({0.25F, 0.75F});
 
-  EXPECT_FLOAT_EQ(offset.x(), SamplePixelFilter(0.25F));
-  EXPECT_FLOAT_EQ(offset.y(), SamplePixelFilter(0.75F));
+  EXPECT_FLOAT_EQ(offset.x(), OffsetOf(0.25F));
+  EXPECT_FLOAT_EQ(offset.y(), OffsetOf(0.75F));
 }
 
 // The samples of a pixel fall as thickly as its filter weighs each place, which
@@ -212,11 +218,11 @@ constexpr float kMonotonicTolerance = 2.4e-7F;
 float LargestCrossing(float from) {
   constexpr int kCount = 1 << 16;
   float uniform = from;
-  float previous = SamplePixelFilter(uniform);
+  float previous = OffsetOf(uniform);
   float largest = 0.0F;
   for (int index = 0; index < kCount; ++index) {
     uniform = std::nextafter(uniform, 1.0F);
-    const float offset = SamplePixelFilter(uniform);
+    const float offset = OffsetOf(uniform);
     largest = std::max(largest, previous - offset);
     previous = offset;
   }
@@ -228,10 +234,10 @@ float LargestCrossing(float from) {
 // float from 0.999 up to 1 still lands in order, because the upper half is
 // solved as the mirror of the lower half, where a float is much finer.
 TEST(SamplePixelFilterTest, KeepsNeighborsInOrderNearOne) {
-  float previous = SamplePixelFilter(0.999F);
+  float previous = OffsetOf(0.999F);
   for (float uniform = std::nextafter(0.999F, 1.0F); uniform < 1.0F;
        uniform = std::nextafter(uniform, 1.0F)) {
-    const float offset = SamplePixelFilter(uniform);
+    const float offset = OffsetOf(uniform);
     ASSERT_LE(previous, offset + kMonotonicTolerance) << uniform;
     previous = offset;
   }
@@ -265,8 +271,7 @@ TEST(SamplePixelFilterTest, MatchesTheExactRoot) {
   for (int index = 0; index <= kCount; ++index) {
     const float uniform = std::min(static_cast<float>(index) / kCount,
                                    std::nextafter(1.0F, 0.0F));
-    EXPECT_NEAR(SamplePixelFilter(uniform), ExactOffset(uniform),
-                kRootTolerance)
+    EXPECT_NEAR(OffsetOf(uniform), ExactOffset(uniform), kRootTolerance)
         << uniform;
   }
 }
@@ -296,7 +301,7 @@ constexpr double kInversionTolerance = 1e-6;
 
 // The offset of any `uniform` lies within the filter's width.
 void StaysWithinTheWidth(float uniform) {
-  const float offset = SamplePixelFilter(uniform);
+  const float offset = OffsetOf(uniform);
   EXPECT_GE(offset, -0.5F * kPixelFilterWidth);
   EXPECT_LE(offset, 0.5F * kPixelFilterWidth);
 }
@@ -308,13 +313,11 @@ FUZZ_TEST(SamplePixelFilterTest, StaysWithinTheWidth)
 // checks `first` against the float just above it. Two draws would rarely
 // give that closest pair.
 void IsMonotonic(float first, float second) {
-  EXPECT_LE(SamplePixelFilter(std::min(first, second)),
-            SamplePixelFilter(std::max(first, second)) + kMonotonicTolerance);
+  EXPECT_LE(OffsetOf(std::min(first, second)),
+            OffsetOf(std::max(first, second)) + kMonotonicTolerance);
   const float next = std::nextafter(first, 1.0F);
   if (next < 1.0F) {
-    EXPECT_LE(SamplePixelFilter(first),
-              SamplePixelFilter(next) + kMonotonicTolerance)
-        << next;
+    EXPECT_LE(OffsetOf(first), OffsetOf(next) + kMonotonicTolerance) << next;
   }
 }
 FUZZ_TEST(SamplePixelFilterTest, IsMonotonic)
@@ -323,15 +326,15 @@ FUZZ_TEST(SamplePixelFilterTest, IsMonotonic)
 
 // The cumulative distribution at the offset of any `uniform` is `uniform`.
 void InvertsTheCumulative(float uniform) {
-  EXPECT_NEAR(Integral(SamplePixelFilter(uniform)),
-              static_cast<double>(uniform), kInversionTolerance);
+  EXPECT_NEAR(Integral(OffsetOf(uniform)), static_cast<double>(uniform),
+              kInversionTolerance);
 }
 FUZZ_TEST(SamplePixelFilterTest, InvertsTheCumulative)
     .WithDomains(base::math::testing::Uniforms());
 
 // The offset of any `uniform` is the exact root within kRootTolerance.
 void MatchesTheExactRootEverywhere(float uniform) {
-  EXPECT_NEAR(SamplePixelFilter(uniform), ExactOffset(uniform), kRootTolerance);
+  EXPECT_NEAR(OffsetOf(uniform), ExactOffset(uniform), kRootTolerance);
 }
 FUZZ_TEST(SamplePixelFilterTest, MatchesTheExactRootEverywhere)
     .WithDomains(base::math::testing::Uniforms());

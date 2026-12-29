@@ -78,8 +78,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
-#include "umbra/base/math/scalar.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -125,23 +125,19 @@ struct Choice {
   return cumulative;
 }
 
-// The element that `uniform`, in [0, 1], chooses. `cumulative` holds the
-// running sums of CumulativeOf, and is not empty. The caller names what the
-// elements are as `Tag`.
+// The element that `uniform` chooses. `cumulative` holds the running sums of
+// CumulativeOf, and is not empty. The caller names what the elements are as
+// `Tag`. A uniform number is below 1, the last sum, so it falls in a cell.
 template <base::quantity::Numbered Tag>
 UMBRA_HOST_DEVICE [[nodiscard]] Choice<Tag> Choose(
-    std::span<const float> cumulative, float uniform) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
-                "the sampler's uniforms lie in [0, 1)");
+    std::span<const float> cumulative,
+    base::quantity::UniformNumber uniform) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(cumulative.size() > 1,
                 "nothing is chosen where there is nothing to choose");
   const auto sum_at = [&](std::size_t index) UMBRA_NONBLOCKING {
     return cumulative.subspan(index, 1).front();
   };
-  // A uniform may round up to 1, which falls in no cell. It then counts as
-  // the largest float below 1.
-  constexpr float kLargestBelowOne = 0x1.fffffep-1F;
-  const float within = uniform < 1.0F ? uniform : kLargestBelowOne;
+  const float within = uniform.Value();
   // The sum at `low` is always at most the uniform, and the sum at `high`
   // always above it. So the cell they close on is not empty.
   std::size_t low = 0;

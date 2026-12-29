@@ -9,7 +9,9 @@
 // Four planes. A ray of the camera takes values in four flat spaces
 // (include/umbra/base/math/spaces.h). Each has a tag:
 //
-// - UnitSquare. A pair of random numbers starts out in the unit square.
+// - UnitSquare. A pair of uniform numbers starts out in the unit square
+//   (include/umbra/base/quantity/uniform_number.h). UniformX and UniformY give
+//   each of them alone.
 // - Lens. One such pair becomes a point of the lens, by the concentric mapping.
 //   The ray leaves from there.
 // - Raster. Another pair becomes an offset from the center of a pixel, in
@@ -59,6 +61,7 @@
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/uniform_number.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -208,6 +211,19 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Length(
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsWithinUnit(
     const Point2f<UnitSquare>& point) UMBRA_NONBLOCKING {
   return IsWithinUnit(point.x()) && IsWithinUnit(point.y());
+}
+
+// The first of the two uniform numbers of `point`, its x, for a draw that
+// takes one alone (include/umbra/base/quantity/uniform_number.h).
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr quantity::UniformNumber UniformX(
+    const Point2f<UnitSquare>& point) UMBRA_NONBLOCKING {
+  return quantity::UniformNumber(point.x());
+}
+
+// The second of the two uniform numbers of `point`, its y (see UniformX).
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr quantity::UniformNumber UniformY(
+    const Point2f<UnitSquare>& point) UMBRA_NONBLOCKING {
+  return quantity::UniformNumber(point.y());
 }
 
 static_assert(values_internal::kLaysOutAs<Point2f<Raster>, Imath::V2f>);

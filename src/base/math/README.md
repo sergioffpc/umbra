@@ -79,7 +79,8 @@ Public headers (`include/umbra/base/math/`):
 - `plane.h`: `Point2` and `Vector2`, the two-dimensional values of a plane
   space, such as `Point2f<Screen>` and `Vector2f<Raster>`, and their
   algebra. In integers, `Point2i<Raster>` is a pixel's column and row, and
-  `Vector2i<Raster>` a size in pixels.
+  `Vector2i<Raster>` a size in pixels. `UniformX` and `UniformY` give each
+  uniform number of a point of the unit square alone.
 - `box.h`: `Box`, a box of a space with its sides along the axes. A box is
   empty by default, and grows to hold points. The file also gives the point
   of a box closest to a point.

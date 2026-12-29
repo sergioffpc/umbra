@@ -14,8 +14,8 @@ module that samples points to it.
 
 The module is header-only and single-source: clang compiles it into the CPU
 devices, and nvcc into the GPU devices' kernels
-(`include/umbra/base/core/single_source.h`). It depends on `core`, `quantity`
-and OpenQMC only. It knows nothing of cameras, films or devices: the caller
+(`include/umbra/base/core/single_source.h`). It depends on `core`, `quantity`,
+`math` and OpenQMC only. It knows nothing of cameras, films or devices: the caller
 decides what each sample is for
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).
 How likely each choice is to be drawn, its density, belongs to `density`
@@ -32,3 +32,6 @@ Public headers (`include/umbra/render/backend/sampler/`):
   - `SampleDomain`: the choices a path makes. Each draws in a domain of its
     own, so its numbers are unrelated to those of the others. `kGuiding`
     comes last, and only a device that holds a guiding field draws it.
+  - `DrawUniform` and `DrawUniformPair`: the first uniform number of a
+    domain, a `base::quantity::UniformNumber`, and the first two of them, a
+    point of the unit square.

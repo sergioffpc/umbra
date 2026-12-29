@@ -7,8 +7,8 @@
 //   explained in include/umbra/base/math/values.h.
 // - Clamp brings a number into a range.
 // - IsFinite tells a number from an infinity and from a NaN.
-// - IsWithinUnit tells whether a number lies in [0, 1], as uniform random
-//   numbers and fractions do.
+// - IsWithinUnit tells whether a number lies in [0, 1], as the coordinates of
+//   a point of the unit square and fractions do.
 //
 // The first three forward to Imath's
 // (docs/adr/0067-the-rest-of-imath-carries-its-space.md), so that the modules

@@ -33,6 +33,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/field_layout.h"
@@ -47,6 +48,8 @@ using ::umbra::base::math::Pointf;
 using ::umbra::base::math::UnitSquare;
 using ::umbra::base::math::Vectorf;
 using ::umbra::base::math::World;
+using ::umbra::base::quantity::kLargestUniformNumber;
+using ::umbra::base::quantity::UniformNumber;
 
 namespace openpgl = ::umbra::base::bridge::openpgl;
 
@@ -98,7 +101,7 @@ struct Draw {
   Pointf<World> point;
   Directionf<World> normal;
   Directionf<World> direction;
-  float choice;
+  UniformNumber choice;
   Point2f<UnitSquare> uniform;
 };
 
@@ -117,7 +120,10 @@ std::vector<Draw> Draws(std::mt19937::result_type seed) {
         UniformDirection(uniform(generator), uniform(generator));
     const Directionf<World> direction =
         UniformDirection(uniform(generator), uniform(generator));
-    const float choice = uniform(generator);
+    // The distribution may round a float up to 1, which no uniform number
+    // is. It then counts as the largest float below 1.
+    const UniformNumber choice(
+        std::fmin(uniform(generator), kLargestUniformNumber.Value()));
     const Point2f<UnitSquare> numbers(uniform(generator), uniform(generator));
     draws.push_back({.point = point,
                      .normal = normal,
