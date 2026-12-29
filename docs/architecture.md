@@ -833,7 +833,7 @@ differ in how they trace rays and how they split the work
 | --- | --- | --- |
 | Acceleration structures | Embree's BVHs | OptiX's GAS and IAS |
 | How the work is split | Into square image tiles of the data window (`kImageTileSize`), numbered along the run's image tile order. The device takes zones of them, with their passes, and starts a task of its arena for each image tile. A thread renders every pass of the zone in its image tile, step by step, then takes the next image tile. | Into the same image tiles, in zones of at most 256. The device renders a zone's pixels in steps of 16 passes, and each step in waves of paths. A path finds its pixel in a table of the image tiles (`src/device/gpu/backend/zone_pixels.h`) |
-| Paths carried at once | 1024 per thread, in a buffer that fits in the core's L2 cache | 2²⁰, in arrays of the GPU's memory, allocated at the first render |
+| Paths carried at once | 1024 per thread, in a buffer of its own ([ADR 0092](adr/0092-the-cpus-path-buffer-grows-with-its-data.md)) | 2²⁰, in arrays of the GPU's memory, allocated at the first render |
 | One stage | A loop of the thread over its paths | An OptiX launch over the paths still going |
 | Owner | `src/device/cpu/zone_render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
 

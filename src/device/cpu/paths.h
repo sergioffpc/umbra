@@ -98,11 +98,10 @@
 // no block holds what the stage does not need, and the next one is on its way
 // before the stage asks for it.
 //
-// The size. The buffer has to fit in the core's second cache, the L2, and leave
-// room for the boxes that the rays visit. The smallest processors that umbra is
-// built for have an L2 of 512 KiB. So the buffer takes at most 288 KiB, which
-// leaves 224 KiB. That is room for kPathsPerWave paths, 1024, of about 280
-// bytes each. A static_assert below holds the buffer to its size.
+// The size. The buffer holds kPathsPerWave paths, 1024, and the sums of
+// kPixelsPerBlock pixels, each quantity at full precision. Its size is what
+// those arrays take, and grows with each quantity that a path carries
+// (docs/adr/0092-the-cpus-path-buffer-grows-with-its-data.md).
 //
 // Blocks and waves. A thread renders a block of pixels at a time, at most
 // kPixelsPerBlock of them, 256. A wave is one filling of the buffer: every
@@ -122,7 +121,6 @@
 #include <span>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
@@ -146,10 +144,6 @@ inline constexpr std::uint32_t kPathsPerWave = 1024;
 // The most pixels a thread renders at once: those of an image tile of
 // kImageTileSize. A thread renders a larger image tile one block after another.
 inline constexpr std::uint32_t kPixelsPerBlock = 256;
-
-// The most bytes a buffer takes: a little over half of the smallest L2.
-inline constexpr std::size_t kMostPathBytes =
-    (288U * base::quantity::kKiB).Value();
 
 // The number of a path in its wave, below kPathsPerWave.
 using PathNumber = std::uint16_t;
@@ -220,9 +214,6 @@ struct PathBuffer {
   // (TraceToLearn).
   BounceRecords* UMBRA_NULLABLE records = nullptr;
 };
-
-static_assert(sizeof(PathBuffer) <= kMostPathBytes,
-              "a thread's paths stay in its core's L2");
 
 // The item of `items` at `position`. The position is below the number of
 // items.

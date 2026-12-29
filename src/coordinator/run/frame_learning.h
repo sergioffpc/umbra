@@ -87,12 +87,18 @@ namespace umbra::coordinator::run {
 [[nodiscard]] GuidingOutcome GuidingOf(const RunRequest& request,
                                        contract::product::PathGuiding guiding);
 
-// Warns once when some frame of `guiding` asks for path guiding in the run of
-// `request` (GuidingOf), and the run has no render node of its own to learn
-// on, as with --devices=none,cpu or --devices=none,gpu: its frames render
-// unguided.
-void WarnIfNoneLearns(const RunRequest& request,
-                      std::span<const contract::product::PathGuiding> guiding);
+// Warns once, with one line, of the frames that render unguided in the run of
+// `request`. Each frame has the products of `products` and the
+// umbra:pathGuiding of `guiding`, both by the frame's index (GuidingOf). The
+// line says so when some frame asks for path guiding and the run has no render
+// node of its own to learn on, as with --devices=none,cpu or
+// --devices=none,gpu. It says that the guiding var is black when a product of
+// an unguided frame has one: that var shows a guiding field, and the frame has
+// none (include/umbra/contract/product/render_vars.h).
+void WarnOfUnguidedFrames(
+    const RunRequest& request,
+    std::span<const std::vector<contract::product::RenderProduct>> products,
+    std::span<const contract::product::PathGuiding> guiding);
 
 // The cameras that a learning phase traces, and whether a display shows
 // their small images.

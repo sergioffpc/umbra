@@ -40,6 +40,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
@@ -49,6 +51,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/pixel_sums.h"
 
@@ -114,13 +117,25 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline ShadedPoint ShadedPointAt(
 }
 
 // What the pixel of a camera ray averages of the surface of `met` that the ray
-// meets: its distance in meters, its normal and its base color.
+// meets: its distance in meters, its normal and its base color, and the main
+// direction of `shown_field` at the point. `shown_field` is the frame's guiding
+// field when the product has a guiding var, and null otherwise, so that a
+// product without one reads no field. The direction is 0 where the field has no
+// answer.
 UMBRA_HOST_DEVICE [[nodiscard]] inline FirstSurface FirstSurfaceAt(
-    const SurfaceMet& met) UMBRA_NONBLOCKING {
+    const SurfaceMet& met,
+    const guiding::GuidingField* UMBRA_NULLABLE shown_field) UMBRA_NONBLOCKING {
+  base::math::Vectorf<base::math::World> guiding;
+  if (shown_field != nullptr) {
+    const std::optional<base::math::Directionf<base::math::World>> main =
+        shown_field->MainDirection(met.surface.point, met.surface.normal);
+    guiding = main.has_value() ? main->AsVector() : guiding;
+  }
   return {
       .distance = base::math::DistanceAlong(met.direction, met.parameter),
       .normal = met.surface.normal.AsVector(),
       .base_color = met.base_color,
+      .guiding = guiding,
   };
 }
 

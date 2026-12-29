@@ -123,6 +123,10 @@ struct LaunchParams {
   // each bounce draws its direction from the BSDF and the field together
   // (include/umbra/render/backend/integrator/guided_bsdf.h).
   CUdeviceptr field = 0;
+  // The same field when the product has a guiding var, whose pixels show the
+  // field's main direction at each first surface, or 0. A product without one
+  // reads no field there.
+  CUdeviceptr shown_field = 0;
   // The device film, the image that this device averages: `layout.floats`
   // floats. Each plane is laid out as its render buffer.
   CUdeviceptr film = 0;

@@ -39,6 +39,9 @@ A newcomer starts with `guiding_field.h`. Public headers
     that answers at a point, or none outside the field's box and where the
     region has no lobes. `ChooseInto` makes the region in an optional that
     the bounce holds, so that the bounce never copies it.
+    `MainDirection` gives the turned mean of the heaviest lobe in front of a
+    surface, in the region that answers at its point, which the guiding render
+    var shows.
   - `FieldSample`: a direction drawn, with its density.
 - `chosen_region.h` explains how a chosen region computes its densities fast.
   - `ChosenRegion`: the region a bounce chose, read at its point. `Density`

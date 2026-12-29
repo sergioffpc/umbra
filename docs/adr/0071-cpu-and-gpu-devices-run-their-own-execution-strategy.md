@@ -10,6 +10,11 @@ Revised by
 docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: a thread of a CPU
 device keeps its image tile for all the passes of a sweep, in steps of 16.
 
+Revised by
+docs/adr/0092-the-cpus-path-buffer-grows-with-its-data.md: a thread's
+buffer of paths holds what its paths need, and is not sized to stay in the
+core's L2.
+
 Built since this record: the lights of the sky. A ray that leaves the scene
 adds the light of the domes and distant lights it sees, weighed by MIS
 (`include/umbra/render/backend/integrator/light_met.h`).

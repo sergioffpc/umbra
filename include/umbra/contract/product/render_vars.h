@@ -65,6 +65,17 @@
 //   green and blue. umbra takes the material's base color
 //   (include/umbra/render/backend/material/base_color.h). A ray that meets
 //   nothing counts as 0.
+// - guiding: the direction from which path guiding expects the most light to
+//   reach the first hit, in world space. Path guiding learns, for each part
+//   of the scene, where its light comes from
+//   (include/umbra/render/backend/guiding/guiding_field.h). The var shows the
+//   main direction of what it learned, to tell whether it found the light: a
+//   wall that a window lights points at the window. It points at what sends
+//   the light, and that may be another wall that the light bounced off. Where
+//   light comes from two sides, the var shows the stronger. Each component is
+//   within [−1, 1], and the mean of several directions is shorter than 1
+//   where they differ. A ray that meets nothing counts as 0, and so does a
+//   sample where the field has no answer or the frame has no field.
 // - denoised: the color without its noise, the grain of a render with few
 //   samples. No device renders it. The coordinator node, the process that
 //   directs the render, computes it once the image is whole, from the color,
@@ -196,7 +207,7 @@ struct RenderVarTraits {
 // Every source's traits, in the order of RenderVarSource. RenderVarOf finds
 // a source's row by the source's value. IsInSourceOrder checks the order at
 // compile time.
-inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
+inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
     {
         {
             .source = RenderVarSource::kColor,
@@ -238,6 +249,14 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
             .rendered = VarSource::kAlbedo,
             .channels = base::quantity::ChannelCount(3),
             .denoise = DenoiseRole::kInput,
+        },
+        {
+            .source = RenderVarSource::kGuiding,
+            .name = "guiding",
+            .kind = RenderVarKind::kRaw,
+            .rendered = VarSource::kGuiding,
+            .channels = base::quantity::ChannelCount(3),
+            .denoise = DenoiseRole::kNone,
         },
         {
             .source = RenderVarSource::kLpe,

@@ -292,7 +292,9 @@ void RecordMet(const RenderState& state, PathBuffer& paths, std::uint32_t path,
   if (hit.has_value()) {
     if (bounces == 0) {
       At(paths.first, path) = render::backend::integrator::FirstSurfaceAt(
-          SurfaceMetOf(state, ray, *hit));
+          SurfaceMetOf(state, ray, *hit), state.inputs.shown_field.has_value()
+                                              ? &*state.inputs.shown_field
+                                              : nullptr);
     }
     Push(paths.hits, path, *hit);
     return;

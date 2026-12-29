@@ -81,6 +81,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       VarOf(contract::product::VarSource::kDepth, 2),
       VarOf(contract::product::VarSource::kNormal, 3),
       VarOf(contract::product::VarSource::kAlbedo, 3),
+      VarOf(contract::product::VarSource::kGuiding, 3),
   };
   const contract::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {2, 1}}, vars));
@@ -91,6 +92,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       .albedo = {.rgb = {0.4F, 0.5F, 0.6F}},
       .depth = base::quantity::Meters<float>(5.0F),
       .normal = {0.0F, 1.0F, 0.0F},
+      .guiding = {0.6F, 0.0F, 0.8F},
   };
   // The first batch: the film takes the value as it is, and the pixel
   // counts its samples.
@@ -102,6 +104,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       -1.0F, -1.0F, 5.0F,  0.0F,              // depth
       -1.0F, -1.0F, -1.0F, 0.0F, 1.0F, 0.0F,  // normal
       -1.0F, -1.0F, -1.0F, 0.4F, 0.5F, 0.6F,  // albedo
+      -1.0F, -1.0F, -1.0F, 0.6F, 0.0F, 0.8F,  // guiding
   };
   EXPECT_EQ(film, expected);
 }
@@ -117,13 +120,15 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(2.0F),
-                   .normal = {}},
+                   .normal = {},
+                   .guiding = {}},
                   Counts(0, 4), base::quantity::PixelIndex(0), layout, film);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(4.0F),
-                   .normal = {}},
+                   .normal = {},
+                   .guiding = {}},
                   Counts(4, 4), base::quantity::PixelIndex(0), layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
 }
@@ -140,13 +145,15 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(kInfinity),
-                   .normal = {}},
+                   .normal = {},
+                   .guiding = {}},
                   Counts(0, 4), base::quantity::PixelIndex(0), layout, film);
   AccumulatePixel({.color = {},
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(4.0F),
-                   .normal = {}},
+                   .normal = {},
+                   .guiding = {}},
                   Counts(4, 4), base::quantity::PixelIndex(0), layout, film);
   EXPECT_EQ(film, (std::vector<float>{8.0F, kInfinity}));
 }
@@ -189,7 +196,8 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
                    .alpha = 0.0F,
                    .albedo = {},
                    .depth = base::quantity::Meters<float>(0.0F),
-                   .normal = {}},
+                   .normal = {},
+                   .guiding = {}},
                   Counts(9, 3), base::quantity::PixelIndex(0), layout, film);
   EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
 }
@@ -205,7 +213,8 @@ TEST(AccumulatePixelTest, TakesNothingFromAPixelThatKeptNoSample) {
                         .alpha = 1.0F,
                         .albedo = {},
                         .depth = base::quantity::Meters<float>(0.0F),
-                        .normal = {}};
+                        .normal = {},
+                        .guiding = {}};
   std::vector<float> held = {2.0F, 4.0F};
   AccumulatePixel(none, Counts(2, 0), base::quantity::PixelIndex(0), layout,
                   held);
@@ -226,6 +235,7 @@ TEST(ExposedTest, ScalesTheColorAlone) {
       .albedo = {.rgb = {0.1F, 0.2F, 0.3F}},
       .depth = base::quantity::Meters<float>(7.0F),
       .normal = {0.0F, 0.6F, 0.8F},
+      .guiding = {},
   };
   const PixelValue exposed = Exposed(value, 4.0F);
   EXPECT_EQ(exposed.color.xyz, (std::array{4.0F, 8.0F, 12.0F}));

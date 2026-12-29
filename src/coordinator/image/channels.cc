@@ -40,6 +40,7 @@ std::span<const std::string_view> ChannelNames(
       names = kDepth;
       break;
     case contract::product::RenderVarSource::kNormal:
+    case contract::product::RenderVarSource::kGuiding:
     case contract::product::RenderVarSource::kPrimvar:
       break;
   }

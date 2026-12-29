@@ -38,7 +38,9 @@
 //   trained toward the opening, and one that points away from the light on
 //   purpose. Each guided image has the mean of the unguided one, within the
 //   noise that the tests state. A field whose box lies elsewhere has nothing
-//   to say, and leaves the image as it is unguided, within rounding.
+//   to say, and leaves the image as it is unguided, within rounding. The
+//   guiding var of the floor points at the opening, and is 0 in a frame
+//   without a field.
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -216,6 +218,21 @@ class Stage {
         contract::product::kImageTileSize.x(), unrecorded);
   }
 
+  // The guiding var of every pixel of a square image of `side` pixels, as X,
+  // Y and Z, with `samples` samples per pixel, in a frame guided by `field`,
+  // or by none when it is null.
+  [[nodiscard]] std::vector<float> RenderGuiding(
+      const View& view, std::int32_t side, std::uint32_t samples,
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field) const {
+    contract::pass::BatchLog unrecorded;
+    return Render(view,
+                  {.side = side,
+                   .samples = samples,
+                   .field = field,
+                   .source = contract::product::VarSource::kGuiding},
+                  contract::product::kImageTileSize.x(), unrecorded);
+  }
+
   // Render, with the samples of the frame numbered `frame`.
   [[nodiscard]] std::vector<float> RenderFrame(const View& view,
                                                std::int32_t side,
@@ -307,8 +324,8 @@ class Stage {
 
  private:
   // A square image: its pixels a side, its samples per pixel, the number of
-  // its frame, the guiding field of the frame, or none, and the order of its
-  // image tiles.
+  // its frame, the guiding field of the frame, or none, the order of its
+  // image tiles, and the var that it renders, of three channels.
   struct Image {
     std::int32_t side = 0;
     std::uint32_t samples = 0;
@@ -316,6 +333,7 @@ class Stage {
     const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field = nullptr;
     contract::product::ImageTileOrder order =
         contract::product::ImageTileOrder::kHilbert;
+    contract::product::VarSource source = contract::product::VarSource::kColor;
   };
 
   // Render, with the device's batches counted into `log`.
@@ -385,8 +403,8 @@ class Stage {
     std::array<contract::prim::LightInstance, 1> instances;
   };
 
-  // Renders the camera of `device` and returns its color. The device counts
-  // its batches into `log`.
+  // Renders the camera of `device` and returns its var of `image.source`. The
+  // device counts its batches into `log`.
   static std::vector<float> RenderFilm(CpuDevice& device, const Image& image,
                                        contract::pass::BatchLog& log) {
     const std::int32_t side = image.side;
@@ -397,7 +415,7 @@ class Stage {
     std::vector<float> counts(pixels);
     const std::array vars = {
         contract::product::FilmVar{
-            .source = contract::product::VarSource::kColor,
+            .source = image.source,
             .pixels = color,
             .channels = base::quantity::ChannelCount(3),
         },
@@ -945,12 +963,15 @@ std::vector<openpgl::Sample> FloorSamples(std::size_t count, unsigned seed,
 
 // The field of the box, trained by Open PGL through its bridge in two rounds
 // of 50,000 FloorSamples that lean as `lean` says. The samples and the field's
-// box are those of the box with the opening, moved by `shift`.
+// box are those of the box with the opening, moved by `shift`. The field's box
+// reaches 1 cm past the box with the opening on every side, as a run grows the
+// box of its samples (src/coordinator/run/frame_learning.cc): rounding places
+// some points of the floor a little below it, and the field answers there.
 render::backend::guiding::FieldArrays TrainedField(
     Lean lean, const base::math::Vectorf<base::math::World>& shift = {}) {
   auto field = openpgl::Field::Create(
-      {base::math::Pointf<base::math::World>(-1.0F, -1.0F, 0.0F) + shift,
-       base::math::Pointf<base::math::World>(1.0F, 1.0F, 1.0F) + shift});
+      {base::math::Pointf<base::math::World>(-1.01F, -1.01F, -0.01F) + shift,
+       base::math::Pointf<base::math::World>(1.01F, 1.01F, 1.01F) + shift});
   EXPECT_TRUE(field.has_value()) << field.error().message();
   for (const unsigned seed : {1U, 2U}) {
     std::vector<openpgl::Sample> samples = FloorSamples(50'000, seed, lean);
@@ -1065,6 +1086,61 @@ TEST_F(CpuPathTracerTest, IsTheUnguidedImageWhereTheFieldHasNothing) {
       stage.RenderGuided(UnderTheCeiling(), 16, 16, elsewhere),
       testing::Pointwise(testing::FloatNear(1e-8F),
                          stage.RenderFrame(UnderTheCeiling(), 16, 16, 0)));
+}
+
+// The main direction of the field in each pixel of `guiding`, the X, Y and Z
+// of a guiding var, brought back to length 1. A pixel of 0 has none, and
+// fails the test.
+std::vector<base::math::Directionf<base::math::World>> DirectionsOf(
+    const std::vector<float>& guiding) {
+  std::vector<base::math::Directionf<base::math::World>> directions;
+  for (std::size_t pixel = 0; pixel + 2 < guiding.size(); pixel += 3) {
+    const base::math::Vectorf<base::math::World> mean(
+        guiding.at(pixel), guiding.at(pixel + 1), guiding.at(pixel + 2));
+    EXPECT_GT(base::math::Length(mean), 0.5F) << "pixel " << pixel / 3;
+    directions.push_back(base::math::Normalized(mean).direction);
+  }
+  return directions;
+}
+
+// The guiding var shows where the field expects light: on the floor of the
+// box, at the opening. The camera sees the floor within 0.45 m of its middle,
+// and the opening is 1 m above it, so the direction to the opening leans at
+// most 33° from straight up. A region's lobes fit the samples of all of its
+// part of the floor, so each pixel leans a little more: its Z is above 0.75,
+// within 41°. Over the image, the directions lean to every side alike, and
+// their mean points straight up within 10°: its Z is above 0.98 of its
+// length. The field that points away from the light shows that too: its lobe
+// leans low, away from the opening, so the mean of its directions leans more
+// than 30° from straight up, with a Z below 0.87 of its length.
+TEST_F(CpuPathTracerTest, ShowsTheFieldPointingAtTheOpening) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  const render::backend::guiding::FieldArrays toward =
+      TrainedField(Lean::kTowardTheOpening);
+  base::math::Vectorf<base::math::World> sum;
+  for (const auto& direction :
+       DirectionsOf(stage.RenderGuiding(UnderTheCeiling(), 16, 4, &toward))) {
+    EXPECT_GT(direction.z(), 0.75F);
+    sum = sum + direction.AsVector();
+  }
+  EXPECT_GT(base::math::Normalized(sum).direction.z(), 0.98F);
+  const render::backend::guiding::FieldArrays away =
+      TrainedField(Lean::kAwayFromTheLight);
+  base::math::Vectorf<base::math::World> low;
+  for (const auto& direction :
+       DirectionsOf(stage.RenderGuiding(UnderTheCeiling(), 16, 4, &away))) {
+    low = low + direction.AsVector();
+  }
+  EXPECT_LT(base::math::Normalized(low).direction.z(), 0.87F);
+}
+
+// A frame without a field renders its guiding var black, and does not fail.
+TEST_F(CpuPathTracerTest, ShowsNoGuidingInAFrameWithoutAField) {
+  Stage stage;
+  AddBoxWithAnOpening(stage);
+  EXPECT_THAT(stage.RenderGuiding(UnderTheCeiling(), 16, 4, nullptr),
+              testing::Each(0.0F));
 }
 
 // The light samples of `samples` in a fixed order, to compare two sets

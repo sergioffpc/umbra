@@ -1214,6 +1214,14 @@ density per steradian for a point and a direction, and draws directions with
 that density.
 _Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
 
+**Main direction**:
+The main direction of a guiding field at a point of a surface is the mean of
+the heaviest lobe of the region that answers there, turned toward the point,
+among the lobes in front of the surface: where the field expects the most light
+to come from. The `guiding` render var shows it at each
+pixel's first hit.
+_Owner:_ `include/umbra/render/backend/guiding/guiding_field.h`
+
 **Learning phase**:
 A learning phase starts each guided frame. The coordinator node's own render
 node traces small images of the frame through each camera, in a few rounds, and

@@ -268,6 +268,10 @@ struct FilmLayout {
 [[nodiscard]] std::optional<FilmLayout> PlanFilm(
     const product::FrameParameters& frame);
 
+// Whether `layout` holds a plane of `source`. Host code, once per product.
+[[nodiscard]] bool HasPlaneOf(const FilmLayout& layout,
+                              product::VarSource source);
+
 // The index of `pixel` in a plane over `window`. A plane holds the pixels
 // row by row from the window's top left, so the index is
 // (row − y₀)·w + (column − x₀). The pixel must lie in the window.

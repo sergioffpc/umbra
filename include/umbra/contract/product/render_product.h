@@ -53,7 +53,7 @@ namespace umbra::contract::product {
 
 // The quantity a render var holds per pixel.
 // include/umbra/contract/product/render_vars.h explains each. A device renders
-// only kColor, kDepth, kNormal and kAlbedo.
+// only kColor, kDepth, kNormal, kAlbedo and kGuiding.
 enum class RenderVarSource : std::uint8_t {
   // The light that reaches the camera, as red, green and blue, and the alpha.
   // It is a radiance in nits (include/umbra/render/frontend/delegate/light.h),
@@ -68,6 +68,9 @@ enum class RenderVarSource : std::uint8_t {
   kNormal,
   // The albedo of the first hit: the share of the light that it sends back.
   kAlbedo,
+  // The main direction that path guiding learned at the first hit: where the
+  // guiding field expects the most light to come from, in world space.
+  kGuiding,
   // The light of the paths that a light path expression picks.
   // No device renders it, so its pixels stay 0.
   kLpe,
@@ -104,7 +107,7 @@ struct RenderVar {
   ChannelType type = ChannelType::kHalf;
   // The channels of the var's layer:
   // - 4 for color and denoised (RGBA);
-  // - 3 for normal, albedo and lpe;
+  // - 3 for normal, albedo, the guiding direction and lpe;
   // - 1 for depth;
   // - the components of its dataType, for a primvar var.
   base::quantity::ChannelCount channels{1};

@@ -53,4 +53,10 @@ std::optional<FilmLayout> PlanFilm(const product::FrameParameters& frame) {
   return layout;
 }
 
+bool HasPlaneOf(const FilmLayout& layout, product::VarSource source) {
+  return std::ranges::any_of(layout.Planes(), [&](const FilmPlane& plane) {
+    return plane.source == source;
+  });
+}
+
 }  // namespace umbra::contract::film

@@ -119,9 +119,19 @@
 // stretch of v loses a few of its digits, which matter less to φ than to θ,
 // whose lobe may be narrow. Open PGL shares the numbers out the same way.
 //
+// The main direction. To show what a field learned, MainDirection gives one
+// direction per point of a surface: the turned mean of the heaviest lobe, the
+// one of the largest weight, of the region that answers at the point. Only the
+// lobes that point to the side of the surface that is seen count, since light
+// from behind the surface does not reach that side. It is where the field
+// expects the most light to come from. Where light comes from two sides, it
+// shows only the side of the heavier lobe. The guiding render var shows it
+// (include/umbra/contract/product/render_vars.h).
+//
 // No answer. Outside the field's box, the field knows nothing. A region may
 // have no lobes, where the training saw no light. In both cases Choose returns
-// no region, and the bounce draws from its material alone.
+// no region, and the bounce draws from its material alone. MainDirection
+// returns no direction there either.
 //
 // The arrays. A field is plain arrays: the tree's nodes, the regions, their
 // neighbours and the lobes, in the layout of Open PGL's
@@ -224,22 +234,81 @@ struct GuidingField {
       const base::math::Pointf<base::math::World>& point,
       base::quantity::UniformNumber uniform) const UMBRA_NONBLOCKING {
     UMBRA_EXPECTS(!chosen.has_value(), "the region is made where it is kept");
-    if (!IsInside(point)) {
+    const std::optional<RegionIndex> index = Answering(point, uniform);
+    if (!index.has_value()) {
       return;
+    }
+    const Region& region = RegionAt(*index);
+    chosen.emplace(LobesOf(region), region.pivot, point, parallax);
+  }
+
+  // The main direction at `point`, on a surface whose side seen faces
+  // `facing`: the mean, turned toward the point, of the heaviest lobe of the
+  // region that answers there, among the lobes whose turned mean points to
+  // that side (see the file's description). A field that reads one of the
+  // nearest regions reads the nearest, so that the direction is the same at
+  // each call. Two lobes of the same weight give the first. None where Choose
+  // has no answer, and where every lobe points behind the surface.
+  UMBRA_HOST_DEVICE
+  [[nodiscard]] std::optional<base::math::Directionf<base::math::World>>
+  MainDirection(const base::math::Pointf<base::math::World>& point,
+                const base::math::Normalf<base::math::World>& facing) const
+      UMBRA_NONBLOCKING {
+    const std::optional<RegionIndex> index =
+        Answering(point, base::quantity::UniformNumber());
+    if (!index.has_value()) {
+      return std::nullopt;
+    }
+    const Region& region = RegionAt(*index);
+    const base::math::Vectorf<base::math::World> to_pivot =
+        region.pivot - point;
+    const bool turns = guiding_internal::IsTurned(parallax, to_pivot);
+    std::optional<base::math::Directionf<base::math::World>> main;
+    const Lobe* UMBRA_NULLABLE heaviest = nullptr;
+    for (const Lobe& lobe : LobesOf(region)) {
+      const base::math::Directionf<base::math::World> mean =
+          turns ? guiding_internal::TurnedMean(lobe, to_pivot) : lobe.mean;
+      if (base::math::Cosine(mean, facing) > 0.0F &&
+          (heaviest == nullptr || lobe.weight > heaviest->weight)) {
+        heaviest = &lobe;
+        main = mean;
+      }
+    }
+    return main;
+  }
+
+ private:
+  // The index of the region that answers at `point`, chosen with `uniform`
+  // when the field reads one of the nearest. None outside the box, and where
+  // the region chosen has no lobes.
+  UMBRA_HOST_DEVICE [[nodiscard]] std::optional<RegionIndex> Answering(
+      const base::math::Pointf<base::math::World>& point,
+      base::quantity::UniformNumber uniform) const UMBRA_NONBLOCKING {
+    if (!IsInside(point)) {
+      return std::nullopt;
     }
     const RegionIndex leaf = LeafOf(point);
     const RegionIndex index =
         lookup == Lookup::kNearest ? NearestOf(leaf, point, uniform) : leaf;
-    const Region& region = regions.subspan(index.Position(), 1).front();
-    if (region.lobe_count == LobeCount()) {
-      return;
+    if (RegionAt(index).lobe_count == LobeCount()) {
+      return std::nullopt;
     }
-    chosen.emplace(
-        lobes.subspan(region.first_lobe.Position(), region.lobe_count.Value()),
-        region.pivot, point, parallax);
+    return index;
   }
 
- private:
+  // The region of `index`.
+  UMBRA_HOST_DEVICE [[nodiscard]] const Region& RegionAt(
+      RegionIndex index) const UMBRA_NONBLOCKING {
+    return regions.subspan(index.Position(), 1).front();
+  }
+
+  // The lobes of `region`.
+  UMBRA_HOST_DEVICE [[nodiscard]] std::span<const Lobe> LobesOf(
+      const Region& region) const UMBRA_NONBLOCKING {
+    return lobes.subspan(region.first_lobe.Position(),
+                         region.lobe_count.Value());
+  }
+
   // Whether `point` lies in the box, faces included. A NaN does not.
   UMBRA_HOST_DEVICE [[nodiscard]] bool IsInside(
       const base::math::Pointf<base::math::World>& point) const
@@ -282,7 +351,7 @@ struct GuidingField {
   UMBRA_HOST_DEVICE [[nodiscard]] RegionIndex NearestOf(
       RegionIndex leaf, const base::math::Pointf<base::math::World>& point,
       base::quantity::UniformNumber uniform) const UMBRA_NONBLOCKING {
-    const Region& region = regions.subspan(leaf.Position(), 1).front();
+    const Region& region = RegionAt(leaf);
     const std::span<const Neighbour> near = neighbours.subspan(
         region.first_neighbour.Position(), region.neighbour_count.Value());
     std::array<std::uint32_t, kMostNeighbours.Value()> storage{};

@@ -61,6 +61,7 @@
 
 #include "umbra/device/gpu/module.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -549,18 +550,22 @@ struct Product {
 // - the depth in meters, +∞ on a miss;
 // - the normal in world space;
 // - the base color as the albedo;
-// - the color, the light that the paths carry.
+// - the color, the light that the paths carry;
+// - the main direction of the guiding field at the first hit, 0 without a
+//   field.
 struct Buffers {
   explicit Buffers(std::size_t pixels)
       : depth(pixels),
         normal(3 * pixels),
         color(3 * pixels),
-        albedo(3 * pixels) {}
+        albedo(3 * pixels),
+        guiding(3 * pixels) {}
 
   std::vector<float> depth;
   std::vector<float> normal;
   std::vector<float> color;
   std::vector<float> albedo;
+  std::vector<float> guiding;
 };
 
 // Renders the scene committed to `device` into new buffers. The device alone
@@ -589,6 +594,11 @@ Buffers Render(pipeline::Device& device, const Product& product,
       contract::product::FilmVar{
           .source = contract::product::VarSource::kAlbedo,
           .pixels = buffers.albedo,
+          .channels = base::quantity::ChannelCount(3),
+      },
+      contract::product::FilmVar{
+          .source = contract::product::VarSource::kGuiding,
+          .pixels = buffers.guiding,
           .channels = base::quantity::ChannelCount(3),
       },
   };
@@ -788,8 +798,8 @@ TEST(GpuRenderTest, HoldsTheSameMemoryForProductsOfAnySize) {
   Render(*gpu, large);
   EXPECT_EQ(HeldBytes(*gpu, changes), large_held);
   // The film's planes: the count, the depth, and three channels each of
-  // the normal, the color and the albedo.
-  constexpr std::size_t kFilmFloats = 11;
+  // the normal, the color, the albedo and the guiding direction.
+  constexpr std::size_t kFilmFloats = 14;
   // The image tiles of 16 × 16 pixels: 69 × 60 of the large product, and
   // 13 × 9 of the small one.
   constexpr std::size_t kImageTileBytes = 24;
@@ -1260,6 +1270,33 @@ TEST(GpuGuidingTest, RendersTheGuidedLightOfTheCpuDevice) {
   EXPECT_TRUE(render::backend::integrator::testing::LightAgrees(
       expected.color, actual.color, 3, kLightAgreement));
   EXPECT_NE(actual.color, unguided.color);
+}
+
+// Guided by the same field, the GPU shows the main directions of the CPU in
+// its guiding var, within kAgreement: both read the field at the same first
+// hits. Without the field, the var is 0.
+TEST(GpuGuidingTest, ShowsTheGuidingDirectionsOfTheCpuDevice) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  Scene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+  const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
+  EXPECT_THAT(Render(*gpu).guiding, ::testing::Each(0.0F));
+
+  ASSERT_TRUE(cpu->Guide(&field).has_value());
+  ASSERT_TRUE(gpu->Guide(&field).has_value());
+  const Buffers expected = Render(*cpu);
+  const Buffers actual = Render(*gpu);
+
+  EXPECT_THAT(expected.guiding, ::testing::Contains(::testing::Ne(0.0F)));
+  EXPECT_TRUE(render::backend::integrator::testing::FilmsAgree(
+      expected.guiding, actual.guiding, 3, kAgreement));
 }
 
 // The frames over which a guided image's mean is compared with an unguided
