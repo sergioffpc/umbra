@@ -8,8 +8,8 @@
 // - The name is the AOV that the render buffer binds, and the sourceName
 //   the stage authors. A wrong name leaves a var unbound.
 // - The kind decides how the stage's RenderVar is read.
-// - The rendered source is what a device fills. Only color, depth, normal
-//   and albedo may have one.
+// - The rendered source is what a device fills. Only color, depth, normal,
+//   albedo and the guiding direction may have one.
 // - The channels size the buffer and the file's layer.
 // - The denoise reads exactly the color, the albedo and the normal.
 //
@@ -34,13 +34,15 @@ namespace umbra::contract::product {
 namespace {
 
 // Each source's row names the render var that its render buffer binds. The
-// seven sources give color, denoised, depth, normal, albedo, lpe and primvar.
+// eight sources give color, denoised, depth, normal, albedo, guiding,
+// lpe and primvar.
 TEST(RenderVarOfTest, NamesTheRenderVarOfEachSource) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).name, "color");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).name, "denoised");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).name, "depth");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).name, "normal");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).name, "albedo");
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kGuiding).name, "guiding");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kLpe).name, "lpe");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kPrimvar).name, "primvar");
 }
@@ -54,17 +56,20 @@ TEST(RenderVarOfTest, GivesARawVarToEverySourceButLpeAndPrimvar) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).kind, RenderVarKind::kRaw);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).kind, RenderVarKind::kRaw);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).kind, RenderVarKind::kRaw);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kGuiding).kind, RenderVarKind::kRaw);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kLpe).kind, RenderVarKind::kNamed);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kPrimvar).kind, RenderVarKind::kNamed);
 }
 
-// The devices render only color, depth, normal and albedo. Denoised, lpe
-// and primvar have no rendered source.
-TEST(RenderVarOfTest, HasTheDevicesRenderOnlyColorDepthNormalAndAlbedo) {
+// The devices render only color, depth, normal, albedo and the guiding
+// direction. Denoised, lpe and primvar have no rendered source.
+TEST(RenderVarOfTest, HasTheDevicesRenderOnlyTheQuantitiesTheyMeasure) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).rendered, VarSource::kColor);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).rendered, VarSource::kDepth);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).rendered, VarSource::kNormal);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).rendered, VarSource::kAlbedo);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kGuiding).rendered,
+            VarSource::kGuiding);
   EXPECT_FALSE(
       RenderVarOf(RenderVarSource::kDenoisedColor).rendered.has_value());
   EXPECT_FALSE(RenderVarOf(RenderVarSource::kLpe).rendered.has_value());
@@ -72,13 +77,14 @@ TEST(RenderVarOfTest, HasTheDevicesRenderOnlyColorDepthNormalAndAlbedo) {
 }
 
 // Each source has the channels its quantity needs: 4 for color and
-// denoised, 3 for normal, albedo and lpe, 1 for depth.
+// denoised, 3 for normal, albedo, the guiding direction and lpe, 1 for depth.
 TEST(RenderVarOfTest, GivesTheChannelsOfEachSource) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).channels.Value(), 4U);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).channels.Value(), 4U);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).channels.Value(), 1U);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).channels.Value(), 3U);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).channels.Value(), 3U);
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kGuiding).channels.Value(), 3U);
   EXPECT_EQ(RenderVarOf(RenderVarSource::kLpe).channels.Value(), 3U);
   // A primvar var takes the components of its dataType, so its row holds 0.
   EXPECT_EQ(RenderVarOf(RenderVarSource::kPrimvar).channels.Value(), 0U);
@@ -125,11 +131,13 @@ TEST(ImageOfTest, FramesTheImageOfAProduct) {
             AspectRatioConformPolicy::kCropAperture);
 }
 
-// A raw var's source comes from its sourceName. "depth" and "denoised"
-// have one. "primId" has none, since umbra renders no such var.
+// A raw var's source comes from its sourceName. "depth", "denoised" and
+// "guiding" have one. "primId" has none, since umbra renders no such
+// var.
 TEST(SourceOfTest, ReadsARawVarByItsSourceName) {
   EXPECT_EQ(SourceOf("raw", "depth"), RenderVarSource::kDepth);
   EXPECT_EQ(SourceOf("raw", "denoised"), RenderVarSource::kDenoisedColor);
+  EXPECT_EQ(SourceOf("raw", "guiding"), RenderVarSource::kGuiding);
   EXPECT_EQ(SourceOf("raw", "primId"), std::nullopt);
 }
 

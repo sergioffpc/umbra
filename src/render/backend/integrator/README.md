@@ -61,7 +61,8 @@ Public headers (`include/umbra/render/backend/integrator/`):
   and where the rays that leave it start. `SurfacePointAlong` finds those
   along the ray, from the point's reach, for a surface tested in software.
   `ShadedPointAt` gives the point to shade. `FirstSurfaceAt` gives what the
-  pixel of a camera ray averages.
+  pixel of a camera ray averages, with the guiding field's main direction
+  when the product shows it.
 - `direct_light.h`: the direct light at a vertex of a path. This file owns the
   theory of light transport: the rendering equation, the cosine factor and the
   shadow ray. `DrawLightUniforms` draws the numbers that choose a point on a

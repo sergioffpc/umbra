@@ -105,6 +105,11 @@ struct PixelValue {
   // (include/umbra/base/math/values.h). It is shorter than 1 where the normals
   // differ or some rays meet nothing, and 0 where all of them do.
   base::math::Vectorf<base::math::World> normal;
+  // The mean of the main directions of the guiding field at the surfaces that
+  // the samples meet first (include/umbra/contract/product/render_vars.h). A
+  // sample without one adds 0. Like the normal, it is a vector, shorter than 1
+  // where the directions differ.
+  base::math::Vectorf<base::math::World> guiding;
 };
 
 // What a pixel's value gives one var, as the film holds it. The channels
@@ -119,7 +124,8 @@ struct PixelChannels {
 
 // The channels that `value` gives a var of `source`. Here the quantities
 // become the film's plain numbers. A depth becomes its meters, a color its
-// three channels, and the normal its three components.
+// three channels, and the normal and the guiding direction their three
+// components.
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     const PixelValue& value,
     contract::product::VarSource source) UMBRA_NONBLOCKING {
@@ -155,6 +161,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
       return three({value.normal.x(), value.normal.y(), value.normal.z()});
     case contract::product::VarSource::kAlbedo:
       return three(value.albedo.rgb);
+    case contract::product::VarSource::kGuiding:
+      return three({value.guiding.x(), value.guiding.y(), value.guiding.z()});
   }
   return {};
 }

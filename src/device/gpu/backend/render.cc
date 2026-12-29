@@ -338,6 +338,10 @@ LaunchParams Renderer::ParamsOf(
       .instance_emitters = scene.instance_emitters,
       .emitters = scene.emitters,
       .field = scene.field,
+      .shown_field = contract::film::HasPlaneOf(
+                         layout, contract::product::VarSource::kGuiding)
+                         ? scene.field
+                         : 0,
       .film = film_.address(),
       .layout = layout,
       .window = frame.image.window,

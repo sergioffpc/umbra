@@ -150,6 +150,10 @@ struct BatchInputs {
   // The view of the frame's guiding field, which RenderState::field holds, or
   // none when the device has no field. Fixed while the product renders.
   std::optional<render::backend::guiding::GuidingField> field;
+  // The same view when the product has a guiding var, whose pixels show the
+  // field's main direction at each first surface, and none otherwise. Fixed
+  // while the product renders.
+  std::optional<render::backend::guiding::GuidingField> shown_field;
   // Where a learning render puts its light samples, or null for a render of
   // an image (TraceToLearn).
   LearningOutput* UMBRA_NULLABLE learning = nullptr;

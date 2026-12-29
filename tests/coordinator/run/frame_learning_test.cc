@@ -570,6 +570,24 @@ TEST(FrameGuidingTest, ARunWithItsOwnRenderNodeIsGuidedOnEitherKind) {
             GuidingOutcome::kNoOwnRenderNode);
 }
 
+// A product with one var of `source`.
+contract::product::RenderProduct ProductWith(
+    contract::product::RenderVarSource source) {
+  contract::product::RenderProduct product;
+  contract::product::RenderVar var;
+  var.name = "var";
+  var.source = source;
+  product.vars.push_back(var);
+  return product;
+}
+
+// The products of `frames` frames, each with one product of one var of
+// `source`.
+std::vector<std::vector<contract::product::RenderProduct>> FramesWith(
+    contract::product::RenderVarSource source, std::size_t frames) {
+  return {frames, {ProductWith(source)}};
+}
+
 // A run with no render node of its own warns once that its frames render
 // unguided, whichever kind of device it renders on, and names that kind.
 TEST(FrameGuidingTest, ARunWithNoRenderNodeOfItsOwnWarnsOnEitherKind) {
@@ -581,12 +599,62 @@ TEST(FrameGuidingTest, ARunWithNoRenderNodeOfItsOwnWarnsOnEitherKind) {
     RunRequest none;
     none.own = OwnRenderNode::kNone;
     none.kind = kind;
-    WarnIfNoneLearns(none, guiding);
+    WarnOfUnguidedFrames(
+        none, FramesWith(contract::product::RenderVarSource::kColor, 2),
+        guiding);
     EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
     EXPECT_NE(capture.Text().find(kind == contract::metric::DeviceKind::kCpu
                                       ? "--devices=none,cpu"
                                       : "--devices=none,gpu"),
               std::string::npos)
+        << capture.Text();
+    EXPECT_EQ(capture.Text().find("guiding var"), std::string::npos)
+        << capture.Text();
+  }
+}
+
+// A run whose frames have a guiding var, and some of which render unguided
+// because the scene turns guiding off, warns once that their guiding var is
+// black. A run with no render node of its own says it in the one warning that
+// it gives, also when some frames turn guiding off. A run whose unguided
+// frames have no guiding var, or whose frames with one are guided, does not
+// warn.
+TEST(FrameGuidingTest, AGuidingVarOfAnUnguidedFrameWarnsOnce) {
+  using contract::product::PathGuiding;
+  using contract::product::RenderVarSource;
+  RunRequest own;
+  own.own = OwnRenderNode::kForked;
+  const std::vector<std::vector<contract::product::RenderProduct>> shown = {
+      {ProductWith(RenderVarSource::kGuiding)},
+      {ProductWith(RenderVarSource::kColor),
+       ProductWith(RenderVarSource::kGuiding)},
+      {ProductWith(RenderVarSource::kGuiding)},
+  };
+  const std::array some = {PathGuiding::kOn, PathGuiding::kOff,
+                           PathGuiding::kOff};
+  const std::array all = {PathGuiding::kOn, PathGuiding::kOn, PathGuiding::kOn};
+  {
+    const base::diagnostic::testing::LogCapture capture;
+    WarnOfUnguidedFrames(own, shown, some);
+    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
+    EXPECT_NE(capture.Text().find("guiding var is black"), std::string::npos)
+        << capture.Text();
+  }
+  {
+    const base::diagnostic::testing::LogCapture capture;
+    WarnOfUnguidedFrames(own, FramesWith(RenderVarSource::kColor, 3), some);
+    WarnOfUnguidedFrames(own, shown, all);
+    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 0U);
+  }
+  RunRequest none;
+  none.own = OwnRenderNode::kNone;
+  for (const auto& guiding : {all, some}) {
+    const base::diagnostic::testing::LogCapture capture;
+    WarnOfUnguidedFrames(none, shown, guiding);
+    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
+    EXPECT_NE(capture.Text().find("--devices=none,cpu"), std::string::npos)
+        << capture.Text();
+    EXPECT_NE(capture.Text().find("guiding var is black"), std::string::npos)
         << capture.Text();
   }
 }

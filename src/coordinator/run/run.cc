@@ -159,7 +159,7 @@ void StopPhases(
 }  // namespace
 
 std::expected<RunFigures, Error> Run::Render() {
-  WarnIfNoneLearns(*request_, read_->guiding);
+  WarnOfUnguidedFrames(*request_, read_->products, read_->guiding);
   RunFigures figures;
   for (const contract::film::ProductFilm& product_film : product_films_) {
     figures.film_bytes.push_back(product_film.reserved_bytes());

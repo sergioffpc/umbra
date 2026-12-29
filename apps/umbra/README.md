@@ -291,6 +291,7 @@ The scene says what to render in prims of the types that OpenUSD's
   | `albedo` | the share of the light that the surface sends back, for red, green and blue: its own color, without the lighting |
   | `normal` | the direction the surface faces |
   | `depth` | the distance to the surface, in meters |
+  | `guiding` | the direction from which path guiding expects the most light to reach the surface (see [Path guiding](#path-guiding)) |
   | `denoised` | the color without its noise, which umbra computes once the image is whole |
 
   A channel is a 16-bit float, or a 32-bit one when the var's `dataType` is a
@@ -567,6 +568,26 @@ coordinator node's own render node is lost before the field is trained. The
 frames before keep their checkpoints and images, and `--resume` goes on from
 that frame. A suspend or a cancel during the phase works as it does during a
 frame, and the resumed frame learns again.
+
+**Seeing what guiding learned.** A `RenderVar` of `sourceName` `guiding` shows,
+for the surface seen in each pixel, the direction from which the guiding field
+expects the most light. It is a direction in world space, as the `normal` is,
+and a viewer shows its X, Y and Z as red, green and blue. A wall that a window
+lights points at the window. When a wall in the shade stays grainy, the var
+tells whether the field found the window, or whether the noise has another
+cause.
+
+- It shows directions, not lights. A wall that light reaches by way of another
+  wall points at that other wall. When light comes from two sides, only the
+  stronger shows.
+- Each pixel holds the mean of its samples' directions, so it is shorter than 1
+  where they differ.
+- Only light from in front of the surface counts: a wall never points behind
+  itself.
+- It is black where the ray meets nothing, where the field learned nothing, and
+  in a frame that renders unguided. umbra warns once when a frame that renders
+  unguided asks for it.
+- Only a product that has it reads the field to show it.
 
 Two runs of a stage on one machine give the same image, up to the rounding of
 floats, whatever their numbers of threads and of render nodes. On machines of

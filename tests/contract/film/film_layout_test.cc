@@ -97,6 +97,21 @@ TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
   }
 }
 
+// A layout has a plane of a source when one of its vars is of that source.
+// A product of a color and a normal has no plane of the guiding direction,
+// and one of the normal.
+TEST(HasPlaneOfTest, FindsTheSourceOfAnyOfItsVars) {
+  const std::array vars = {
+      VarOf(product::VarSource::kColor, 4),
+      VarOf(product::VarSource::kNormal, 3),
+  };
+  const FilmLayout layout =
+      Planned(FrameOf({.first = {0, 0}, .end = {2, 2}}, vars));
+  EXPECT_TRUE(HasPlaneOf(layout, product::VarSource::kNormal));
+  EXPECT_FALSE(HasPlaneOf(layout, product::VarSource::kGuiding));
+  EXPECT_FALSE(HasPlaneOf(FilmLayout(), product::VarSource::kColor));
+}
+
 // A product with a var of ranked entries has no film. No fold takes ranked
 // entries, so no fold meets a plane it cannot fold.
 TEST(PlanFilmTest, RefusesAVarOfRankedEntries) {

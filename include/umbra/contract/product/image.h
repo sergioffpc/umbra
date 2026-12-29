@@ -177,6 +177,13 @@ enum class VarSource : std::uint8_t {
   // (include/umbra/render/backend/material/base_color.h). The denoiser reads
   // it.
   kAlbedo,
+  // The main direction of the guiding field at the first hit, in world space:
+  // the direction from which the field expects the most light
+  // (GuidingField::MainDirection in
+  // include/umbra/render/backend/guiding/guiding_field.h). It is 0 where the
+  // ray meets nothing, where the field has no answer, and in a frame without
+  // a field.
+  kGuiding,
 };
 
 // How a render var's plane of a film folds: how it merges, pixel by pixel, with

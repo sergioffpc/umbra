@@ -280,6 +280,10 @@ void StartProduct(RenderState& state,
           ? std::optional<render::backend::guiding::GuidingField>(
                 state.field->View())
           : std::nullopt;
+  state.inputs.shown_field =
+      contract::film::HasPlaneOf(layout, contract::product::VarSource::kGuiding)
+          ? state.inputs.field
+          : std::nullopt;
   state.inputs.image_tiles = contract::product::NumberImageTiles(
       frame.image.window, state.image_tile_size, frame.image_tile_order);
 }

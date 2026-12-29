@@ -28,6 +28,8 @@ concepts in full:
   - `PlanFilm` plans a `FilmLayout`, plain data that a GPU reads as the host
     writes it. The count plane comes first: each pixel's number of samples. One
     plane of float32 means per render var follows, at most `kMaxFilmPlanes`.
+  - `HasPlaneOf` says whether a layout holds a plane of a source, which a
+    device asks once per product.
   - `PixelIndexOf` finds a pixel in a plane, and in a render buffer.
   - `UpdateMean` moves a mean toward the mean of a new batch, by the batch's
     share of the samples. `PassBatch` is a batch of passes, and `PassCounts`

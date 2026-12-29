@@ -130,6 +130,12 @@ __device__ const render::backend::guiding::GuidingField* Field() {
   return ArrayAt<const render::backend::guiding::GuidingField>(params.field);
 }
 
+// The frame's guiding field when the product has a guiding var, or null.
+__device__ const render::backend::guiding::GuidingField* ShownField() {
+  return ArrayAt<const render::backend::guiding::GuidingField>(
+      params.shown_field);
+}
+
 // What a vertex reads of the scene: the lights, the spectral tables and the
 // frame's guiding field, if the device holds one.
 __device__ integrator::ShadingScene SceneOf() {
@@ -266,7 +272,7 @@ __device__ RayFate TraceRay(std::uint32_t path, std::uint32_t bounces) {
   if (met != 0) {
     if (bounces == 0) {
       params.paths.first[path] = integrator::FirstSurfaceAt(
-          SurfaceMetOf(ray, params.paths.hits[path]));
+          SurfaceMetOf(ray, params.paths.hits[path]), ShownField());
     }
     return RayFate::kMet;
   }

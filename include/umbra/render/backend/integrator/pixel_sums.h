@@ -9,7 +9,7 @@
 // - the light that it found, as the color that an eye sees (CIE XYZ,
 //   include/umbra/base/colorimetry/colorimetry.h);
 // - the distance, the normal and the base color of the first surface that it
-//   met.
+//   met, and the main direction of the guiding field there.
 //
 // The pixel's value is the mean of its samples, and every sample counts the
 // same. The pixel filter says why
@@ -17,8 +17,8 @@
 // samples of luminance 1, 3 and 2 nits give a pixel of 2 nits.
 //
 // A path that meets nothing has no distance, so its distance is infinite. One
-// such path makes the mean distance of the pixel infinite too. Its normal and
-// its base color count as 0.
+// such path makes the mean distance of the pixel infinite too. Its normal, its
+// base color and its guiding direction count as 0.
 //
 // Faulty samples. A fault in a shader or in the scene may give a value that is
 // not a number (NaN), or one that is infinite. Such a value never goes away: a
@@ -91,6 +91,13 @@ struct FirstSurface {
   base::math::Vectorf<base::math::World> normal;
   // The surface's base color. It is black when the ray meets nothing.
   base::colorimetry::Color base_color;
+  // The main direction of the guiding field at the surface
+  // (GuidingField::MainDirection in
+  // include/umbra/render/backend/guiding/guiding_field.h), read only when a
+  // product asks for the guiding var. It is 0 when the ray meets nothing, when
+  // the field has no answer there or the frame no field, and when no product
+  // asks for it.
+  base::math::Vectorf<base::math::World> guiding;
 };
 
 // What one path gives its pixel.
@@ -131,6 +138,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsSummable(const PathSample& sample)
     UMBRA_NONBLOCKING {
   return IsFinite(sample.seen.xyz) && IsFinite(sample.first.base_color.rgb) &&
          base::math::IsFinite(sample.first.normal) &&
+         base::math::IsFinite(sample.first.guiding) &&
          (base::math::IsFinite(sample.first.distance.Value()) ||
           sample.first.distance == kNoHitDistance);
 }
@@ -154,6 +162,7 @@ class PixelSums {
     // distance is added to it. So the mean stays infinite too.
     depth_ += sample.first.distance;
     normal_ = normal_ + sample.first.normal;
+    guiding_ = guiding_ + sample.first.guiding;
     Add(sample.first.base_color.rgb, albedo_.rgb);
     Add(sample.seen.xyz, seen_.xyz);
   }
@@ -172,6 +181,7 @@ class PixelSums {
         .albedo = {.rgb = Scaled(albedo_.rgb, scale)},
         .depth = scale * depth_,
         .normal = scale * normal_,
+        .guiding = scale * guiding_,
     };
   }
 
@@ -214,6 +224,8 @@ class PixelSums {
   // The sum of the normals. Its length is not 1, so it is a vector and not a
   // normal.
   base::math::Vectorf<base::math::World> normal_;
+  // The sum of the guiding directions, a vector too.
+  base::math::Vectorf<base::math::World> guiding_;
   // The sum of the distances, in meters.
   base::quantity::Meters<float> depth_{0.0F};
   // The samples kept.

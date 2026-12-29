@@ -11,6 +11,8 @@
 // - the directions drawn follow the density;
 // - a point outside the field's box, and a region without lobes, have no
 //   answer;
+// - the main direction of a region is the mean of its heaviest lobe, turned
+//   toward the point;
 // - times the cosine with a normal, the density matches Open PGL's, adds up
 //   to 1, is the cosine's own lobe for a region that covers the sphere
 //   evenly, and the directions drawn follow it.
@@ -48,6 +50,7 @@ namespace umbra::render::backend::guiding {
 namespace {
 
 using ::umbra::base::math::Directionf;
+using ::umbra::base::math::Normalf;
 using ::umbra::base::math::Point2f;
 using ::umbra::base::math::Pointf;
 using ::umbra::base::math::UnitSquare;
@@ -573,6 +576,107 @@ TEST(GuidingFieldTest, FindsTheRegionOfAPoint) {
   EXPECT_EQ(axis_of(Pointf<World>(0.5F, 0.2F, 0)).y(), 1.0F);
   EXPECT_EQ(axis_of(Pointf<World>(0, 0.5F, 0)).z(), 1.0F);
   EXPECT_EQ(axis_of(Pointf<World>(0, 0.4F, 0)).y(), 1.0F);
+}
+
+// A normal that faces `x`, `y`, `z`.
+Normalf<World> Facing(float x, float y, float z) {
+  return Normalf<World>::Along(Vectorf<World>(x, y, z));
+}
+
+// The main direction is the mean of the heaviest lobe, turned toward the
+// point. In ManyLobes it is the lobe of weight 0.25, whose light lies 0.5 m
+// from the pivot (0.5, 0, 0) along (1, −1, 0.1). Read at kReadAt, on a
+// surface that faces +X, the main direction points from there to that light.
+// A lighter lobe that is wider or narrower does not count.
+TEST(GuidingFieldTest, TakesTheHeaviestLobeTurnedAsItsMainDirection) {
+  const FieldArrays arrays = ArraysOf(ManyLobes());
+  const Pointf<World> at(kReadAt[0], kReadAt[1], kReadAt[2]);
+  const Vectorf<World> along =
+      base::math::Normalized(Vectorf<World>(1, -1, 0.1F)).direction.AsVector();
+  const Pointf<World> light = Pointf<World>(0.5F, 0, 0) + (0.5F * along);
+  const Directionf<World> expected =
+      base::math::Normalized(light - at).direction;
+
+  const std::optional<Directionf<World>> main =
+      arrays.View().MainDirection(at, Facing(1, 0, 0));
+
+  ASSERT_TRUE(main.has_value());
+  EXPECT_NEAR(main->x(), expected.x(), 1e-5F);
+  EXPECT_NEAR(main->y(), expected.y(), 1e-5F);
+  EXPECT_NEAR(main->z(), expected.z(), 1e-5F);
+}
+
+// Only the lobes in front of the surface count. Read at kReadAt on a surface
+// that faces −X, the lobe of weight 0.25 points behind it, and so do the lobes
+// along +Y and +Z, which run along the surface. Of the two lobes of weight 0.2
+// in front, the first gives the main direction: its light lies 2 m from the
+// pivot (0.5, 0, 0) along (−1, 0, 0.5).
+TEST(GuidingFieldTest, TakesTheHeaviestLobeInFrontOfTheSurface) {
+  const FieldArrays arrays = ArraysOf(ManyLobes());
+  const Pointf<World> at(kReadAt[0], kReadAt[1], kReadAt[2]);
+  const Vectorf<World> along =
+      base::math::Normalized(Vectorf<World>(-1, 0, 0.5F)).direction.AsVector();
+  const Pointf<World> light = Pointf<World>(0.5F, 0, 0) + (2.0F * along);
+  const Directionf<World> expected =
+      base::math::Normalized(light - at).direction;
+
+  const std::optional<Directionf<World>> main =
+      arrays.View().MainDirection(at, Facing(-1, 0, 0));
+
+  ASSERT_TRUE(main.has_value());
+  EXPECT_NEAR(main->x(), expected.x(), 1e-5F);
+  EXPECT_NEAR(main->y(), expected.y(), 1e-5F);
+  EXPECT_NEAR(main->z(), expected.z(), 1e-5F);
+}
+
+// The main direction comes from the region of the point. In the tree of
+// FindsTheRegionOfAPoint, each region's one lobe points along its own axis,
+// and has no distance, so it does not turn.
+TEST(GuidingFieldTest, TakesTheMainDirectionOfTheRegionOfAPoint) {
+  const auto region = [](std::array<float, 3> axis) {
+    return testing::RegionSpec{
+        .lobes = {{.direction = axis, .weight = 1, .kappa = 50}}};
+  };
+  const auto arrays = FieldArrays::Read(
+      testing::FieldOf(
+          {testing::CutAt(0, 0, 1), testing::Leaf(0),
+           testing::CutAt(1, 0.5F, 3), testing::Leaf(1), testing::Leaf(2)},
+          {region({1, 0, 0}), region({0, 1, 0}), region({0, 0, 1})}),
+      openpgl::kLargestKappa);
+  ASSERT_TRUE(arrays.has_value()) << arrays.error().message();
+  const GuidingField field = arrays->View();
+  const auto main_of = [&](const Pointf<World>& point) {
+    const std::optional<Directionf<World>> main =
+        field.MainDirection(point, Facing(1, 1, 1));
+    EXPECT_TRUE(main.has_value());
+    return main.has_value() ? main->AsVector() : Vectorf<World>();
+  };
+  EXPECT_EQ(main_of(Pointf<World>(-0.5F, 0.9F, 0)).x(), 1.0F);
+  EXPECT_EQ(main_of(Pointf<World>(0.5F, 0.2F, 0)).y(), 1.0F);
+  EXPECT_EQ(main_of(Pointf<World>(0.5F, 0.9F, 0)).z(), 1.0F);
+}
+
+// Where Choose has no answer, nor has MainDirection: outside the field's
+// box, and in a region without lobes, whether the field reads the region of
+// the point or one of the nearest. Nor has it where every lobe points behind
+// the surface.
+TEST(GuidingFieldTest, HasNoMainDirectionWhereItHasNoAnswer) {
+  const FieldArrays arrays = ArraysOf(OneLobe());
+  EXPECT_FALSE(arrays.View()
+                   .MainDirection(Pointf<World>(1.01F, 0, 0), Facing(0, 0, 1))
+                   .has_value());
+  const Pointf<World> at(kReadAt[0], kReadAt[1], kReadAt[2]);
+  EXPECT_TRUE(arrays.View().MainDirection(at, Facing(1, 1, 0)).has_value());
+  EXPECT_FALSE(arrays.View().MainDirection(at, Facing(-1, -1, 0)).has_value());
+  for (const PGLSurfaceFieldLookup lookup :
+       {PGL_SURFACE_FIELD_LOOKUP_REGION, PGL_SURFACE_FIELD_LOOKUP_NEAREST}) {
+    const auto empty = FieldArrays::Read(testing::OneRegionField({}, lookup),
+                                         openpgl::kLargestKappa);
+    ASSERT_TRUE(empty.has_value()) << empty.error().message();
+    EXPECT_FALSE(empty->View()
+                     .MainDirection(Pointf<World>(0, 0, 0), Facing(0, 0, 1))
+                     .has_value());
+  }
 }
 
 // Each direction drawn from the trained room has the density that Density
