@@ -282,7 +282,7 @@ RenderBuffer::RenderBuffer(const pxr::SdfPath& buffer_id)
 
 bool RenderBuffer::Allocate(
     const pxr::GfVec3i& dimensions, pxr::HdFormat format,
-    // NOLINTNEXTLINE(umbra-bool-parameter): Hydra's interface.
+    // NOLINTNEXTLINE(custom-umbra-bool-parameter): Hydra's interface.
     bool multi_sampled) {
   const base::quantity::ChannelCount channels(
       static_cast<std::uint32_t>(pxr::HdGetComponentCount(format)));
@@ -310,7 +310,7 @@ unsigned int RenderBuffer::GetHeight() const {
   return static_cast<unsigned int>(size_.y());
 }
 
-// NOLINTNEXTLINE(umbra-unit-geometry): Hydra's interface, in pixels.
+// NOLINTNEXTLINE(custom-umbra-unit-geometry): Hydra's interface, in pixels.
 unsigned int RenderBuffer::GetDepth() const { return 1; }
 
 pxr::HdFormat RenderBuffer::GetFormat() const { return format_; }

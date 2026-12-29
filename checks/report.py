@@ -34,7 +34,8 @@ A record has four fields:
   about no file (a branch name, a commit message, a tool that did not run);
 - ``line``: the line, from 1, or null when there is none;
 - ``rule``: the validator's or the check's own name, such as ``spdx``,
-  ``nolint``, ``bugprone-unused-return-value`` or ``umbra-bool-parameter``;
+  ``nolint``, ``bugprone-unused-return-value`` or
+  ``custom-umbra-bool-parameter``;
 - ``message``: what is wrong.
 """
 

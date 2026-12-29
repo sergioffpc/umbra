@@ -64,12 +64,12 @@ namespace umbra::base::core {
 struct Build {
   // The version of umbra, "MAJOR.MINOR.PATCH"
   // (include/umbra/base/core/version.h).
-  // NOLINTNEXTLINE(umbra-unit-field): a Build is the type of a version.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): a Build is the type of a version.
   std::string version;
   // The commit the build comes from: a full hash. "-dirty" follows the hash
   // when tracked files had uncommitted changes. It is "unknown" outside a
   // git checkout.
-  // NOLINTNEXTLINE(umbra-unit-field): a Build is the type of a commit.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): a Build is the type of a commit.
   std::string commit;
 
   // Whether both the version and the commit are equal: the same build.

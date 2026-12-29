@@ -237,9 +237,9 @@ The issue is kept as follows:
 `audit` checks the GPU module on both architectures. In the `nightly` and
 `release` profiles, `lint-cpp` runs on both architectures. The code only
 arm64 compiles, such as its CPU check, is then linted too. Each
-architecture keeps its own caches of clang-tidy and of the clang-query
-rules. Only amd64 checks the target graph, which is the same on arm64.
-`ci-conventions` and the other jobs run on amd64 only.
+architecture keeps its own cache of clang-tidy. Only amd64 checks the target
+graph, which is the same on arm64. `ci-conventions` and the other jobs run on
+amd64 only.
 
 Every job of the workflows sets `timeout-minutes` to its usual duration,
 with margin. The usual duration includes a cold compiler cache. A hang then
@@ -331,10 +331,9 @@ preset and architecture, the size of one build (`forge/ci_caches.py`):
 
 `develop` then holds eleven ccaches, about 1 GB in all: five presets on two
 architectures, and `coverage-umbra`'s on amd64. A pull request holds one,
-the debug preset's on amd64. The caches of clang-tidy and of the
-clang-query rules sit beside them, under one key per run. The nightly run
-saves those of `develop`, which the pull requests start from. On a machine,
-they live in `~/.cache/umbra/clang-tidy` and `~/.cache/umbra/clang-query`,
+the debug preset's on amd64. clang-tidy's cache sits beside them, under
+one key per run. The nightly run saves that of `develop`, which the pull
+requests start from. On a machine, it lives in `~/.cache/umbra/clang-tidy`,
 under `$XDG_CACHE_HOME` when it is set.
 
 A change runs only the checks of the components it touches
@@ -348,7 +347,7 @@ file:
 | Documents | `*.md`, `docs/` | `lint-docs` |
 | C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug` |
 | Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug` |
-| C++ lint rules | `.clang-tidy`, `.clang-format`, `checks/queries/` | `lint-cpp` on every file |
+| C++ lint rules | `.clang-tidy`, `.clang-format` | `lint-cpp` on every file |
 | Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes |
 | Fuzz runner | `forge/fuzz_code_change.py` | `lint-python` |
 | Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
@@ -358,7 +357,7 @@ file:
 | Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug` |
 | Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug` |
 | Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
-| Lint scripts | `checks/lint.py`, `checks/affected.py`, the module check `forge/modules.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
+| Lint scripts | `checks/lint.py`, `checks/clang_tidy_cache.py`, `checks/affected.py`, the module check `forge/modules.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
 | The rest of forge and checks | `forge/`, `checks/`, `.githooks/` | `lint-python` |
 | penumbra | `apps/penumbra/`, `forge/penumbra.py` | `lint-python`, `check-penumbra` |
 | `ci.yml` | `.github/workflows/ci.yml` | `lint-workflows`, `lint-cpp` on what changes, `check-umbra-debug` |
@@ -456,10 +455,10 @@ The four lint jobs each read one kind of file, and each runs when the
 change touches a component it reads:
 
 - `lint-cpp` runs the file validators on the C++ sources and what builds
-  them, clang-format, clang-tidy, the clang-query rules and the description
+  them, clang-format, clang-tidy with umbra's rules and the description
   blocks, then checks the target graph. On a pull request whose components
-  allow it, clang-tidy and the clang-query rules analyze only the
-  translation units that its files affect. It analyzes every one when the
+  allow it, clang-tidy analyzes only the translation units that its files
+  affect. It analyzes every one when the
   pull request changes what they all depend on. That is the build, the
   image, the submodules, a linter's configuration or rules, or the scripts
   that select the files and run the linters.

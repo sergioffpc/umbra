@@ -11,6 +11,10 @@
 # families, abseil and the hicpp aliases (the last ones are never enabled).
 # Non-private members are allowed in plain structs whose members are all
 # public.
+#
+# umbra's own rules are the custom checks at the end of this file,
+# custom-umbra-*. clang-tidy runs them only with --experimental-custom-checks,
+# which checks/clang_tidy_cache.py passes it.
 Checks:
   - -*
   - bugprone-*
@@ -24,6 +28,7 @@ Checks:
   - performance-*
   - portability-*
   - readability-*
+  - custom-umbra-*
   # Every header is included once by #pragma once, not by an include guard
   # (CONTRIBUTING.md, Style and lint): umbra builds with clang only, nvcc's
   # host compiler included, and its tree never reaches a header by two paths.
@@ -45,11 +50,14 @@ Checks:
   - -objc-*
   - -openmp-*
   - -zircon-*
-WarningsAsErrors: "*"
-# Project code only: the public headers, the private headers under src/, and
-# the per-module links to the public headers that the build tree exposes
-# (see cmake/UmbraModules.cmake).
-HeaderFilterRegex: "/(include/umbra|src|module-include/[^/]+/umbra)/"
+# Every check fails, except the unit rules that only warn: the general ones,
+# and umbra-unit-geometry, which checks/umbra_rules.py makes fail in the
+# modules whose angles and lengths carry their units.
+WarningsAsErrors: "*,-custom-umbra-unit-field,-custom-umbra-unit-parameter,-custom-umbra-unit-return,-custom-umbra-unit-geometry"
+# Project code only: the public headers, the private headers under src/ and
+# apps/umbra/, and the per-module links to the public headers that the build
+# tree exposes (see cmake/UmbraModules.cmake).
+HeaderFilterRegex: "/(include/umbra|src|apps/umbra|module-include/[^/]+/umbra)/"
 ExcludeHeaderFilterRegex: "^/opt/|/third_party/"
 SystemHeaders: false
 CheckOptions:
@@ -105,3 +113,325 @@ CheckOptions:
   readability-identifier-naming.EnumConstantPrefix: k
   readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
   readability-identifier-naming.MacroDefinitionPrefix: UMBRA_
+
+# umbra's own rules, each a query of clang-query's matchers, which clang-tidy
+# reports as custom-<Name>. A query matches as the code is spelled: it leaves
+# out what a template's instantiations repeat. checks/umbra_rules.py says
+# which warnings fail.
+CustomChecks:
+  # umbra-bool-parameter: no bool parameters, nor std::optional<bool>,
+  # std::vector<bool> or std::bitset flags (or references to them). Call sites
+  # must say what they mean: use an enum class with an explicit underlying
+  # type. A NOLINT with its reason suppresses one match.
+  - Name: umbra-bool-parameter
+    Query: |
+      let flag qualType(hasCanonicalType(anyOf(qualType(booleanType()), hasDeclaration(classTemplateSpecializationDecl(anyOf(hasName("::std::bitset"), allOf(hasAnyName("::std::optional", "::std::vector"), hasTemplateArgument(0, refersToType(booleanType())))))))))
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(qualType(anyOf(flag, references(flag)))), unless(isExpansionInSystemHeader())).bind("umbra-bool-parameter")
+    Diagnostic:
+      - BindName: umbra-bool-parameter
+        Message: "bool (or bool flag) parameter; use an enum class with an explicit underlying type"
+        Level: Warning
+
+  # umbra-bool-field: no bool data members, nor std::optional<bool>,
+  # std::vector<bool> or std::bitset flags. Use an enum class with an explicit
+  # underlying type; std::atomic<bool> stays allowed for inter-thread
+  # signalling. A NOLINT with its reason suppresses one match.
+  - Name: umbra-bool-field
+    Query: |
+      let flag qualType(hasCanonicalType(anyOf(qualType(booleanType()), hasDeclaration(classTemplateSpecializationDecl(anyOf(hasName("::std::bitset"), allOf(hasAnyName("::std::optional", "::std::vector"), hasTemplateArgument(0, refersToType(booleanType())))))))))
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(qualType(anyOf(flag, references(flag)))), unless(isExpansionInSystemHeader())).bind("umbra-bool-field")
+    Diagnostic:
+      - BindName: umbra-bool-field
+        Message: "bool (or bool flag) data member; use an enum class with an explicit underlying type"
+        Level: Warning
+
+  # umbra-predicate-name: a function that returns bool is a predicate named
+  # Is..., Has..., Can..., Should..., Contains... or Equals.... Operators,
+  # conversions and overrides (named by their base) are exempt. A NOLINT with
+  # its reason suppresses one match.
+  - Name: umbra-predicate-name
+    Query: |
+      match functionDecl(unless(isInstantiated()), returns(qualType(hasCanonicalType(booleanType()))), unless(isImplicit()), unless(cxxConversionDecl()), unless(cxxMethodDecl(isOverride())), unless(matchesName("::operator")), unless(matchesName("::(Is|Has|Can|Should|Contains|Equals)([A-Z0-9][A-Za-z0-9]*)?$")), unless(isExpansionInSystemHeader())).bind("umbra-predicate-name")
+    Diagnostic:
+      - BindName: umbra-predicate-name
+        Message: "a function returning bool is a predicate named Is, Has, Can, Should, Contains or Equals..."
+        Level: Warning
+
+  # umbra-raw-arithmetic: no raw arithmetic member or parameter in a public
+  # header of include/umbra/, whatever its name. A value with a unit, a count,
+  # an index or an identity is typed by it
+  # (docs/adr/0069-quantities-carry-their-unit.md, rules 2 and 10). A raw
+  # arithmetic type is a builtin number, or a reference to one, through any
+  # alias. The character types count, since std::uint8_t is one; bool has its
+  # own rules. Containers of numbers, locals, return types and private
+  # implementation files are out of the rule. So are a lambda's parameters,
+  # an override's, whose base names its types, a C function's, and the int
+  # that marks a postfix ++ or --. The bridges, base/quantity, which
+  # implements the typed numbers, and the wire's frame are out of it too.
+  #
+  # The exceptions in the query are the reviewed list: a raw number stands
+  # there with the reason above it. Each names its headers and its
+  # declarations. A NOLINT does not suppress this rule (checks/nolint.py
+  # rejects one that names it): a new exception is an entry here.
+  - Name: umbra-raw-arithmetic
+    Query: |
+      # The bridges, base/quantity and the wire's frame.
+      let exempt isExpansionInFileMatching("/(include|module-include/[^/]+)/umbra/(base/(bridge|quantity)/|network/transport/frame[.]h$)")
+      let raw qualType(hasCanonicalType(builtinType()), unless(hasCanonicalType(booleanType())), unless(hasCanonicalType(asString("void"))), unless(hasCanonicalType(asString("std::nullptr_t"))))
+      let typed qualType(anyOf(raw, references(raw)))
+      let public isExpansionInFileMatching("/(include|module-include/[^/]+)/umbra/")
+      # The raw value inside a type of its own: a density, a probability, a
+      # spectral weight or a spectrum (ADR 0068), and the factor that scales it.
+      let wrapped allOf(isExpansionInFileMatching("/umbra/render/backend/(density/(density|spectral_density)|spectrum/sampled_spectrum)[.]h$"), hasAnyName("value", "value_", "contribution", "weight", "number", "factor"))
+      # A uniform number before it is used, a position in [0, 1] and its
+      # harmonics, and a choice among lights. Each is a fraction of an interval.
+      let uniform allOf(isExpansionInFileMatching("/umbra/render/backend/(density/discrete_choice|integrator/path_throughput|spectrum/wavelengths|light/light_sampling|light/shape_sampling|pixel/pixel_filter|pixel/pixel_filter_cumulative)[.]h$"), hasAnyName("uniform", "choice", "across", "around", "newton", "low", "high", "cos_1", "sin_1", "cos_2", "sin_2", "cos_3", "sin_3"))
+      # A cosine, and the dot products that a quadratic in a light's own space
+      # takes as its coefficients.
+      let cosine allOf(isExpansionInFileMatching("/umbra/render/backend/(material/bsdf_sample|light/emitter|light/light_shapes)[.]h$"), hasAnyName("cosine", "cone_cosine", "spread", "dir_dir", "org_dir", "org_org", "closest_sq"))
+      # A spectral value or coefficient: a color matching function, an uplift's
+      # channels and fractions, a blackbody's scale.
+      let spectral allOf(isExpansionInFileMatching("/umbra/render/backend/spectrum/(spectral_tables|uplift|blackbody)[.]h$"), hasAnyName("x", "y", "z", "white", "fraction", "value", "channel", "largest", "next", "after", "log_scale"))
+      # A ratio of two quantities of one unit, a factor, a weight, a probability
+      # or a coverage: a pixel's aspect, an f-number, an exposure scale, an
+      # alpha, a roulette's survival and the ratio of densities it judges a
+      # bounce by, a blend between motion samples, a crease's sharpness.
+      let ratio allOf(isExpansionInFileMatching("/umbra/(base/colorimetry/color|contract/prim/camera|coordinator/checkpoint/checkpoint|contract/product/(image|render_product|settings_products)|network/protocol/protocol|render/backend/(camera/camera_rays|pixel/accumulation|integrator/(indirect_light|path_throughput|pixel_sums))|render/frontend/(delegate/camera_prim|delegate/motion|scene/host_copy|subdivision/subdivision))[.]h$"), hasAnyName("pixel_aspect_ratio", "file_pixel_aspect_ratio", "f_stop", "exposure_f_stop_", "exposure_scale", "alpha", "roulette", "scale", "weight", "sharpness", "drawn_over_own"))
+      # The floats of a film's planes: the mean of a var of any quantity, and a
+      # sample count as the count plane encodes it, which SamplesOf decodes.
+      let film allOf(isExpansionInFileMatching("/umbra/(contract/film/film_layout|render/backend/pixel/accumulation)[.]h$"), hasAnyName("mean", "batch", "count"))
+      # A number of any quantity: a test of any float, a figure of the report, a
+      # PQ signal, and a number written as text or shown as progress, whose unit
+      # the caller chooses at runtime.
+      let any allOf(isExpansionInFileMatching("/umbra/(base/math/scalar|base/core/safety|base/diagnostic/(number_format|plural|progress)|contract/metric/hints|movie/hdr10)[.]h$"), hasAnyName("value", "number", "per_second", "count", "total", "signal"))
+      # Bits with no number in them: a set of flags, a seed, padding.
+      let bits allOf(isExpansionInFileMatching("/umbra/(contract/prim/(change_set|prototype)|network/discovery/(browser|responder))[.]h$"), hasAnyName("bits", "bits_", "seed", "padding"))
+      # Hydra's values, as Hydra hands them: dirty bits, a time, a primvar's
+      # element size, and an int that ProductsOf checks before it types it.
+      let hydra allOf(isExpansionInFileMatching("/umbra/(render/frontend/delegate/(mesh_prim|motion_samples|primvar)|contract/product/settings_products)[.]h$"), hasAnyName("bits", "hydra_time", "element_size", "value"))
+      # The operating system's and the C++ runtime's numbers: a socket's
+      # descriptor, a std::source_location line, a system call's argument, and
+      # the interrupts a signal-safe atomic counts, which wrap.
+      let system allOf(isExpansionInFileMatching("/umbra/(network/transport/tcp_transport|base/diagnostic/log|base/machine/thread_wait|coordinator/run/cancel_confirmation)[.]h$"), hasAnyName("listening", "socket", "line", "first_argument", "seen_"))
+      # The film's wire encoder: the bytes of a pixel, and a position in the
+      # encoder's own vector.
+      let wire allOf(isExpansionInFileMatching("/umbra/network/protocol/(protocol|film_sender)[.]h$"), hasAnyName("pixel", "next_"))
+      # The two parts of a compute capability, which encode one version.
+      let capability allOf(isExpansionInFileMatching("/umbra/device/gpu/module_abi[.]h$"), hasAnyName("major", "minor"))
+      # A prim's id of any kind, erased to its number to name it in a message.
+      let erased allOf(isExpansionInFileMatching("/umbra/device/memory/(id_table|held_prims)[.]h$"), hasAnyName("id", "key"))
+      # A guiding field's numbers, as Open PGL lays them out: a lobe's κ and the
+      # spread that κ gives, which have no unit, and the largest κ that a
+      # field's reader accepts.
+      let kappas allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(chosen_region|cosine_product|field_arrays)[.]h$"), hasAnyName("kappa", "max_kappa", "spread"))
+      # A node of a guiding field: its split, a coordinate on the axis it cuts
+      # as a point's x is, beside its packed bits.
+      let nodes allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/field_layout[.]h$"), hasAnyName("split", "split_", "bits", "bits_"))
+      # The uniform numbers that choose a region and a lobe, each a fraction of
+      # an interval, and the rest of one once it has chosen.
+      let choices allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(guiding_field|chosen_region)[.]h$"), hasAnyName("uniform", "rest"))
+      # The lanes of a group of eight lobes: the group's numbers, one of them,
+      # the exponent that the lanes' exponential takes, and the place of a
+      # number in the group, the step of a loop that the processor runs eight at
+      # a time.
+      let lanes allOf(isExpansionInFileMatching("/umbra/render/backend/guiding/(lanes|cosine_product)[.]h$"), hasAnyName("numbers", "value", "exponent", "lane"))
+      # A light sample of a learning phase, as Open PGL takes one: its light, a
+      # radiance averaged over the path's wavelengths, and the density per
+      # steradian of its direction. contract/ sees neither the radiance's nor
+      # the density's type, which render/backend owns.
+      let learning allOf(isExpansionInFileMatching("/umbra/contract/pass/learning[.]h$"), hasAnyName("light", "density"))
+      let excepted anyOf(wrapped, uniform, cosine, spectral, ratio, film, any, bits, hydra, system, wire, capability, erased, kappas, nodes, choices, lanes, learning)
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(exempt)).bind("umbra-raw-arithmetic")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), public, unless(excepted), unless(hasAncestor(lambdaExpr())), unless(hasAncestor(functionDecl(anyOf(cxxMethodDecl(isOverride()), isExternC(), hasAnyOverloadedOperatorName("++", "--"))))), unless(exempt)).bind("umbra-raw-arithmetic")
+    Diagnostic:
+      - BindName: umbra-raw-arithmetic
+        Message: "raw arithmetic member or parameter of a public header; use a Quantity, an Index, a Count, a Fraction or an enum class, or list it with its reason in its query in .clang-tidy"
+        Level: Warning
+
+  # umbra-unit-geometry: no raw number, nor an array, a span, a vector or an
+  # optional of raw numbers, as a member, a parameter or a return type whose
+  # name says an angle or a length (an angle, degrees, radians, a distance, a
+  # radius, a diameter, a depth, an aperture, a focal length, a near, far or
+  # clipping distance, the t_min or t_max of a ray): use quantity::Radians,
+  # quantity::Meters or math::RayParameter
+  # (docs/adr/0069-quantities-carry-their-unit.md, rules 4 and 5). A name says
+  # one when one of its words, between underscores in snake_case or
+  # capitalized in CamelCase, is one of them. A template's own parameter, T, is
+  # a number too: a quantity of it is a Radians<T>. A length, a width or a
+  # height is one only as a floating-point number, since an integer one counts
+  # pixels or elements. A warning, which checks/umbra_rules.py makes an error in
+  # the modules it lists; the others are not migrated.
+  - Name: umbra-unit-geometry
+    Query: |
+      # The bridges to the dependencies, and the encoders that write numbers to
+      # the network and to files: a dependency, a message and a file all take
+      # raw numbers.
+      let exempt isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/base/bridge/|/(include|module-include/[^/]+)/umbra/network/transport/frame[.]h$|/src/network/transport/(bytes[.]h|frame[.]cc)$|/src/network/protocol/(figures_wire[.][^/]+|protocol[.]cc|wire[.]h)$|/src/coordinator/checkpoint/checkpoint_file[.]cc$")
+      let number qualType(hasCanonicalType(builtinType()), unless(hasCanonicalType(booleanType())), unless(hasCanonicalType(asString("void"))))
+      let dependent qualType(hasCanonicalType(templateTypeParmType()))
+      let real qualType(hasCanonicalType(realFloatingPointType()))
+      let numbers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(number))))))
+      let raw qualType(anyOf(number, numbers, dependent))
+      let typed qualType(anyOf(raw, references(raw)))
+      let named matchesName("::(([^:]*_)?(angles?|inclinations?|degrees?|radians?|distances?|radius|radii|diameters?|depths?|apertures?|focal|near|far|clipping|t_min|t_max)(_[^:]*)?|[^:]*(Angle|Inclination|Degree|Radian|Distance|Radius|Radii|Diameter|Depth|Aperture|Focal|Near|Far|Clipping)(s|es)?([^a-z:][^:]*)?)$")
+      let sized qualType(anyOf(real, references(real)))
+      let measured matchesName("::(([^:]*_)?(lengths?|widths?|heights?)(_[^:]*)?|[^:]*(Length|Width|Height)(s)?([^a-z:][^:]*)?)$")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), anyOf(allOf(hasType(typed), named), allOf(hasType(sized), measured)), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
+      match functionDecl(unless(isInstantiated()), anyOf(allOf(returns(typed), named), allOf(returns(sized), measured)), unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-geometry")
+    Diagnostic:
+      - BindName: umbra-unit-geometry
+        Message: "raw number named for an angle or a length; use quantity::Radians, quantity::Meters or math::RayParameter"
+        Level: Warning
+
+  # umbra-unit-time: no raw number, nor an array, a span, a vector, an
+  # optional or an atomic of raw numbers, as a member, a parameter or a return
+  # type whose name says a duration or a time (a duration, a timeout, seconds
+  # or one of their divisions, a TTL, an interval, a deadline, a delay, a
+  # time, a time code, a shutter): use a std::chrono duration or time point,
+  # quantity::ShutterFraction, quantity::FrameOffset, quantity::TimeCode or
+  # quantity::TimeCodesPerSecond
+  # (docs/adr/0069-quantities-carry-their-unit.md, rule 6). A name says one
+  # when one of its words, between underscores in snake_case or capitalized in
+  # CamelCase, is one of them. A template's own parameter, T, is a number too.
+  # An error.
+  - Name: umbra-unit-time
+    Query: |
+      # The bridges to the dependencies, and the encoders that write numbers to
+      # the network and to files: a dependency, a message and a file all take
+      # raw numbers.
+      let exempt isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/base/bridge/|/(include|module-include/[^/]+)/umbra/network/transport/frame[.]h$|/src/network/transport/(bytes[.]h|frame[.]cc)$|/src/network/protocol/(figures_wire[.][^/]+|protocol[.]cc|wire[.]h)$|/src/coordinator/checkpoint/checkpoint_file[.]cc$")
+      let number qualType(hasCanonicalType(builtinType()), unless(hasCanonicalType(booleanType())), unless(hasCanonicalType(asString("void"))))
+      let dependent qualType(hasCanonicalType(templateTypeParmType()))
+      let numbers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional", "::std::atomic"), hasTemplateArgument(0, refersToType(number))))))
+      let raw qualType(anyOf(number, numbers, dependent))
+      let typed qualType(anyOf(raw, references(raw)))
+      let named matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|secs?|milliseconds|microseconds|nanoseconds|millis|micros|nanos|msecs?|usecs?|nsecs?|ms|us|ns|ttls?|elapsed|intervals?|deadlines?|delays?|times?|shutter)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Milliseconds|Microseconds|Nanoseconds|Millis|Micros|Nanos|Ttl|Elapsed|Interval|Deadline|Delay|Time|Shutter)(s|es)?([^a-z:][^:]*)?)$")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), named, unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), named, unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
+      match functionDecl(unless(isInstantiated()), returns(typed), named, unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt)).bind("umbra-unit-time")
+    Diagnostic:
+      - BindName: umbra-unit-time
+        Message: "raw number named for a duration or a time; use std::chrono, quantity::ShutterFraction, quantity::FrameOffset or quantity::TimeCode"
+        Level: Warning
+
+  # umbra-unit-identity: no raw integer whose name says an identity, an index
+  # or a count of the run. The rule reads members, parameters and return
+  # types. It reads an array, a span, a vector and an optional of raw integers
+  # too. The names are a frame, a pass, a product, the samples per pixel, an
+  # index, an ordinal, a session, a render node and a NUMA node. Use an Index
+  # or a Count of its tag, or an enum class identity
+  # (docs/adr/0069-quantities-carry-their-unit.md, rule 3). A name says one
+  # when one of its words is one of them. A word stands between underscores in
+  # snake_case, and is capitalized in CamelCase. A name that also says a unit
+  # of its own, such as frame_bytes, is that unit's, and the rule leaves it
+  # out. A raw integer that is a position in a container, as Index::Position
+  # gives it, is named a position. An error, in the modules whose identities,
+  # indices and counts are typed: the query lists them. The other modules are
+  # not migrated: umbra-unit-field, umbra-unit-parameter and umbra-unit-return
+  # warn of the same names there.
+  - Name: umbra-unit-identity
+    Query: |
+      # The bridges to the dependencies, and the encoders that write numbers to
+      # the network and to files: a dependency, a message and a file all take
+      # raw numbers.
+      let exempt isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/base/bridge/|/(include|module-include/[^/]+)/umbra/network/transport/frame[.]h$|/src/network/transport/(bytes[.]h|frame[.]cc)$|/src/network/protocol/(figures_wire[.][^/]+|protocol[.]cc|wire[.]h)$|/src/coordinator/checkpoint/checkpoint_file[.]cc$")
+      # The modules whose identities, indices and counts are typed.
+      let migrated isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/(contract/(film|metric|pass|prim|product)|coordinator/(checkpoint|directory|image|run)|device|network/(protocol|service|transport))/")
+      let integer qualType(hasCanonicalType(builtinType()), isInteger(), unless(hasCanonicalType(booleanType())), unless(isAnyCharacter()))
+      let integers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(integer))))))
+      let raw qualType(anyOf(integer, integers))
+      let typed qualType(anyOf(raw, references(raw)))
+      let named matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$")
+      let united matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(typed), named, unless(united), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(typed), named, unless(united), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
+      match functionDecl(unless(isInstantiated()), returns(typed), named, unless(united), unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt), migrated).bind("umbra-unit-identity")
+    Diagnostic:
+      - BindName: umbra-unit-identity
+        Message: "raw integer named for an identity, an index or a count of the run; use an Index or a Count of its tag, or an enum class identity"
+        Level: Warning
+
+  # umbra-unit-field: no raw number or string data member whose name says a
+  # unit or a role (a duration, bytes, a percentage, a frame, a pass, an
+  # index, an ordinal, a session, a port, a host, a commit, a version, an
+  # intensity, an exposure; angles and lengths are umbra-unit-geometry's): use
+  # a quantity::Quantity of its unit, an Index, a Count or an enum class
+  # (docs/adr/0069-quantities-carry-their-unit.md, rule 10). A name says one
+  # when one of its words, between underscores in snake_case or capitalized in
+  # CamelCase, is one of them. A warning, never an error.
+  - Name: umbra-unit-field
+    Query: |
+      # The bridges to the dependencies, and the encoders that write numbers to
+      # the network and to files: a dependency, a message and a file all take
+      # raw numbers.
+      let exempt isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/base/bridge/|/(include|module-include/[^/]+)/umbra/network/transport/frame[.]h$|/src/network/transport/(bytes[.]h|frame[.]cc)$|/src/network/protocol/(figures_wire[.][^/]+|protocol[.]cc|wire[.]h)$|/src/coordinator/checkpoint/checkpoint_file[.]cc$")
+      # In the modules whose identities, indices and counts are typed,
+      # umbra-unit-identity speaks for a raw integer named for one of them, and
+      # this rule does not.
+      let integer qualType(hasCanonicalType(builtinType()), isInteger(), unless(hasCanonicalType(booleanType())), unless(isAnyCharacter()))
+      let integers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(integer))))))
+      let integral qualType(anyOf(integer, integers, references(qualType(anyOf(integer, integers)))))
+      let identity allOf(isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/(contract/(film|metric|pass|prim|product)|coordinator/(checkpoint|directory|image|run)|device|network/(protocol|service|transport))/"), matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$"), unless(matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")))
+      let raw qualType(hasCanonicalType(anyOf(qualType(builtinType(), unless(booleanType()), unless(asString("void"))), hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::basic_string", "::std::basic_string_view"))), pointsTo(isAnyCharacter()))))
+      match fieldDecl(unless(isInstantiated()), unless(isImplicit()), hasType(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(hasType(integral), identity))).bind("umbra-unit-field")
+    Diagnostic:
+      - BindName: umbra-unit-field
+        Message: "raw number or string data member named for a unit or a role; use a Quantity, an Index, a Count or an enum class"
+        Level: Warning
+
+  # umbra-unit-parameter: no raw number or string parameter whose name says a
+  # unit or a role (a duration, bytes, a percentage, a frame, a pass, an
+  # index, an ordinal, a session, a port, a host, a commit, a version, an
+  # intensity, an exposure; angles and lengths are umbra-unit-geometry's): use
+  # a quantity::Quantity of its unit, an Index, a Count or an enum class
+  # (docs/adr/0069-quantities-carry-their-unit.md, rule 10). A name says one
+  # when one of its words, between underscores in snake_case or capitalized in
+  # CamelCase, is one of them. A warning, never an error.
+  - Name: umbra-unit-parameter
+    Query: |
+      # The bridges to the dependencies, and the encoders that write numbers to
+      # the network and to files: a dependency, a message and a file all take
+      # raw numbers.
+      let exempt isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/base/bridge/|/(include|module-include/[^/]+)/umbra/network/transport/frame[.]h$|/src/network/transport/(bytes[.]h|frame[.]cc)$|/src/network/protocol/(figures_wire[.][^/]+|protocol[.]cc|wire[.]h)$|/src/coordinator/checkpoint/checkpoint_file[.]cc$")
+      # In the modules whose identities, indices and counts are typed,
+      # umbra-unit-identity speaks for a raw integer named for one of them, and
+      # this rule does not.
+      let integer qualType(hasCanonicalType(builtinType()), isInteger(), unless(hasCanonicalType(booleanType())), unless(isAnyCharacter()))
+      let integers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(integer))))))
+      let integral qualType(anyOf(integer, integers, references(qualType(anyOf(integer, integers)))))
+      let identity allOf(isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/(contract/(film|metric|pass|prim|product)|coordinator/(checkpoint|directory|image|run)|device|network/(protocol|service|transport))/"), matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$"), unless(matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")))
+      let raw qualType(hasCanonicalType(anyOf(qualType(builtinType(), unless(booleanType()), unless(asString("void"))), hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::basic_string", "::std::basic_string_view"))), pointsTo(isAnyCharacter()))))
+      match parmVarDecl(unless(isInstantiated()), unless(hasParent(functionDecl(isImplicit()))), hasType(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(hasType(integral), identity))).bind("umbra-unit-parameter")
+    Diagnostic:
+      - BindName: umbra-unit-parameter
+        Message: "raw number or string parameter named for a unit or a role; use a Quantity, an Index, a Count or an enum class"
+        Level: Warning
+
+  # umbra-unit-return: no function whose name says a unit or a role returns a
+  # raw number or string (a duration, bytes, a percentage, a frame, a pass, an
+  # index, an ordinal, a session, a port, a host, a commit, a version, an
+  # intensity, an exposure; angles and lengths are umbra-unit-geometry's): use
+  # a quantity::Quantity of its unit, an Index, a Count or an enum class
+  # (docs/adr/0069-quantities-carry-their-unit.md, rule 10). A name says one
+  # when one of its words, between underscores in snake_case or capitalized in
+  # CamelCase, is one of them. A warning, never an error.
+  - Name: umbra-unit-return
+    Query: |
+      # The bridges to the dependencies, and the encoders that write numbers to
+      # the network and to files: a dependency, a message and a file all take
+      # raw numbers.
+      let exempt isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/base/bridge/|/(include|module-include/[^/]+)/umbra/network/transport/frame[.]h$|/src/network/transport/(bytes[.]h|frame[.]cc)$|/src/network/protocol/(figures_wire[.][^/]+|protocol[.]cc|wire[.]h)$|/src/coordinator/checkpoint/checkpoint_file[.]cc$")
+      # In the modules whose identities, indices and counts are typed,
+      # umbra-unit-identity speaks for a raw integer named for one of them, and
+      # this rule does not.
+      let integer qualType(hasCanonicalType(builtinType()), isInteger(), unless(hasCanonicalType(booleanType())), unless(isAnyCharacter()))
+      let integers qualType(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::array", "::std::span", "::std::vector", "::std::optional"), hasTemplateArgument(0, refersToType(integer))))))
+      let integral qualType(anyOf(integer, integers, references(qualType(anyOf(integer, integers)))))
+      let identity allOf(isExpansionInFileMatching("/(src|(include|module-include/[^/]+)/umbra)/(contract/(film|metric|pass|prim|product)|coordinator/(checkpoint|directory|image|run)|device|network/(protocol|service|transport))/"), matchesName("::(([^:]*_)?(frames?|pass|passes|products?|samples_per_pixel|index|indices|ordinals?|sessions?|render_node|numa_node)(_[^:]*)?|[^:]*((Frame|Pass|Product|Index|Indices|Ordinal|Session)(s|es)?|SamplesPerPixel|RenderNode|NumaNode)([^a-z:][^:]*)?)$"), unless(matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent)(s|es)?([^a-z:][^:]*)?)$")))
+      let raw qualType(hasCanonicalType(anyOf(qualType(builtinType(), unless(booleanType()), unless(asString("void"))), hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::basic_string", "::std::basic_string_view"))), pointsTo(isAnyCharacter()))))
+      match functionDecl(unless(isInstantiated()), returns(qualType(anyOf(raw, references(raw)))), matchesName("::(([^:]*_)?(durations?|timeouts?|seconds|millis|micros|nanos|ms|us|ns|bytes|percent|percentage|frames?|pass|passes|index|indices|ordinals?|sessions?|ports?|hosts?|commits?|versions?|intensity|exposure)(_[^:]*)?|[^:]*(Duration|Timeout|Seconds|Millis|Micros|Nanos|Bytes|Percent|Frame|Pass|Index|Indices|Ordinal|Session|Port|Host|Commit|Version|Intensity|Exposure)(s|es)?([^a-z:][^:]*)?)$"), unless(isImplicit()), unless(isExpansionInSystemHeader()), unless(exempt), unless(allOf(returns(integral), identity))).bind("umbra-unit-return")
+    Diagnostic:
+      - BindName: umbra-unit-return
+        Message: "function named for a unit or a role returns a raw number or string; return a Quantity, an Index, a Count or an enum class"
+        Level: Warning

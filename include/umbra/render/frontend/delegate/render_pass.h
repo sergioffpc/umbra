@@ -96,12 +96,12 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
   // format, and sets them to 0. It fails for another format, a depth other
   // than 1, or multisampling.
   bool Allocate(const pxr::GfVec3i& dimensions, pxr::HdFormat format,
-                // NOLINTNEXTLINE(umbra-bool-parameter): Hydra's interface.
+                // NOLINTNEXTLINE(custom-umbra-bool-parameter): Hydra's API.
                 bool multi_sampled) override;
   [[nodiscard]] unsigned int GetWidth() const override;
   [[nodiscard]] unsigned int GetHeight() const override;
   // Always 1, because a render buffer is a 2D image.
-  // NOLINTNEXTLINE(umbra-unit-geometry): Hydra's interface, in pixels.
+  // NOLINTNEXTLINE(custom-umbra-unit-geometry): Hydra's interface, in pixels.
   [[nodiscard]] unsigned int GetDepth() const override;
   [[nodiscard]] pxr::HdFormat GetFormat() const override;
   // Always false. Each pixel holds one value per channel, already filtered.

@@ -159,7 +159,7 @@ repository:
 | `fuzz/` | libFuzzer targets of umbra's own parsers, with their seed corpora |
 | `benchmarks/<group>/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `benchmarks/fixtures/` holds their synthetic scenes. `benchmarks/README.md` says how they are run and compared |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
-| `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
+| `checks/` | Validators shared by the git hooks and CI, and the drivers of the linters |
 | `forge/` | Developer and CI commands over the CMake presets and the checks |
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
@@ -524,7 +524,8 @@ fields:
     `commit_message`;
   - `formatting`;
   - a clang-tidy check, such as `bugprone-unused-return-value`;
-  - a clang-query rule, such as `umbra-bool-parameter`;
+  - one of umbra's rules, a custom check of clang-tidy, such as
+    `custom-umbra-bool-parameter`;
   - a pylint symbol or an actionlint rule;
   - the name of a tool that failed without a finding, such as `clang-tidy`;
 - `message`: what is wrong.
@@ -600,8 +601,8 @@ request runs.
 
 Umbra aims for as many safety guarantees as C++ allows: memory, thread,
 lifetime, nullability, integer and conversion safety, and explicit
-ownership. Compiler errors, clang-tidy, clang-query, the hooks and CI
-enforce these rules.
+ownership. Compiler errors, clang-tidy, the hooks and CI enforce these
+rules.
 
 #### Errors and language features
 
@@ -717,12 +718,12 @@ enforce these rules.
   encoders of the wire and of the files.
 - A dependency with a bridge is fed typed values, which the bridge
   converts. No module but the bridges calls `.Value()` for it.
-- The clang-query rules warn of a raw member, parameter or return type
-  whose name says a unit or a role. `umbra-unit-geometry` warns of an angle
-  or a length. `umbra-unit-time` warns of a duration or a time.
-  `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn
-  of the others. They exempt the bridges and the encoders. They do not fail
-  `forge lint`, with three exceptions:
+- umbra's unit rules, custom checks of clang-tidy, warn of a raw member,
+  parameter or return type whose name says a unit or a role.
+  `umbra-unit-geometry` warns of an angle or a length. `umbra-unit-time`
+  warns of a duration or a time. `umbra-unit-field`, `umbra-unit-parameter`
+  and `umbra-unit-return` warn of the others. They exempt the bridges and
+  the encoders. They do not fail `forge lint`, with three exceptions:
   - `umbra-unit-geometry` fails in `math`, the render backend but
     `material`, the render frontend, and the frame render of `pipeline`;
   - `umbra-unit-time` fails in `src/`, `include/umbra/` and `apps/`;
@@ -738,9 +739,9 @@ enforce these rules.
   arithmetic type is a builtin number or a reference to one, character
   types included; `bool` has its own rules. The rule exempts the bridges,
   `base/quantity` and the encoders of the wire and of the files. Its other
-  exceptions are listed in `checks/queries/umbra-raw-arithmetic.query`,
-  each with its reason. A `NOLINT` does not suppress it: a new exception is
-  a new entry in that list, reviewed with its pull request.
+  exceptions are listed in its query in `.clang-tidy`, each with its
+  reason. A `NOLINT` does not suppress it: a new exception is a new entry
+  in that list, reviewed with its pull request.
 
 #### Shadowed names
 
@@ -907,22 +908,26 @@ it is different: `#pragma once` below.
   Where a number is a long expression, a local names it, so that each row
   fits a line. `// clang-format off` is not used for it: the columns and
   the line length would then be kept by hand.
-- clang-tidy and the clang-query rules analyze umbra's own code: the
-  translation units of `apps/` and `src/`, and through them the headers of
-  `include/`. Tests and benchmarks are not linted. The formatters and the
+- clang-tidy analyzes umbra's own code: the translation units of `apps/`
+  and `src/`, and through them the headers of `include/`. Tests and benchmarks are not linted. The formatters and the
   shared validators still check them.
 - clang-tidy runs the google, bugprone, cert, cppcoreguidelines,
   clang-analyzer, concurrency, misc, modernize, performance, portability
   and readability families, all as errors.
+- clang-tidy runs umbra's own rules too, in the same parse. Each is a
+  custom check of `.clang-tidy`, a query of clang-query's matchers, which
+  clang-tidy names `custom-umbra-<rule>`. clang-tidy runs them only with
+  `--experimental-custom-checks`, which `checks/clang_tidy_cache.py` adds.
+  They fail, except the unit rules that only warn ([Integers, conversions
+  and booleans](#integers-conversions-and-booleans)).
+  `checks/umbra_rules.py` lists the rules and says where each decision
+  lives.
 - clang-tidy runs through
   [ctcache](https://github.com/matus-chochlik/ctcache), pinned in the
   devcontainer image. ctcache skips a translation unit whose inputs match
-  an earlier clean run. `checks/lint.py` describes what it compares and
-  where the cache lives. CI keeps the cache between runs.
-- The clang-query rules run through a cache of their own. It skips a
-  translation unit whose preprocessed source, compile command, rules and
-  clang-query match an earlier clean run. `checks/clang_query_cache.py`
-  describes it. CI keeps it beside clang-tidy's.
+  an earlier run, and prints again what that run printed, warnings
+  included. `checks/lint.py` describes what it compares and where the
+  cache lives. CI keeps the cache between runs.
 - Google naming: `CamelCase` types and functions, `lower_case` variables,
   trailing underscore for class members, `kConstants`, `UMBRA_` macros.
 - Every header, device code's `.cuh` included, is included once by
@@ -953,14 +958,14 @@ it is different: `#pragma once` below.
   file is an exception, listed with its reason in `EXCEPTIONS` of
   `checks/file_length.py`.
 - Every `NOLINT` names the check and gives a reason, for example
-  `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
-  rules are in `checks/queries/`: `umbra-bool-parameter`,
+  `// NOLINT(bugprone-narrowing-conversions): <reason>`. umbra's rules
+  are the custom checks of `.clang-tidy`: `umbra-bool-parameter`,
   `umbra-bool-field`, `umbra-predicate-name`, the unit rules,
-  `umbra-unit-*`, and `umbra-raw-arithmetic`. They honor
-  `NOLINT(umbra-<rule>)` on the line, or `NOLINTNEXTLINE(umbra-<rule>)` on
-  the line above. They honor it only when it carries a reason.
-  `umbra-raw-arithmetic` honors none: its exceptions are listed in its
-  query file.
+  `umbra-unit-*`, and `umbra-raw-arithmetic`. A `NOLINT` names one by
+  clang-tidy's name for it, such as
+  `// NOLINTNEXTLINE(custom-umbra-bool-parameter): <reason>`.
+  `umbra-raw-arithmetic` takes none: its exceptions are listed in its
+  query, and `checks/nolint.py` rejects a `NOLINT` that names it.
 - Comments and documents say what the code is ([Writing](#writing)).
   `checks/tense.py`, one of the shared validators, checks it. It fails on:
   - an issue number in a C++ or Python comment or docstring;
@@ -1938,7 +1943,7 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
   - formatting (git-clang-format, pyink, isort);
   - the shared validators;
   - the staged `CLAUDE.md` against what it copies;
-  - clang-tidy in parallel, and the clang-query rules, on the affected
+  - clang-tidy in parallel, with umbra's rules, on the affected
     translation units, those that include a staged file;
   - pylint on staged Python files;
   - actionlint and the embedded Python checks on staged workflows.
@@ -1966,7 +1971,7 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
   built again. Each check skipped is printed with why.
 
 The hooks use LLVM's own tools (git-clang-format, run-clang-tidy,
-clang-query) rather than reimplementations.
+clang-tidy) rather than reimplementations.
 
 The hooks check the working tree git runs them in, with that tree's
 `build/debug`. A commit from a git worktree is checked against the worktree's
@@ -1998,7 +2003,7 @@ file outside the checkout, in a submodule or ignored by git. A file of
 another checkout, such as a git worktree, is checked by that checkout's own
 copy of the module. The hook builds nothing and runs no static analysis, so
 it answers within about a second. `python3 -m forge lint --since` remains
-the way to clang-tidy and the clang-query rules.
+the way to clang-tidy and umbra's rules.
 
 The allow list names the flavors an agent may run without a prompt, never a
 whole program:

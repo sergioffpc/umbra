@@ -96,7 +96,7 @@ struct Primvar {
   std::span<const std::int32_t> integers;
   // For each corner, the position of its value: three per triangle, in the
   // order of the triangle's points. Empty at every rate but kPerCorner.
-  // NOLINTNEXTLINE(umbra-unit-identity): prim data, as the devices read it.
+  // NOLINTNEXTLINE(custom-umbra-unit-identity): prim data, as devices read it.
   std::span<const std::uint32_t> indices;
 
   // The number of values: the count of numbers divided by `components`. Six

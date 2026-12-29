@@ -68,8 +68,10 @@ std::uint64_t& ThreadAccount() {
 // Embree's memory monitor. It charges `bytes` to the calling thread's
 // account, if the account is still alive. Negative bytes are freed. It
 // lets every allocation go ahead.
-// NOLINTNEXTLINE(umbra-predicate-name, umbra-bool-parameter): Embree's API.
-bool Charge(void* /*user*/, ssize_t bytes, bool /*post*/) {
+// NOLINTNEXTLINE(custom-umbra-predicate-name): Embree's API.
+bool Charge(void* /*user*/, ssize_t bytes,
+            // NOLINTNEXTLINE(custom-umbra-bool-parameter): Embree's API.
+            bool /*post*/) {
   const std::uint64_t account = ThreadAccount();
   if (account == 0) {
     return true;
@@ -103,7 +105,7 @@ base::quantity::Bytes EmbreeMemory::bytes() const {
       std::max<std::int64_t>(bytes_.load(std::memory_order_relaxed), 0)));
 }
 
-// NOLINTNEXTLINE(umbra-unit-parameter): Embree's signed count of bytes.
+// NOLINTNEXTLINE(custom-umbra-unit-parameter): Embree's signed count of bytes.
 void EmbreeMemory::Add(std::int64_t bytes) {
   bytes_.fetch_add(bytes, std::memory_order_relaxed);
 }

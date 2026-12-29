@@ -9,7 +9,7 @@ why. So umbra asks for the full name of each suppressed check, with no
 wildcard, and for a reason after a colon::
 
     // NOLINT(bugprone-narrowing-conversions): <reason>
-    // NOLINTNEXTLINE(umbra-bool-parameter): <reason>
+    // NOLINTNEXTLINE(custom-umbra-bool-parameter): <reason>
 
 The four forms are:
 
@@ -19,8 +19,11 @@ The four forms are:
 - NOLINTEND ends what a NOLINTBEGIN began. It names the same checks, and
   needs no reason. This validator does not compare the two.
 
-The clang-query rules (``checks.clang_query``) read the first two through
-``suppresses``.
+umbra's own rules are custom checks of clang-tidy (``checks.umbra_rules``),
+which it names ``custom-umbra-<rule>``. A NOLINT suppresses them as any
+other check, but for one: ``custom-umbra-raw-arithmetic`` takes no NOLINT.
+Its exceptions are the reviewed list in its query in ``.clang-tidy``, so
+this validator rejects a NOLINT that names it.
 
 Usage: python3 -m checks.nolint [--staged] [--kind KIND] [--json FILE]
                                 [PATH...]
@@ -45,6 +48,8 @@ DIRECTIVE = re.compile(
 # A full check name, for example readability-function-size or
 # clang-analyzer-core.NullDereference.
 CHECK = re.compile(r"[a-z][a-z0-9]*(?:-[A-Za-z0-9.]+)+")
+# The checks that no NOLINT may name.
+UNSUPPRESSIBLE = ("custom-umbra-raw-arithmetic",)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -79,28 +84,6 @@ def directives(line: str) -> list[Directive]:
     return found
 
 
-def suppresses(line: str, previous_line: str, check: str) -> bool:
-    """Returns whether a well-formed NOLINT suppresses a check on a line.
-
-    Args:
-        line: The line the diagnostic is on.
-        previous_line: The line before it, for NOLINTNEXTLINE.
-        check: The name of the check.
-
-    Returns:
-        Whether the line carries a NOLINT, or the previous line a
-        NOLINTNEXTLINE, that names the check and gives a reason.
-    """
-    candidates = [(d, "") for d in directives(line)]
-    candidates += [(d, "NEXTLINE") for d in directives(previous_line)]
-    return any(
-        directive.kind == kind
-        and check in directive.checks
-        and directive.reason
-        for directive, kind in candidates
-    )
-
-
 def applies_to(path: str) -> bool:
     """Returns whether NOLINT directives are checked in the file."""
     return sources.is_cpp(path)
@@ -115,6 +98,12 @@ def directive_errors(directive: Directive) -> list[str]:
         f"{name}: '{check}' is not a full check name"
         for check in directive.checks
         if not CHECK.fullmatch(check)
+    ]
+    errors += [
+        f"{name}: '{check}' takes no NOLINT; list the exception in its query"
+        " in .clang-tidy"
+        for check in directive.checks
+        if check in UNSUPPRESSIBLE
     ]
     if directive.kind != "END" and not directive.reason:
         errors.append(f"{name} must give a reason: {name}(<check>): <reason>")

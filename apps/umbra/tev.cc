@@ -110,10 +110,10 @@ bool HasPrefixInAnyCase(std::string_view text, std::string_view prefix) {
 // The host and port of a tev URL's authority, unparsed.
 struct HostPort {
   // The host, never empty. An IPv6 host is without its brackets.
-  // NOLINTNEXTLINE(umbra-unit-field): the URL's text, before it is a name.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): the URL's text, unparsed.
   std::string_view host;
   // The text after the colon that ends the host, if there is one.
-  // NOLINTNEXTLINE(umbra-unit-field): the URL's text, before it is a port.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): the URL's text, unparsed.
   std::optional<std::string_view> port;
 };
 
@@ -333,7 +333,7 @@ void Packet::Start(PacketType type) {
   Put(type);
 }
 
-// NOLINTNEXTLINE(umbra-unit-parameter): a count of the vector's elements.
+// NOLINTNEXTLINE(custom-umbra-unit-parameter): a count of the elements.
 void Packet::Reserve(std::size_t bytes) {
   const std::size_t needed = bytes_.size() + bytes;
   if (needed > bytes_.capacity()) {

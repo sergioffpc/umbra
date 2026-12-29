@@ -73,7 +73,7 @@ class EmbreeMemory {
 
   // Counts `bytes` allocated, or freed when negative. Callable from any
   // thread at once.
-  // NOLINTNEXTLINE(umbra-unit-parameter): Embree's signed count of bytes.
+  // NOLINTNEXTLINE(custom-umbra-unit-parameter): Embree's signed byte count.
   void Add(std::int64_t bytes);
 
  private:

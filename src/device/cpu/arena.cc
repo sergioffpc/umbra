@@ -80,7 +80,7 @@ ArenaObserver::ArenaObserver(tbb::task_arena& arena,
 
 ArenaObserver::~ArenaObserver() { observe(false); }
 
-// NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
+// NOLINTNEXTLINE(custom-umbra-bool-parameter): oneTBB's interface.
 void ArenaObserver::on_scheduler_entry(bool is_worker) {
   base::thread::ConfigureThread();
   if (is_worker) {
@@ -98,7 +98,7 @@ void ArenaObserver::on_scheduler_entry(bool is_worker) {
   }
 }
 
-// NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
+// NOLINTNEXTLINE(custom-umbra-bool-parameter): oneTBB's interface.
 void ArenaObserver::on_scheduler_exit(bool /*is_worker*/) {
   ChargeThreadTo(nullptr);
   std::optional<base::machine::MemoryPolicy>& saved = SavedPolicy();

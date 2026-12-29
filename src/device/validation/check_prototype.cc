@@ -40,7 +40,7 @@ namespace {
 // Makes the test of an index into `count` values: whether the index is past
 // their end. The last index that is right is `count` − 1.
 auto NotBelow(std::size_t count) {
-  // NOLINTNEXTLINE(umbra-unit-identity): prim data, as the devices read it.
+  // NOLINTNEXTLINE(custom-umbra-unit-identity): prim data, as devices read it.
   return [count](std::uint32_t index) { return index >= count; };
 }
 

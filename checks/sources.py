@@ -45,7 +45,6 @@ SOURCE_SUFFIXES = CPP_SUFFIXES + (
     ".cmake",
     ".sh",
     ".toml",
-    ".query",
     ".Dockerfile",
 )
 SOURCE_NAMES = (

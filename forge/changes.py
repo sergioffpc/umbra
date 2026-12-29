@@ -229,7 +229,14 @@ BUILD_ENTRIES = (
 # The scripts that choose the files lint-cpp analyzes, and run its linters.
 # The module check is one of them too: lint-cpp runs it, and it needs every
 # file's includes. It stays in BUILD_ENTRIES, since the builds run it as well.
-LINT_ENTRIES = ("checks/lint.py", "checks/affected.py", "forge/modules.py")
+# checks/lint.py runs clang-tidy through checks/clang_tidy_cache.py by its
+# path, without importing it, so the script is an entry of its own.
+LINT_ENTRIES = (
+    "checks/lint.py",
+    "checks/clang_tidy_cache.py",
+    "checks/affected.py",
+    "forge/modules.py",
+)
 # The check of the third-party versions manifest and licenses.
 THIRD_PARTY_ENTRIES = ("forge/third_party.py",)
 # The branches whose dispatched runs need every check.
@@ -304,7 +311,7 @@ COMPONENTS = (
     Component(
         "C++ lint rules",
         {Check.LINT_CPP: Scope.EVERY},
-        (".clang-tidy", ".clang-format", "checks/queries/"),
+        (".clang-tidy", ".clang-format"),
     ),
     Component(
         "fuzz targets",
