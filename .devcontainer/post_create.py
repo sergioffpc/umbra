@@ -4,13 +4,14 @@
 """Set up a newly created devcontainer.
 
 The script runs once, as the devcontainer's postCreateCommand, from the
-repository root. It does six things:
+repository root. It does seven things:
 
 - It installs the git hooks.
 - It enables commit and tag signing in the repository's local configuration.
 - It configures the debug CMake preset.
 - It installs the alias forge and its bash completion.
 - It installs the bash completion of the umbra that the repository builds.
+- It installs the GitHub CLI with its bash completion.
 - It installs Claude Code with the project's plugins.
 Every step runs even when an earlier one fails; the script fails at the end
 if any step did.
@@ -19,9 +20,13 @@ Usage: python3 .devcontainer/post_create.py
 """
 
 from collections.abc import Callable, Sequence
+import hashlib
+import io
 import pathlib
+import platform
 import subprocess
 import sys
+import tarfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -29,6 +34,20 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 CLAUDE_INSTALLER_URL = "https://claude.ai/install.sh"
 CLAUDE_CHANNEL = "stable"
 CLAUDE_BIN = pathlib.Path.home() / ".local" / "bin" / "claude"
+
+# The release of the GitHub CLI, and the SHA-256 of its archive for each
+# architecture, as the release's gh_<version>_checksums.txt gives them. The
+# archives name an architecture as Debian does.
+GH_VERSION = "2.103.3"
+GH_SHA256 = {
+    "amd64": "4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d",
+    "arm64": "ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63",
+}
+GH_ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
+GH_BIN = pathlib.Path.home() / ".local" / "bin" / "gh"
+GH_COMPLETION_SCRIPT = (
+    pathlib.Path.home() / ".local" / "share" / "gh" / "gh.bash"
+)
 
 # The plugin .claude/settings.json enables, and its marketplace. Enabling a
 # plugin in project settings does not download it; installing it does.
@@ -187,10 +206,70 @@ def install_umbra_completion() -> None:
     )
 
 
+def download_gh() -> bytes:
+    """Downloads the GitHub CLI's archive for this machine, and checks it.
+
+    Returns:
+        The archive, whose SHA-256 is the one GH_SHA256 holds.
+
+    Raises:
+        OSError: The machine's architecture has no archive, or the archive's
+            SHA-256 is not the one expected.
+        subprocess.CalledProcessError: curl could not download the archive.
+    """
+    machine = platform.machine()
+    architecture = GH_ARCHITECTURES.get(machine)
+    if architecture is None:
+        raise OSError(f"the GitHub CLI has no archive for {machine}")
+    url = (
+        f"https://github.com/cli/cli/releases/download/v{GH_VERSION}/"
+        f"gh_{GH_VERSION}_linux_{architecture}.tar.gz"
+    )
+    print("+ curl", url, flush=True)
+    archive = subprocess.run(
+        ["curl", "-fsSL", url], stdout=subprocess.PIPE, check=True
+    ).stdout
+    digest = hashlib.sha256(archive).hexdigest()
+    if digest != GH_SHA256[architecture]:
+        raise OSError(
+            f"{url}: SHA-256 {digest}, expected {GH_SHA256[architecture]}"
+        )
+    return archive
+
+
+def install_gh() -> None:
+    """Installs the GitHub CLI in ~/.local/bin, and has ~/.bashrc source its
+    bash completion.
+
+    The archive is checked before anything in it is read.
+    """
+    archive = download_gh()
+    architecture = GH_ARCHITECTURES[platform.machine()]
+    member = f"gh_{GH_VERSION}_linux_{architecture}/bin/gh"
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        binary = tar.extractfile(member)
+        if binary is None:
+            raise OSError(f"the GitHub CLI's archive has no {member}")
+        GH_BIN.parent.mkdir(parents=True, exist_ok=True)
+        GH_BIN.write_bytes(binary.read())
+    GH_BIN.chmod(0o755)
+    print(f"{GH_BIN}: gh {GH_VERSION}", flush=True)
+    write_and_source(
+        GH_COMPLETION_SCRIPT,
+        subprocess.run(
+            [str(GH_BIN), "completion", "--shell", "bash"],
+            stdout=subprocess.PIPE,
+            check=True,
+            text=True,
+        ).stdout,
+        "gh: its completion.",
+    )
+
+
 def install_claude() -> None:
     """Installs Claude Code and the plugins its project settings enable.
 
-    The installer needs curl, which the GitHub CLI feature installs.
+    The installer needs curl, which the toolchain image holds.
     """
     installer = subprocess.run(
         ["curl", "-fsSL", CLAUDE_INSTALLER_URL],
@@ -212,6 +291,7 @@ STEPS: Sequence[tuple[str, Callable[[], None]]] = (
     ("configure the debug preset", configure_debug_preset),
     ("install the forge completion", install_completion),
     ("install the umbra completion", install_umbra_completion),
+    ("install the GitHub CLI", install_gh),
     ("install Claude Code", install_claude),
 )
 

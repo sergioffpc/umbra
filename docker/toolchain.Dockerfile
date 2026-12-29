@@ -376,10 +376,12 @@ SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # ccache is the compiler launcher of every build made on this image: the
 # dependency build of the deps image, and umbra's own builds in CI and in the
 # devcontainer, which use it when they find it.
+# curl downloads the developer tools that the devcontainer installs when it is
+# created (.devcontainer/post_create.py).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates cmake ninja-build python3 python3-yaml python3-pygments \
-    git git-lfs openssh-client ccache pkgconf \
+    git git-lfs openssh-client ccache pkgconf curl \
     libc6-dev zlib1g libzstd1 libedit2 libncursesw6 libncurses6 liblzma5 \
     libxml2-16 linux-perf \
   && rm -rf /var/lib/apt/lists/* \
