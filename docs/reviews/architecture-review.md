@@ -1,412 +1,698 @@
 # Architecture review
 
-Reviewed: commit `216d0f96ed9edab4ac024a175ecd1ebde96e5527` of `develop`,
-on 2026-12-20.
+Reviewed: `develop` at commit `6d5d9d75be58900ff6b3cd91f6b565a942a6d40f`, on
+2026-12-29.
 
 Checked against:
 
-- `docs/architecture.md`;
-- `GLOSSARY.md`;
-- the ADRs of `docs/adr/`, 0001 to 0079, with no number absent;
-- `CONTRIBUTING.md` and `CLAUDE.md`.
+- `docs/architecture.md`, read in full.
+- `GLOSSARY.md`: the entries of the terms this report uses, read; the rest by
+  its entry names and owner paths.
+- `docs/adr/`: the directory holds 0001 to 0092, 92 files, and no number is
+  absent. Read in full: 0086, 0088, 0091 and 0092. Read except their
+  "Considered options": 0003, 0004, 0013, 0017, 0021, 0026, 0031, 0032, 0035,
+  0036, 0037, 0040, 0044, 0057, 0059, 0071, 0075, 0078, 0087 and 0090. The
+  short ADRs from 0001 to 0019 were read nearly whole. Of every other ADR only
+  the opening was read: its status, what it revises and the first lines of
+  its decision. A statement about one of those rests on that opening.
+- `CONTRIBUTING.md` and `CLAUDE.md`: `CLAUDE.md` in full, `CONTRIBUTING.md`
+  by its sections, with **Testing policy**, **Git flow** and **Pull requests**
+  read.
+- Work in flight: no pull request is open; about 70 issues are; the last five
+  weeks of `develop` hold about 1330 commits.
 
-The review also read the open issues and pull requests, and `git log` of
-`develop` since 2026-11-15. Each finding is marked *verified*: the cited
-code was read for this review, and every `file:line` was opened again
-before the report was finished.
+Four subagents read parts of the code. A finding is marked *verified* only
+where this review opened the cited lines itself. A finding that still rests
+on a subagent's account, or on inference, is marked *suspected*.
+
+The brief of this review is itself stale in two places, which **Documents to
+update** lists: it holds "physical realism before artistic controls" as
+settled, which ADR 0087 reverses, and it asks what tying the protocol version
+to the major version costs, which ADR 0057 makes moot.
 
 ## 1. Summary
 
-umbra is in good health: the layers of ADR 0075 hold, every pass is counted
-once, and no lock order deadlocks. The three findings that matter most:
+umbra is in good health. A tool enforces the module graph, and no dependency
+runs the wrong way; the compiler checks the hot path; no fold counts a pass
+twice. The three findings that matter most:
 
-1. One stalled send on the coordinator node silences it to every render
-   node, so one bad peer can end a whole cluster's run (finding 1).
-2. A film's pass ranges are trusted as its sender states them, so a
-   malformed film costs other render nodes, not its sender (finding 2).
-3. The proof of the layers, `forge lint --only modules`, sees link edges
-   alone: an undeclared `#include` and the GPU module's edges pass unseen
-   (finding 4).
+1. A render node that beats but no longer moves is never lost: a suspend
+   then writes no checkpoint, and a product's tail can wait forever.
+2. Every partial film crosses the network as the whole image, though a zone
+   is a patch of it: the cost grows with resolution, vars and render nodes.
+3. ADR 0088 holds five decisions and overtakes four ADRs; path guiding and
+   "one kind of device" have no ADR of their own.
 
 ## 2. Findings
 
-### 1. One stalled send silences the coordinator node to every render node
+Ordered by impact.
 
-- **Severity:** high. **Verified.**
-- **Issue:** #1147.
-- **Evidence:**
-  - One mutex serialises every send of the coordinator node, to any render
-    node, for the whole send: `src/coordinator/run/members.h:322`
-    (`std::mutex wire_mutex_`, "Held through each whole send, the
-    coordinator node's and the heartbeat's") and
-    `src/coordinator/run/members.cc:506`.
-  - The heartbeat thread sends through the same path
-    (`src/coordinator/run/members.cc:489`, `SendEmpty`), so it waits for
-    that mutex too.
-  - The watchdog closes a stalled send only once it has made no progress
-    for more than `kSilence`: `src/coordinator/run/members.cc:553` and
-    `include/umbra/network/protocol/liveness.h:100`.
-  - A render node holds its coordinator node lost after more than the same
-    `kSilence` (`include/umbra/network/protocol/liveness.h:77`, 5 s) with
-    no message: `src/network/service/frame_service.cc:196-208`.
-  - `docs/architecture.md`, *Level 2: a coordinator node and its render
-    nodes* (line 669): "A send to it makes no progress for 5 s. A watchdog
-    thread of the coordinator node watches the sends."
-- **Why it matters:** `liveness.h` names the case it guards against: a peer
-  "heard and yet read nothing", whose socket buffers fill. A send to that
-  render node blocks while it holds `wire_mutex_`. No heartbeat and no
-  block reaches any other render node until the watchdog acts, after more
-  than 5 s. The last heartbeat to the others went up to 1 s before the
-  stall began. So each of them hears nothing for more than `kSilence`,
-  warns "Lost the coordinator node", and leaves the run. The forked render
-  node of `umbra render` ends with it, and the run is abandoned to its
-  checkpoint. One faulty render node ends a cluster's run, which is the
-  failure the watchdog is there to contain.
-- **Proposed change:** let each connection have its own send lock, so a
-  stalled send to one render node blocks no send to another. The main
-  thread must then not block on one connection either: post sends to a
-  per-connection outbox, as the render node's `Outbox` already does. A
-  smaller step lowers the watchdog's threshold well under `kSilence` minus
-  `kHeartbeatInterval`. Either is a two-way door: no format changes.
-- **Since the last review:** the coordinator node's heartbeat failing to
-  reach render nodes stands since the review of commit `ba9d576c` (its
-  finding 4). The heartbeat now has a thread of its own, as that review
-  proposed, but it shares the lock of every other send.
+### 1. A render node that beats but does not move is never lost
 
-### 2. A film's pass ranges are trusted as its sender states them
+Issue: #1499 (the suspend) and #1500 (the tail rule).
 
-- **Severity:** medium. **Verified.**
-- **Issue:** #1148.
-- **Evidence:**
-  - `FramePasses::Begin` checks only that the ranges end within the
-    product's passes: `src/coordinator/run/frame_passes.cc:441-451`.
-  - `ProductFilm::Begin` checks the grant, the float count, and that no
-    pass is folded already: `src/contract/film/product_film.cc:196-215`.
-  - `PassLedger::Folded` drops the folded ranges from what the sender holds
-    and ignores any pass the sender did not hold:
-    `src/contract/pass/pass_ledger.cc:65-75`.
-  - Decoding the ranges inserts each one into a sorted vector
-    (`src/network/protocol/protocol.cc:156`,
-    `src/contract/film/pass_ranges.cc:90`). Ranges sent in descending order
-    cost a quadratic number of moves, up to about 131,000 ranges in a
-    1 MiB payload, on the coordinator node's only render thread.
-  - `docs/architecture.md`, *Level 2: a coordinator node and its render
-    nodes* (lines 660, 674): "A render node holds a pass until one of its
-    films that holds the pass has folded", and "A malformed message costs
-    its sender, not the run."
-- **Why it matters:** a film whose header names passes another render node
-  holds folds, and the product may count as done. The honest render node's
-  next film then fails with "passes folded already", and that render node
-  is lost. Its count plane also skews the pixels it claims. An honest
-  render node of the same build does not send such a film. But a cluster
-  token proves membership, not correctness. The rule the document states
-  does not hold.
-- **Proposed change:** in `FramePasses::Begin`, refuse a film whose ranges
-  are not a subset of what the ledger says its sender holds. Bound the
-  count of ranges a header may carry, or decode them sorted and merge once.
-  Two-way door.
-- **Since the last review:** a malformed message from a render node
-  costing more than its sender stands since the review of commit
-  `ba9d576c` (its finding 7). A message that does not decode now costs
-  only its sender. A film whose ranges decode but are not its sender's
-  still costs others.
+Severity: **high**. *Verified* for the suspend and for the code of the tail
+rule; the hang of the tail is *suspected*.
 
-### 3. A render node that is joining is never judged silent
+Evidence:
 
-- **Severity:** medium. **Verified.**
-- **Issue:** #1149.
-- **Evidence:**
-  - `Members::Look` returns nothing on a timeout for any render node that
-    is not live: `src/coordinator/run/members.cc:251`
-    (`if (!member.IsLive() || …) return std::nullopt;`).
-  - `src/coordinator/run/README.md:123-124`: "A joining render node's
-    heartbeats are heard, and keep it joining."
-  - Since ADR 0077, decision 5, a render node beats from `kRun` on, before
-    it is ready.
-  - While any render node is joining, the run checks neither that some
-    device fits the frame nor whether it should be abandoned:
-    `src/coordinator/run/frame_run.cc:115` and `:186`.
-- **Why it matters:** a render node that hangs while it loads the stage, or
-  is stopped, keeps its kernel's TCP answers coming, so keepalive does not
-  end it. `HasJoining()` then stays true for the rest of the run. A frame
-  that no device fits waits forever instead of failing, and the forked
-  render node's failure no longer abandons the run.
-- **Proposed change:** now that a joining render node beats, judge its
-  silence as a live one's is judged. A stage's load may take minutes, but
-  the heartbeat thread runs through it. Two-way door. The open question
-  below asks whether "the rules of silence do not change" in ADR 0077 meant
-  this.
-- **Since the last review:** a frame that no device fits hanging stands
-  since the review of commit `ba9d576c` (its finding 6), now only while a
-  render node is joining.
+- Heartbeats come from a thread of their own on both sides:
+  `src/coordinator/run/members.cc:657` (`Members::Beat`) and
+  `src/network/service/render_node.cc:461`
+  (`const std::jthread beating(Beat, ...)`). So a render node whose device
+  thread hangs, on a file or in a driver, stays live.
+- A suspend ends only when no render node is live:
+  `src/coordinator/run/frame_run.cc:186`, `if (members_->HasLive()) return
+  std::nullopt;`. `StartSuspending` sends `kStop` once
+  (`frame_run.cc:196-203`). Nothing bounds the wait.
+- The tail rule between render nodes refuses a zone to a slower render node
+  when a faster one is counted: `src/coordinator/run/frame_passes.cc:367-370`.
+  `OtherRatesOf` leaves out only `!other->IsLive() || other->fit == 0U`
+  (`frame_passes.cc:385`). `fit` is an optional that `Run::Announce` resets
+  for each frame (`src/coordinator/run/run.cc:788`), and an empty optional is
+  not equal to 0. So a render node that has not committed the frame counts,
+  with its rate of the frame before. `frame_passes.h:281` says "The render
+  nodes other than `member` that render the frame".
+- `FrameRun::Committed` sets `fit` and serves no waiting request
+  (`src/coordinator/run/frame_run.cc:334-343`).
+- The learning phase waits in its tracing stage for the last `kSamples`
+  (`src/coordinator/run/frame_learning.cc:279-281`), with no bound either.
 
-### 4. The proof of the layers sees link edges, not includes
+Why it matters. ADR 0053 gives the scheduler a grace period between SIGTERM
+and SIGKILL, in which "the run folds its render nodes' films and writes the
+checkpoint". With one hung render node, the coordinator node waits out the
+grace period and is killed, and the run loses what it folded since the last
+periodic checkpoint, up to 15 minutes. That is the case in which a farm most
+needs the suspend to work. The tail is rarer: in frame 2 or later, the
+fastest render node sits the frame out or hangs in its commit, a slower one
+is refused the last zone, and no event serves its request again.
 
-- **Severity:** medium. **Verified.**
-- **Issue:** #1150.
-- **Evidence:**
-  - ADR 0075: "`python3 -m forge lint --only modules` is the proof, on the
-    CMake targets." `forge/modules.py` reads the graph that CMake's
-    `--graphviz` writes, which holds target links only.
-  - `include/umbra/render/backend/sampler/sampler.h:154` includes
-    `umbra/base/quantity/index.h`. `src/render/backend/sampler/CMakeLists.txt`
-    declares `DEPENDS base::core` alone. The header builds only because
-    each user brings `quantity` along.
-  - `libumbra-gpu.so` compiles nine sources of five other modules
-    (`src/device/gpu/backend/CMakeLists.txt:27-35`). It sees the headers of
-    22 modules through `HEADERS` (`:36-41`) and links none of them, so none
-    of those edges is in the graph.
-- **Why it matters:** an include that crosses the layers the wrong way
-  passes the lint as long as no link names it. The GPU module, which grows
-  with every feature of the path tracer (OSL, volumes, curves on the
-  roadmap), is the place the lint cannot see at all. The layers hold today
-  by care, not by proof.
-- **Proposed change:** add a check that every `#include "umbra/<group>/<module>/…"`
-  of a module names itself or one of its declared dependencies, and treat
-  a loadable module's `HEADERS` as edges of the graph. Two-way door.
-- **Since the last review:** layering rules kept by review rather than by
-  the lint stand since the review of commit `ba9d576c` (its finding 13),
-  and before it since that of `8bf805a` (its finding 8). `APART` now holds
-  the rules that review asked for. What it still cannot see is includes.
+Proposed change. Give each wait a bound on progress, not on liveness: after
+`kStop`, a render node that neither sends a film nor leaves within a bound is
+lost, as a silent one is, and its passes go back to the ledger. Count in
+`OtherRatesOf` only the render nodes whose `fit` holds a value above 0, and
+serve the waiting requests when a commit arrives. Two-way door: it changes
+the coordinator node alone, and no format.
 
-### 5. The render node's feed lock is held across film locks
+Since the last review. A run that waits forever on a render node that is
+present and does nothing stands since the review of commit `216d0f96` (its
+finding 3). That review's case is fixed: a joining render node is judged
+silent as a live one is (`src/coordinator/run/members.cc:342-351`). The case
+of a render node that beats and does not move stands.
 
-- **Severity:** medium. **Verified.**
-- **Issue:** #1151.
-- **Evidence:**
-  - `src/network/service/frame_feeds.cc:10-11`, the file's rule 1: "One
-    lock guards all the feeds' state. A device's take holds it only to read
-    and update that state."
-  - `FrameFeeds::ReadyIfHandedOver` holds `mutex_` and calls
-    `PartialFilms::HandedOver` (`src/network/service/frame_feeds.cc:276-281`;
-    also `:228` and `:350`). `HandedOver` reads each device's `HostFilm`
-    under that film's lock (`src/contract/pass/product_passes.cc:38`).
-  - `HostFilm::Add` holds the film's lock through the device's copy into
-    the host film and the fold (`include/umbra/contract/film/host_film.h:194-205`).
-    On a GPU that copy is a device-to-host transfer of the whole film.
-  - Every device takes `FrameFeeds::mutex_` before and after each batch
-    (`NodeFeed::Take`, `src/network/service/frame_feeds.cc:511`, `:513`).
-- **Why it matters:** while one GPU hands over a film of hundreds of
-  megabytes, a second device that calls `ReadyIfHandedOver` holds the feed
-  lock and waits on the GPU's film. Every other device of the render node
-  then waits at its next batch boundary. Nothing deadlocks, since no cycle
-  forms. But the devices stall on a hand-over, which the file's rule says
-  they never do. The stall grows with the film's size, so with resolution
-  and render vars, and with the number of devices.
-- **Proposed change:** keep the passes handed over in an atomic of
-  `PartialFilms`, updated by each `Add`, or read them after the feed lock is
-  released. Two-way door.
-- **Since the last review:** devices waiting on a lock that every device
-  of the render node shares, between two batches, stands since the review
-  of commit `ba9d576c` (its finding 14).
+### 2. A partial film crosses the network as the whole image
 
-### 6. The documents describe a GPU device that the code has replaced
+Issue: #1501.
 
-- **Severity:** medium. **Verified.**
-- **Issue:** #1152.
-- **Evidence:**
-  - ADR 0011, lines 26-28: "The lights of the sky are decided and not built
-    (#885). The path tracer of the GPU is decided and not built (#103). The
-    GPU renders a placeholder that records the first hit." ADR 0071, line
-    41, repeats the sky lights. #885 and #103 are closed. The escaped ray's
-    light is in `include/umbra/render/backend/integrator/light_met.h:74`,
-    and the GPU wavefront in `src/device/gpu/backend/paths.h:96`.
-  - `docs/architecture.md:422-423`: the GPU "renders a batch of passes per
-    launch, over the whole data window". The same document, at
-    `:450-452`, says "Each stage is an OptiX launch over the paths still
-    going", which the code does. The diagram at `:1437` says "one launch".
-  - The same old account stands in `src/device/gpu/module.cc:31` and
-    `include/umbra/device/gpu/module.h:105`.
-- **Why it matters:** ADR 0072 asks comments and documents to say what is.
-  A reader of the GPU's ABI, or of the ADR that governs the path tracer, is
-  told of a device that no longer exists. Planned GPU work (OSL #105, the
-  light hierarchy #1113) starts from these pages.
-- **Proposed change:** amend ADRs 0011 and 0071 with a note that the GPU
-  wavefront and the sky lights are built, and fix the three places of
-  `docs/architecture.md` and the two GPU comments. Two-way door. See
-  section 3.
+Severity: **high** for the distributed renders that umbra is built for.
+*Verified.*
 
-### 7. A sampler runs through every render for texture reads that do not exist
+Evidence:
 
-- **Severity:** low. **Verified.**
-- **Evidence:**
-  - `include/umbra/device/pipeline/frame_render.h:72-75`: "A CPU device
-    reads the tiles of its textures from their files while it renders. So
-    the process's wait sampler samples every 100 ms while the pipeline
-    lives." The span is opened at `:247-249` (`SamplingPace::kRender`).
-  - No device reads a texture while it renders. `src/device/cpu/` holds no
-    OpenImageIO call, and `include/umbra/render/backend/light/emitter.h:76`
-    says "A rect and a dome do not read their texture either".
-  - ADR 0074, line 277, and ADR 0076, line 109, state the same reads in
-    the present tense.
-- **Why it matters:** the comment and two ADRs state as fact what is not
-  built, against ADR 0072. The 100 ms sampler costs about 1.5% of one core
-  by ADR 0076's own measure, for waits it cannot find today.
-- **Proposed change:** say in the comment and the ADRs that texture reads
-  during the render are decided and not built. Keep or drop the render
-  span. Either way is a two-way door.
+- `src/network/protocol/film_sender.cc:43-56`: the sender takes the whole
+  count plane and every var's whole plane.
+- `src/contract/film/product_film.cc:194`: `if (floats != layout_.floats)`
+  refuses a film of any other size.
+- `include/umbra/contract/film/host_film.h:177`: "A pixel of a zone that
+  `passes` does not hold has a count of 0."
+- `include/umbra/contract/film/product_film.h:42`: "the second buffer holds
+  the new film everywhere", so each fold also writes every pixel.
+- ADR 0088 makes the unit of work a zone, "a run of a product's image tiles",
+  a patch of the image. The film that reports the zone kept the shape it had
+  when a pass covered every pixel (ADR 0021).
 
-### 8. Two mechanisms are written twice
+Why it matters. The code's own figure is "A film of 48 bytes per pixel has
+398 MB at 4K. A network of 1 Gbit/s carries it in 3.2 s"
+(`src/network/service/outbox.h:28`). The film interval is T = N·C/f with
+f = 0.1, and at most 60 s (`include/umbra/coordinator/run/film_interval.h:100`
+and `:106`, "It holds even when the films then take more than f"). With that
+figure, two render nodes already reach the 60 s limit, and at about 18 render
+nodes the one grant of a product is busy all the time. An 8K image has four
+times the bytes. The open issues add planes: variance vars, Cryptomatte and
+deep pixels. And the cost `C` is the time from the grant to the fold
+(`src/coordinator/run/frame_measures.cc:234`), so a slow link of one render
+node lengthens T for that render node alone, while its film holds the
+product's grant. The image that ADR 0090 shows before a frame is finished
+moves no faster than T.
 
-- **Severity:** low. **Verified.**
-- **Evidence:**
-  - The frame rate as the nearest fraction of denominator at most 1000 is
-    computed twice, by continued fractions. Each copy has its own
-    `struct Fraction` and `kMaxDenominator`: `src/movie/encode.cc:68`,
-    `:106`, and `src/coordinator/image/frame_rate.cc:53`, `:62`. Both
-    functions are named `FrameRateOf`. The local `Fraction` shares its name
-    with `quantity::Fraction`.
-  - `network/protocol` owns how long one end has heard nothing
-    (`SilenceWatch`, `include/umbra/network/protocol/liveness.h:89`), and
-    has one user, the render node
-    (`src/network/service/frame_service.h:317`). The coordinator node
-    judges the same silence by hand: `src/coordinator/run/members.cc:251-252`.
-- **Why it matters:** a fix to one copy misses the other. `movie` stands on
-  `base` alone, so it cannot reach `coordinator/image`'s copy.
-- **Proposed change:** move the nearest fraction to `base/quantity`, beside
-  `Rational`, for both callers. Keep a `SilenceWatch` per member on the
-  coordinator node. Two-way door.
+Proposed change. A partial film carries the image tiles of its zones, and no
+others. Its header names them already (`ZonePasses`). The product film folds
+those image tiles, and keeps the rule that nothing reaches the current buffer
+before the film is whole: the second buffer takes the image tiles touched,
+and the swap is by image tile. Two-way door: under ADR 0031 and ADR 0057 a
+wire change is a new build. The checkpoint format does not change.
 
-### 9. Two lifetimes rest on the order of threads, not on a type
+Since the last review. The review of commit `216d0f96` asked, as an open
+question, whether the coordinator node's two buffers for each product fit
+its memory once deep pixels and Cryptomatte multiply a film's floats. That
+question stands, and this finding is its side on the network.
 
-- **Severity:** low. **Verified.**
-- **Evidence:**
-  - The last device to commit a frame frees the host copies on its own
-    thread. That walks Hydra's prim maps
-    (`src/render/frontend/delegate/hydra.cc:488-501`). It is safe because
-    the frame's thread waits in `AwaitNewestCommitted`
-    (`src/render/frontend/session/session.cc:651`) and syncs nothing
-    meanwhile. `src/render/frontend/session/frames_in_progress.h:288-290`
-    states the precondition. Nothing enforces it.
-  - `FrameSchedule` keeps a span of `ProductRender`s
-    (`src/device/pipeline/frame_schedule.h:234`), whose pointers outlive
-    the products that `RenderPass::Finish` destroys
-    (`src/render/frontend/delegate/render_pass.cc:526`). Each later access
-    is guarded only by `slot.left > 0`
-    (`src/device/pipeline/frame_schedule.cc:167-171`).
-- **Why it matters:** both hold today. A change that syncs a frame while
-  devices still commit the one before, such as a deeper pipeline than ADR
-  0036's one frame ahead, would race Hydra's map inserts against the free.
-- **Proposed change:** none now. Assert the first precondition (no sync in
-  progress while a device frees), as ADR 0059 asks for invariants no type
-  expresses. Two-way door.
+### 3. ADR 0088 carries five decisions, and overtakes four ADRs
+
+Issue: #1502.
+
+Severity: **medium**. *Verified*, in the documents.
+
+Evidence. `docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md`
+has 546 lines and these decision sections (`:94`, `:108`, `:192`, `:214`,
+`:241`, `:295`): image tiles in one go, "Path guiding learns before the image
+renders", the image tile order, "A render uses one kind of device", and "The
+holder of a zone decides where it stops". Its title names the first.
+
+- Path guiding has no ADR of its own. A search of `docs/adr/` for "guiding"
+  finds 0088, and mentions in 0068 and 0092.
+- ADR 0021 is titled "A frame is rendered in sample passes that devices take
+  from one counter". Its choice was to split the samples and not the pixels.
+  ADR 0088 splits the pixels again. ADR 0021 is marked "revised".
+- ADR 0044 is titled "Adaptive sampling decides at pass boundaries". Its
+  revision note says: "The coordinator computes no mask, and the decision
+  points are no barriers" (`docs/adr/0044-...md:3-6`). The title's decision
+  is gone.
+- ADR 0078's case was a CPU device beside a GPU. ADR 0088 forbids that run.
+  The note in ADR 0078 says only "the limits count image tiles in place of
+  passes" (`docs/adr/0078-...md:3-5`).
+- ADR 0004 still says "Without `--devices`, a render uses every device"
+  (`docs/adr/0004-render-devices.md:48`), under a revision note.
+- ADR 0088 itself still holds a decision that is not built: "Everything that
+  this decision decides is built ... except adaptive sampling (#233)" (`:20`).
+
+Why it matters. `CLAUDE.md` sends a reader to "0021 *A frame is rendered in
+sample passes that devices take from one counter*, revised by 0088" for
+eleven modules. To learn how work is split today, a reader joins 0021, 0036,
+0040, 0058, 0071, 0078 and 0088 and discards most of the first and the last
+three. The newest subsystem, path guiding, is found only by someone who knows
+to look in an ADR about image tiles.
+
+Proposed change. Three ADRs, each superseding what it replaces: one that
+states the split of work as it is (zones, image tiles, steps, the feed and
+the ledger), superseding 0021 and 0078 and the work-splitting part of 0071;
+one for path guiding and its learning phase; one for "a run uses one kind of
+device", revising 0004. ADR 0044 is superseded by the adaptive sampling
+section, once that is its own ADR or built. Two-way door.
+
+### 4. Path guiding makes the forked render node a node unlike the others
+
+Issue: #1503, and #1504 for the training thread.
+
+Severity: **medium**. *Verified.*
+
+Evidence:
+
+- Only a run with a forked render node learns:
+  `src/coordinator/run/frame_learning.cc:158-160` returns
+  `kNoOwnRenderNode` otherwise. A `--devices=none,cpu` run renders every
+  frame unguided, with a warning.
+- The phase picks the member whose origin is `kForked`
+  (`frame_learning.cc:240`), and the run fails when that member is gone
+  (`:346-352`), has no device with room (`:253-257`), or left before the
+  frame (`:387-393`). Other render nodes may be rendering.
+- The origin is what the render node says of itself:
+  `src/coordinator/run/members.cc:528`, `member.origin = ready.origin;`.
+- The coordinator node trains the field, on a thread it starts at
+  `frame_learning.cc:430`. That thread calls no `ConfigureThread`.
+  `include/umbra/base/thread/thread_setup.h:62-68` says "Call it first on
+  every thread that umbra starts": the thread has no name, no alternate
+  signal stack for a crash report, and not the floating-point mode of the
+  others. It is the only thread of both tables of
+  `docs/architecture.md` §8 that is missing there (`:3506-3517`).
+- `src/coordinator/run/CMakeLists.txt:31` links `base::bridge::openpgl`.
+
+Why it matters. ADR 0037 gives a run one shape: every render node is reached
+over one TCP connection, local or remote. Guiding adds a second shape. On a
+farm, a coordinator node that renders nothing gets no guiding at all. A run
+with ten healthy render nodes fails when the eleventh, the forked one, runs
+out of memory. And the coordinator node, which "has no devices"
+(ADR 0035), now runs a training of Open PGL on the process's thread pool,
+with memory that grows with the samples (`frame_learning.cc:277-279` adds
+them with no limit).
+
+Proposed change. Let the coordinator node choose the render node that learns:
+the first to commit the frame, and another when that one is lost before the
+field is trained. The forked one remains the usual choice, and stops being a
+kind. Call `ConfigureThread("training")` first in the training thread, and
+add it to the thread table. Two-way door.
+
+### 5. Adaptive sampling does not fit the ledger's unit
+
+Issue: #1505.
+
+Severity: **medium**. *Suspected*: no code of adaptive sampling exists, so
+this is inferred from the structures it will meet.
+
+Evidence:
+
+- `include/umbra/contract/film/zone_passes.h:62-66`: a `ZoneCount` is a zone
+  and one count of passes, "of each of its image tiles". `:23-24`: "the
+  passes of an image tile that the image holds are always its first ones".
+  `PassLedger` (`include/umbra/contract/pass/pass_ledger.h`) keeps its four
+  places of a pass in that unit.
+- ADR 0088 decides the error "for each block of 8 × 8" (`:302`), so the
+  blocks of one image tile of 16 × 16 stop at different passes. And "A zone
+  whose pixels hold passes already comes with their estimates" (`:311`):
+  data for each pixel goes from the coordinator node to a render node, which
+  no message does today.
+- `include/umbra/contract/film/film_layout.h:116-117`: "umbra gives every
+  pixel the same number of passes."
+
+Why it matters. Adaptive sampling is the next large feature and the one the
+design of ADR 0088 was made for. The ledger answers "which passes of this
+image tile are folded" with one number. With blocks that stop, the answer
+has four values in an image tile, or the ledger keeps counting image tiles
+and a block that stopped is "rendered" with zero samples. The lost zone, the
+resume and the checkpoint all read that answer.
+
+Proposed change. Before building #233, decide in its ADR what the ledger
+counts once blocks stop: either the image tile stays the unit and a stopped
+block is a pass with no samples, or the unit becomes the block. Decide with
+it how the estimates travel (finding 2 applies: a message that carries the
+image tiles of a zone can carry their estimates). One-way door once
+checkpoints hold the new unit across builds; today a checkpoint is read only
+by the build that wrote it, so it is still two-way.
+
+Since the last review. That adaptive sampling is decided and its fit with
+the rest is open stands since the review of commit `216d0f96` (an open
+question there). ADR 0088 has answered that review's question, the wait at
+each decision point, by letting the holder of a zone decide.
+
+### 6. An error of a frame's rounds ends the run without the frame's checkpoint
+
+Issue: #1506.
+
+Severity: **medium**. *Verified.*
+
+Evidence. `src/coordinator/run/run.cc:251-256`: when `RunFrame` returns an
+error, `Run` returns it. The path that writes the checkpoint of an abandoned
+frame, `Abandon`, is reached only through `Stopped` (`run.cc:486`).
+`Members::Next` returns such an error when the accept thread has failed
+(`src/coordinator/run/members.cc:320-322`), though every connected render
+node is healthy.
+
+Why it matters. A frame that has rendered for hours ends on an error of the
+listener, and keeps only its last periodic checkpoint.
+
+Proposed change. Route every error of a frame in progress through `Abandon`,
+so the frame's films are saved first. Treat a failed listener as "nobody
+joins any more", and go on with the render nodes that are connected. Two-way
+door.
+
+### 7. Three places where the hot-path rules are not literally true
+
+Issue: #1507.
+
+Severity: **low**. *Verified* for the first two, *suspected* for the third.
+
+- ADR 0086 forbids "On the CPU, a variable that several threads write, atomic
+  or not" and says "There is no exception"
+  (`docs/adr/0086-...md:42-47`). `src/device/cpu/stages.cc:371`,
+  `output.taken.fetch_add(kept)`, is in `KeepSamples`, a stage of the
+  learning render, once for each wave of each thread.
+- ADR 0013 says devices take work "from one counter, touched once per batch"
+  (`docs/adr/0013-...md:240`). Since ADR 0088 a thread writes shared atomics
+  after each step of an image tile: `src/device/cpu/zone_render.cc:456-467`
+  (`rendered_.fetch_add`, `counter_->Rendered`, `Measured`). It is outside
+  the nonblocking function, and a step is about 4096 samples.
+- ADR 0013 says "A device's hot path reads only its own memory ... On a CPU
+  device, that memory is its NUMA node's" (`docs/adr/0013-...md:35-38`). The
+  pixel filter's start table is read "from the program's constants"
+  (`include/umbra/render/backend/pixel/pixel_filter.h:280`). It is 1 KiB and
+  never written.
+
+Why it matters. None of the three costs time that a render shows. But ADR
+0086 says no tool sees a variable that several threads write, so the rule
+lives by review, and a rule with silent exceptions stops being one.
+
+Proposed change. Give each thread its own run of the learning output, as the
+path buffers do, or state the exception in ADR 0086. Reword ADR 0013's "once
+per batch" to the step. State that constants of the program are read by
+every device. Two-way door.
+
+### 8. A Release-only failure is held off by a list of two files
+
+Issue: #1508.
+
+Severity: **low**. The text is *verified*; the mechanism is *suspected*.
+
+Evidence. `src/device/cpu/CMakeLists.txt:46-55` gives default visibility to
+`zone_render.cc` and `split_image_tiles.cc` in Release, because otherwise
+"the group's wait returns before its tasks have run". `ZoneRender` rests on
+that wait. `cmake/UmbraCompiler.cmake:23-25` says the bridges and four
+modules of the render frontend are "the only code that includes third-party
+headers", which `src/device/cpu` (oneTBB, at `zone_work.h:322`, `arena.h:69`)
+and `src/base/thread/thread_setup.cc:55` contradict: both subclass a class of
+oneTBB in files outside the list.
+
+Why it matters. A pull request into `develop` builds Debug only. A new file
+that names `tbb::task_group` passes its checks and fails in the nightly, as a
+wait that returns early, which looks like a data race.
+
+Proposed change. Decide by target, not by file: a module that includes a
+third-party C++ header with virtual functions keeps default visibility, as a
+bridge does, and a validator finds the includes. Correct the comment. Two-way
+door.
+
+### 9. A device's standing has two owners
+
+Issue: #1509.
+
+Severity: **low**. *Suspected*: the lines are read, the race is not traced.
+
+Evidence. A device that runs out of memory at a commit is retired inside the
+commit (`src/render/frontend/session/frames_in_progress.cc:335-336`), and
+stands out in the pipeline's schedule only after the commit returns
+(`src/device/pipeline/frame_render.cc:259-262`). `CanSitOut` reads the
+schedule's standings (`frame_render.cc:404-406`). The file says "A device
+that ran out of memory at a commit has counted itself out too"
+(`frame_render.cc:64-65`), which holds only from then on.
+
+Why it matters. Between the two moments, a second device that fails may find
+the first still in the run, and sit out. Then no device renders and nothing
+halts. With finding 1, the coordinator node does not notice.
+
+Proposed change. One owner: the schedule records the standing under its lock
+before the commit returns. Two-way door.
+
+### 10. `contract` holds one module's policy, and `provenance` brings bridges under `network`
+
+Issue: #1510.
+
+Severity: **low**. *Verified.*
+
+Evidence:
+
+- `include/umbra/contract/pass/pass_ledger.h` is included by `coordinator/run`
+  alone, besides its own group. It is the coordinator node's record of who
+  holds which passes, and says so: "only the coordinator node's receiving
+  thread calls it".
+- `src/contract/provenance/stage_identity.cc:38-39` includes the OpenColorIO
+  and OpenImageIO bridges, and `src/contract/provenance/CMakeLists.txt` links
+  them. `network/protocol` and `network/service` depend on `provenance`
+  (`src/network/protocol/CMakeLists.txt:22`), so they link both libraries for
+  a hash. `docs/architecture.md:523` names `metric` as "the exception" that
+  reaches a bridge.
+
+Why it matters. `contract` is what modules agree on. A reader who looks for
+how the coordinator node hands out work finds half in `coordinator/run`
+(`frame_passes`) and half in `contract/pass`. The lint passes, because the
+group order allows it.
+
+Proposed change. Move `PassLedger` beside `FramePasses`. Let `provenance`
+hold the identity as values, and let the caller that has the bridges compute
+the hashes. Name `provenance` in the architecture's list of exceptions until
+then. Two-way door.
+
+### 11. The same share-and-tail rule is written twice, and its first copy has one kind of user
+
+Issue: #1511.
+
+Severity: **low**. *Verified.*
+
+Evidence. Between the devices of a render node:
+`include/umbra/contract/pass/zone_size.h`, `takers.h` and `other_devices.h`,
+with their sources about 900 lines. Only the CPU device uses them
+(`src/device/cpu/zone_render.cc:303`, `Taking().StepAside()`); a GPU takes a
+fixed zone (`src/device/gpu/zone_steps.cc:139-140`). Between the render
+nodes of a run: `src/coordinator/run/frame_passes.cc:347-379`, with its own
+share and its own refusal. `CLAUDE.md` lists ADR 0078 for `device/gpu` and
+`device/pipeline`, which hold no code of it.
+
+Why it matters. Since a run has one kind of device, the first copy serves the
+NUMA nodes of one machine, which differ little in speed. The second copy is
+where finding 1's tail hang lives.
+
+Proposed change. Measure whether stepping aside between NUMA nodes of one
+machine shortens a product. When it does not, the 63 seats of `Takers` and
+the tail rule of `zone_size` go, and the share by rate stays. Two-way door.
+
+### 12. Mechanisms written more than once in the network path
+
+Issue: #1512.
+
+Severity: **low**. *Verified* for the outboxes and the dead field; the
+chunked transfers are *suspected*.
+
+- Two outboxes: `src/network/service/outbox.h` and
+  `src/coordinator/run/member_outbox.h`, 576 lines together. Each is a queue,
+  a thread and a condition; one adds the film between messages, the other the
+  watch of a send that no longer moves.
+- Three chunked transfers beside the film's:
+  `include/umbra/network/protocol/learning_messages.h:119`, `:153` and
+  `:196`, each with its own `ChunksOf` or assembly.
+- `RunMessage::current_frame` is written and coded
+  (`src/network/protocol/protocol.cc:289` and `:447`) and read by no code.
+
+- `SilenceWatch` (`include/umbra/network/protocol/liveness.h`) has the render
+  node as its one user. The coordinator node judges the same silence by hand
+  (`src/coordinator/run/members.cc:349-351`).
+
+Proposed change. One outbox in `network/service`, with the film and the watch
+as options. One chunked transfer, with the limit and the element as
+parameters. A `SilenceWatch` for each member. Drop the field. Two-way door.
+
+Since the last review. `SilenceWatch` with one user stands since the review
+of commit `216d0f96` (its finding 8). That review's other pair, the frame
+rate computed twice, is gone. The outbox it proposed for the coordinator
+node is built, as a second class.
+
+### 13. Counts from the network wrap, and three stores have no limit
+
+Issue: #1513.
+
+Severity: **low**: only a render node that holds the cluster token reaches
+them. The wrap is *verified*, the stores are *suspected*.
+
+Evidence. `src/coordinator/run/frame_passes.cc:136`, `both.Add(lost)`, adds
+counts whose sum wraps (`include/umbra/base/quantity/index.h:103-105`,
+`value_ = static_cast<Rep>(value_ + other.value_)`). A `kPassesLost` with a
+count near 2³² passes the check that it does not lose the film that is
+arriving. The samples of a learning round (`frame_learning.cc:277-279`) and
+the commits kept for each `kCommitted` (`frame_run.cc:344`) grow with what a
+render node sends.
+
+Why it matters. ADR 0059 says input from outside is never asserted, and the
+decoding honours it everywhere else that was read. These are the places
+where a faulty render node, not a hostile one, can still make the
+coordinator node count wrong or grow.
+
+Proposed change. Check the sum before adding, and bound the samples of a
+round by `kLearningPasses` and the small images' pixels. Two-way door.
+
+Since the last review. A message that decodes and whose numbers are wrong
+costing more than its sender stands since the review of commit `216d0f96`
+(its finding 2). That review's case is fixed: a film's passes are checked
+against what the ledger says its sender holds. The cases above are new.
+
+### 14. Lock orders are kept by prose
+
+Issue: #1514.
+
+Severity: **low**. *Verified* for `ZoneRender`; the absence of an inversion
+is a subagent's account.
+
+Evidence. `src/device/cpu/zone_work.h:324`: "The lock of the fields below, up
+to the atomics", with no `UMBRA_GUARDED_BY`, though `HostFilm` uses the
+annotation (`include/umbra/contract/film/host_film.h:261`). No file declares
+an order between two locks, and several chains nest three or four (the
+schedule, the frame schedule, the zone feed, the feed board).
+
+Proposed change. Annotate `ZoneRender`'s fields, and declare the order of the
+nested chains with the thread-safety attributes, so clang checks them.
+Two-way door.
+
+### 15. `apps/umbra` is outside the module check
+
+Issue: #1515.
+
+Severity: **low**. *Verified* for the check; which files belong in a module
+is a judgment.
+
+Evidence. `forge/modules.py:111`: `MODULE_ROOTS = ("src/", "include/umbra/")`.
+`apps/umbra` has about 19 300 lines, more than any group but `render` and
+`device`. It holds the plan of the movies (`apps/umbra/movies.cc`, 643
+lines) beside a `movie` module, and the choice of devices
+(`apps/umbra/devices.cc`). `CONTRIBUTING.md:1588` says it "mostly glues".
+
+Proposed change. Move the movie plan to `movie` and the device choice to
+`device/pipeline` or `base/machine`, where tests reach them, and give
+`apps/umbra` a row in the module check. Two-way door.
+
+Since the last review. A part of the code that the proof of the layers does
+not see stands since the review of commit `216d0f96` (its finding 4). What
+that review named is fixed: the check reads includes
+(`forge/modules.py:572`, `stray_includes`) and the GPU module's headers.
+`apps/umbra` is what it still leaves out.
 
 ## 3. Documents to update
 
-- **ADR 0011**, lines 26-28 and 77: the GPU path tracer and the sky lights
-  are built; `include/umbra/core/single_source.h` is now
-  `include/umbra/base/core/single_source.h`. A note at the top, as other
-  ADRs carry, is enough.
-- **ADR 0071**, line 41: the sky lights are built.
-- **ADR 0003**, line 59: the CPU's hot path is "the render of a row of
-  pixels". Since ADR 0071 it is a tile. Mark 0003 as revised by 0071.
-- **ADRs 0022, 0037 and 0038** speak of a protocol version, and each
-  carries a note that ADR 0057 revises it. `CLAUDE.md`'s index gives
-  them without "revised by 0057", as it does for 0024 and 0070. Add it.
-- **ADR 0030**, line 120: "The schema's version is 3". ADR 0057's
-  amendment keeps every schema at 1 in 0.X.Y. ADRs 0074 and 0076 also say
-  the report's `schema` "stays 3". Mark them as revised by 0057.
-- **ADRs 0074 (line 277) and 0076 (line 109):** texture reads while a
-  device renders are decided and not built (finding 7).
-- **`docs/architecture.md`:**
-  - lines 422-423 and 1437: the GPU runs a wavefront of OptiX launches
-    over 2²⁰ paths, not one launch per batch (finding 6);
-  - line 153: ADR 0024 is revised by 0070, as `CLAUDE.md` says, beside
-    0037 and 0038;
-  - line 121: the render node's "join" and "leave" are `kReady` and `kBye`
-    since ADR 0077;
-  - lines 2204-2205: "Only the bridges and the render delegate are built
-    with exceptions and RTTI". `ies`, `commit` and `session` are too
-    (`cmake/UmbraModules.cmake:153`, each module's `EXCEPTIONS`), as ADR
-    0075 and `CLAUDE.md` say;
-  - line 660 and 674: true once finding 2 is fixed.
-- **`src/coordinator/run/README.md:123-124`:** say whether a joining
-  render node can be held silent (finding 3).
-- **`apps/umbra/commands/render.h:106-107`:** the dry-run line carries no
-  `schema`, and carries umbra's version and commit
-  (`apps/umbra/commands/run_plan.cc:118-127`).
-- **`include/umbra/render/backend/material/lambert.h:5-6` and
-  `src/render/backend/material/README.md:9-10`:** the GPU shades with the
-  Lambert BSDF too, not the CPU alone.
-- **`CLAUDE.md`**, "Every module" line: ADR 0069 is listed twice.
+Issue: #1516, for what the issues of the findings do not cover.
 
-No decision has changed in a way that needs a superseding ADR. Each item is
-an amendment note.
+`docs/architecture.md`. That it describes the devices of the ADR before the
+newest one stands since the review of commit `216d0f96` (its finding 6); the
+places that review named are corrected, and these are new:
+
+- `:276`, the table of the two execution strategies: "In a buffer of each
+  thread, small enough for its caches". ADR 0092 drops that
+  (`docs/adr/0092-...md:4`, and `:43` says the architecture no longer says
+  it).
+- `:414-418`, the drawing of level 1: the backend box lacks `guiding`.
+- `:828`: "and they share a frame". A run has one kind of device (ADR 0088).
+- `:922-952`, the messages of a run at level 2: add `kLearn`, `kSamples`,
+  `kField` and `kSmallImage`, which only §6 shows (`:2280-2286`).
+- §4: add a row for path guiding, which is on unless the stage says
+  otherwise.
+- `:3470-3475`, the users of the thread pool: add the training of Open PGL.
+- `:3506-3517`, the threads of a coordinator node: add the training thread.
+- `:3437-3438`, "Every render node renders every pass with that field": add
+  the case that ADR 0088 allows, a frame resumed with `--devices=none,...`,
+  whose later passes are unguided.
+- `:523`: name `provenance` with `metric` as a module of `contract` that
+  reaches a bridge.
+
+ADRs:
+
+- New ADRs as finding 3 proposes: the split of work as it is, superseding
+  0021 and 0078; path guiding; one kind of device per run, revising 0004.
+- 0044: supersede, or retitle; its title's decision is gone.
+- 0004 `:48`: "Without `--devices`, a render uses every device".
+- 0013 `:240`: "touched once per batch".
+- 0086 `:42-47`: the learning output's atomic, or change the code.
+- 0036 `:20-22`: names `include/umbra/delegate/session.h`, which is
+  `include/umbra/render/frontend/session/session.h`.
+- 0071's revision note still says "sweep", an option that ADR 0088 rejects.
+- Decisions changed by an issue number alone, with no ADR: 0017 and 0036
+  (#657), 0033, 0037 and 0074 (#1078), 0073 (#1275, #1403), 0074 (#1211,
+  #1287), 0085 (#1389). Each "Revised by #N" note is a decision. Fold each
+  into the ADR's text, or write the ADR.
+
+`CLAUDE.md`:
+
+- `:87`: "0014 ..., revised by 0088, by 0021". ADR 0088 does not revise 0014.
+- `:40`: 0069 is listed twice.
+- The "revised by" notes follow no rule: 0021 shows 0088 alone, of the ADRs that its
+  header names (0026, 0027, 0043, 0044, 0058, 0071 and 0088). `checks/claude_md.py` checks numbers and titles only.
+  Either the check reads the headers, or the index drops the notes.
+- ADR 0088 for `network/protocol` and `base/bridge`, which hold the learning
+  messages and the Open PGL bridge; ADR 0078 away from `device/gpu` and
+  `device/pipeline`.
+
+`.claude/skills/architecture-review/SKILL.md`:
+
+- "Physical realism comes before artistic controls. Non-physical controls
+  were dropped on purpose." ADR 0087 supersedes ADR 0010 and takes the
+  controls in.
+- Question 4 asks about "tying the protocol version to the major version".
+  ADR 0057 says the protocol has no version of its own, and ADR 0031 that a
+  cluster runs one build.
+- "the devices of remote render nodes": since ADR 0035 the coordinator node
+  has no devices, local or remote.
+
+Module READMEs: `src/contract/pass/README.md` does not list `learning.h`.
 
 ## 4. What is working well
 
-- **The layers.** Every module reaches only its group and the groups under
-  it. `network` and `coordinator` include nothing of `render` or `device`.
-  Hydra is included only in `delegate` and `session`. No bridge holds
-  Hydra. Fixing finding 4 must not loosen these rules.
-- **The pass ledger and the product film.** A pass is in one of four places
-  at a time, and the ledger asserts it. A film folds into the second buffer
-  and swaps at its last chunk. So a render node lost mid-film loses nothing
-  folded, and a checkpoint copies only folded passes. With honest render
-  nodes, no path counts a pass twice or loses one.
-- **No protocol version.** The greeting carries the build, and the
-  handshake compares version and commit. The one-way doors are few and
-  named in *Formats that outlive a build*: the greeting's layout and the
-  mDNS service type.
-- **The hot path.** The CPU's stages are `[[clang::nonblocking]]` under
-  `-Wfunction-effects`, and the escape hatches are few and documented.
-  Each CPU device builds its spectral tables, sampler cache and path
-  buffers on its own arena.
-- **The render node's lock orders.** The concurrency audit found no pair of
-  locks taken in both orders. `ZoneFeed` releases its lock before it calls
-  back into the feeds.
-- **Exceptions and RTTI** stay in the bridges and the four modules
-  `CLAUDE.md` names. No `try`, `catch`, `dynamic_cast` or `typeid` exists
-  elsewhere.
+- **The module graph.** `forge/modules.py` checks the group order, the
+  modules kept apart and the test-only code, and a subagent's pass over
+  every include found no dependency that runs the wrong way: nothing of `device` reaches
+  the render frontend or `network`, and nothing of `network` or `coordinator`
+  reaches `render` or `device`. The bridges include `base` alone.
+- **The hot path is checked, not promised.** `RenderImageTile` is
+  `[[clang::nonblocking]]` (`src/device/cpu/render.cc:90`), the build has
+  `-Wfunction-effects`, and the one place that silences it is `Abort`
+  (`include/umbra/base/core/safety.h:223`).
+- **The fold cannot count a pass twice.** The double buffer of
+  `ProductFilm`, the film grant and the ledger's four places make the loss of
+  a render node at any moment a return of passes and nothing else. Close,
+  silence, a malformed message and `kBye` all end in the same path.
+- **The receive is resumable.** `Connection::Receive` keeps a partial message
+  for the next call (`src/network/transport/connection.cc:23-27`), so the
+  coordinator node's one receiving thread never waits on a slow render node,
+  and each send has a thread of its own.
+- **Wire decoding.** Counts are bounded by the bytes left, enums are
+  range-checked, each kind has a payload limit, and fields are written one by
+  one.
+- **One build per cluster** (ADR 0031, 0057). The handshake compares builds,
+  so the protocol carries no compatibility code. The cost is that a cluster
+  upgrades all at once; penumbra's one image for both programs pays it.
+- **A frame is one object.** `FrameInProgress` owns what a frame holds, and
+  the count of commits decides when the host copies go
+  (`src/render/frontend/session/frames_in_progress.h:22-55`).
+- **Checkpoints.** The copy is made between two folds on the receiving
+  thread, and a thread of its own writes it
+  (`src/coordinator/run/checkpoints.h`).
+- **The documents.** Every backticked path of `docs/architecture.md`, every
+  owner path of `GLOSSARY.md`, every message kind and every number checked
+  matches the code (a subagent's account, sampled by this review).
+
+The path of one frame, with the ADR that governs each step:
+
+1. Hydra syncs the prims into host copies, and the commit builds a change set
+   of views into them (ADR 0012, 0013; `Session::StartFrame`,
+   `include/umbra/render/frontend/session/session.h:368`).
+2. Each device copies what changed into its own memory, on its own thread
+   (ADR 0013; `frames_in_progress.cc:333`). The last one frees the host
+   copies. A device with no room sits out (ADR 0036).
+3. In a guided frame, the forked render node traces the learning rounds and
+   the coordinator node trains the field (ADR 0088; finding 4).
+4. The render node asks for zones, and the coordinator node's ledger hands
+   them out, sized by the render node's rate and T (ADR 0088, 0040, 0035;
+   `frame_passes.cc:344-347`).
+5. A CPU thread takes an image tile through its passes in steps of 16; a GPU
+   takes 256 image tiles at once (ADR 0088, 0071, 0092, 0003, 0086;
+   `src/device/cpu/zone_render.cc`, `src/device/gpu/zone_steps.cc:137-140`).
+6. When a film falls due, each device hands its film over and starts from
+   zero, and the render node merges the films in the devices' order
+   (ADR 0058, 0013; `include/umbra/contract/film/host_film.h:36-55`).
+7. The render node says `kFilmReady`, is granted, and sends the header and
+   the chunks between its small messages (ADR 0037, 0040;
+   `src/network/service/frame_feeds.cc:575-592`).
+8. The coordinator node folds each chunk into the second buffer, swaps at the
+   last, and marks the passes folded (ADR 0058, 0043;
+   `include/umbra/contract/film/product_film.h:31-50`).
+9. The `write` thread denoises and writes the images while the next frame
+   renders (ADR 0030, 0039, 0052, 0090; `src/coordinator/run/frame_write.cc:277`).
+
+With a checkpoint (ADR 0026, 0090): every 15 minutes the receiving thread
+copies each product film and its passes, and the `checkpoint` thread writes
+the file (`src/coordinator/run/checkpoints.cc:83-103`). A resume makes that
+film the current buffer and hands out the passes it lacks; a guided frame
+learns again. With remote render nodes the path is the same one, since ADR
+0037 leaves no other: a lost render node's held passes go back, and the film
+that was arriving is dropped with the second buffer.
+
+On question 4: no remote device exists any more. The coordinator node sees
+render nodes, never devices (ADR 0035), and a local and a remote render node
+differ in nothing but the learning phase (finding 4). What is hard to
+reverse is what ADR 0057 names: the layout of the greeting and the mDNS
+service type are one-way, since an old build must still be able to refuse a
+new one.
 
 ## 5. Open questions
 
-- **ADR 0077, decision 5,** says "The rules of silence do not change" for a
-  joining render node that now beats. Was a joining render node meant to
-  stay free of the silence rule, as the code has it (finding 3)?
-- **The render settings chosen by name** live in the OpenUSD bridge
-  (`SettingsPathNamed`, `src/base/bridge/usd/render_settings.cc:310-330`),
-  added by 48f1c3c4. Both processes need it, which suits a bridge. But the
-  choice of a render, and its error, is umbra's policy, which ADR 0017
-  keeps out of a bridge. Is that intended?
-  Bridges that hold umbra's decisions stand since the review of commit
-  `ba9d576c` (its finding 16), and before it since that of `8bf805a`.
-- **Adaptive sampling (ADR 0044)** makes the coordinator node wait until
-  every pass before a decision point has folded. With a film interval of
-  up to 60 s (ADR 0040), every render node may wait up to T at each
-  decision point. How does the next product, or the next frame, fill that
-  wait? The ADR does not say, and the code has not started.
-- **The coordinator node's memory.** It reserves two buffers of each
-  product's largest frame for the whole run. Deep pixels (ADR 0051) and
-  cryptomatte (#574) multiply a film's floats. Is a run of many products
-  with deep output expected to fit one coordinator node's memory?
+- Is a learning phase without the forked render node wanted (finding 4)? A
+  farm whose coordinator nodes render nothing gets no path guiding today.
+- Does a product's tail between NUMA nodes of one machine justify `Takers`
+  (finding 11)? No measurement since ADR 0088 was found.
+- How large is a guiding field for a production scene, and for how long are
+  the fields of all four rounds kept on a render node? A subagent reports
+  that each round's field stays for the whole frame.
+- What does the coordinator node do with a render node that stays in the run
+  and renders nothing (findings 1 and 9)? No code that acts on it was found.
+- Is the fold of a NaN that a faulty render node sends meant to reach the
+  image? Counts are clamped; means are not checked.
+- The GPU backend (`wavefront.cu`, the module's ABI) and `apps/penumbra` were
+  not read. The claims about the hot path are about the CPU device.
+- Of 92 ADRs, 53 were read in their opening only. A contradiction inside the
+  body of one of those would not be found by this review.
 
 ## 6. The questions of the brief
 
-- **Module boundaries:** findings 4 and 8, *What is working well* (the
-  layers), the open question on the OpenUSD bridge.
-- **Documents against code:** findings 6 and 7, section 3.
-- **The render path and concurrency:** the frame goes from the commit
-  (ADR 0013, `FramesInProgress`), with N+1 synced while N renders (ADR
-  0036), to the devices' batches from one counter (ADRs 0021, 0071, 0078).
-  It then goes through the partial films every T (ADRs 0040, 0058) to the
-  fold into the product film and its write (ADRs 0043, 0052). With a
-  checkpoint, the coordinator node copies the folded buffer between two
-  folds, and writes on a thread of its own (ADR 0026). With remote render
-  nodes, blocks and partial films cross one TCP connection (ADRs 0035,
-  0037). The risks found: findings 1, 5 and 9. The devices read only their
-  own memory while rendering, but for the pass counter, which they share by
-  design.
-- **The distributed design:** a remote device is not one device to the
-  rest of umbra. The coordinator node sees render nodes, sizes each one's
-  blocks by its rate (ADR 0040), and leaves its devices to the render node
-  (ADR 0078). A render node that fails or leaves returns what it holds; one
-  that joins mid-frame is announced the frame. Findings 1 to 3 are where
-  this falls short. The protocol has no version tied to the major (ADRs
-  0031, 0057). The decisions hard to reverse are the greeting's layout and
-  the mDNS service type.
-- **Growth:** finding 5 grows with devices and film size. Finding 4 grows
-  with the GPU module. The open questions on adaptive sampling and on the
-  coordinator node's memory.
-- **Simplification:** finding 8. `SilenceWatch` has one user until the
-  coordinator node uses it too.
+- **Module boundaries:** findings 10, 11 and 15, and *What is working well*
+  (the module graph). No bridge was found to hold umbra's logic beyond the
+  choices it pins, such as the codec of a movie; that part rests on a
+  subagent's account.
+- **Documents against code:** finding 3 and section 3.
+- **The render path and concurrency:** the path of a frame in section 4, and
+  findings 1, 6, 7, 8, 9 and 14.
+- **The distributed design:** findings 1, 2, 4 and 13, and the note on
+  question 4 in section 4.
+- **Growth:** findings 2 and 5.
+- **Simplification:** findings 11 and 12.
