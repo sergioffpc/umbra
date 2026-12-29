@@ -94,15 +94,25 @@
 //    the axis.
 //
 // The pair comes from a formula of Duff et al. It needs no square root, and
-// holds for every axis. For an axis (x, y, z), let s be 1 or −1, with the sign
-// of z:
+// holds for every axis. For an axis (x, y, z), let s be 1 when z is 0 or more,
+// and −1 when z is less than 0:
 //
 //   f      = −1 / (s + z)
 //   across = (1 + s·x²·f,  s·x·y·f,  −s·x)
 //   along  = (x·y·f,  s + y²·f,  −y)
 //
-// Since s has the sign of z, s + z is at least 1 in size, never near 0. So the
-// division is safe.
+// Since s has the sign of z, or is 1 when z is 0, s + z is at least 1 in size,
+// never near 0. So the division is safe.
+//
+// A float has two zeros, +0 and −0, which compare equal. Duff et al. take s
+// from the sign bit of z, so a −0 gives s = −1, and a different pair from the
+// one that +0 gives. The two pairs differ by a turn about the axis, whose angle
+// depends on x and y: half a turn for the axis (−1, 0, ±0). Both pairs are
+// right. But a CPU and a GPU that compute the same normal in a different order
+// of operations may end with different zeros. The same random numbers would
+// then send a bounce off a face whose normal has z = 0 and x other than 0, such
+// as a wall that faces along x, in two different directions on the two devices.
+// So both zeros give s = 1 here.
 //
 // The file is single-source (include/umbra/base/core/single_source.h), and
 // never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md). A
@@ -121,7 +131,6 @@
 #include <Imath/ImathMath.h>
 #include <Imath/ImathVec.h>
 
-#include <cmath>
 #include <limits>
 
 #include "umbra/base/core/safety.h"
@@ -342,7 +351,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr T Cosine(const Left<Space, T>& left,
 template <typename Space>
 UMBRA_HOST_DEVICE [[nodiscard]] inline Directionf<Space> AboutAxis(
     const Vectorf<Space>& axis, const Vectorf<Space>& local) UMBRA_NONBLOCKING {
-  const float sign = std::copysign(1.0F, axis.z());
+  // −0 counts as +0, as the file's description says.
+  const float sign = axis.z() >= 0.0F ? 1.0F : -1.0F;
   const float inverse = -1.0F / (sign + axis.z());
   const float shared = axis.x() * axis.y() * inverse;
   const Vectorf<Space> across(1.0F + (sign * axis.x() * axis.x() * inverse),

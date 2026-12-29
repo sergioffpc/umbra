@@ -1143,9 +1143,10 @@ TEST(GpuBounceTest, NeverMeetsTheSurfaceItLeavesEvenAtAGrazingAngle) {
 // different number of records.
 constexpr base::quantity::Fraction kSampleAgreement(0.001F);
 
-// The share by which the light of the devices' light samples may differ. A
-// few samples of paths that go elsewhere on one device carry much light.
-constexpr double kSampleLightAgreement = 0.05;
+// The share by which the light of the devices' light samples may differ. The
+// devices trace the same paths but for a few, and on this scene their light
+// differs by about 5·10⁻⁶, from float rounding. The share leaves 20 times that.
+constexpr double kSampleLightAgreement = 1e-4;
 
 // The GPU keeps the light samples that the CPU keeps of a learning phase:
 // both trace the same paths, but for a few. So their counts agree within
