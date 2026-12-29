@@ -1011,14 +1011,151 @@ render::backend::guiding::FieldArrays FieldOf(pipeline::Device& cpu) {
   return TrainedOn(samples);
 }
 
-// The share by which the devices' counts of light samples may differ. A path
-// whose ray grazes an edge, or leaves a surface so close to it that one
-// device meets that surface again, keeps a different number of records.
-constexpr base::quantity::Fraction kSampleAgreement(0.01F);
+// The ground of Scene alone, lit by its sphere light, and seen by a camera
+// 5 cm above it and 8 m from its middle, whose rays meet it at grazing angles.
+// The ground is two triangles that make a square 20 m wide at y = 0. A GPU's
+// test of a ray against them rounds by their size, which their numbers along
+// y do not show (include/umbra/base/math/reach.h). The views of its change
+// set point into it, which must outlive the change set.
+class GroundScene {
+ public:
+  GroundScene() {
+    keys_ = {kGroundPoints};
+    ground_at_ = {Translation<base::math::Object>(0.0, 0.0, 0.0)};
+    ground_instances_ = {
+        contract::prim::Instance{.to_world = ground_at_, .primvars = {}}};
+    sphere_at_ = {Translation<base::math::Light>(0.0, 3.0, 0.0)};
+    sphere_instances_ = {
+        contract::prim::LightInstance{.to_world = sphere_at_, .primvars = {}}};
+    camera_at_ = {Translation<base::math::Camera>(0.0, 0.05, 8.0)};
+  }
 
-// The share by which the light of the devices' light samples may differ. A
-// few samples of paths that go elsewhere on one device carry much light.
-constexpr double kSampleLightAgreement = 0.05;
+  // The change set that adds the ground, the light and the camera.
+  [[nodiscard]] contract::prim::ChangeSet Changes() {
+    contract::prim::Prototype ground;
+    ground.id = contract::prim::PrototypeId{0};
+    ground.path = "/ground";
+    ground.points = keys_;
+    ground.triangles = kGroundTriangles;
+    ground.materials = kGroundMaterials;
+    ground.instances = ground_instances_;
+    prototypes_ = {ground};
+    contract::prim::Light sphere;
+    sphere.id = contract::prim::LightId{0};
+    sphere.path = "/sphere";
+    sphere.shape = contract::prim::Light::Sphere{.radius = Meters(0.4)};
+    sphere.instances = sphere_instances_;
+    sphere.color = kSphereColor;
+    lights_ = {sphere};
+    contract::prim::Camera camera;
+    camera.path = "/camera";
+    camera.camera_to_world = camera_at_;
+    camera.focal_length = Meters(35.0);
+    camera.aperture = {Meters(36.0), Meters(24.0)};
+    camera.clipping_range = {Meters(0.01), Meters(1000.0)};
+    cameras_ = {camera};
+    contract::prim::ChangeSet changes;
+    changes.ids.prototypes =
+        contract::prim::IdCount<contract::prim::PrototypeId>(1);
+    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(1);
+    changes.ids.materials =
+        contract::prim::IdCount<contract::prim::MaterialId>(2);
+    changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+    changes.prototypes.added = prototypes_;
+    changes.lights.added = lights_;
+    changes.materials.added = kMaterials;
+    changes.cameras.added = cameras_;
+    return changes;
+  }
+
+ private:
+  // The ground's one motion sample of points.
+  std::vector<std::span<const Float3>> keys_;
+  // Where the ground, the light and the camera stand.
+  std::vector<base::math::Transformd<base::math::Object, base::math::World>>
+      ground_at_;
+  std::vector<base::math::Transformd<base::math::Light, base::math::World>>
+      sphere_at_;
+  std::vector<base::math::Transformd<base::math::Camera, base::math::World>>
+      camera_at_;
+  // The instances of the ground and of the light.
+  std::vector<contract::prim::Instance> ground_instances_;
+  std::vector<contract::prim::LightInstance> sphere_instances_;
+  // The prims that the change set adds, kept for its views.
+  std::vector<contract::prim::Prototype> prototypes_;
+  std::vector<contract::prim::Light> lights_;
+  std::vector<contract::prim::Camera> cameras_;
+};
+
+// The passes of the learning phase of the bounce test. A bounce off the
+// ground leaves it within 3 degrees of grazing about once in 450, so there
+// are many passes.
+constexpr contract::film::PassBatch kBouncePasses{
+    .first = contract::pass::kLearningFirstPass,
+    .end = contract::pass::kLearningFirstPass + base::quantity::PassCount(32),
+};
+
+// The share of a bounce's direction that points away from the ground, below
+// which the bounce grazes the ground: the sine of 3 degrees.
+constexpr base::quantity::Fraction kGrazing(0.05F);
+
+// How many of the bounces of kBouncePasses graze the ground, at least.
+constexpr std::size_t kGrazingBounces = 100;
+
+// The distance below which the ray of a bounce off the ground of GroundScene
+// meets the ground it left. Nothing else lies within it.
+constexpr base::quantity::Meters<float> kSelfHit(0.01F);
+
+// Whether `sample`, of a bounce off the ground of GroundScene, grazes it: it
+// leaves within kGrazing of it.
+bool IsGrazing(const contract::pass::LightSample& sample) {
+  const base::math::Vectorf<base::math::World> unit =
+      base::math::Normalized(sample.direction).direction.AsVector();
+  return std::fabs(unit.y()) < kGrazing.Value();
+}
+
+// Whether the ray of `sample` met the surface it left: it went less than
+// kSelfHit.
+bool IsSelfHit(const contract::pass::LightSample& sample) {
+  return sample.distance < kSelfHit;
+}
+
+// A ray that bounces off a surface never meets that surface again, on either
+// device, even when it leaves at a grazing angle. The ground of GroundScene
+// is alone, so a bounce's ray meets nothing, the light, or the ground it
+// left. A light sample says how far its ray went, and none went less than
+// kSelfHit.
+TEST(GpuBounceTest, NeverMeetsTheSurfaceItLeavesEvenAtAGrazingAngle) {
+  auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
+  ASSERT_TRUE(module.has_value()) << module.error().message();
+  const std::unique_ptr<pipeline::Device> gpu = UsableGpu(*module);
+  if (gpu == nullptr) {
+    GTEST_SKIP() << "no usable GPU";
+  }
+  GroundScene scene;
+  const contract::prim::ChangeSet changes = scene.Changes();
+  const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
+  ASSERT_TRUE(gpu->Commit(changes).has_value());
+
+  for (pipeline::Device* const device :
+       {static_cast<pipeline::Device*>(cpu.get()), gpu.get()}) {
+    const auto samples =
+        device->Learn(SmallImage(kSmallSide, {}), kBouncePasses, {});
+    ASSERT_TRUE(samples.has_value()) << samples.error().message();
+    EXPECT_GE(std::ranges::count_if(*samples, IsGrazing), kGrazingBounces);
+    EXPECT_EQ(std::ranges::count_if(*samples, IsSelfHit), 0);
+  }
+}
+
+// The share by which the devices' counts of light samples may differ. A path
+// whose ray grazes an edge, where the devices round differently, keeps a
+// different number of records.
+constexpr base::quantity::Fraction kSampleAgreement(0.001F);
+
+// The share by which the light of the devices' light samples may differ. The
+// devices trace the same paths but for a few, and on this scene their light
+// differs by about 5·10⁻⁶, from float rounding. The share leaves 20 times that.
+constexpr double kSampleLightAgreement = 1e-4;
 
 // The GPU keeps the light samples that the CPU keeps of a learning phase:
 // both trace the same paths, but for a few. So their counts agree within

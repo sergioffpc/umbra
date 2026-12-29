@@ -21,6 +21,7 @@
 //   normalization may give.
 // - AboutAxis turns +Z to the axis. It keeps the length of what it turns, and
 //   its angle to the axis.
+// - AboutAxis turns alike about an axis whose z is +0 or −0.
 // - The checked construction aborts on a vector not of unit length in a
 //   debug build. It checks nothing in Release.
 
@@ -190,6 +191,19 @@ TEST(DirectionTest, TurnsZToAnAxis) {
     EXPECT_TRUE(IsUnitLength(turned));
     EXPECT_NEAR(Dot(up.AsVector(), axis), 1.0F, 1e-6F);
     EXPECT_NEAR(Dot(turned.AsVector(), axis), local.z(), 1e-6F);
+  }
+}
+
+// An axis whose z is zero turns a vector to the same place whichever the sign
+// of that zero. The axis is the normal of a cube's −x face, (−1, 0, ±0). By
+// hand, with s = 1: f = −1 / (1 + 0) = −1, and across = (1 + 1·1·(−1), 0,
+// −1·(−1)) = (0, 0, 1). So the local +X turns to (0, 0, 1), from either zero.
+TEST(DirectionTest, TurnsAboutAnAxisAlikeForEitherSignOfAZeroZ) {
+  for (const float zero : {0.0F, -0.0F}) {
+    const Directionf<World> turned =
+        AboutAxis(Vectorf<World>(-1.0F, 0.0F, zero), {1.0F, 0.0F, 0.0F});
+    EXPECT_EQ(turned.AsVector(), Vectorf<World>(0.0F, 0.0F, 1.0F))
+        << "z = " << (std::signbit(zero) ? "-0" : "+0");
   }
 }
 

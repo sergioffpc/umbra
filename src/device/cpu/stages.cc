@@ -254,13 +254,15 @@ render::backend::integrator::SurfaceMet SurfaceMetOf(const RenderState& state,
                                                      const Ray& ray,
                                                      const Hit& hit)
     [[clang::nonblocking]] {
+  const base::math::Directionf<base::math::World> direction = DirectionOf(ray);
   return {
       .origin = ray.origin,
-      .direction = DirectionOf(ray),
+      .direction = direction,
       .time = ray.time,
       .parameter = hit.parameter,
-      .normal = hit.normal,
-      .placement = PlacementOf(state.held, hit).reach,
+      .surface = render::backend::integrator::SurfacePointAlong(
+          ray.origin, direction, hit.parameter, hit.normal,
+          PlacementOf(state.held, hit).reach),
       .base_color = BaseColorOf(state.held, hit),
   };
 }

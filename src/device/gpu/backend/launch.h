@@ -105,13 +105,9 @@ struct LaunchParams {
   // camera ray that meets a light's shape takes it as its albedo.
   CUdeviceptr light_colors = 0;
   // The materials of each prototype, by prototype id, a PrototypeMaterials
-  // each. A hit on a prototype finds its base color through them.
+  // each, and their count. A hit on a prototype finds its base color through
+  // them.
   CUdeviceptr prototype_materials = 0;
-  // The box of each prototype's points in object space, by prototype id, a
-  // base::math::Boxf<base::math::Object> each. It gives the reach of a point
-  // that a ray meets, which says how far off the surface the next ray starts
-  // (include/umbra/base/math/reach.h).
-  CUdeviceptr prototype_boxes = 0;
   std::uint32_t prototype_count = 0;
   // The base color of each material, by material id, a base::colorimetry::Color
   // each (include/umbra/render/backend/material/base_color.h).

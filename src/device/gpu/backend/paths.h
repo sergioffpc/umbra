@@ -171,7 +171,6 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/ray.h"
-#include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/shutter_time.h"
@@ -252,12 +251,9 @@ struct PathHit {
   std::uint32_t element = 0;
   // The t of the hit along the ray.
   base::math::RayParameter<float> parameter{0.0F};
-  // The geometric normal at the hit, facing the ray.
-  base::math::Normalf<base::math::World> normal;
-  // The size of the numbers that place the instance's surface. It says how
-  // far the next ray starts off the surface
-  // (include/umbra/base/math/reach.h).
-  base::math::Reach reach;
+  // The point met, the geometric normal there, facing the ray, and where the
+  // rays that leave the point start (include/umbra/base/math/reach.h).
+  render::backend::integrator::SurfacePoint surface;
 };
 
 // The light that a point on a light sends to the camera by way of a surface.

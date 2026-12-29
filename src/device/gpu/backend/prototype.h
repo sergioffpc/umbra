@@ -33,7 +33,6 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
@@ -70,10 +69,6 @@ struct GpuPrototype {
   // The count of motion keys of the points, equally spaced over the
   // shutter. It is 1 when the prototype does not deform.
   std::uint32_t motion_keys = 0;
-  // The box around the points of every motion key, in object space. When a ray
-  // meets an instance, the box gives the reach of the point: how far off the
-  // surface the next ray starts (include/umbra/base/math/reach.h).
-  base::math::Boxf<base::math::Object> bounds;
   // Three point indices per triangle.
   base::bridge::cuda::DeviceBuffer triangles;
   std::uint32_t triangle_count = 0;
