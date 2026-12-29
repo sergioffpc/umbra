@@ -111,8 +111,15 @@
 // tiles at the same moment, A would be done after 4 s, and B after 32 s. A
 // would stand still for 28 s. With zones for T = 4 s, A gets 32 image tiles and
 // B gets 4, and both take 4 s. Near the end, each zone holds only a share of
-// what is left. So the wait at the end of a frame stays within about T, as far
-// as the rate is right.
+// what is left, by the render node's rate among those that have committed the
+// frame with a device that fits. So the wait at the end of a frame stays within
+// about T, as far as the rate is right.
+//
+// The rates are all that tells the render nodes apart. A render node that is
+// free and asks gets a zone of one image tile at least, and the last image
+// tile of the frame goes to whichever asks for it. When that is the slow one,
+// the frame waits for that one image tile: B renders it in 1 s, and A in an
+// eighth of a second.
 //
 // Folding. The product film holds the mean of every pass folded, whatever the
 // order in which the films come, up to float rounding. A pass computes the same

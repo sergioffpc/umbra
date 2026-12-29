@@ -244,7 +244,7 @@ class FramePasses {
   // The next zone of `product_frame`'s product for `member`, with every pass
   // left of its image tiles, on CPU devices and on GPUs alike. The zone holds
   // the passes of image tiles of ZoneWork, at least one image tile. Empty when
-  // no pass is left, or when ZoneWork gives none.
+  // no pass is left.
   [[nodiscard]] contract::pass::TakenZone TakeZone(
       const Member& member, ProductFrameState& product_frame);
 
@@ -269,24 +269,27 @@ class FramePasses {
   // the share, as factoring does (include/umbra/contract/pass/zone_size.h),
   // leaves a render node that guessed too low the time to catch up.
   //
-  // A render node whose share is less than one image tile gets none, unless
-  // it is the fastest: the faster ones render the last image tiles. Its
-  // request waits, and ZoneWork gives nothing. A render node without a rate
-  // gets the image tiles of the product's first zone
+  // The coordinator node hands a zone to every render node that asks while
+  // passes are left. A render node whose share is less than one image tile
+  // gets one image tile, the last image tile of the product included. The
+  // slower render node takes less through its rate alone. A render node
+  // without a rate gets the image tiles of the product's first zone
   // (ProductFrameState::first_zone).
-  [[nodiscard]] std::optional<base::quantity::ImageTilePassTotal> ZoneWork(
+  [[nodiscard]] base::quantity::ImageTilePassTotal ZoneWork(
       const Member& member, const ProductFrameState& product_frame,
       base::quantity::PassCount passes) const;
 
   // The render nodes other than `member` that render the frame, and their
-  // rates on `product`, in passes of the whole image per second.
+  // rates on `product`, in passes of the whole image per second. A render node
+  // renders the frame once it has committed it with a device that fits
+  // (Member::HasFitDevice). One that is still committing, or whose devices all
+  // sit the frame out, takes no pass of it, so it has no share.
   struct OtherRates {
     // The render nodes, and those of them with a rate.
     base::quantity::RenderNodeCount count;
     base::quantity::RenderNodeCount rated;
-    // Their rates added up, and the largest.
+    // Their rates added up.
     double together = 0.0;
-    double fastest = 0.0;
   };
   [[nodiscard]] OtherRates OtherRatesOf(
       const Member& member, base::quantity::ProductIndex product) const;
