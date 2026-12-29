@@ -332,19 +332,11 @@ contract::pass::TakenZone FramePasses::TakeZone(
   if (passes == base::quantity::PassCount()) {
     return {};
   }
-  const std::optional<base::quantity::ImageTilePassTotal> work =
-      ZoneWork(member, product_frame, passes);
-  if (!work.has_value()) {
-    UMBRA_LOG_DEBUG(kCluster,
-                    "assign: {}, product {}: less than an image tile is its "
-                    "share, which a faster render node takes",
-                    member.Name(), product_frame.figures.product);
-    return {};
-  }
-  return product_frame.ledger->TakeZone(member.figures.number, *work);
+  return product_frame.ledger->TakeZone(
+      member.figures.number, ZoneWork(member, product_frame, passes));
 }
 
-std::optional<base::quantity::ImageTilePassTotal> FramePasses::ZoneWork(
+base::quantity::ImageTilePassTotal FramePasses::ZoneWork(
     const Member& member, const ProductFrameState& product_frame,
     base::quantity::PassCount passes) const {
   const base::quantity::ProductIndex product = product_frame.figures.product;
@@ -364,10 +356,6 @@ std::optional<base::quantity::ImageTilePassTotal> FramePasses::ZoneWork(
         others.rated == others.count
             ? left * rate / (2.0 * (rate + others.together))
             : left / (2.0 * static_cast<double>(others.count.Value() + 1));
-    if (others.rated == others.count && rate < others.fastest &&
-        share < static_cast<double>(passes.Value())) {
-      return std::nullopt;
-    }
     work = std::min(work, share);
   }
   // A share that ends within a thousandth above a whole number rounds down,
@@ -382,7 +370,7 @@ FramePasses::OtherRates FramePasses::OtherRatesOf(
     const Member& member, base::quantity::ProductIndex product) const {
   OtherRates others;
   for (const Member* const other : members_->accepted()) {
-    if (other == &member || !other->IsLive() || other->fit == 0U) {
+    if (other == &member || !other->IsLive() || !other->HasFitDevice()) {
       continue;
     }
     others.count += base::quantity::RenderNodeCount(1);
@@ -390,7 +378,6 @@ FramePasses::OtherRates FramePasses::OtherRatesOf(
     if (found != pace_->rates.end()) {
       others.rated += base::quantity::RenderNodeCount(1);
       others.together += found->second;
-      others.fastest = std::max(others.fastest, found->second);
     }
   }
   return others;

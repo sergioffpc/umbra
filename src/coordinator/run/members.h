@@ -166,6 +166,10 @@ struct Member {
 
   // Whether the render node renders: it is accepted, and not gone.
   [[nodiscard]] bool IsLive() const { return state == State::kAccepted; }
+  // Whether the render node has committed the current frame with a device
+  // that fits it. Until its commit comes, and when every device sits the
+  // frame out, it renders no pass of the frame.
+  [[nodiscard]] bool HasFitDevice() const { return fit.value_or(0U) > 0U; }
 };
 
 // Logs that `member`, accepted, leaves the run as `bye` says. Warns when it

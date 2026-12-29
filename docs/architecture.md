@@ -286,9 +286,11 @@ coordinator node hands each render node zones of a product's image tiles
   pass left of them. The zone holds the image tiles that the render node
   renders in its film interval T, by its rate. Near the end of the product, it
   holds at most half of the render node's share of what is left, as for
-  factoring, and a render node whose share is less than one image tile gets
-  none unless it is the fastest. The first zone, before the rate is known,
-  holds 64 image tiles on CPU devices and 256 on GPUs.
+  factoring. The share counts the render nodes that have committed the frame
+  with a device that fits. A render node that asks gets one image tile at
+  least, the last one of the product included, however slow it is. The first
+  zone, before the rate is known, holds 64 image tiles on CPU devices and 256
+  on GPUs.
 - The devices of the render node take smaller zones from the zones that it
   holds, by the same rule, by their own speed. A GPU takes at most 256 image
   tiles at a time, so that 16 passes of its zone fill one wave.

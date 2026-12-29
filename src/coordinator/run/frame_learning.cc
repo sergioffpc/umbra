@@ -251,7 +251,7 @@ void FrameLearning::Committed(Member& member, Members& members) {
       name_, "passes",
       std::uint64_t{contract::pass::kLearningRounds.Value()} *
           PassesOfRound().Value());
-  if (member.fit.value_or(0) == 0) {
+  if (!member.HasFitDevice()) {
     Fail(Error(ErrorCode::kResourceExhausted,
                std::format("no device of {}, which learns the field, has room "
                            "for the frame",

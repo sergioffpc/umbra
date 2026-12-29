@@ -23,12 +23,15 @@
 // the passes of each partial film and moves the clock itself, so it knows the
 // size of every zone in advance.
 //
-// Two more rules size a zone:
+// Three more rules size a zone:
 //
 // 1. A render node with no rate yet gets 64 image tiles in a run on CPU
 //    devices, and 256 in a run on GPUs.
 // 2. A product frame starts from the rate of the same product at the frame
 //    before.
+// 3. Beside other render nodes that have committed the frame, a zone holds at
+//    most half of the render node's share of the passes left, by its rate
+//    among theirs. It still holds one image tile at least.
 //
 // Who gets which image tiles:
 //
@@ -442,9 +445,80 @@ TEST_F(ZonesTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 4U);
 }
 
+// A render node takes a share of a frame once it has committed the frame. The
+// image is 128 image tiles of 4 passes, 512 passes of image tiles, and T is
+// 1 s.
+//
+// Beside other render nodes, a zone holds at most half of the render node's
+// share of the L passes of image tiles left, with r its rate and R the rates
+// of the others added up (src/coordinator/run/frame_passes.h):
+//
+//   half of the share = L · r / (2 · (r + R))
+//
+// - At frame 0, each render node gets 64 image tiles. After 1 s, the fast one
+//   sends all 4 passes of its zone, 2 passes of the whole image, so 2 passes
+//   per second. The slow one sends 1 pass of its zone, half a pass of the
+//   whole image, so 0.5 passes per second. It then sends the 3 passes left of
+//   its zone. The clock stands still since its first film, so this film
+//   measures no rate, and the frame ends.
+// - At frame 1, the slow one commits and asks while the fast one is still
+//   committing. No other render node renders the frame yet, so the zone holds
+//   what the slow one renders in T: 0.5 × 128 = 64 passes of image tiles, so
+//   16 image tiles. Beside the fast one, half of its share is
+//   512 × 0.5 / 5 = 51.2 passes, which is 13 image tiles.
+// - The fast one commits, and each zone is then at most half of the render
+//   node's share. Of the 448 passes left, the fast one gets
+//   ⌈448 × 2 / 5⌉ = 180, so 45 image tiles. Of the 268 left, the slow one
+//   gets ⌈268 × 0.5 / 5⌉ = 27, so 6 image tiles.
+// - The fast one takes the image tiles left, zone by zone.
+TEST_F(ZonesTest, ARenderNodeTakesAShareOnceItHasCommittedTheFrame) {
+  constexpr std::uint32_t kImageTiles = 128;
+  const auto run =
+      RowRun(4, kImageTiles, contract::metric::DeviceKind::kCpu, 2);
+  ASSERT_NE(run, nullptr);
+  const auto fast = RowNode(*run, kImageTiles, "render-01");
+  const auto slow = RowNode(*run, kImageTiles, "render-02");
+
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{0, 64}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{64, 128}));
+  run->clock().Advance(std::chrono::milliseconds(1000));
+  fast->SendZonesFilm(0, TilePasses(0, 64, 0, 4), 4.0F);
+  slow->SendZonesFilm(0, TilePasses(64, 128, 0, 1), 1.0F);
+  slow->SendZonesFilm(0, TilePasses(64, 128, 1, 4), 3.0F);
+  EXPECT_TRUE(fast->NextZone().IsEmpty());
+  EXPECT_TRUE(slow->NextZone().IsEmpty());
+
+  // The slow render node has committed frame 1, and the fast one has not.
+  EXPECT_EQ(slow->AwaitFrame(), 1U);
+  EXPECT_EQ(TilesOf(slow->AskProduct(1)), (ImageTiles{0, 16}));
+  EXPECT_EQ(fast->AwaitFrame(), 1U);
+  EXPECT_EQ(TilesOf(fast->AskProduct(1)), (ImageTiles{16, 61}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(1)), (ImageTiles{61, 67}));
+
+  contract::film::ZonePasses fast_rest = TilePasses(16, 61, 0, 4);
+  for (std::uint32_t handed = 67; handed < kImageTiles;) {
+    const ImageTiles tiles = TilesOf(fast->AskProduct(1));
+    ASSERT_EQ(tiles.first, handed);
+    ASSERT_GT(tiles.second, handed);
+    fast_rest.Add(TilePasses(tiles.first, tiles.second, 0, 4));
+    handed = tiles.second;
+  }
+  fast->SendZonesFilm(1, fast_rest, 4.0F);
+  contract::film::ZonePasses slow_rest = TilePasses(0, 16, 0, 4);
+  slow_rest.Add(TilePasses(61, 67, 0, 4));
+  slow->SendZonesFilm(1, slow_rest, 4.0F);
+  EXPECT_TRUE(fast->NextZone().IsEmpty());
+  EXPECT_TRUE(slow->NextZone().IsEmpty());
+  EXPECT_EQ(fast->Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(slow->Next().kind, MessageKind::kEnd);
+  const auto figures = run->Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 4U);
+}
+
 // Two render nodes share the zones by their rates, the zones shrink towards
-// the end of the product, and the faster render node gets the last ones. The
-// image is 256 image tiles of 16 passes, and T is 1 s.
+// the end of the product, and a render node that asks gets a zone, the last
+// one included. The image is 256 image tiles of 16 passes, and T is 1 s.
 //
 // - Both start with 64 image tiles. After 1 s, the slow one sends 4 passes of
 //   its zone, 1 pass of the whole image, so 1 pass per second. Its next zone
@@ -458,11 +532,12 @@ TEST_F(ZonesTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
 //   tenth of L for the slow one, and four tenths for the fast one. Of the 1792
 //   passes left, the fast one gets ⌈716.8⌉ = 717, so 44 image tiles of 16
 //   passes. Of the 1088 left, the slow one gets ⌈108.8⌉, 6 image tiles.
-// - A render node whose share is less than one image tile, and that is not the
-//   fastest, gets none. Its request waits. Of 112 passes left, the slow one's
-//   share is 11.2 passes, less than 16, so the fast one renders the last 7
-//   image tiles. Its zones shrink to one image tile.
-TEST_F(ZonesTest, ZonesFollowTheRatesAndShrinkAndTheFastestEndsTheProduct) {
+// - A zone holds one image tile at least, whatever the share. Of 112 passes
+//   left, the slow one's share is 11.2 passes, less than the 16 of an image
+//   tile, and it gets one image tile at once. The slow one also gets the last
+//   image tile of the product, since it is the one that asks.
+TEST_F(ZonesTest,
+       ZonesFollowTheRatesAndShrinkAndAnyRenderNodeTakesTheLastImageTile) {
   constexpr std::uint32_t kImageTiles = 256;
   const auto run = RowRun(16, kImageTiles);
   ASSERT_NE(run, nullptr);
@@ -485,25 +560,28 @@ TEST_F(ZonesTest, ZonesFollowTheRatesAndShrinkAndTheFastestEndsTheProduct) {
   EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{237, 244}));
   EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{244, 245}));
   EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{245, 249}));
-  // The slow render node's share is less than one image tile: it waits.
-  slow->AskOnly(0);
-  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{249, 251}));
-  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{251, 253}));
+  // The slow render node's share is less than one image tile: it gets one.
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{249, 250}));
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{250, 252}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{252, 253}));
   EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{253, 254}));
   EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{254, 255}));
-  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{255, 256}));
+  // The last image tile goes to the slow render node, which asks for it.
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{255, 256}));
 
   // Every film folds, and the product ends.
   contract::film::ZonePasses fast_rest = TilePasses(144, 188, 0, 16);
-  for (const ImageTiles tiles : {ImageTiles{194, 218}, ImageTiles{221, 235},
-                                 ImageTiles{237, 244}, ImageTiles{245, 256}}) {
+  for (const ImageTiles tiles :
+       {ImageTiles{194, 218}, ImageTiles{221, 235}, ImageTiles{237, 244},
+        ImageTiles{245, 249}, ImageTiles{250, 252}, ImageTiles{253, 255}}) {
     fast_rest.Add(TilePasses(tiles.first, tiles.second, 0, 16));
   }
   fast->SendZonesFilm(0, fast_rest, 16.0F);
   contract::film::ZonePasses slow_rest = TilePasses(64, 128, 4, 16);
   for (const ImageTiles tiles :
        {ImageTiles{128, 144}, ImageTiles{188, 194}, ImageTiles{218, 221},
-        ImageTiles{235, 237}, ImageTiles{244, 245}}) {
+        ImageTiles{235, 237}, ImageTiles{244, 245}, ImageTiles{249, 250},
+        ImageTiles{252, 253}, ImageTiles{255, 256}}) {
     slow_rest.Add(TilePasses(tiles.first, tiles.second, 0, 16));
   }
   slow->SendZonesFilm(0, slow_rest, 16.0F);
