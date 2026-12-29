@@ -253,7 +253,9 @@ std::expected<checkpoint::RunStop, Error> Run::RenderOne(
     return std::unexpected(joined.error());
   }
   if (!ran.has_value()) {
-    return std::unexpected(ran.error());
+    // A frame that ends on an error keeps what it folded, as one that loses
+    // its last render node does.
+    return std::unexpected(Abandon(frame, *product_frames, ran.error()));
   }
   if (ran->end != FrameEnd::kRendered) {
     return Stopped(*ran, frame, *product_frames);
@@ -309,9 +311,7 @@ std::expected<void, Error> Run::WriteFromCheckpoint(
     pending_ = std::move(pending);
   }
   while (!writing_->IsDone()) {
-    if (auto heard = HearBetweenFrames(); !heard.has_value()) {
-      return heard;
-    }
+    HearBetweenFrames();
   }
   return JoinedAndReported(figures);
 }
@@ -331,17 +331,13 @@ checkpoint::RunStop Run::AskedBetweenFrames() {
   return asked;
 }
 
-std::expected<void, Error> Run::HearBetweenFrames() {
-  const auto event = members_->Next();
-  if (!event.has_value()) {
-    return std::unexpected(event.error());
+void Run::HearBetweenFrames() {
+  const MemberEvent event = members_->Next();
+  if (event.kind == MemberEvent::Kind::kLost) {
+    members_->Lose(*event.member, event.reason);
+  } else if (event.kind == MemberEvent::Kind::kMessage) {
+    KeepFigures(*event.member, event.received);
   }
-  if (event->kind == MemberEvent::Kind::kLost) {
-    members_->Lose(*event->member, event->reason);
-  } else if (event->kind == MemberEvent::Kind::kMessage) {
-    KeepFigures(*event->member, event->received);
-  }
-  return {};
 }
 
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error>
@@ -522,9 +518,7 @@ std::expected<void, Error> Run::AwaitLastFigures() {
     if (auto settled = SettleReport(Force::kNo); !settled.has_value()) {
       return settled;
     }
-    if (!HearBetweenFrames().has_value()) {
-      break;
-    }
+    HearBetweenFrames();
   }
   return SettleReport(Force::kYes);
 }

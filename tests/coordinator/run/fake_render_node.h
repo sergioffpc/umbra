@@ -901,6 +901,14 @@ class CoordinatorNodeRun {
     return figures_.get();
   }
 
+  // Makes the run's listener fail with an error whose message is "accept:
+  // invalid argument". No render node joins the run after that. Those that are
+  // connected stay.
+  void FailListener() {
+    network_.FailAccept(base::core::Error(base::core::ErrorCode::kUnavailable,
+                                          "accept: invalid argument"));
+  }
+
   // Waits at most `wait` for the run to end. Returns whether it ended.
   bool EndsWithin(std::chrono::milliseconds wait) {
     return figures_.wait_for(wait) == std::future_status::ready;

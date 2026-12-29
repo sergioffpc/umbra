@@ -1775,6 +1775,17 @@ the coordinator node waits for another render node to join:
 Waiting for a render node to join
 ```
 
+The coordinator node may become unable to take new connections, when the
+sockets that it listens on fail. It warns of it once, and goes on with the
+render nodes that are connected:
+
+```text
+No render node can join the run any more: the listener failed: <why>
+```
+
+Once the last of them is gone, the run writes the checkpoint of its frame and
+fails, with or without `--cluster`. Run it again to resume it.
+
 Ctrl-C or SIGTERM stops a render node that is rendering. The render node
 leaves the run cleanly:
 

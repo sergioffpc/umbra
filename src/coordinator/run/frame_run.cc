@@ -16,10 +16,13 @@
 //    a. every pass of every product is folded;
 //    b. a cancel is confirmed, or the run suspends and no render node is left
 //       in it;
-//    c. the render node that a run without a cluster counts on never comes.
+//    c. the render node that a run without a cluster counts on never comes;
+//    d. no render node is left, and none can join, since the listener has
+//       failed.
 // 3. Write the periodic checkpoint if it is due.
-// 4. Take the next event from the render nodes, and act on it. If that leaves a
-//    run without a cluster with no render node, end the frame.
+// 4. Take the next event from the render nodes, and act on it. If that leaves
+//    no render node in a run without a cluster, or in one whose listener has
+//    failed, end the frame.
 // 5. Fail if no device of any render node has room for the frame.
 
 #include "frame_run.h"
@@ -98,13 +101,12 @@ std::expected<std::optional<FrameEnd>, Error> FrameRun::Round() {
     return stopped;
   }
   AbandonIfTheAwaitedIsGone();
+  AbandonIfNoneCanJoin();
   if (abandoned_.has_value()) {
     return FrameEnd::kAbandoned;
   }
   CheckpointIfDue();
-  if (auto heard = Listen(); !heard.has_value()) {
-    return std::unexpected(heard.error());
-  }
+  Handle(members_->Next());
   if (abandoned_.has_value()) {
     return FrameEnd::kAbandoned;
   }
@@ -156,15 +158,6 @@ std::expected<void, Error> FrameRun::BeginRound() {
   }
   passes_.Advance();
   return passes_.StartFree();
-}
-
-std::expected<void, Error> FrameRun::Listen() {
-  const auto event = members_->Next();
-  if (!event.has_value()) {
-    return std::unexpected(event.error());
-  }
-  Handle(*event);
-  return {};
 }
 
 std::optional<FrameEnd> FrameRun::Stop() {
@@ -219,6 +212,21 @@ void FrameRun::AbandonIfTheAwaitedIsGone() {
     abandoned_ = Lost(
         "no render node is left to join the run: the one it started was "
         "lost");
+  }
+}
+
+void FrameRun::AbandonIfNoneCanJoin() {
+  if (abandoned_.has_value() || members_->HasLive()) {
+    return;
+  }
+  // The failure is read before the joining render nodes are counted: once the
+  // listener has failed, no connection comes after it.
+  const std::optional<Error> failure = members_->ListenerFailure();
+  if (failure.has_value() && !members_->HasJoining()) {
+    abandoned_ = Lost(std::format(
+        "no render node is left in the run, and none can join it: the "
+        "listener failed: {}",
+        failure->message()));
   }
 }
 
@@ -415,7 +423,10 @@ void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
         std::format("lost the last render node, {}: {}", member.Name(), why));
     return;
   }
-  UMBRA_LOG_INFO(kCluster, "Waiting for a render node to join");
+  AbandonIfNoneCanJoin();
+  if (!abandoned_.has_value()) {
+    UMBRA_LOG_INFO(kCluster, "Waiting for a render node to join");
+  }
 }
 
 }  // namespace umbra::coordinator::run

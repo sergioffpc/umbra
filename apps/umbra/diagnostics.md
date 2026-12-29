@@ -89,7 +89,8 @@ Path guiding adds three messages:
 - a warning that a frame renders unguided because its learning phase found no
   light;
 - the error that ends a run whose learning phase fails: `the learning phase of
-  frame N failed: <why>`.
+  frame N failed: <why>`. A run with checkpoints writes the frame's checkpoint
+  first, and the error ends with where it is.
 
 A phase that does not finish ends its line with what it had done, and why
 it ended: `failed.` on an error, `cancelled.` when the run is cancelled,

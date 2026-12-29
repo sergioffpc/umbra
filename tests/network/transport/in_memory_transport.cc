@@ -365,9 +365,17 @@ void InMemoryNetwork::SetRoom(base::quantity::Bytes room) {
   room_ = room;
 }
 
+void InMemoryNetwork::FailAccept(Error error) {
+  const std::scoped_lock lock(mutex_);
+  accept_failure_ = std::move(error);
+}
+
 std::expected<std::optional<Link>, Error> InMemoryNetwork::Accept(
     std::chrono::milliseconds /*timeout*/) {
   const std::scoped_lock lock(mutex_);
+  if (accept_failure_.has_value()) {
+    return std::unexpected(*accept_failure_);
+  }
   if (accepted_.empty()) {
     return std::nullopt;
   }
