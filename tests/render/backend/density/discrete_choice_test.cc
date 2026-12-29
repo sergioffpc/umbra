@@ -34,6 +34,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 
 namespace umbra::render::backend::density {
@@ -53,7 +54,8 @@ std::vector<float> ProbabilitiesOf(std::span<const float> cumulative) {
   std::vector<float> probabilities(cumulative.size() - 1, 0.0F);
   for (const float start : cumulative.first(cumulative.size() - 1)) {
     if (start < 1.0F) {
-      const Choice<Element> choice = Choose<Element>(cumulative, start);
+      const Choice<Element> choice =
+          Choose<Element>(cumulative, base::quantity::UniformNumber(start));
       probabilities.at(choice.index.Position()) = choice.probability.Value();
     }
   }
@@ -68,7 +70,8 @@ TEST(DiscreteChoiceTest, ProbabilitiesAddUpToOne) {
     std::vector<double> weights(elements);
     // Over twelve orders of magnitude.
     std::ranges::generate(weights, [&] {
-      return std::pow(10.0, (12.0 * static_cast<double>(uniforms.Next())) - 6);
+      return std::pow(
+          10.0, (12.0 * static_cast<double>(uniforms.Next().Value())) - 6);
     });
     double sum = 0.0;
     for (const float probability : ProbabilitiesOf(CumulativeOf(weights))) {
@@ -115,7 +118,8 @@ TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
       [&](const base::math::Point2f<base::math::UnitSquare>& uniform) {
         return integrator::testing::ChartPoint(
             static_cast<double>(
-                Choose<Element>(cumulative, uniform.x()).index.Value()) +
+                Choose<Element>(cumulative, base::math::UniformX(uniform))
+                    .index.Value()) +
                 static_cast<double>(uniform.y()),
             0.5);
       };
@@ -135,15 +139,20 @@ TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
 }
 
 // An element of weight 0 never comes out, not even at the ends of the range. 0
-// chooses the first element with a weight, and 1, which rounding may reach,
-// chooses the last one.
+// chooses the first element with a weight, and the largest uniform number,
+// the float just below 1, chooses the last one.
 TEST(DiscreteChoiceTest, NeverChoosesAnElementOfNoWeight) {
   const std::vector<float> cumulative =
       CumulativeOf(std::vector<double>{0.0, 0.0, 2.0, 0.0, 6.0, 0.0});
-  EXPECT_EQ(Choose<Element>(cumulative, 0.0F).index, ElementIndex(2));
-  EXPECT_EQ(Choose<Element>(cumulative, 0.25F).index, ElementIndex(4));
-  EXPECT_EQ(Choose<Element>(cumulative, 1.0F).index, ElementIndex(4));
-  EXPECT_FLOAT_EQ(Choose<Element>(cumulative, 1.0F).probability.Value(), 0.75F);
+  using base::quantity::UniformNumber;
+  constexpr UniformNumber kLargest = base::quantity::kLargestUniformNumber;
+  EXPECT_EQ(Choose<Element>(cumulative, UniformNumber(0.0F)).index,
+            ElementIndex(2));
+  EXPECT_EQ(Choose<Element>(cumulative, UniformNumber(0.25F)).index,
+            ElementIndex(4));
+  EXPECT_EQ(Choose<Element>(cumulative, kLargest).index, ElementIndex(4));
+  EXPECT_FLOAT_EQ(Choose<Element>(cumulative, kLargest).probability.Value(),
+                  0.75F);
 }
 
 // A set with no element, or whose weights are all 0, gives an empty table.

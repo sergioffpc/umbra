@@ -43,6 +43,7 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/hero_ratios.h"
 #include "umbra/render/backend/density/mis_weight.h"
@@ -159,8 +160,9 @@ __global__ void CallDensities(
 __global__ void CallGuidingField(
     const guiding::GuidingField* field,
     const base::math::Pointf<base::math::World>* point, float* out) {
-  const float uniform =
-      (static_cast<float>(threadIdx.x) + 0.5F) / static_cast<float>(blockDim.x);
+  const base::quantity::UniformNumber uniform(
+      (static_cast<float>(threadIdx.x) + 0.5F) /
+      static_cast<float>(blockDim.x));
   const std::optional<guiding::ChosenRegion> region =
       field->Choose(*point, uniform);
   if (!region.has_value()) {
@@ -168,7 +170,7 @@ __global__ void CallGuidingField(
     return;
   }
   const guiding::FieldSample drawn = region->Sample(
-      base::math::Point2f<base::math::UnitSquare>(uniform, 0.5F));
+      base::math::Point2f<base::math::UnitSquare>(uniform.Value(), 0.5F));
   out[threadIdx.x] =
       drawn.density.Value() +
       region
@@ -185,7 +187,7 @@ __global__ void CallSpectrum(const spectrum::SpectralTables* tables,
                              const base::colorimetry::Color* color,
                              float* out) {
   const spectrum::PathWavelengths wavelengths =
-      spectrum::SampleWavelengths(0.5F);
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.5F));
   const spectrum::SampledSpectrum reflected =
       spectrum::Uplift(*color, spectrum::SpectralKind::kReflectance,
                        wavelengths, *tables) *

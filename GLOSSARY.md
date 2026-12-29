@@ -1324,10 +1324,9 @@ weighted by how well its strategy suits it.
 _Owner:_ `include/umbra/render/backend/density/mis_weight.h`
 
 **Inversion**:
-Inversion turns a uniform number into an uneven choice. A uniform number is a
-random number from 0 to 1, where every part of the range is as likely as any
-other of its size. Inversion lays the choices end to end over that range, each
-as wide as its probability, and takes the one where the number falls.
+Inversion turns a uniform number (see **Uniform number**) into an uneven
+choice. Inversion lays the choices end to end over the number's range, each as
+wide as its probability, and takes the one where the number falls.
 _Owner:_ `include/umbra/render/backend/density/discrete_choice.h`
 
 **Uniform sampling of a shape**:
@@ -1514,8 +1513,8 @@ Raster space is the image's grid of pixels, counted from the top left.
 _Owner:_ `include/umbra/base/math/spaces.h`
 
 **Unit square**:
-The unit square is where a pair of uniform numbers (see **Inversion**) lies,
-before it is mapped onto a lens or a light.
+The unit square is where a pair of uniform numbers (see **Uniform number**)
+lies, before it is mapped onto a lens or a light.
 _Owner:_ `include/umbra/base/math/spaces.h`
 
 **Interpolation**:
@@ -1853,6 +1852,13 @@ _Owner:_ `include/umbra/base/diagnostic/log.h`
 **Fraction**:
 A fraction is a share of a whole, from 0 to 1.
 _Owner:_ `include/umbra/base/quantity/fraction.h`
+
+**Uniform number**:
+A uniform number is a random number from 0 up to 1, with 1 left out, where
+every part of the range is as likely as any other of its size. It is the
+sampler's draw, which inversion turns into a choice. It is not a fraction: it
+is a place to land, not a share of a whole.
+_Owner:_ `include/umbra/base/quantity/uniform_number.h`
 
 **Largest remainders**:
 The method of largest remainders rounds shares so that they still add up to

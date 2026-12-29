@@ -17,6 +17,7 @@ umbra_add_test(
   rational_test.cc
   shutter_time_test.cc
   time_code_test.cc
+  uniform_number_test.cc
   wrapping_test.cc
   DEPENDS
   base::quantity)

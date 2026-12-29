@@ -193,21 +193,20 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::integrator {
 
-// The random numbers that draw a light at one vertex of a path, each spread
-// evenly over [0, 1). One number chooses the light, and two choose the point
-// on it. `sampler` is the sampler of the vertex. The choice and the point
-// each draw from a domain of their own, a separate set of random numbers
-// (include/umbra/render/backend/sampler/sampler.h). So neither follows from
-// the numbers of the camera ray, nor from those of another vertex.
+// The uniform numbers that draw a light at one vertex of a path. One number
+// chooses the light, and two choose the point on it. `sampler` is the sampler
+// of the vertex. The choice and the point each draw from a domain of their
+// own, a separate set of random numbers (include/umbra/render/backend/sampler/
+// sampler.h). So neither follows from the numbers of the camera ray, nor from
+// those of another vertex.
 UMBRA_HOST_DEVICE [[nodiscard]] inline light::LightUniforms DrawLightUniforms(
     const sampler::Sampler& sampler) UMBRA_NONBLOCKING {
-  std::array<float, 1> choice{};
-  std::array<float, 2> point{};
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kLightChoice))
-      .drawSample<1>(choice.data());
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kLightPoint))
-      .drawSample<2>(point.data());
-  return {.choice = choice.front(), .point = {point.front(), point.back()}};
+  return {
+      .choice =
+          sampler::DrawUniform(sampler, sampler::SampleDomain::kLightChoice),
+      .point =
+          sampler::DrawUniformPair(sampler, sampler::SampleDomain::kLightPoint),
+  };
 }
 
 // Whether `light` is 0 at each of the path's wavelengths. Such light adds
@@ -352,7 +351,7 @@ BsdfAt(const PathVertex& vertex,
           vertex.shaded.surface.normal};
 }
 
-// Draws a point on one of `lights` with the random numbers `uniforms`, and
+// Draws a point on one of `lights` with the uniform numbers `uniforms`, and
 // computes the light that it adds to the path by way of `vertex`, whose BSDF
 // is `bsdf`. These are steps 1 and 2 of the file's description. The caller
 // traces the shadow ray. The light is black when no light gives any.

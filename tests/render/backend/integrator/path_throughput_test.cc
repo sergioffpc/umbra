@@ -29,6 +29,7 @@
 
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/hero_ratios.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
@@ -197,7 +198,8 @@ TEST(PathThroughputTest, RouletteKeepsTheMean) {
     std::array<double, 4> sums{};
     int survivors = 0;
     for (int step = 0; step < kSteps; ++step) {
-      const float uniform = (static_cast<float>(step) + 0.5F) / kSteps;
+      const base::quantity::UniformNumber uniform(
+          (static_cast<float>(step) + 0.5F) / kSteps);
       const std::optional<PathWeight> survivor =
           Roulette(path, kBouncesBeforeRoulette, uniform);
       if (!survivor.has_value()) {
@@ -225,12 +227,15 @@ TEST(PathThroughputTest, RouletteSparesTheFirstBouncesAndEndsTheEmpty) {
   const PathWeight dim{.throughput = Spectrum(1e-6F), .ratios = {}};
   for (BounceCount bounces; bounces < kBouncesBeforeRoulette;
        bounces += BounceCount(1)) {
-    const std::optional<PathWeight> survivor = Roulette(dim, bounces, 0.99F);
+    const std::optional<PathWeight> survivor =
+        Roulette(dim, bounces, base::quantity::UniformNumber(0.99F));
     ASSERT_TRUE(survivor.has_value());
     EXPECT_EQ(survivor->throughput, dim.throughput);
   }
   const PathWeight empty{.throughput = Spectrum(), .ratios = {}};
-  EXPECT_FALSE(Roulette(empty, kBouncesBeforeRoulette, 0.0F).has_value());
+  EXPECT_FALSE(
+      Roulette(empty, kBouncesBeforeRoulette, base::quantity::UniformNumber())
+          .has_value());
 }
 
 }  // namespace

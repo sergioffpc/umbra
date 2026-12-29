@@ -48,6 +48,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/render_product.h"
@@ -283,7 +284,8 @@ TEST_F(FrameLearningTest, TheFieldAnswersOnTheSurfacesAtTheEdgeOfItsSamples) {
            base::math::Pointf<base::math::World>(-1.0F, 0.0F, -1.0F),
            base::math::Pointf<base::math::World>(0.98F, 0.0F, 0.98F),
        }) {
-    EXPECT_TRUE(view.Choose(point, 0.5F).has_value())
+    EXPECT_TRUE(
+        view.Choose(point, base::quantity::UniformNumber(0.5F)).has_value())
         << point.x() << ", " << point.y() << ", " << point.z();
   }
   RenderEveryPass(own, 2);

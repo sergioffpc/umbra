@@ -21,6 +21,7 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
@@ -43,8 +44,9 @@ std::array<double, 3> Seen(const SpectralTables& tables, const Light& light,
                            int paths) {
   std::array<double, 3> mean{};
   for (int path = 0; path < paths; ++path) {
-    const PathWavelengths wavelengths = SampleWavelengths(
-        (static_cast<float>(path) + 0.5F) / static_cast<float>(paths));
+    const PathWavelengths wavelengths =
+        SampleWavelengths(base::quantity::UniformNumber(
+            (static_cast<float>(path) + 0.5F) / static_cast<float>(paths)));
     const base::colorimetry::Xyz sample =
         ToXyz(light(wavelengths), wavelengths, tables);
     for (std::size_t channel = 0; channel < mean.size(); ++channel) {

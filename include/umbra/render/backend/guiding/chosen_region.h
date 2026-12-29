@@ -65,6 +65,7 @@
 #include "umbra/base/math/trigonometry.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/guiding/cosine_product.h"
 #include "umbra/render/backend/guiding/field_layout.h"
@@ -143,27 +144,30 @@ TurnedMean(const Lobe& lobe,
 }
 
 // The part of `rest` inside the lobe whose weight `weight` starts at `before`,
-// the weights laid end to end, stretched back to [0, 1). A uniform may round
-// up to 1, which belongs to no lobe. It then counts as the largest float
-// below 1.
-UMBRA_HOST_DEVICE [[nodiscard]] inline float StretchedInto(
-    float rest, float before, float weight) UMBRA_NONBLOCKING {
-  constexpr float kLargestBelowOne = 0x1.fffffep-1F;
-  return weight > 0.0F ? std::fmin(std::fmax((rest - before) / weight, 0.0F),
-                                   kLargestBelowOne)
-                       : 0.0F;
+// the weights laid end to end, stretched back to [0, 1): a uniform number
+// again. The division may round the part up to 1, which belongs to no lobe. It
+// then counts as the largest float below 1.
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::UniformNumber
+StretchedInto(base::quantity::UniformNumber rest, float before,
+              float weight) UMBRA_NONBLOCKING {
+  return base::quantity::UniformNumber(
+      weight > 0.0F
+          ? std::fmin(std::fmax((rest.Value() - before) / weight, 0.0F),
+                      base::quantity::kLargestUniformNumber.Value())
+          : 0.0F);
 }
 
 // cos θ of a direction drawn with `uniform` from a lobe of κ / 2 `half_kappa`
 // and spread `spread`, by inversion (see guiding_field.h). ln(1 + x) is taken
 // by log1p, which keeps its precision for the small x of a wide lobe.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float DrawnCosine(
-    float half_kappa, float spread, float uniform) UMBRA_NONBLOCKING {
+    float half_kappa, float spread,
+    base::quantity::UniformNumber uniform) UMBRA_NONBLOCKING {
   const float kappa = 2.0F * half_kappa;
   if (kappa == 0.0F) {
-    return 1.0F - (2.0F * uniform);
+    return 1.0F - (2.0F * uniform.Value());
   }
-  const float cosine = 1.0F + (std::log1p(-spread * uniform) / kappa);
+  const float cosine = 1.0F + (std::log1p(-spread * uniform.Value()) / kappa);
   return std::fmin(std::fmax(cosine, -1.0F), 1.0F);
 }
 
@@ -261,7 +265,7 @@ class ChosenRegion {
       UMBRA_NONBLOCKING {
     UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
                   "the sampler draws its numbers from the unit square");
-    float rest = uniform.y();
+    base::quantity::UniformNumber rest = base::math::UniformY(uniform);
     const LobeIndex chosen = ChooseLobe(rest);
     const base::math::Directionf<base::math::World> direction =
         guiding_internal::DirectionAbout(
@@ -269,9 +273,10 @@ class ChosenRegion {
                                                    Slot(mean_y_, chosen),
                                                    Slot(mean_z_, chosen)),
             guiding_internal::DrawnCosine(Slot(half_kappa_, chosen),
-                                          Slot(spread_, chosen), uniform.x()),
+                                          Slot(spread_, chosen),
+                                          base::math::UniformX(uniform)),
             base::quantity::Radians<float>(2.0F * std::numbers::pi_v<float> *
-                                           rest));
+                                           rest.Value()));
     return {.direction = direction, .density = Density(direction)};
   }
 
@@ -357,13 +362,13 @@ class ChosenRegion {
   // The lobe that `rest` falls in, the weights laid end to end. The last
   // lobe takes what rounding leaves past the others. `rest` becomes its part
   // inside that lobe, stretched back to [0, 1).
-  UMBRA_HOST_DEVICE [[nodiscard]] LobeIndex ChooseLobe(float& rest) const
-      UMBRA_NONBLOCKING {
+  UMBRA_HOST_DEVICE [[nodiscard]] LobeIndex ChooseLobe(
+      base::quantity::UniformNumber& rest) const UMBRA_NONBLOCKING {
     LobeIndex chosen(static_cast<std::uint32_t>(lobes_.size() - 1));
     float before = 0.0F;
     for (LobeIndex place; place < chosen; ++place) {
       const float after = before + Slot(weight_, place);
-      if (after > rest) {
+      if (after > rest.Value()) {
         chosen = place;
         break;
       }

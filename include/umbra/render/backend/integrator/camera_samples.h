@@ -107,24 +107,19 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline sampler::Sampler SamplerOf(
 // takes the first one or two numbers of each domain, which are the best spread.
 //
 // The place in the pixel comes back as an offset, drawn as the pixel filter
-// says. The lens and the time come back as numbers spread evenly over [0, 1).
-// GenerateRay turns them into a point of the lens and a time
-// (include/umbra/render/backend/camera/camera_rays.h).
+// says. The lens comes back as a pair of uniform numbers, which GenerateRay
+// turns into a point of the lens
+// (include/umbra/render/backend/camera/camera_rays.h). The time is the uniform
+// number itself, read as a fraction of the shutter: every instant of the
+// shutter is then as likely as any other.
 UMBRA_HOST_DEVICE [[nodiscard]] inline camera::CameraSamples DrawCameraSamples(
     const sampler::Sampler& sampler) UMBRA_NONBLOCKING {
-  std::array<float, 2> filter{};
-  std::array<float, 2> lens{};
-  std::array<float, 1> time{};
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kPixelFilter))
-      .drawSample<2>(filter.data());
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kLens))
-      .drawSample<2>(lens.data());
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kTime))
-      .drawSample<1>(time.data());
   return {
-      .filter = pixel::SamplePixelFilter({filter.front(), filter.back()}),
-      .lens = {lens.front(), lens.back()},
-      .time = base::quantity::ShutterFraction(time.front()),
+      .filter = pixel::SamplePixelFilter(sampler::DrawUniformPair(
+          sampler, sampler::SampleDomain::kPixelFilter)),
+      .lens = sampler::DrawUniformPair(sampler, sampler::SampleDomain::kLens),
+      .time = base::quantity::ShutterFraction(
+          sampler::DrawUniform(sampler, sampler::SampleDomain::kTime).Value()),
   };
 }
 
@@ -133,10 +128,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline camera::CameraSamples DrawCameraSamples(
 // follow from the camera ray's place, lens point or time.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::PathWavelengths
 DrawWavelengths(const sampler::Sampler& sampler) UMBRA_NONBLOCKING {
-  std::array<float, 1> hero{};
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kWavelength))
-      .drawSample<1>(hero.data());
-  return spectrum::SampleWavelengths(hero.front());
+  return spectrum::SampleWavelengths(
+      sampler::DrawUniform(sampler, sampler::SampleDomain::kWavelength));
 }
 
 }  // namespace umbra::render::backend::integrator

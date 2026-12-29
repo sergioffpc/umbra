@@ -49,6 +49,9 @@ Public headers (`include/umbra/base/quantity/`):
     `RoundToHundredths` rounds a share to one. `kHundredths` is the one
     conversion between a share and a percentage, and `HundredthsOf` the
     one place it turns a share into its percentage's number.
+  - `uniform_number.h`: `UniformNumber`, a random number within [0, 1),
+    as the sampler draws it and an inversion takes it. An assertion keeps
+    it below 1. It is not a `Fraction`, and neither converts to the other.
   - `rational.h`: `Rational`, an exact ratio of two signed integers, such
     as a frame rate of 24000/1001. An assertion keeps its denominator above
     0. The bridges of OpenEXR and FFmpeg convert it to their own.

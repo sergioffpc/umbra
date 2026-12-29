@@ -280,6 +280,7 @@
 
 #include <oqmc/pmjbn.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -287,7 +288,10 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
+#include "umbra/base/math/plane.h"
+#include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/uniform_number.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -391,6 +395,26 @@ enum class SampleDomain : std::uint8_t {
   // are.
   kGuiding,
 };
+
+// The first uniform number of `domain` of `sampler`, the best spread of the
+// domain's numbers (include/umbra/base/quantity/uniform_number.h). OpenQMC
+// keeps every number it draws below 1.
+UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::UniformNumber
+DrawUniform(const Sampler& sampler, SampleDomain domain) UMBRA_NONBLOCKING {
+  std::array<float, 1> drawn{};
+  sampler.newDomain(static_cast<int>(domain)).drawSample<1>(drawn.data());
+  return base::quantity::UniformNumber(drawn.front());
+}
+
+// The first two uniform numbers of `domain` of `sampler`, as a point of the
+// unit square.
+UMBRA_HOST_DEVICE
+[[nodiscard]] inline base::math::Point2f<base::math::UnitSquare>
+DrawUniformPair(const Sampler& sampler, SampleDomain domain) UMBRA_NONBLOCKING {
+  std::array<float, 2> drawn{};
+  sampler.newDomain(static_cast<int>(domain)).drawSample<2>(drawn.data());
+  return {drawn.front(), drawn.back()};
+}
 
 }  // namespace umbra::render::backend::sampler
 

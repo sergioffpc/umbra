@@ -30,6 +30,7 @@
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
@@ -65,7 +66,8 @@ base::colorimetry::Color ColorOf(const Light& light) {
   std::array<float, 3> mean{};
   for (int path = 0; path < kPaths; ++path) {
     const PathWavelengths wavelengths =
-        SampleWavelengths((static_cast<float>(path) + 0.5F) / kPaths);
+        SampleWavelengths(base::quantity::UniformNumber(
+            (static_cast<float>(path) + 0.5F) / kPaths));
     const base::colorimetry::Xyz seen =
         ToXyz(light(wavelengths), wavelengths, Tables());
     for (std::size_t channel = 0; channel < mean.size(); ++channel) {
@@ -136,7 +138,7 @@ TEST(UpliftTest, GivesBackTheColorsOfRec709) {
 TEST(UpliftTest, GivesBackTheColorsOfSmoothReflectances) {
   integrator::testing::SeededUniforms uniforms;
   const auto coefficient = [&uniforms] {
-    return kSmooth * ((2.0F * uniforms.Next()) - 1.0F);
+    return kSmooth * ((2.0F * uniforms.Next().Value()) - 1.0F);
   };
   int held = 0;
   for (int sample = 0; sample < 4096; ++sample) {
@@ -167,7 +169,8 @@ TEST(UpliftTest, GivesBackTheColorsOfSmoothReflectances) {
 // A gray sends back the same share at every wavelength. It comes back to
 // float's rounding, and black and white come back exactly.
 TEST(UpliftTest, KeepsGraysExact) {
-  const PathWavelengths wavelengths = SampleWavelengths(0.3F);
+  const PathWavelengths wavelengths =
+      SampleWavelengths(base::quantity::UniformNumber(0.3F));
   for (const float value : {0.0F, 1e-4F, 0.18F, 0.5F, 0.73F, 0.999F, 1.0F}) {
     const SampledSpectrum gray =
         Uplift({.rgb = {value, value, value}}, SpectralKind::kReflectance,
@@ -225,7 +228,8 @@ TEST(UpliftTest, ScalesUnboundedColorsAndLights) {
                 2.0F * largest * kUpliftError)
           << largest;
     }
-    EXPECT_EQ(Uplift({.rgb = {0.0F, 0.0F, 0.0F}}, kind, SampleWavelengths(0.0F),
+    EXPECT_EQ(Uplift({.rgb = {0.0F, 0.0F, 0.0F}}, kind,
+                     SampleWavelengths(base::quantity::UniformNumber(0.0F)),
                      Tables()),
               SampledSpectrum());
   }

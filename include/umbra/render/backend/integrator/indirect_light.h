@@ -122,28 +122,25 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::integrator {
 
-// The random numbers of one bounce, each spread evenly over [0, 1).
+// The uniform numbers of one bounce
+// (include/umbra/base/quantity/uniform_number.h).
 struct BounceUniforms {
   // The two that draw the direction in which the path goes on.
   base::math::Point2f<base::math::UnitSquare> direction;
   // The one that decides, by Russian roulette, whether the path goes on.
-  float roulette = 0.0F;
+  base::quantity::UniformNumber roulette;
 };
 
-// The random numbers of the bounce from one vertex. `sampler` is the sampler
+// The uniform numbers of the bounce from one vertex. `sampler` is the sampler
 // of the vertex. The direction and the roulette each draw from a domain of
 // their own (include/umbra/render/backend/sampler/sampler.h).
 UMBRA_HOST_DEVICE [[nodiscard]] inline BounceUniforms DrawBounceUniforms(
     const sampler::Sampler& sampler) UMBRA_NONBLOCKING {
-  std::array<float, 2> direction{};
-  std::array<float, 1> roulette{};
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kBsdfDirection))
-      .drawSample<2>(direction.data());
-  sampler.newDomain(static_cast<int>(sampler::SampleDomain::kRoulette))
-      .drawSample<1>(roulette.data());
   return {
-      .direction = {direction.front(), direction.back()},
-      .roulette = roulette.front(),
+      .direction = sampler::DrawUniformPair(
+          sampler, sampler::SampleDomain::kBsdfDirection),
+      .roulette =
+          sampler::DrawUniform(sampler, sampler::SampleDomain::kRoulette),
   };
 }
 

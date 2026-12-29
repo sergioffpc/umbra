@@ -61,6 +61,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
@@ -139,7 +140,7 @@ double MeanLight(std::initializer_list<const contract::prim::Light*> lights,
   }
   light::FinishEmitters(arrays, {});
   const spectrum::PathWavelengths wavelengths =
-      spectrum::SampleWavelengths(0.4F);
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.4F));
   const LightAlone bsdf(material::Lambert<base::math::World>(
       spectrum::SampledSpectrum(1.0F),
       base::math::Normalf<base::math::World>::Along(normal)));

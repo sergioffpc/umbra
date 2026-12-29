@@ -38,6 +38,7 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/contract/prim/emission.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/spectrum/observer.h"
@@ -94,7 +95,7 @@ float SentAlong(const contract::prim::Light& light, const Direction& toward,
   const EmitterArrays arrays = ArraysOf({&light});
   const EmitterTable table = arrays.View();
   const spectrum::PathWavelengths wavelengths =
-      spectrum::SampleWavelengths(0.4F);
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.4F));
   const Emitter& emitter = EmitterAt(table, EmitterIndex(0));
   const Placement to_world = PlacementAt(table, emitter, time);
   const spectrum::SampledSpectrum sent = RadianceOf(

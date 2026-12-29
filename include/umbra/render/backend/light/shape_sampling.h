@@ -172,12 +172,16 @@ UMBRA_HOST_DEVICE inline ShapeSample Outward(
   };
 }
 
-// Returns the point and the normal of `shape` at `across` and `around`. They
-// are the u and v of the file's description, each within [0, 1]. SampleShape
+// Returns the point and the normal of `shape` at the two numbers of
+// `uniform`, the u and v of the file's description: its x is u, `across`, along
+// the shape, and its y is v, `around`, around the shape's axis. SampleShape
 // fills in the density.
-UMBRA_HOST_DEVICE inline ShapeSample Mapped(const LightShape& shape,
-                                            float across,
-                                            float around) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline ShapeSample Mapped(
+    const LightShape& shape,
+    const base::math::Point2f<base::math::UnitSquare>& uniform)
+    UMBRA_NONBLOCKING {
+  const float across = uniform.x();
+  const float around = uniform.y();
   const base::quantity::Radians<float> angle(2.0F * std::numbers::pi_v<float> *
                                              around);
   const float cosine = base::math::Cos(angle);
@@ -251,8 +255,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeSample SampleShape(
                 "the sampler draws its numbers from the unit square");
   UMBRA_EXPECTS(HasArea(shape),
                 "a light whose shape has no area is never chosen");
-  ShapeSample sample =
-      shape_sampling_internal::Mapped(shape, uniform.x(), uniform.y());
+  ShapeSample sample = shape_sampling_internal::Mapped(shape, uniform);
   sample.density =
       density::AreaDensity<base::math::Light>(1.0F / AreaOf(shape));
   UMBRA_ENSURES(base::math::IsUnitLength(sample.normal),

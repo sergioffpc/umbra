@@ -22,6 +22,7 @@
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/colorimetry/colorimetry.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
@@ -56,8 +57,8 @@ SpectralNoise NoiseOf(const base::colorimetry::Color& color,
   std::array<double, 3> means{};
   std::array<double, 3> squares{};
   for (int point = 0; point < kPoints; ++point) {
-    const float hero =
-        (static_cast<float>(point) + 0.5F) / static_cast<float>(kPoints);
+    const base::quantity::UniformNumber hero(
+        (static_cast<float>(point) + 0.5F) / static_cast<float>(kPoints));
     const base::colorimetry::Xyz seen =
         SeenAt(color, kind, spectrum::SampleWavelengths(hero), tables.front());
     for (std::size_t channel = 0; channel < means.size(); ++channel) {

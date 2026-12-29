@@ -156,6 +156,7 @@
 #include "umbra/base/math/scalar.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/hero_ratios.h"
 #include "umbra/render/backend/density/mis_weight.h"
@@ -373,21 +374,20 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<Bounce> Scatter(
 }
 
 // Plays Russian roulette with `path`, after the `bounces` bounces before its
-// vertex (see the file's description). `uniform` is a random number spread
-// evenly over [0, 1). It lies below q in a share q of the cases, and then the
-// path goes on. The result is the path that goes on, with its β divided by q,
-// or none when the path ends. A path with fewer bounces than
-// kBouncesBeforeRoulette goes on as it is.
+// vertex (see the file's description). `uniform` is a uniform number
+// (include/umbra/base/quantity/uniform_number.h). It lies below q in a share q
+// of the cases, and then the path goes on. The result is the path that goes on,
+// with its β divided by q, or none when the path ends. A path with fewer
+// bounces than kBouncesBeforeRoulette goes on as it is.
 //
 // `drawn_over_own` is the density with which the last bounce drew its
 // direction, over the density with which its material alone draws it: 1 when
 // the material drew it alone. q is judged on β times it (see the file's
 // description). It has no unit, and is above 0.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
-    const PathWeight& path, BounceCount bounces, float uniform,
+    const PathWeight& path, BounceCount bounces,
+    base::quantity::UniformNumber uniform,
     float drawn_over_own = 1.0F) UMBRA_NONBLOCKING {
-  UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
-                "the sampler's uniforms lie in [0, 1)");
   if (bounces < kBouncesBeforeRoulette) {
     return path;
   }
@@ -396,7 +396,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::optional<PathWeight> Roulette(
       std::fmax(std::fmax(first, second), std::fmax(third, fourth));
   const float survival =
       std::fmin(kMostSurvival, drawn_over_own * largest / path.ratios.Mean());
-  if (!(uniform < survival)) {
+  if (!(uniform.Value() < survival)) {
     return std::nullopt;
   }
   return PathWeight{

@@ -35,6 +35,7 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
@@ -207,7 +208,7 @@ TEST(InfiniteLightsTest, IsSeenWithinItsCone) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
   spectrum::InitializeSpectralTables(*tables);
   const spectrum::PathWavelengths wavelengths =
-      spectrum::SampleWavelengths(0.4F);
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.4F));
   const PlacedLight sun(
       contract::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},

@@ -54,6 +54,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
@@ -121,7 +122,8 @@ std::vector<Query> QueriesIn(const base::math::Boxf<World>& box) {
                                             size.z() * uniform(generator)),
         .toward = UniformDirection(uniform(generator), uniform(generator)),
         .normal = UniformDirection(uniform(generator), uniform(generator)),
-        .choice = uniform(generator),
+        .choice = std::fmin(uniform(generator),
+                            base::quantity::kLargestUniformNumber.Value()),
         .uniform = Point2f<UnitSquare>(uniform(generator), uniform(generator)),
     });
   }
@@ -190,8 +192,8 @@ void BM_GuidingFieldRead(benchmark::State& state) {
   const auto pass = [&] {
     float sum = 0;
     for (const Query& query : fixture->queries) {
-      std::optional<ChosenRegion> region =
-          field.Choose(query.point, query.choice);
+      std::optional<ChosenRegion> region = field.Choose(
+          query.point, base::quantity::UniformNumber(query.choice));
       if (region.has_value()) {
         if (times_cosine) {
           region->TimesCosine(query.normal);
