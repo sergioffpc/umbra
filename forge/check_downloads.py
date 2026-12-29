@@ -10,8 +10,8 @@ out, and this command says so.
 
 The downloads (``DOWNLOADS``):
 
-- the NVIDIA stack: CUDA, its components, CCCL, the cuRAND headers and the
-  OptiX headers;
+- the NVIDIA stack: CUDA, its components, CCCL, the cuRAND headers, the
+  OptiX headers and the OptiX Toolkit;
 - ISPC;
 - the toolchain image's prebuilt tools.
 
@@ -314,6 +314,12 @@ DOWNLOADS = (
         TOOLCHAIN,
         "OPTIX_VERSION",
         GitHubReleases("NVIDIA/optix-dev", driver=True),
+    ),
+    Download(
+        "OptiX Toolkit",
+        TOOLCHAIN,
+        "OPTIX_TOOLKIT_VERSION",
+        GitHubReleases("NVIDIA/optix-toolkit"),
     ),
     Download("ISPC", TOOLCHAIN, "ISPC_VERSION", GitHubReleases("ispc/ispc")),
     Download(
