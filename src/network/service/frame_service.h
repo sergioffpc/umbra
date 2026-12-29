@@ -101,6 +101,15 @@ struct BeatSources {
   // Another covers posting kReady and setting `stage`. The outbox sends in the
   // order of the posts. So the heartbeats sent before kReady hold nothing of
   // the stage, and those sent after it do.
+  //
+  // Under `ready`, a heartbeat reads the feeds, the devices and the machine,
+  // and is posted. So `ready` comes before the feeds' lock (frame_feeds.h)
+  // and the outbox's (outbox.h). It also comes before the locks of the
+  // figures that a heartbeat reads: the wait sampler's
+  // (include/umbra/base/machine/wait_sampler.h), the live devices'
+  // (src/base/machine/live_devices.cc), and those of the devices' meters
+  // (include/umbra/base/machine/node_figures.h,
+  // src/device/gpu/backend/nvml.h).
   mutable std::mutex ready;
   // Null until the render node is ready (kReady). A heartbeat then holds
   // nothing of a frame, a pass or a device.
@@ -376,7 +385,8 @@ class FrameService {
   std::expected<std::vector<std::string>, base::core::Error> next_;
   // The field whose chunks are coming. The calling thread alone uses it.
   protocol::FieldAssembly field_;
-  // Guards everything below.
+  // Guards everything below. The service logs under it, so it comes before
+  // the log sink's (include/umbra/base/diagnostic/log.h).
   mutable std::mutex mutex_;
   // Signalled when a frame is announced, the render node starts leaving or
   // the run ends. It waits on mutex_ itself.

@@ -316,7 +316,9 @@ class ProgressLine {
   }
 
   // Held for every write, so writes from different threads never
-  // interleave.
+  // interleave. It is the last lock that a thread takes. A thread may log
+  // while it holds a lock of its own, and nothing but the write to stderr
+  // runs under this one.
   std::mutex mutex_;
   // What stderr is, as far as the writer knows.
   StderrKind stderr_ UMBRA_GUARDED_BY(mutex_) = StderrKind::kUnknown;

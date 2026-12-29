@@ -172,7 +172,9 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
           const BeatSources& sources, const protocol::Clock& clock) {
   base::thread::ConfigureThread("heartbeat");
   // An interruptible sleep. It wakes every kPoll to read the clock, which
-  // may be a test's own, or at once when `stop` is requested.
+  // may be a test's own, or at once when `stop` is requested. Only this
+  // thread takes `sleeping`. So `sleeping` has no order to keep with the
+  // locks that a heartbeat takes while the thread holds it.
   std::mutex sleeping;
   std::condition_variable_any wake;
   std::unique_lock lock(sleeping);

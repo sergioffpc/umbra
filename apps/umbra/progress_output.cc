@@ -215,7 +215,9 @@ class ShownPhase {
     // umbra owns this thread, so it sets the state every thread runs with.
     base::thread::ConfigureThread("progress");
     // Nothing notifies this condition variable. Its wait sleeps kInterval,
-    // and ends early when the stop token is triggered.
+    // and ends early when the stop token is triggered. Only this thread
+    // takes `mutex`. So `mutex` has no order to keep with the locks that
+    // Show takes while the thread holds it.
     std::mutex mutex;
     std::condition_variable_any wake;
     std::unique_lock lock(mutex);
