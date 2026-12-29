@@ -1264,7 +1264,7 @@ holds a pass until a film with that pass has folded:
                               └── returned ┘
 ```
 
-The coordinator node holds a render node lost in four cases:
+The coordinator node holds a render node lost in five cases:
 
 - Its connection closes or fails.
 - Nothing came from it for more than 5 s
@@ -1278,6 +1278,12 @@ The coordinator node holds a render node lost in four cases:
 - It sends something that makes no sense: a message that does not decode, a
   film that does not fit its product, or a pass that is not its own to send.
   Such a message costs its sender, and not the run.
+- It was asked to stop, and sent no part of its films for more than 15 s
+  ([ADR 0093](adr/0093-a-suspend-does-not-wait-for-a-render-node-that-hangs.md)).
+  A part is the announcement of a film, its header or a chunk. A heartbeat is
+  none, since it comes from a thread of its own. The time that a film waits
+  for its turn does not count. After 5 s the coordinator node warns that the
+  render node sends nothing.
 
 It then warns, naming the render node and the reason. It closes the connection,
 drops the film that was arriving, and grants the next one waiting. Every pass
@@ -1286,9 +1292,13 @@ passes of each image tile that no folded film holds, and another render node
 goes on from there. Its finished passes that reached no film leave
 the progress. The films already folded stay.
 
-A render node that is only slow is never lost. It is heard, and the run waits,
-however long a pass takes. A device that hangs while the heartbeats go on is a
-bug of umbra. The render node's thread stacks show it (`SIGUSR1`).
+A render node that is only slow is never lost while it renders. It is heard,
+and the run waits, however long a pass takes. A device that hangs while the
+heartbeats go on is a bug of umbra. The render node's thread stacks show it
+(`SIGUSR1`). Two waits have a bound, since the run cannot end without them: a
+suspend, as above, and a round of the learning phase. A round whose light
+samples and small images stop coming for more than 15 s fails its phase, and
+the run with it.
 
 A render node that hangs while it opens the stage is not lost either. Its
 heartbeats come from a thread of their own, and go on. The coordinator node
@@ -1838,7 +1848,7 @@ still goes on ends first, before anything else is written:
 
 | What happens | What the coordinator node does | The run ends |
 |---|---|---|
-| Suspend | Hands out no more zones, and sends `kStop` to every render node, and to each that joins. Each GPU finishes its step, and each thread of a CPU device its step. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint, and then the images of the passes so far. | exit status 75 |
+| Suspend | Hands out no more zones, and sends `kStop` to every render node, and to each that joins. Each GPU finishes its step, and each thread of a CPU device its step. Each render node sends its films and leaves (`kBye`), or is lost. One that sends no part of its films for more than 15 s is lost. Once none is left, it writes the checkpoint, and then the images of the passes so far. | exit status 75 |
 | Cancel | Gives up the frame in progress and sends `kEnd`. It writes nothing of that frame, and deletes nothing. | exit status 130 |
 | The last render node is gone, without a cluster, or after the listener has failed | Writes the checkpoint. | failed, resumable |
 | The frame in progress ends on an error: its learning phase fails, or no device has room for it | Writes the checkpoint, with every pass that the frame folded. | failed, resumable |

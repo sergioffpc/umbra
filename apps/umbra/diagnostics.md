@@ -90,7 +90,8 @@ Path guiding adds three messages:
   light;
 - the error that ends a run whose learning phase fails: `the learning phase of
   frame N failed: <why>`. A run with checkpoints writes the frame's checkpoint
-  first, and the error ends with where it is.
+  first, and the error ends with where it is. One such `<why>` is a render
+  node that `sent no light sample of round R for 15 s`: its device hangs.
 
 A phase that does not finish ends its line with what it had done, and why
 it ended: `failed.` on an error, `cancelled.` when the run is cancelled,

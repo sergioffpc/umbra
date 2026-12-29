@@ -410,6 +410,27 @@ TEST(ProductFilmTest, GrantsOneFilmAtATimeInTheOrderAsked) {
   EXPECT_EQ(fold.GrantNext(), RenderNode(1));
 }
 
+// The product film says which render node holds the grant, and which ones
+// wait for it. Render node 1 asks first and holds it. Render node 2 waits,
+// and holds it once render node 1 has dropped.
+TEST(ProductFilmTest, SaysWhichRenderNodeHoldsTheGrantAndWhichWait) {
+  ProductFilm fold = Started();
+  EXPECT_FALSE(fold.IsGranted(RenderNode(1)));
+  EXPECT_FALSE(fold.IsWaiting(RenderNode(1)));
+  ASSERT_EQ(fold.Ready(RenderNode(1)), ProductFilm::Answer::kSend);
+  ASSERT_EQ(fold.Ready(RenderNode(2)), ProductFilm::Answer::kWait);
+  EXPECT_TRUE(fold.IsGranted(RenderNode(1)));
+  EXPECT_FALSE(fold.IsWaiting(RenderNode(1)));
+  EXPECT_FALSE(fold.IsGranted(RenderNode(2)));
+  EXPECT_TRUE(fold.IsWaiting(RenderNode(2)));
+
+  EXPECT_EQ(fold.Drop(RenderNode(1)), ZonePasses());
+  EXPECT_EQ(fold.GrantNext(), RenderNode(2));
+  EXPECT_FALSE(fold.IsGranted(RenderNode(1)));
+  EXPECT_TRUE(fold.IsGranted(RenderNode(2)));
+  EXPECT_FALSE(fold.IsWaiting(RenderNode(2)));
+}
+
 // The product film refuses a partial film that does not fold: one of
 // another size, or chunks beyond its floats.
 TEST(ProductFilmTest, RefusesAFilmThatDoesNotFold) {

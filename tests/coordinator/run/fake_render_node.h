@@ -47,6 +47,7 @@
 #include <format>
 #include <functional>
 #include <future>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -468,13 +469,19 @@ class FakeRenderNode {
   void SendZonesFilm(std::uint32_t frame,
                      const contract::film::ZonePasses& passes, float count,
                      std::uint32_t index = 0) {
-    const network::protocol::ProductFrame product =
-        ProductFrameOf(frame, index);
-    EXPECT_TRUE(
-        network::protocol::Send(
-            *control(), network::protocol::FilmReady{.product = product})
-            .has_value());
+    AnnounceFilm(frame, index);
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    SendGrantedFilm(frame, passes, count, index);
+  }
+
+  // Sends the partial film of product number `index` of frame `frame` that
+  // the coordinator node has granted: its header and its chunks. The partial
+  // film holds `passes`, and each pixel counts `count` samples. With
+  // `after_header`, calls it between the header and the chunks.
+  void SendGrantedFilm(std::uint32_t frame,
+                       const contract::film::ZonePasses& passes, float count,
+                       std::uint32_t index = 0,
+                       const std::function<void()>& after_header = {}) {
     std::vector<float> counts(pixels_, count);
     std::vector<float> means(pixels_ * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
@@ -482,9 +489,39 @@ class FakeRenderNode {
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    EXPECT_TRUE(network::protocol::SendFilm(*control(), product, passes,
-                                            {.counts = counts, .vars = planes})
-                    .has_value());
+    network::protocol::FilmSender film(ProductFrameOf(frame, index), passes,
+                                       counts, planes);
+    auto sent = film.SendNext(*control());
+    EXPECT_TRUE(sent.has_value());
+    if (after_header) {
+      after_header();
+    }
+    while (sent.has_value() && !*sent) {
+      sent = film.SendNext(*control());
+      EXPECT_TRUE(sent.has_value());
+    }
+  }
+
+  // Announces a partial film of product number `index` of frame `frame`
+  // (kFilmReady), and sends neither its header nor its chunks.
+  void AnnounceFilm(std::uint32_t frame, std::uint32_t index = 0) {
+    EXPECT_TRUE(
+        network::protocol::Send(*control(),
+                                network::protocol::FilmReady{
+                                    .product = ProductFrameOf(frame, index)})
+            .has_value());
+  }
+
+  // Does what SendZonesFilm does, with two pauses: it calls `pause` once the
+  // coordinator node has granted the partial film, sends the header, calls
+  // `pause` again, and sends the chunks.
+  void SendZonesFilmSlowly(std::uint32_t frame,
+                           const contract::film::ZonePasses& passes,
+                           float count, const std::function<void()>& pause) {
+    AnnounceFilm(frame);
+    EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    pause();
+    SendGrantedFilm(frame, passes, count, 0, pause);
   }
 
   // Sets the pixels of the stage's product, kPixels unless the test's stage
@@ -603,6 +640,22 @@ class FakeRenderNode {
         return **std::move(added);
       }
     }
+  }
+
+  // Sends `samples` of round `round` of frame `frame` in one chunk, which
+  // says that more of the round's samples follow.
+  void SendSomeSamples(std::uint32_t frame, std::uint32_t round,
+                       std::span<const contract::pass::LightSample> samples) {
+    EXPECT_TRUE(
+        network::protocol::Send(*control(),
+                                network::protocol::SampleChunk{
+                                    .frame = base::quantity::FrameIndex(frame),
+                                    .round = contract::pass::RoundIndex(round),
+                                    .traced = base::quantity::PassCount(1),
+                                    .part = network::protocol::ChunkPart::kMore,
+                                    .samples = {samples.begin(), samples.end()},
+                                })
+            .has_value());
   }
 
   // Sends `samples` of round `round` of frame `frame`, in chunks, the last
@@ -1031,6 +1084,43 @@ inline std::unique_ptr<FakeRenderNode> RowNode(CoordinatorNodeRun& run,
   EXPECT_TRUE(node->Join().has_value());
   EXPECT_EQ(node->AwaitFrame(), 0U);
   return node;
+}
+
+// How long BeatFor pauses, in real time, at each second of the clock. Two
+// things of the coordinator node go by real time, and must keep up with the
+// clock:
+//
+// - It looks at its render nodes every millisecond when it is idle.
+// - It looks every 100 ms whether its sends move, and loses a render node when
+//   they do not for 5 s of the clock. So the clock must move much less than 5 s
+//   between two of these looks.
+inline constexpr std::chrono::milliseconds kLook{40};
+
+// Whether a heartbeat of BeatFor must reach the coordinator node.
+enum class Heartbeats : std::uint8_t {
+  // Each one must. The test fails otherwise.
+  kMustArrive,
+  // One may find its connection closed: the coordinator node loses the render
+  // node, or ends the run, while the clock moves.
+  kMayFail,
+};
+
+// Moves the clock of `run` on by `seconds`, one second at a time. Each render
+// node of `nodes` sends a heartbeat at each second, so the coordinator node
+// finds none silent. A short pause in real time after each second lets the
+// coordinator node look at its render nodes before the clock moves again.
+// `heartbeats` says whether a heartbeat may find its connection closed.
+inline void BeatFor(CoordinatorNodeRun& run, std::chrono::seconds seconds,
+                    std::initializer_list<FakeRenderNode*> nodes,
+                    Heartbeats heartbeats = Heartbeats::kMustArrive) {
+  for (std::int64_t second = 0; second < seconds.count(); ++second) {
+    run.clock().Advance(std::chrono::seconds(1));
+    for (FakeRenderNode* const node : nodes) {
+      const bool sent = node->TryBeat(0);
+      EXPECT_TRUE(sent || heartbeats == Heartbeats::kMayFail);
+    }
+    std::this_thread::sleep_for(kLook);
+  }
 }
 
 // The image tiles [first, end) of a zone, in a form a test can compare.

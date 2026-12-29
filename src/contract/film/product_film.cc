@@ -235,6 +235,10 @@ std::expected<bool, Error> ProductFilm::Fold(
   return true;
 }
 
+bool ProductFilm::IsWaiting(base::identity::RenderNodeId sender) const {
+  return std::ranges::find(waiting_, sender) != waiting_.end();
+}
+
 ZonePasses ProductFilm::Drop(base::identity::RenderNodeId sender) {
   std::erase(waiting_, sender);
   if (granted_ != sender) {

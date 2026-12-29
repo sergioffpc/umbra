@@ -31,7 +31,10 @@
 //
 // The phase fails, and the run with it, when the own render node is lost or
 // leaves before the field is trained, when none of its devices has room for
-// the frame, or when Open PGL refuses or fails a training, in any round. A run
+// the frame, or when Open PGL refuses or fails a training, in any round. It
+// also fails when the own render node hangs in a round: no chunk of the
+// round's light samples, nor of its small images, comes for kHang (see
+// src/coordinator/run/hang_watch.h). A run
 // that suspends or cancels stops the phase, which is no failure. A phase
 // whose first round's samples carry no light renders the frame unguided:
 // there is nothing to guide toward. A later round whose samples carry no
@@ -52,6 +55,7 @@
 #include <vector>
 
 #include "frame_passes.h"
+#include "hang_watch.h"
 #include "members.h"
 #include "product_frame_state.h"
 #include "umbra/base/bridge/openpgl/field.h"
@@ -160,11 +164,14 @@ class FrameLearning {
       std::optional<network::protocol::SmallImageMessage>, Fault>
   SmallImage(const Member& member, std::span<const std::byte> payload);
 
-  // Moves the phase on: looks whether the training is done, and sends what
-  // follows it. Fails when the phase has failed (see the file's
+  // Moves the phase on, at `now` of the coordinator node's clock. The frame
+  // calls it as each of its rounds starts, so the phase takes `now` as the
+  // time of what the round brings. It looks whether the own render node
+  // hangs in the round traced, and whether the training is done, and sends
+  // what follows it. Fails when the phase has failed (see the file's
   // description).
   [[nodiscard]] std::expected<Released, base::core::Error> Advance(
-      Members& members);
+      Members& members, std::chrono::steady_clock::time_point now);
 
   // Sends the field of the render to `member`, which has just been told of
   // the frame, once the field is trained.
@@ -208,6 +215,9 @@ class FrameLearning {
   void Fail(const base::core::Error& error);
   // Fails the phase when the own render node is gone before it committed.
   void CheckOwnComing(const Members& members);
+  // Fails the phase when the own render node hangs in the round traced: the
+  // wait for the round's parts has lasted kHang.
+  void CheckTracing(const Members& members);
   // Asks the own render node to trace round `round`.
   void Learn(contract::pass::RoundIndex round, Members& members);
   // Trains on the round's samples, on the training thread.
@@ -248,6 +258,12 @@ class FrameLearning {
   GuidingReport report_;
   // When the round traced started.
   std::chrono::steady_clock::time_point tracing_;
+  // The coordinator node's clock as of the last Advance, which is the start
+  // of the frame's round under way.
+  std::chrono::steady_clock::time_point now_;
+  // Times the wait for the parts of the round traced: the chunks of its
+  // light samples and of its small images.
+  HangWatch tracing_parts_;
   // The field, made from round 0's samples, refined by each round's after it.
   // The
   // training thread alone uses it while it runs.

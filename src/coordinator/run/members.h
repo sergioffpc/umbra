@@ -86,6 +86,7 @@
 #include <thread>
 #include <vector>
 
+#include "hang_watch.h"
 #include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -149,6 +150,9 @@ struct Member {
   // How long the render node is joining when the next warning of its slow stage
   // is due: kSlowStage, doubled until it is later than the last warning.
   std::chrono::seconds slow_after = kSlowStage;
+  // Times the wait for the films of the render node, from the moment that the
+  // coordinator node asks it to stop.
+  HangWatch leaving;
   // The line of the compile of the render node's programs, from the heartbeat
   // that says it has lasted kCompileShown to its kReady, which ends it. Null at
   // any other time.

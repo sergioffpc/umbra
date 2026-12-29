@@ -19,13 +19,18 @@
 // 2. A suspend asks each render node to stop. The coordinator node folds the
 //    partial films that the render nodes send as they leave. Then it writes the
 //    checkpoint and ends the run.
-// 3. A cancel ends the run, and neither writes nor deletes a checkpoint.
-// 4. A run that loses its last render node, with no cluster or no listener to
+// 3. A suspend waits 15 s, and no longer, for a render node that sends no part
+//    of its partial films and does not leave. The coordinator node warns of it
+//    after 5 s, then loses it, and writes the checkpoint with what the others
+//    sent. A heartbeat does not count. A render node whose partial film waits
+//    for its turn is not held to the 15 s, unless it holds a grant too.
+// 4. A cancel ends the run, and neither writes nor deletes a checkpoint.
+// 5. A run that loses its last render node, with no cluster or no listener to
 //    bring another, writes a checkpoint, then fails. So does a run whose frame
 //    fits no device.
-// 5. A run resumed from a checkpoint hands out only the passes the checkpoint
+// 6. A run resumed from a checkpoint hands out only the passes the checkpoint
 //    lacks. So every pass folds once, whichever render nodes join the run.
-// 6. The coordinator node refuses a checkpoint it cannot resume from, and
+// 7. The coordinator node refuses a checkpoint it cannot resume from, and
 //    leaves the file in place.
 
 #include <gtest/gtest.h>
@@ -36,11 +41,14 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 
+#include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -60,7 +68,9 @@ namespace {
 
 using ::umbra::base::quantity::PassCount;
 
+using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::coordinator::run::scripted::BatchOf;
+using ::umbra::coordinator::run::scripted::BeatFor;
 using ::umbra::coordinator::run::scripted::Configure;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
@@ -107,6 +117,28 @@ bool AwaitFile(const std::filesystem::path& path) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   return false;
+}
+
+// Waits for a warning that contains `text` among `logged`, up to the test's
+// patience. Returns whether one came.
+bool AwaitWarning(const base::diagnostic::testing::LogCapture& logged,
+                  std::string_view text) {
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - start < kPatience) {
+    if (logged.TextAt(LogLevel::kWarning).contains(text)) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return false;
+}
+
+// The zone of the image tiles [first, end).
+contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
+  return {
+      .first = base::quantity::ImageTileIndex(first),
+      .end = base::quantity::ImageTileIndex(end),
+  };
 }
 
 // Returns the passes of `zone` of the one product of the checkpoint at
@@ -267,6 +299,169 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(2));
   EXPECT_EQ(image::PassesInFile((directory / "beauty.exr").string()),
             base::quantity::PassCount(2));
+}
+
+// A suspend does not wait for a render node that hangs. The image is a row of
+// 128 image tiles of 8 passes, and each of two render nodes holds a zone of 64.
+// Both are asked to stop. The first sends passes 0 and 1 of its zone, and
+// leaves.
+// The second goes on sending heartbeats, and nothing else: its device hangs,
+// and its heartbeats come from a thread of their own.
+//
+//   clock, s    0          5                    15
+//   render-02   ├─ kStop ──┼─ a warning ────────┼─ lost
+//
+// After 6 s, the coordinator node has warned of the second render node, and
+// still waits. After 15 s it still does. After 17 s, it has lost it, and the
+// run is suspended. The
+// checkpoint holds the two passes of the first render node, and no pass of the
+// zone that the second one held.
+TEST_F(CheckpointsTest, ASuspendLosesARenderNodeThatOnlyBeatsFor15Seconds) {
+  const base::diagnostic::testing::LogCapture logged;
+  constexpr scripted::Resolution kRow{.width = 128 * 16, .height = 16};
+  auto stage = StageRender::Open(scripted::StageOf(8, 1, kRow));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kYes,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
+  const auto leaving_node = scripted::RowNode(run, 128, "render-01");
+  const auto hung_node = scripted::RowNode(run, 128, "render-02");
+  FakeRenderNode& leaving = *leaving_node;
+  FakeRenderNode& hung = *hung_node;
+  EXPECT_EQ(scripted::TilesOf(leaving.AskProduct(0)),
+            (scripted::ImageTiles{0, 64}));
+  EXPECT_EQ(scripted::TilesOf(hung.AskProduct(0)),
+            (scripted::ImageTiles{64, 128}));
+
+  control.Request(checkpoint::RunStop::kSuspend);
+  EXPECT_EQ(leaving.Next().kind, MessageKind::kStop);
+  EXPECT_EQ(hung.Next().kind, MessageKind::kStop);
+  leaving.SendZonesFilm(0, scripted::TilePasses(0, 64, 0, 2), 2.0F);
+  leaving.Leave("the coordinator node asked it to stop");
+
+  BeatFor(run, std::chrono::seconds(6), {&hung});
+  EXPECT_TRUE(AwaitWarning(logged,
+                           "render node 2 (render-02) was asked to "
+                           "leave, and has sent no part of its films"));
+  EXPECT_FALSE(logged.TextAt(LogLevel::kWarning).contains("Lost"));
+
+  // At 15 s the render node is not lost yet: the bound is more than 15 s.
+  BeatFor(run, std::chrono::seconds(9), {&hung});
+  EXPECT_TRUE(hung.StaysQuiet());
+  EXPECT_FALSE(logged.TextAt(LogLevel::kWarning).contains("Lost"));
+
+  BeatFor(run, std::chrono::seconds(2), {&hung},
+          scripted::Heartbeats::kMayFail);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+  EXPECT_TRUE(logged.TextAt(LogLevel::kWarning)
+                  .contains("Lost render node 2 (render-02): it sent no part "
+                            "of its films for 15 s after it was asked to "
+                            "leave"))
+      << logged.TextAt(LogLevel::kWarning);
+  const std::filesystem::path checkpoint = directory / "checkpoint.0001";
+  EXPECT_EQ(PassesIn(checkpoint, ZoneOf(0, 64)), PassCount(2));
+  EXPECT_EQ(PassesIn(checkpoint, ZoneOf(64, 128)), PassCount(0));
+}
+
+// A render node whose partial film waits for its turn is not held to the 15 s.
+// One partial film of a product arrives at a time, so the wait is not the
+// render node's doing. Two render nodes hold a zone of 64 image tiles each,
+// and both are asked to stop. The first is granted its partial film. The
+// second announces its own, which waits.
+//
+//   clock, s    0          10           20
+//   render-01   ├─ grant ──┼─ header ───┼─ chunks
+//   render-02   ├─ waits ───────────────┼─ grant, the partial film
+//
+// The first sends a part every 10 s, so it stays within the 15 s. The second
+// has sent nothing for 20 s when its turn comes. It is not lost: it gets its
+// grant, and the checkpoint holds the passes of both.
+TEST_F(CheckpointsTest, ASuspendWaitsForARenderNodeWhoseFilmWaitsForItsTurn) {
+  const base::diagnostic::testing::LogCapture logged;
+  constexpr scripted::Resolution kRow{.width = 128 * 16, .height = 16};
+  auto stage = StageRender::Open(scripted::StageOf(8, 1, kRow));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kYes,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
+  const auto first_node = scripted::RowNode(run, 128, "render-01");
+  const auto second_node = scripted::RowNode(run, 128, "render-02");
+  FakeRenderNode& first = *first_node;
+  FakeRenderNode& second = *second_node;
+  EXPECT_EQ(scripted::TilesOf(first.AskProduct(0)),
+            (scripted::ImageTiles{0, 64}));
+  EXPECT_EQ(scripted::TilesOf(second.AskProduct(0)),
+            (scripted::ImageTiles{64, 128}));
+
+  control.Request(checkpoint::RunStop::kSuspend);
+  EXPECT_EQ(first.Next().kind, MessageKind::kStop);
+  EXPECT_EQ(second.Next().kind, MessageKind::kStop);
+  // The first pause comes once the first render node holds the grant. So the
+  // partial film that the second one announces then waits.
+  int pauses = 0;
+  first.SendZonesFilmSlowly(0, scripted::TilePasses(0, 64, 0, 2), 2.0F, [&] {
+    if (pauses++ == 0) {
+      second.AnnounceFilm(0);
+    }
+    BeatFor(run, std::chrono::seconds(10), {&first, &second});
+  });
+  first.Leave("the coordinator node asked it to stop");
+
+  EXPECT_EQ(second.Next().kind, MessageKind::kFilmSend);
+  second.SendGrantedFilm(0, scripted::TilePasses(64, 128, 0, 3), 3.0F);
+  second.Leave("the coordinator node asked it to stop");
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+  EXPECT_FALSE(logged.TextAt(LogLevel::kWarning).contains("render-02"))
+      << logged.TextAt(LogLevel::kWarning);
+  const std::filesystem::path checkpoint = directory / "checkpoint.0001";
+  EXPECT_EQ(PassesIn(checkpoint, ZoneOf(0, 64)), PassCount(2));
+  EXPECT_EQ(PassesIn(checkpoint, ZoneOf(64, 128)), PassCount(3));
+}
+
+// A render node that holds a grant is held to the 15 s, though another partial
+// film of it waits. The one render node is granted its partial film, and
+// announces a second one, which waits behind the first. It sends no part of
+// either, so the wait is its own doing: the coordinator node loses it, and the
+// run is suspended.
+TEST_F(CheckpointsTest,
+       ASuspendLosesARenderNodeThatHoldsAGrantAndSendsNothing) {
+  const base::diagnostic::testing::LogCapture logged;
+  auto stage = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kYes,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
+  FakeRenderNode hung(run, 1, 0, "render-01");
+  ASSERT_TRUE(hung.Join().has_value());
+  EXPECT_EQ(hung.AwaitFrame(), 0U);
+  EXPECT_EQ(hung.Ask(0), (Passes{0, 8}));
+
+  control.Request(checkpoint::RunStop::kSuspend);
+  EXPECT_EQ(hung.Next().kind, MessageKind::kStop);
+  hung.AnnounceFilm(0);
+  EXPECT_EQ(hung.Next().kind, MessageKind::kFilmSend);
+  hung.AnnounceFilm(0);
+
+  BeatFor(run, std::chrono::seconds(17), {&hung},
+          scripted::Heartbeats::kMayFail);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, checkpoint::RunStop::kSuspend);
+  EXPECT_TRUE(logged.TextAt(LogLevel::kWarning)
+                  .contains("Lost render node 1 (render-01): it sent no part "
+                            "of its films for 15 s"))
+      << logged.TextAt(LogLevel::kWarning);
 }
 
 // A cancel ends the run, and neither writes nor deletes anything. The run

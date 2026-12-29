@@ -254,8 +254,24 @@ class FrameRun {
   [[nodiscard]] std::optional<FrameEnd> Stop();
 
   // Starts to suspend the run: hands out no more zones, forgets the requests
-  // that wait, and asks every render node to stop (kStop).
+  // that wait, and asks every render node to stop.
   void StartSuspending();
+
+  // Asks `member` to stop (kStop), and starts the wait for its films
+  // (Member::leaving).
+  void AskToStop(Member& member) const;
+
+  // Notes that `member`, asked to stop, has sent a message of `kind`. A part
+  // of a film starts the wait for its films anew: kFilmReady, kFilmHeader or
+  // kFilmChunk. No other message does.
+  void NoteLeaving(Member& member, network::transport::MessageKind kind) const;
+
+  // Judges each render node that was asked to stop by the wait for its films
+  // (src/coordinator/run/hang_watch.h). Warns of
+  // one that is slow, and loses one that hangs. A render node whose film
+  // waits for its turn is not at fault, so its wait starts anew
+  // (FramePasses::IsWaitingForItsTurn).
+  void LoseTheHung();
 
   // Abandons the run when it waits for a render node that never comes. That can
   // happen in a run without a cluster, which counts on the one render node that

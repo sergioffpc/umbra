@@ -60,11 +60,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -93,6 +91,7 @@ using ::umbra::base::quantity::PassCount;
 
 using ::umbra::base::diagnostic::LogLevel;
 using ::umbra::coordinator::run::scripted::BatchOf;
+using ::umbra::coordinator::run::scripted::BeatFor;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::coordinator::run::scripted::kPatience;
@@ -109,31 +108,6 @@ class LossesTest : public testing::Test {
     ASSERT_TRUE(StageRender::Initialize().has_value());
   }
 };
-
-// How long BeatFor pauses, in real time, at each second of the clock. Two
-// things of the coordinator node go by real time, and must keep up with the
-// clock:
-//
-// - It looks at its render nodes every millisecond when it is idle.
-// - It looks every 100 ms whether its sends move, and loses a render node when
-//   they do not for 5 s of the clock. So the clock must move much less than 5 s
-//   between two of these looks.
-constexpr std::chrono::milliseconds kLook{40};
-
-// Moves the clock of `run` on by `seconds`, one second at a time. Each render
-// node of `nodes` sends a heartbeat at each second, so none is ever silent. A
-// short pause in real time after each second lets the coordinator node look at
-// its render nodes before the clock moves again.
-void BeatFor(CoordinatorNodeRun& run, std::chrono::seconds seconds,
-             std::initializer_list<FakeRenderNode*> nodes) {
-  for (std::int64_t second = 0; second < seconds.count(); ++second) {
-    run.clock().Advance(std::chrono::seconds(1));
-    for (FakeRenderNode* const node : nodes) {
-      node->Beat(0);
-    }
-    std::this_thread::sleep_for(kLook);
-  }
-}
 
 // The warnings of `logged` that a render node is still opening its stage, in
 // order.

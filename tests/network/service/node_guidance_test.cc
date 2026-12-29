@@ -11,7 +11,8 @@
 //   last field for a round.
 // - A step that renders or stops is the last: later messages change nothing.
 // - The samples go in chunks that fit a small message, and the round's last
-//   chunk says that it is traced.
+//   chunk says that it is traced. A part of a round that found no light sends
+//   a chunk all the same.
 // - A round for a display says so to the devices, and a small image goes in
 //   kSmallImage chunks before the round's last kSamples.
 
@@ -257,6 +258,27 @@ TEST(NodeGuidanceTest, SendsTheSamplesInSmallChunksThenTheRoundsEnd) {
   EXPECT_EQ(chunks.back().traced, base::quantity::PassCount(4));
   EXPECT_EQ(chunks.front().part, protocol::ChunkPart::kMore);
   EXPECT_EQ(chunks.front().traced, base::quantity::PassCount(2));
+}
+
+// A part of a round that found no light still sends one chunk, with no
+// sample. The coordinator node takes each chunk as a sign that the round
+// moves, and holds that a render node hangs when none comes
+// (src/coordinator/run/hang_watch.h).
+TEST(NodeGuidanceTest, APartWithNoLightSampleStillSendsAChunk) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  Outbox outbox(*pair.render_node);
+  NodeGuidance guidance(kFrame, outbox);
+
+  guidance.Send(RoundIndex(1), {}, base::quantity::PassCount(2));
+  guidance.Traced(RoundIndex(1), base::quantity::PassCount(4));
+  const std::vector<protocol::SampleChunk> chunks =
+      ChunksOn(*pair.coordinator_node);
+
+  ASSERT_EQ(chunks.size(), 2U);
+  EXPECT_EQ(chunks.front().part, protocol::ChunkPart::kMore);
+  EXPECT_TRUE(chunks.front().samples.empty());
+  EXPECT_EQ(chunks.front().traced, base::quantity::PassCount(2));
+  EXPECT_EQ(chunks.back().part, protocol::ChunkPart::kLast);
 }
 
 // A round for a display says so to the devices that trace it.

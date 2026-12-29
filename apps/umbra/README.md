@@ -564,7 +564,8 @@ A frame renders unguided:
   light. umbra warns.
 
 A learning phase that fails ends the run with an error, as when the
-coordinator node's own render node is lost before the field is trained. The
+coordinator node's own render node is lost before the field is trained, or
+sends no light sample of a round for 15 s. The
 frames before keep their checkpoints and images, and `--resume` goes on from
 that frame. A suspend or a cancel during the phase works as it does during a
 frame, and the resumed frame learns again.
@@ -1557,6 +1558,12 @@ long a job may run, and ends it with SIGTERM.
   coordinator node gathers what the render nodes rendered, and writes the
   checkpoint and the images. The line that starts with `Suspended:` says this is
   done. A run killed before then resumes from its last periodic checkpoint.
+  umbra waits at most 15 seconds for a render node that sends nothing of what
+  it rendered. It warns of that render node after 5 seconds, then goes on
+  without it. So leave the run those 15 seconds, and the time to write the
+  checkpoint and the images. When the render node that hangs is the one that
+  `umbra render` started on its own machine, umbra takes up to 10 seconds
+  more to end it and exit. The checkpoint is written before that.
 - **The exit status says what to do next** (see
   [Exit status](#exit-status) for every status):
 
@@ -1750,10 +1757,14 @@ The coordinator node gives up on a render node in these cases:
 
 - the render node sends it nothing for 5 s;
 - a send to the render node makes no progress for 5 s;
-- the render node's connection closes.
+- the render node's connection closes;
+- the run suspends, and the render node sends nothing of what it rendered
+  for 15 s. The coordinator node warns of it after 5 s.
 
 A render node that is slow to render still sends a sign of life every second,
-so the coordinator node keeps it. When the coordinator node gives up on one,
+so the coordinator node keeps it while the run renders. A suspend does not
+wait for it beyond those 15 s, since a render node whose device hangs sends
+that sign of life too. When the coordinator node gives up on one,
 the run goes on without it. The sample passes that the render node had not
 sent back go to the others. The image thus still gets every sample, and none
 twice:
