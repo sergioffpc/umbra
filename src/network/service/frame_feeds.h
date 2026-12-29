@@ -436,7 +436,12 @@ class FrameFeeds final : public contract::pass::ProductPasses {
 
   Outbox* outbox_;
   const protocol::Clock* clock_;
-  // Guards everything below.
+  // Guards everything below. Under it, the feeds give, end and read their
+  // zone feeds, call a frame's guidance and log. So this lock comes before a
+  // zone feed's and the board's (include/umbra/contract/pass/zone_feed.h),
+  // the guidance's (node_guidance.h) and the log sink's
+  // (include/umbra/base/diagnostic/log.h). The feeds let go of this lock
+  // before they post to the outbox.
   mutable std::mutex mutex_;
   // T: how often a partial film of each product frame goes, as the last
   // zone received gave it.

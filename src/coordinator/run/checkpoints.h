@@ -187,7 +187,8 @@ class Checkpoints {
   std::chrono::steady_clock::time_point due_;
   // Whether a periodic checkpoint is being written.
   std::atomic<bool> writing_{false};
-  // Guards what follows, up to the thread.
+  // Guards what follows, up to the thread. A warning is logged under it, so
+  // it comes before the log sink's (include/umbra/base/diagnostic/log.h).
   mutable std::mutex mutex_;
   // The files of the checkpoints on the disk, and those that the finished
   // frames have or would have.

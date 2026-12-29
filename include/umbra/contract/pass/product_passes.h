@@ -124,7 +124,11 @@ class PartialFilms {
   std::span<const product::FilmVar> vars_;
   // What Ask raises for the devices to answer. See the constructor.
   product::CopyRequest* requests_;
-  // Held while a take merges and sends.
+  // Held while a take merges and sends. So it comes before the locks of the
+  // device films (include/umbra/contract/film/host_film.h), and before those
+  // that the take's `send` takes: on a render node, the outbox's
+  // (src/network/service/outbox.h) and the connection's
+  // (include/umbra/network/transport/connection.h).
   std::mutex mutex_;
   // The partial film's count plane: one float per pixel of the layout,
   // which no render buffer holds.

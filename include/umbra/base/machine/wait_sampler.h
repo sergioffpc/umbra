@@ -223,8 +223,10 @@ class WaitSampler {
   // The process's directory of /proc.
   std::string process_directory_;
   // Held while a span opens or closes, so that the thread starts and ends
-  // once at a time. The thread never takes it.
-  std::mutex lifecycle_;
+  // once at a time. The thread never takes it. A span that opens or closes
+  // counts itself under mutex_ while it holds this lock, so this lock comes
+  // first.
+  std::mutex lifecycle_ UMBRA_ACQUIRED_BEFORE(mutex_);
   // Guards what follows.
   mutable std::mutex mutex_;
   // The open spans of kPhase.

@@ -212,7 +212,10 @@ class FramePipeline::Schedule {
   std::span<Device* const> devices_;
   // Whether the render is halted.
   std::atomic<bool> halted_{false};
-  // Guards everything below.
+  // Guards everything below. Add and Halt halt the frame under it, and the
+  // schedule logs under it. So it comes before the frame schedule's lock
+  // (frame_schedule.h), every lock that comes after that one, and
+  // the log sink's (include/umbra/base/diagnostic/log.h).
   mutable std::mutex mutex_;
   // Woken as a frame is added, and as the schedule closes.
   std::condition_variable_any added_;

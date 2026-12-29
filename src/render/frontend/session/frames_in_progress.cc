@@ -139,7 +139,10 @@ class CommitTally {
   // constructor.
   std::span<device::pipeline::Device* const> devices_;
   std::chrono::steady_clock::time_point built_;
-  // Guards everything below.
+  // Guards everything below. The tally counts on its progress phase, ends it
+  // and logs under it. So it comes before the locks of the progress sink
+  // (include/umbra/base/diagnostic/progress.h) and of the log sink
+  // (include/umbra/base/diagnostic/log.h).
   std::mutex mutex_;
   std::unique_ptr<base::diagnostic::ProgressPhase> UMBRA_NULLABLE phase_
       UMBRA_GUARDED_BY(mutex_);

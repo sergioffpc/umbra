@@ -3586,7 +3586,8 @@ compiles, as its tests run, and as it runs.
 - that no buffer is read without a check, outside regions that a `// SAFETY:`
   comment justifies;
 - lifetimes and nullability, which annotations declare;
-- the locks, by Clang's Thread Safety Analysis;
+- the locks, and the order of two locks that one function takes, by Clang's
+  Thread Safety Analysis;
 - that every conversion that can lose a value is explicit.
 
 **As its tests run**, sanitizers find what the compiler cannot see: bad memory

@@ -94,7 +94,9 @@ class FilmCarry {
   [[nodiscard]] Carried& Of(base::quantity::ProductIndex product)
       UMBRA_REQUIRES(mutex_);
 
-  // Held while the carry is read or changed.
+  // Held while the carry is read or changed. The carry takes and gives the
+  // storage of the films under it, so it comes before a film's lock
+  // (include/umbra/contract/film/host_film.h).
   std::mutex mutex_;
   // The products, by index.
   std::vector<Carried> products_ UMBRA_GUARDED_BY(mutex_);

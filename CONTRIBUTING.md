@@ -666,6 +666,23 @@ rules.
 - Clang Thread Safety Analysis is an error. Annotate locks and guarded data
   with the capability, guarded-by, requires, excludes and acquire/release
   macros. ThreadSanitizer in CI is the runtime backstop.
+- A field that a lock guards says so with the guarded-by macro. A function
+  that needs the lock held carries the requires macro, and one that takes it
+  the excludes macro.
+- A field that a thread reads or writes without its lock says why that is
+  sound, in its comment. Where the analysis sees such an access, the access
+  goes through the smallest function that carries the
+  no-thread-safety-analysis macro, so the analysis still checks every other
+  access.
+- Two locks nest when a thread takes one while it holds the other. They have
+  a lock order, which the safety header explains, and the lock taken first
+  says it. When one class or one header holds both locks, the lock declares
+  the order with the acquired-before macro, and the analysis checks every
+  function that takes both. Otherwise the lock's comment says which locks
+  come after it. The comment names the file of each, or of the interface
+  that hides it. The analysis reads one function at a time, so it does not
+  check a call that takes the other lock inside. ThreadSanitizer reports two
+  locks that the tests take in both orders.
 - ThreadSanitizer targets umbra's own code. `sanitizers/tsan.supp`
   suppresses only reports from uninstrumented dependencies proven to cause
   false positives (`called_from_lib`). A comment before each entry

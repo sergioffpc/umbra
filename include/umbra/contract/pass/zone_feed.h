@@ -91,10 +91,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
+class ZoneFeed;
+
 // How much work each feed of one frame of a render node holds and still hands
 // out, in passes of image tiles, by the feed's product. A device whose feed
 // holds nothing asks the board whether another feed has work to render
-// instead. A feed takes the board's lock last, after its own. Thread-safe.
+// instead. A feed takes the board's lock while it holds its own, and the
+// board takes no lock under its own. ZoneFeed's lock declares that order.
+// Thread-safe.
 class FeedBoard {
  public:
   // The feed of `product` holds `held`.
@@ -106,6 +110,11 @@ class FeedBoard {
       UMBRA_EXCLUDES(mutex_);
 
  private:
+  // ZoneFeed names the board's lock, to declare the order of its own.
+  friend class ZoneFeed;
+
+  // Guards held_. It is the last lock that a thread takes: the board calls
+  // nothing while it holds it.
   mutable std::mutex mutex_;
   // The work each feed holds, by its product's position; 0 for a feed never
   // set.
@@ -246,8 +255,10 @@ class ZoneFeed final : public PassFeed {
   // board is null for a feed alone.
   FeedBoard* UMBRA_NULLABLE board_;
   base::quantity::ProductIndex product_;
-  // Guards everything below.
-  mutable std::mutex mutex_;
+  // Guards everything below. The feed tells the board of its work while it
+  // holds the lock (Post), and reads the board under it (Next). So the feed's
+  // lock comes before the board's.
+  mutable std::mutex mutex_ UMBRA_ACQUIRED_BEFORE(board_->mutex_);
   // Woken when a zone arrives or the feed ends.
   std::condition_variable_any arrived_;
   // The zones it holds, the first one partly taken.

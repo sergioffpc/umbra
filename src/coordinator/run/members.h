@@ -451,7 +451,9 @@ class Members {
   std::deque<network::transport::Link> connected_ UMBRA_GUARDED_BY(mutex_);
   // The listener's error, once it fails.
   std::optional<base::core::Error> listener_failure_ UMBRA_GUARDED_BY(mutex_);
-  // Guards reached_.
+  // Guards reached_. The heartbeat thread posts to the outboxes under it,
+  // and the send watch looks at them. So it comes before an outbox's lock
+  // (member_outbox.h).
   std::mutex reached_mutex_;
   // The render nodes that something is sent to: joining, accepted, or refused
   // and leaving. The run is the first thing posted to each. The heartbeat

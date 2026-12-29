@@ -94,13 +94,11 @@ std::uint64_t ZoneRender::OpenParts() const {
   return open;
 }
 
-Then ZoneRender::RenderParts(std::unique_lock<std::mutex>& lock, Slot& slot,
-                             PathBuffer& paths) {
-  for (Took took = Took::kPart; took == Took::kPart;
-       took = EndPart(lock, slot)) {
-    lock.unlock();
+Then ZoneRender::RenderParts(Slot& slot, PathBuffer& paths) {
+  for (Took took = Took::kPart; took == Took::kPart; took = EndPart(slot)) {
+    mutex_.unlock();
     RenderPart(slot, paths);
-    lock.lock();
+    mutex_.lock();
   }
   return failed_.has_value() ? Then::kLeave : Then::kGoOn;
 }
@@ -109,7 +107,7 @@ void ZoneRender::RenderPart(const Slot& slot, PathBuffer& paths) {
   const auto start = std::chrono::steady_clock::now();
   // The parts of a step all start from the passes the image tile held before
   // it, which no thread changes until the step ends.
-  const base::quantity::PassCount held = held_.at(slot.tile.Position());
+  const base::quantity::PassCount held = HeldOf(slot.tile);
   RenderImageTile(
       *state_, paths,
       {
@@ -167,7 +165,7 @@ void ZoneRender::OpenStep(Slot& slot, std::size_t split) {
   Spawn();
 }
 
-Took ZoneRender::EndPart(std::unique_lock<std::mutex>& lock, Slot& slot) {
+Took ZoneRender::EndPart(Slot& slot) {
   const std::size_t index = slot.split;
   Split& split = splits_.at(index);
   --split.running;
@@ -191,11 +189,10 @@ Took ZoneRender::EndPart(std::unique_lock<std::mutex>& lock, Slot& slot) {
     return Took::kNothing;
   }
   EndStep(split);
-  return AfterStep(lock, slot, index);
+  return AfterStep(slot, index);
 }
 
-Took ZoneRender::AfterStep(std::unique_lock<std::mutex>& lock, Slot& slot,
-                           std::size_t place) {
+Took ZoneRender::AfterStep(Slot& slot, std::size_t place) {
   Split& split = splits_.at(place);
   if (split.reached == split.passes.end || counter_->IsStopping()) {
     FreeSplit(split);
@@ -209,7 +206,7 @@ Took ZoneRender::AfterStep(std::unique_lock<std::mutex>& lock, Slot& slot,
   if (wanted_ != Wanted::kNothing) {
     // The thread holds the image tile between two steps while the film goes.
     ++holding_;
-    Pause(lock);
+    Pause();
     --holding_;
     if (failed_.has_value()) {
       FreeSplit(split);

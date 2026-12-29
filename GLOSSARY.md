@@ -1825,6 +1825,11 @@ A contract is what a function asks of its caller, and what it promises in
 return.
 _Owner:_ `include/umbra/base/core/safety.h`
 
+**Lock order**:
+A lock order says which of two locks a thread takes first when it holds both.
+Every thread follows it, so no two threads wait for each other's lock forever.
+_Owner:_ `include/umbra/base/core/safety.h`
+
 **Error as a value**:
 A function that may fail returns either its result or an error, which the
 caller must look at.

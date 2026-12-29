@@ -161,19 +161,21 @@ ZoneRender::ZoneRender(RenderState& state,
 }
 
 std::expected<void, base::core::Error> ZoneRender::Run() {
-  std::unique_lock lock(mutex_);
+  // Run lets go of the mutex by hand while the workers run. So the analysis
+  // of the lock can follow it.
+  const std::scoped_lock lock(mutex_);
   while (!failed_.has_value() && !counter_->IsStopping()) {
     if (queue_.empty() && fetching_ == Fetching::kOver) {
       break;
     }
     if (queue_.empty()) {
-      Fetch(lock);
+      Fetch();
       continue;
     }
     Spawn();
-    lock.unlock();
+    mutex_.unlock();
     workers_.wait();
-    lock.lock();
+    mutex_.lock();
   }
   // The device leaves the takers: the others may now take what it left.
   taking_.reset();
@@ -196,12 +198,12 @@ void ZoneRender::Lose() {
 }
 
 void ZoneRender::Work() {
+  PathBuffer& paths = PathsOfThisThread(*state_);
+  const std::scoped_lock lock(mutex_);
   Slot& slot = slots_.at(
       static_cast<std::size_t>(tbb::this_task_arena::current_thread_index()));
-  PathBuffer& paths = PathsOfThisThread(*state_);
-  std::unique_lock lock(mutex_);
   while (TakeWork(slot) != Took::kNothing) {
-    if (Hold(lock, slot, paths) == Then::kLeave) {
+    if (Hold(slot, paths) == Then::kLeave) {
       break;
     }
   }
@@ -212,12 +214,11 @@ void ZoneRender::Work() {
   --active_;
 }
 
-Then ZoneRender::Hold(std::unique_lock<std::mutex>& lock, Slot& slot,
-                      PathBuffer& paths) {
+Then ZoneRender::Hold(Slot& slot, PathBuffer& paths) {
   while (slot.split == kNoSplit) {
-    lock.unlock();
+    mutex_.unlock();
     const Then then = Render(slot, paths);
-    lock.lock();
+    mutex_.lock();
     if (then != Then::kSplit) {
       Release(slot);
       return then;
@@ -226,7 +227,7 @@ Then ZoneRender::Hold(std::unique_lock<std::mutex>& lock, Slot& slot,
     // whole image tile still when it does not.
     SplitImageTile(slot);
   }
-  return RenderParts(lock, slot, paths);
+  return RenderParts(slot, paths);
 }
 
 Took ZoneRender::TakeWork(Slot& slot) {
@@ -284,10 +285,10 @@ Took ZoneRender::StartImageTile(Slot& slot) {
   return Took::kImageTile;
 }
 
-void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
+void ZoneRender::Fetch() {
   fetching_ = Fetching::kYes;
   Idle idle(*this);
-  const contract::pass::TakenZone taken = TakeZone(lock, idle);
+  const contract::pass::TakenZone taken = TakeZone(idle);
   if (const auto began = idle.began(); began.has_value()) {
     log_->Waited(std::chrono::steady_clock::now() - *began);
   }
@@ -295,8 +296,7 @@ void ZoneRender::Fetch(std::unique_lock<std::mutex>& lock) {
   Queue(taken);
 }
 
-contract::pass::TakenZone ZoneRender::TakeZone(
-    std::unique_lock<std::mutex>& lock, Idle& idle) {
+contract::pass::TakenZone ZoneRender::TakeZone(Idle& idle) {
   while (true) {
     contract::pass::ZoneLimit limit = Limit();
     if (limit.IsNone() &&
@@ -304,15 +304,15 @@ contract::pass::TakenZone ZoneRender::TakeZone(
       // The last device that takes has no other to leave the zones to.
       limit = {};
     }
-    lock.unlock();
+    mutex_.unlock();
     if (!limit.IsNone()) {
       const contract::pass::TakenZone taken =
           counter_->TakeZone(image_, limit, idle);
-      lock.lock();
+      mutex_.lock();
       return taken;
     }
     const contract::pass::AfterRefusal after = counter_->AwaitChange(idle);
-    lock.lock();
+    mutex_.lock();
     if (after == contract::pass::AfterRefusal::kLeave || failed_.has_value()) {
       return {};
     }
@@ -437,7 +437,7 @@ void ZoneRender::RenderStep(Slot& slot, PathBuffer& paths) {
       .first = slot.reached,
       .end = contract::pass::StepEnd(slot.reached, slot.passes.end),
   };
-  base::quantity::PassCount& held = held_.at(slot.tile.Position());
+  base::quantity::PassCount& held = HeldOf(slot.tile);
   const contract::product::PixelWindow& image_tile =
       state_->inputs.image_tiles.at(slot.tile.Position());
   RenderImageTile(*state_, paths,
@@ -480,7 +480,7 @@ bool ZoneRender::IsCalled() const {
 }
 
 Then ZoneRender::AtStepEnd() {
-  std::unique_lock lock(mutex_);
+  const std::scoped_lock lock(mutex_);
   if (failed_.has_value() || counter_->IsStopping()) {
     return Then::kLeave;
   }
@@ -489,17 +489,24 @@ Then ZoneRender::AtStepEnd() {
     called_.store(true, std::memory_order_relaxed);
   }
   if (wanted_ != Wanted::kNothing) {
-    Pause(lock);
+    Pause();
   }
   return failed_.has_value() ? Then::kLeave : Then::kGoOn;
 }
 
-void ZoneRender::Pause(std::unique_lock<std::mutex>& lock) {
+void ZoneRender::Pause() {
   ++paused_;
   const std::uint64_t round = round_;
   HandOverIfAllPaused();
-  ready_.wait(lock,
-              [this, round] { return round_ != round || failed_.has_value(); });
+  // ready_ waits through a std::unique_lock, which the analysis of the lock
+  // does not follow. So the unique lock adopts the mutex, which the worker
+  // holds, for the wait alone, and lets go of it without unlocking it. The
+  // worker holds the mutex before and after, as the analysis reads it.
+  std::unique_lock waiting(mutex_, std::adopt_lock);
+  while (round_ == round && !failed_.has_value()) {
+    ready_.wait(waiting);
+  }
+  static_cast<void>(waiting.release());
   --paused_;
 }
 
@@ -589,7 +596,7 @@ void ZoneRender::Schedule() {
           std::memory_order_relaxed)) {
     return;
   }
-  hand_off_.Schedule();
+  AskSchedule();
 }
 
 bool ZoneRender::IsCopyAsked() const {

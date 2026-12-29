@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The marks and the checks that keep mistakes in umbra's code from going
-// unnoticed. This file owns what an invariant and a contract are.
+// unnoticed. This file owns what an invariant, a contract and a lock order
+// are.
 //
 // Two kinds of help. Some mistakes can be found without running the program,
 // by a compiler that reads the code. It only needs to be told what the code
@@ -129,6 +130,47 @@
 // Marks a function that releases the capabilities, or `this` when none is
 // named.
 #define UMBRA_RELEASE(...) __attribute__((release_capability(__VA_ARGS__)))
+
+// Marks a function whose locks clang does not analyze. It stands on the
+// smallest function that holds an access clang cannot follow, such as a read
+// of a field that only one thread touches at that time. The field's comment
+// says why the access is sound without the lock.
+#define UMBRA_NO_THREAD_SAFETY_ANALYSIS \
+  __attribute__((no_thread_safety_analysis))
+
+// Lock orders. Two locks nest when a thread takes the second while it holds
+// the first. Suppose one thread holds lock A and waits for lock B, while
+// another thread holds B and waits for A. Neither ever goes on: a deadlock.
+// It cannot happen when every thread takes the two locks in the same order.
+// So the lock taken first, the outer one, says that order where it is
+// declared:
+//
+//   std::mutex outer_ UMBRA_ACQUIRED_BEFORE(inner_);
+//   std::mutex inner_;
+//
+// A declared order names two members. It holds for the locks of every object
+// of their classes. clang checks it in each function that takes both locks,
+// and in each function that takes one while it requires the other
+// (UMBRA_REQUIRES). clang reads one function at a time, and never the
+// functions that it calls. So it does not check a call, under one lock, of a
+// function that takes the other lock inside.
+//
+// The marks therefore declare the order of two locks that one function can
+// take together: the locks of one class, or of two classes that one header
+// declares together. A lock is otherwise a private member of its class. The
+// declaration of another class's lock cannot name it, and no function takes
+// the two together. The comment of the outer lock then says the order, and
+// names the file of the inner lock, or of the interface that hides it. As
+// the tests run, the ThreadSanitizer reports two locks that threads take in
+// both orders (CONTRIBUTING.md, "Thread safety").
+
+// Marks a lock that a thread takes before the capabilities, when it holds
+// them together.
+#define UMBRA_ACQUIRED_BEFORE(...) __attribute__((acquired_before(__VA_ARGS__)))
+
+// Marks a lock that a thread takes after the capabilities, when it holds
+// them together.
+#define UMBRA_ACQUIRED_AFTER(...) __attribute__((acquired_after(__VA_ARGS__)))
 
 // Unsafe buffer usage. A raw pointer does not know how long its array is, so
 // nothing stops an index past the end. clang therefore refuses raw indexing

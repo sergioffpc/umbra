@@ -276,7 +276,11 @@ class FrameSchedule {
   // a device may find the frame halted while its product's counter still runs.
   // Either one keeps the device from starting a product (IsHalted).
   std::atomic<bool> halted_{false};
-  // Guards the slots and the devices committed.
+  // Guards the slots and the devices committed. Halt stops the products'
+  // counters and tells the events under it. So it comes before the locks of a
+  // counter's feed (include/umbra/contract/pass/pass_feed.h), and before those
+  // that ProductEvents::Halted takes: on a render node, the lock of the
+  // frame's guidance (src/network/service/node_guidance.h).
   std::mutex mutex_;
   // Woken whenever a slot or the devices committed change.
   std::condition_variable_any changed_;
