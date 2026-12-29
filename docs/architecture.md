@@ -308,7 +308,7 @@ coordinator node hands each render node zones of a product's image tiles
   of those image tiles, and another GPU takes them.
 
 `BM_Render` measures a CPU device and a GPU device, each alone
-([benchmarks/README.md](../benchmarks/README.md)).
+([bench/README.md](../bench/README.md)).
 
 **One kind of device.** A run renders on CPU devices or on GPU devices, never on
 both. Embree and OptiX do not find quite the same hits, for example at the edge
@@ -445,7 +445,7 @@ the USD stage, through Hydra                 the stage's render settings
 responsibility. A directory of `src/` is a group of modules, and `movie` is a
 module of its own. A module's directory, namespace and CMake target are one
 name: `src/render/backend/sampler`, `umbra::render::backend::sampler` and
-`umbra_render_backend_sampler`. `include/umbra/`, `tests/` and `benchmarks/`
+`umbra_render_backend_sampler`. `include/umbra/`, `tests/` and `bench/`
 mirror the tree ([ADR 0075](adr/0075-modules-are-grouped-by-component.md)).
 
 **The two roles.** A render node runs `network`, `render` and `device`. The
@@ -3673,7 +3673,7 @@ These documents hold the details:
 - maintaining.md holds the jobs, their caches and the dependencies
   ([Continuous integration](maintaining.md#continuous-integration),
   [Third-party dependencies](maintaining.md#third-party-dependencies));
-- [benchmarks/README.md](../benchmarks/README.md) holds the benchmarks.
+- [bench/README.md](../bench/README.md) holds the benchmarks.
 
 ### Code that teaches
 

@@ -157,7 +157,7 @@ repository:
 | `tests/<group>/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. The test doubles and helpers they share live here too, never in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/base/bridge/` have no tests of their own: the tests of the modules that call them exercise them. Code of a bridge that two modules share is tested under `tests/base/bridge/<dependency>/`, such as the OpenUSD bridge's render settings reader. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of umbra's own parsers, with their seed corpora |
-| `benchmarks/<group>/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `benchmarks/fixtures/` holds their synthetic scenes. `benchmarks/README.md` says how they are run and compared |
+| `bench/<group>/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `bench/fixtures/` holds their synthetic scenes. `bench/README.md` says how they are run and compared |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
 | `checks/` | Validators shared by the git hooks and CI, and the drivers of the linters |
 | `forge/` | Developer and CI commands over the CMake presets and the checks |
@@ -952,7 +952,7 @@ it is different: `#pragma once` below.
   - 800 lines for a `.cc` or `.cu` of `src/` and `apps/umbra/`;
   - 500 lines for a header of `include/` and `src/`. A `.in` template
     counts as the file a build configures from it;
-  - no limit in `tests/`, `benchmarks/` and `fuzz/`.
+  - no limit in `tests/`, `bench/` and `fuzz/`.
 
   Every line counts, comments and blank lines included, since a reader
   takes them all in. A file read in pieces loses the invariants of the
@@ -1164,7 +1164,7 @@ description block. How to write the prose is in [Writing](#writing).
   of [Writing](#writing)). They never teach the language: `std::expected`,
   attributes and move semantics are not explained.
 - **Scope.** The C++ in `src/`, `include/`, `apps/`, `tests/` and
-  `benchmarks/`. Python, CMake, shell, Docker and YAML follow their own
+  `bench/`. Python, CMake, shell, Docker and YAML follow their own
   rules above; `third_party/` and its patches are out.
 - **The theory lives in the code.** A file's description holds the full
   theory of what it implements; there is no separate theory document.
@@ -1711,11 +1711,11 @@ and the same step, plain:
 
 #### Benchmarks
 
-The Google Benchmark cases of `benchmarks/` measure umbra's
+The Google Benchmark cases of `bench/` measure umbra's
 performance-critical paths. They are informative only, as coverage is: no
 number has a threshold. A crash or an error fails a run, but a slower
 number never does. `python3 -m forge bench` runs them.
-[benchmarks/README.md](benchmarks/README.md) says how they are laid out,
+[bench/README.md](bench/README.md) says how they are laid out,
 run, compared and kept as a baseline.
 
 #### Fuzz targets
@@ -2072,7 +2072,7 @@ A pull request keeps the documents in step with the code it changes:
 - When it changes a CI job, how a dependency is kept or how a release is
   made, it updates [docs/maintaining.md](docs/maintaining.md).
 - When it changes how the benchmarks run, it updates
-  [benchmarks/README.md](benchmarks/README.md).
+  [bench/README.md](bench/README.md).
 - A module's README follows its module.
 - `CLAUDE.md` is the agents' page for the daily work. It holds the daily
   commands, the rules that most often fail the build, and the ADRs that

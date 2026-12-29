@@ -95,7 +95,7 @@ namespace umbra::contract::product {
 //   image tile takes long.
 //
 // The value is measured. BM_RenderImageTiles
-// (benchmarks/device/cpu/cpu_device_benchmark.cc) renders with image tiles of 8
+// (bench/device/cpu/cpu_device_benchmark.cc) renders with image tiles of 8
 // to 64 pixels.
 inline constexpr base::math::Vector2i<base::math::Raster> kImageTileSize(16,
                                                                          16);

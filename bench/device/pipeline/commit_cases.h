@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The commit cases: how long a device takes to commit a scene. Every device
-// runs them. The CPU's run in benchmarks/device/cpu/cpu_device_benchmark.cc,
-// and the GPU's in benchmarks/device/gpu/module_benchmark.cc.
+// runs them. The CPU's run in bench/device/cpu/cpu_device_benchmark.cc,
+// and the GPU's in bench/device/gpu/module_benchmark.cc.
 //
 // What a commit costs. At each frame, a device copies what changed in the scene
 // into its own memory, and brings its acceleration structures up to date
@@ -17,7 +17,7 @@
 // its boxes fit the points that moved.
 //
 // Three cases time one commit each, of a synthetic scene
-// (benchmarks/fixtures/scenes.h). They are the first three commits of a mesh
+// (bench/fixtures/scenes.h). They are the first three commits of a mesh
 // that moves:
 //
 // - Build: the scene's first commit. The device builds the BLAS of the

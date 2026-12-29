@@ -16,7 +16,7 @@ It comes before any blank line or code. This validator checks only that at
 least one line of prose is there, never what it says. Review judges that.
 
 The scope is umbra's own C++: ``src/``, ``include/``, ``apps/umbra/``,
-``tests/`` and ``benchmarks/``. ``apps/penumbra/`` is Python.
+``tests/`` and ``bench/``. ``apps/penumbra/`` is Python.
 
 Usage: python3 -m checks.file_description [--staged] [--kind KIND]
                                           [--json FILE] [PATH...]
@@ -31,7 +31,7 @@ from checks import sources
 # The rule that names this validator's failures.
 RULE = "file_description"
 
-SCOPE = ("src/", "include/", "apps/umbra/", "tests/", "benchmarks/")
+SCOPE = ("src/", "include/", "apps/umbra/", "tests/", "bench/")
 SPDX = "SPDX-License-Identifier:"
 
 

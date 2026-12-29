@@ -9,7 +9,7 @@ the namespace spells the module's directory:
   src/base/core/build.cc   declares   umbra::base::core
 
 A module's directory is its group's and its own, under include/umbra/, src/,
-tests/ and benchmarks/:
+tests/ and bench/:
 
 - <group>/<module>/: umbra::<group>::<module>, as umbra::base::core for
   src/base/core/;
@@ -22,7 +22,7 @@ tests/ and benchmarks/:
 The validator looks at the named namespaces that a file opens at file scope,
 which are inside no other named namespace. Each must be the module's, or one
 nested in it. Anonymous namespaces are allowed. Files outside a module
-directory (apps/, fuzz/, tests/main.cc, benchmarks/main.cc) are not checked.
+directory (apps/, fuzz/, tests/main.cc, bench/main.cc) are not checked.
 
 Usage: python3 -m checks.namespace [--staged] [--kind KIND] [--json FILE]
                                    [PATH...]
@@ -39,7 +39,7 @@ from checks import sources
 # The rule that names this validator's failures.
 RULE = "namespace"
 
-MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("benchmarks",))
+MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("bench",))
 # The groups of modules, by the directories that lead to them. A group's
 # modules are the directories right under it. The longest match holds:
 # base/bridge/usd is a module of the bridges, not of base.

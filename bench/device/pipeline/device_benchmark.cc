@@ -12,7 +12,7 @@
 // So on a large film, the merge is the part of a frame that more devices make
 // longer.
 //
-// BM_TakeFilms merges K films (benchmarks/fixtures/films.h):
+// BM_TakeFilms merges K films (bench/fixtures/films.h):
 //
 // - Each film has a window of 1080p, 4K or 8K, and holds 1 or 4 vars.
 // - Each film is the mean of 16 passes of an image tile of its own. That is
@@ -34,7 +34,7 @@
 // - the time per merge;
 // - the bytes of films read per second;
 // - that rate as a share of the roofline, the rate of a plain copy of the same
-//   films into the same buffers (benchmarks/fixtures/films.h).
+//   films into the same buffers (bench/fixtures/films.h).
 //
 // The quick suite merges K of 1, 2 and 4 films at 1080p, without zones. The
 // full suite adds K of 1, 2, 8 and 64 at 4K and 8K, with and without zones

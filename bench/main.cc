@@ -3,7 +3,7 @@
 //
 // The entry point of every benchmark executable (umbra_add_benchmark in
 // cmake/UmbraModules.cmake). It runs the Google Benchmark cases that are linked
-// into the executable. benchmarks/micro.h says what a case, an iteration and a
+// into the executable. bench/micro.h says what a case, an iteration and a
 // repetition are, and how to read their times.
 //
 // A number alone does not say much. This file adds what makes the numbers of a
@@ -76,7 +76,7 @@
 // glibc exports its own allocator under the names __libc_malloc and so on, for
 // this purpose. A block counts with its usable size, from malloc_usable_size,
 // which may be more than was asked for. A free reads the same size, so what is
-// freed matches what was allocated. bench::AllocationCount (benchmarks/micro.h)
+// freed matches what was allocated. bench::AllocationCount (bench/micro.h)
 // reads the same counts for one piece of a case's work. Its functions are
 // defined here.
 //

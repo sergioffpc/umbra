@@ -79,7 +79,7 @@
 // 1 s before its first timed render, on top of Google Benchmark's warm-up.
 //
 // The integrator, the code that says what a sample computes, is recorded with
-// the results (benchmarks/main.cc). Times of two different integrators are
+// the results (bench/main.cc). Times of two different integrators are
 // never compared.
 
 #pragma once
@@ -97,7 +97,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::pipeline {
 
-// The scene a render throughput case renders, from benchmarks/fixtures/.
+// The scene a render throughput case renders, from bench/fixtures/.
 enum class RenderedScene : std::uint8_t {
   // fixtures::Plane: two triangles that fill the view.
   kPlane,

@@ -345,7 +345,7 @@ file:
 | --- | --- | --- |
 | Versions manifest | `third_party/versions.md` | `deps`, `deps-third-party` |
 | Documents | `*.md`, `docs/` | `lint-docs` |
-| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug` |
+| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `bench/` | `lint-cpp` on what changes, `check-umbra-debug` |
 | Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug` |
 | C++ lint rules | `.clang-tidy`, `.clang-format` | `lint-cpp` on every file |
 | Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes |
@@ -415,7 +415,7 @@ Two of the nightly jobs inform, and fail on no number:
   coverage per module to the job's summary. It keeps the HTML report as the
   `coverage-report` artifact of the run.
 - `bench-umbra` fails only when a case or the build does, never on a slower
-  number (see [Benchmarks](../benchmarks/README.md)).
+  number (see [Benchmarks](../bench/README.md)).
 
 No pull request into `develop` fuzzes (see [Fuzz
 targets](../CONTRIBUTING.md#fuzz-targets)). Every day, `fuzz-daily` fuzzes

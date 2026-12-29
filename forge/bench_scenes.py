@@ -16,7 +16,7 @@ Each scene stands for one kind of production load. Its size makes its phases
 measurable. The scenes:
 
 - ``cloud``: a million triangles, each in its own random plane in a cube, as
-  the cloud of benchmarks/fixtures/scenes.h. They are one large mesh. Its
+  the cloud of bench/fixtures/scenes.h. They are one large mesh. Its
   sync copies the mesh, and its commit builds one large structure to find
   what a ray hits.
 - ``forest``: ten thousand trees on a ground plane. The scene holds three

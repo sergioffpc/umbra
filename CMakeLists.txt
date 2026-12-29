@@ -23,7 +23,7 @@ include(UmbraCoverage)
 include(UmbraBuildInfo)
 include(UmbraModuleAbi)
 
-# The Google Benchmark executables of benchmarks/. The sanitizer, coverage
+# The Google Benchmark executables of bench/. The sanitizer, coverage
 # and fuzz presets turn them off, since their numbers mean nothing there;
 # debug and release build them, so that they keep compiling.
 option(UMBRA_BENCHMARKS "Build the benchmarks" ON)
@@ -108,7 +108,7 @@ add_subdirectory(src/movie)
 add_subdirectory(apps/umbra)
 add_subdirectory(tests)
 if(UMBRA_BENCHMARKS)
-  add_subdirectory(benchmarks)
+  add_subdirectory(bench)
 endif()
 
 include(UmbraInstall)

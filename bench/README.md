@@ -90,7 +90,7 @@ faster or slower than BASE:
 The same code never takes the same time twice, so a small difference may be
 chance. The interquartile range, or IQR, says how far apart the timings of
 one run lie. It is the width of their middle half, and the IQR band is where
-that half lies (`benchmarks/micro.h` explains both). A case is within noise
+that half lies (`bench/micro.h` explains both). A case is within noise
 when the IQR bands of the two runs overlap, or when the medians differ by
 less than 2 %. Otherwise it is faster or slower.
 
@@ -119,7 +119,7 @@ iteration.
 
 Each run records its context: what the machine and the build were. The
 context is the header of the console output, and the `context` object of
-`--benchmark_format=json`. `benchmarks/main.cc` explains each entry:
+`--benchmark_format=json`. `bench/main.cc` explains each entry:
 
 - umbra's version, commit and build type, and the integrator, the code that
   says what a sample computes;
@@ -153,7 +153,7 @@ Some cases need a word here. Their files explain the rest:
 
 - **`BM_Render`** times how many samples per second a device renders. The CPU
   and the GPU devices share its cases
-  (`benchmarks/device/pipeline/render_throughput.h`). They render two scenes,
+  (`bench/device/pipeline/render_throughput.h`). They render two scenes,
   the plane and the cloud, each committed once, over several image sizes,
   passes and render vars. They report the samples and the rays per second, in
   all and by kind: camera, bounce and shadow rays
@@ -162,25 +162,25 @@ Some cases need a word here. Their files explain the rest:
   outside them. A warm-up of 1 s keeps the compilation of the GPU's
   programs by OptiX out of the times. Without a usable GPU, the GPU's cases
   are skipped.
-- **`BM_RenderImageTiles`** (`benchmarks/device/cpu/cpu_device_benchmark.cc`)
+- **`BM_RenderImageTiles`** (`bench/device/cpu/cpu_device_benchmark.cc`)
   runs in the full suite only. It is `BM_Render` of a CPU device with image
   tiles of 8, 16, 32 and 64 pixels a side, at 1080p and 4K. An image tile is the
   square of pixels that one thread renders before it takes another.
   `kImageTileSize` is set from this case, on a machine with nothing else
   running.
-- **`BM_RenderGuided`** (`benchmarks/device/cpu/cpu_device_benchmark.cc`) is
+- **`BM_RenderGuided`** (`bench/device/cpu/cpu_device_benchmark.cc`) is
   `BM_Render` of a CPU device that holds a guiding field, trained by Open PGL
   on samples over the scene. Its rate against `BM_Render`'s is what guiding
   costs a sample.
 - **`BM_HeartbeatDelay`**
-  (`benchmarks/network/service/render_node_benchmark.cc`) measures how late a
+  (`bench/network/service/render_node_benchmark.cc`) measures how late a
   render node's heartbeats reach its coordinator node while partial films fill
   the connection. A heartbeat waits behind every byte that the socket's send
   buffer holds, so the slower the link, the later it comes. The case runs the
   real render node, `ServeRun`, against a coordinator node that it plays. The
   render node sends films of 41 MB back to back, and heartbeats every second.
   Both ends are in one process, linked over the loopback through a relay that
-  plays the link (`benchmarks/network/service/link_emulator.h`): 100 Mbit/s,
+  plays the link (`bench/network/service/link_emulator.h`): 100 Mbit/s,
   1 Gbit/s and 10 Gbit/s, each with a round trip of 0.2 ms and of 5 ms. So the
   case needs no right to change the network. Each repetition is one session of
   10 s of films, 20 s in the full suite, and takes about twice that with its
@@ -196,14 +196,14 @@ Some cases need a word here. Their files explain the rest:
 
 ### What the cases share
 
-- `benchmarks/fixtures/scenes.h` (`umbra::fixtures`) builds three synthetic
+- `bench/fixtures/scenes.h` (`umbra::fixtures`) builds three synthetic
   scenes from a seed, the same on every run: a plane, a cloud of triangles and
   an instanced cloud. Each comes as a change set, with a light and a camera.
-- `benchmarks/fixtures/films.h` lays out the films that a merge case folds
+- `bench/fixtures/films.h` lays out the films that a merge case folds
   together, 1080p to 8K with 1 or 4 render vars. It reports a merge's rate as
   a share of the rate of a plain copy of the same films. That is the merge's
   roofline: about as fast as the memory allows.
-- `benchmarks/micro.h` (`umbra::bench`) gives a case the `iqr`, with
+- `bench/micro.h` (`umbra::bench`) gives a case the `iqr`, with
   `BENCHMARK(BM_Case)->Apply(bench::Micro)`.
 
 ### Adding a case
@@ -243,7 +243,7 @@ same on every run:
 
 Each has three settings. The cases of the phases render `/Render/bench`, and
 the denoise's cases `/Render/denoise`. `BM_SessionOpen`
-(`benchmarks/render/frontend/session/`) opens the first four with
+(`bench/render/frontend/session/`) opens the first four with
 `/Render/open`. It is a micro case that times their load and sync in one
 process, without umbra's start-up.
 

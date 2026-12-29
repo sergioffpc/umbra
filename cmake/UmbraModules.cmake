@@ -93,11 +93,11 @@
 #
 # Adds a Google Benchmark executable, in bin/ of the build tree, beside
 # umbra, so that it finds the GPU module as umbra does. Its main()
-# (benchmarks/main.cc) configures the floating-point state of the thread,
+# (bench/main.cc) configures the floating-point state of the thread,
 # records the machine and the build in the context of the results, counts
 # allocations and runs the benchmarks with umbra's defaults; it links the
-# shared fixtures and helpers of benchmarks/ (umbra_benchmark_support).
-# Only benchmarks/CMakeLists.txt, which defines both, calls it.
+# shared fixtures and helpers of bench/ (umbra_benchmark_support).
+# Only bench/CMakeLists.txt, which defines both, calls it.
 
 include_guard(GLOBAL)
 

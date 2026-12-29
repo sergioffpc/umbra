@@ -1898,12 +1898,12 @@ _Owner:_ `forge/fuzz_code_change.py`
 **Median and spread**:
 The median is the middle value of many timings. The spread is the width of
 their middle half.
-_Owner:_ `benchmarks/micro.h`
+_Owner:_ `bench/micro.h`
 
 **Noise band**:
 The noise band is the range within which two timings do not differ for
 certain.
-_Owner:_ `benchmarks/micro.h`
+_Owner:_ `bench/micro.h`
 
 **Mark with hysteresis**:
 A mark with hysteresis appears at a high threshold, and goes only below a

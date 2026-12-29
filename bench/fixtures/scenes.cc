@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the synthetic scenes of benchmarks/fixtures/scenes.h are built.
+// How the synthetic scenes of bench/fixtures/scenes.h are built.
 //
 // 1. A cloud makes one equilateral triangle of the cloud's edge, flat in the XY
 //    plane, around the origin. Then, for each triangle of the cloud:

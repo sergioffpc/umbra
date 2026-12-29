@@ -98,4 +98,4 @@ Sources (`src/render/frontend/session/`):
   - `sync_lines.h`: the debug lines of loading the stage and of the sync.
 
 The tests are in `tests/render/frontend/session/`, and the benchmarks in
-`benchmarks/render/frontend/session/`.
+`bench/render/frontend/session/`.
