@@ -6,6 +6,7 @@ umbra_add_module(
   SOURCES
   encode.cc
   hdr10.cc
+  movie_plan.cc
   DEPENDS
   base::bridge::ffmpeg
   base::bridge::ocio

@@ -154,8 +154,9 @@
 // - `umbra stats` counts the reports. It shows the frames written so far, and
 //   names the run that has not completed.
 //
-// This module lists the checkpoints, and the command looks for the frames
-// (apps/umbra/movies.h and apps/umbra/stats_files.h).
+// This module lists the checkpoints. It looks for the frames of `umbra encode`
+// (include/umbra/coordinator/directory/product_frames.h), and `umbra stats`
+// looks for its reports (apps/umbra/stats_files.h).
 //
 // Frame tokens. A frame's number gets into its file's name through a token
 // that the scene writes, such as beauty.$F4.exr
@@ -310,15 +311,6 @@ enum class RunDirectoryState : std::uint8_t {
 [[nodiscard]] std::string RemoveToRenderAgain(
     const std::filesystem::path& directory);
 
-// The advice that ends the refusal of `umbra encode` when its movies already
-// exist. umbra never replaces a movie either, so the words follow
-// RemoveToRenderAgain:
-// - one movie: "remove 'shot010-beauty.mp4' to encode it again";
-// - several: "remove 'a-beauty.mp4', 'a-albedo.mp4' to encode them again".
-// `movies` holds at least one movie.
-[[nodiscard]] std::string RemoveToEncodeAgain(
-    std::span<const std::filesystem::path> movies);
-
 // What a run does in the run directory `directory`, from what it holds. The
 // run asks before anything slow, so nobody waits for a refusal.
 // ClassifyRunDirectory only looks: it creates, changes and deletes nothing.
@@ -418,9 +410,9 @@ struct FrameHeldTwice {
 // directory under `root`.
 //
 // A run may hold checkpoints, and still have an image of every frame.
-// RunsOfFrames does not look for the frames of a run. PlanMovies does
-// (apps/umbra/movies.h), since the scene's products give the frames their file
-// names.
+// RunsOfFrames does not look for the frames of a run. FindProductFrames does
+// (include/umbra/coordinator/directory/product_frames.h), since the scene's
+// products give the frames their file names.
 //
 // Fails with kInvalidArgument when `settings` does not exist, or holds no run
 // directory of frames. The error names `settings`, `render`, the command that

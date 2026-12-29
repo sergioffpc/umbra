@@ -23,6 +23,10 @@ What the directory holds decides what the run does
 The module deletes nothing. It cannot tell the frames of an earlier run from a
 user's files, so the user decides.
 
+The module also owns the frames of a run, the time codes that `--frames` and
+`--step` give, since they name the run directory. And it finds the frames of a
+product in the run directories, for `umbra encode`.
+
 `include/umbra/coordinator/directory/run_directory.h` explains all of it: the
 parts of the path, the files, what the absence of a checkpoint does not tell,
 and how a completed run is told from another.
@@ -53,9 +57,23 @@ Public headers (`include/umbra/coordinator/directory/`):
     finds those of a run directory.
   - `RunsIn` lists every run directory of a settings' directory, each with
     the checkpoints that it holds. `umbra stats` joins them all.
-  - `RunsOfFrames` lists the runs whose frames `umbra encode` joins. `umbra
-    encode` then looks for every frame that each directory's name gives.
-  - `RemoveToRenderAgain`, `RemoveToEncodeAgain`, `RenderFirst` and
-    `HeldTwiceList` give the words that the errors of the commands share.
+  - `RunsOfFrames` lists the runs whose frames `umbra encode` joins.
+    `FindProductFrames` then looks for every frame that each directory's name
+    gives.
+  - `RemoveToRenderAgain`, `RenderFirst` and `HeldTwiceList` give the words
+    that the errors of the commands share.
+- `frames.h` owns the frames of a run: the time codes that a range and a step
+  give.
+  - `ParseFrames` and `ParseStep` read `--frames` and `--step`.
+  - `Frames` counts the frames of a range, and gives the time code of each.
+    `FramesOf` takes the range of `--frames`, else the stage's own, else the
+    default time alone.
+- `product_frames.h` owns how the frames of a product are found in the run
+  directories, for `umbra encode`.
+  - `FrameFilesOf` splits a productName into the directory that all its frames
+    share, and the pattern of their paths below it.
+  - `FindProductFrames` finds the frames in every run. It refuses a product
+    without a frame, a frame that two runs hold, and a run that lacks a frame
+    that its name gives.
 
 The tests are in `tests/coordinator/directory/`.

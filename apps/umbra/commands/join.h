@@ -98,7 +98,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// The options of `umbra join`. ParseDevices in apps/umbra/devices.h reads
+// The options of `umbra join`. ParseDevices in
+// include/umbra/device/pipeline/device_choice.h reads
 // --devices.
 inline constexpr std::array<cli::OptionSpec, 5> kJoinOptions = {
     cli::ValueOption('\0', "cluster", "name", {},

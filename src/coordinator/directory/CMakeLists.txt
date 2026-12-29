@@ -4,6 +4,8 @@
 umbra_add_module(
   coordinator/directory
   SOURCES
+  frames.cc
+  product_frames.cc
   run_directory.cc
   DEPENDS
   base::core

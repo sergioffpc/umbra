@@ -378,15 +378,6 @@ std::string RemoveToRenderAgain(const std::filesystem::path& directory) {
   return std::format("remove '{}' to render again", directory.string());
 }
 
-std::string RemoveToEncodeAgain(std::span<const std::filesystem::path> movies) {
-  std::string named;
-  for (const std::filesystem::path& movie : movies) {
-    named += std::format("{}'{}'", named.empty() ? "" : ", ", movie.string());
-  }
-  return std::format("remove {} to encode {} again", named,
-                     movies.size() == 1 ? "it" : "them");
-}
-
 std::expected<RunDirectoryState, Error> ClassifyRunDirectory(
     const std::filesystem::path& directory) {
   std::error_code error;

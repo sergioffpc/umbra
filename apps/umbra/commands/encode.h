@@ -15,8 +15,8 @@
 // (include/umbra/coordinator/directory/run_directory.h). For each render
 // product, it joins the frames of every run into one movie,
 // `<scene>-<product>.mp4`. The movie goes in the settings' directory, beside
-// the run directories (apps/umbra/movies.h). include/umbra/movie/encode.h
-// explains the movie, which is HDR10 AV1.
+// the run directories. include/umbra/movie/movie_plan.h owns the movie's name,
+// and include/umbra/movie/encode.h explains the movie, which is HDR10 AV1.
 //
 // A movie to review. Frames that are not finished have images too, with noise,
 // after a render with --to-pass or a suspended one

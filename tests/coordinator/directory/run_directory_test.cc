@@ -185,19 +185,10 @@ TEST(RunDirectoryTest, FilesWithoutACheckpointAreRefusedAndKept) {
   }
 }
 
-// `umbra encode` says to remove a movie in the words of a run directory's
-// refusal. The cases are a run directory, one movie and two movies.
-TEST(RunDirectoryTest, EncodeSaysToRemoveItsMoviesAsRenderDoesItsDirectory) {
+// A refusal of a run directory ends with the advice to remove it, naming it.
+TEST(RunDirectoryTest, SaysToRemoveARunDirectoryToRenderAgain) {
   EXPECT_EQ(RemoveToRenderAgain("output/shot010/final/1-24"),
             "remove 'output/shot010/final/1-24' to render again");
-  const std::array<std::filesystem::path, 1> one = {"final/beauty.mp4"};
-  EXPECT_EQ(RemoveToEncodeAgain(one),
-            "remove 'final/beauty.mp4' to encode it again");
-  const std::array<std::filesystem::path, 2> two = {"final/beauty.mp4",
-                                                    "final/albedo.mp4"};
-  EXPECT_EQ(RemoveToEncodeAgain(two),
-            "remove 'final/beauty.mp4', 'final/albedo.mp4' to encode them "
-            "again");
 }
 
 // A run directory must be a directory. A regular file at its path is

@@ -17,7 +17,6 @@
 
 #include <unistd.h>
 
-#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <expected>
@@ -36,7 +35,6 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "frames.h"
 #include "stats_compare.h"
 #include "stats_fields.h"
 #include "stats_files.h"
@@ -44,6 +42,7 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
@@ -255,21 +254,19 @@ std::filesystem::path DirectoryOf(const SettingsRuns& runs) {
                                                    runs.settings);
 }
 
-// How many frames `run` renders: 1 for the default time. A count beyond 32
-// bits is clamped, as the line that counts it needs no more.
+// How many frames `run` renders: 1 for the default time. A directory whose
+// name gives more frames than a FrameCount holds counts as that many.
 base::quantity::FrameCount FrameCountOf(
     const coordinator::directory::FoundRun& run) {
   if (!run.frames.has_value()) {
     return base::quantity::FrameCount(1);
   }
-  const auto frames = umbra::Frames::Of(
+  const auto frames = coordinator::directory::Frames::Of(
       {.start = run.frames->first, .end = run.frames->last}, run.frames->step);
-  const std::uint64_t count = frames.has_value()
-                                  ? frames->count()
-                                  : std::numeric_limits<std::uint32_t>::max();
-  return base::quantity::FrameCount(
-      static_cast<std::uint32_t>(std::min<std::uint64_t>(
-          count, std::numeric_limits<std::uint32_t>::max())));
+  return frames.has_value()
+             ? frames->count()
+             : base::quantity::FrameCount(
+                   std::numeric_limits<base::quantity::FrameCount::Rep>::max());
 }
 
 // Joins the stats files of every run directory of `runs`. Fails with

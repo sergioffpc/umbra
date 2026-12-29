@@ -21,12 +21,12 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "devices.h"
-#include "frames.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 namespace umbra::commands {
@@ -50,14 +50,15 @@ std::expected<std::optional<umbra::TevAddress>, Error> DisplayOf(
 std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
                                              RenderRequest& request) {
   if (render.Count("frames") > 0) {
-    const auto frames = umbra::ParseFrames(render.Value("frames"));
+    const auto frames =
+        coordinator::directory::ParseFrames(render.Value("frames"));
     if (!frames.has_value()) {
       return std::unexpected(frames.error());
     }
     request.frames = *frames;
   }
   if (render.Count("step") > 0) {
-    const auto step = umbra::ParseStep(render.Value("step"));
+    const auto step = coordinator::directory::ParseStep(render.Value("step"));
     if (!step.has_value()) {
       return std::unexpected(step.error());
     }
@@ -68,8 +69,8 @@ std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
   if (!request.frames.has_value()) {
     return {};
   }
-  return umbra::Frames::Of(*request.frames, request.step)
-      .transform([](const umbra::Frames&) {});
+  return coordinator::directory::Frames::Of(*request.frames, request.step)
+      .transform([](const coordinator::directory::Frames&) {});
 }
 
 // Reads the --to-pass of `render` into `request`, if it has one. Fails unless

@@ -13,12 +13,12 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "devices.h"
-#include "frames.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -34,7 +34,7 @@ struct RenderRequest {
   // the stage's.
   std::string settings;
   // The frames from --frames. None means the stage's.
-  std::optional<umbra::FrameRange> frames;
+  std::optional<coordinator::directory::FrameRange> frames;
   // The time codes between two frames, from --step, above 0.
   base::quantity::TimeCodeInterval step{1.0};
   // How many passes to render of each frame, from --to-pass, at least 1. None

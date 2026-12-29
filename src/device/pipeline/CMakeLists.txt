@@ -5,12 +5,14 @@ umbra_add_module(
   device/pipeline
   SOURCES
   device.cc
+  device_choice.cc
   device_threads.cc
   frame_render.cc
   frame_schedule.cc
   DEPENDS
   base::core
   base::diagnostic
+  base::identity
   base::machine
   base::quantity
   base::thread

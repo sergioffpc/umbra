@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the frames of a render are parsed, counted and computed. What they are is
-// in apps/umbra/frames.h.
+// in include/umbra/coordinator/directory/frames.h.
 //
 // 1. Parse the time codes of --frames and the interval of --step. Each is a
 //    decimal number with a digit first, after a minus sign if any. ".5", "1e3"
@@ -21,23 +21,24 @@
 // 3. Compute the time code of frame i as start + i × step, and round it to 9
 //    decimals.
 
-#include "frames.h"
+#include "umbra/coordinator/directory/frames.h"
 
 #include <charconv>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <system_error>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 
-namespace umbra {
+namespace umbra::coordinator::directory {
 namespace {
 
 using ::umbra::base::core::Error;
@@ -115,9 +116,9 @@ std::expected<base::quantity::TimeCodeInterval, Error> ParseStep(
 
 std::expected<Frames, Error> Frames::Of(const FrameRange& range,
                                         base::quantity::TimeCodeInterval step) {
-  // The most frames that a range gives, so that its frame indices stay
-  // exact.
-  constexpr double kMaxCount = 9007199254740992.0;  // 2⁵³
+  // The most frames that a range gives: what a FrameCount holds.
+  constexpr double kMaxCount =
+      std::numeric_limits<base::quantity::FrameCount::Rep>::max();
   // How far below a whole number of steps still counts as that number, for a
   // division that misses it by rounding alone.
   constexpr double kTolerance = 1e-9;
@@ -130,17 +131,20 @@ std::expected<Frames, Error> Frames::Of(const FrameRange& range,
                           "give fewer --frames or a larger --step",
                           count)));
   }
-  return Frames(range, step, static_cast<std::uint64_t>(count));
+  return Frames(range, step,
+                base::quantity::FrameCount(
+                    static_cast<base::quantity::FrameCount::Rep>(count)));
 }
 
-std::optional<base::quantity::TimeCode> Frames::At(std::uint64_t index) const {
+std::optional<base::quantity::TimeCode> Frames::At(
+    base::quantity::FrameIndex index) const {
   if (!range_.has_value()) {
     return std::nullopt;
   }
   // How many nanoframes make a time code. A time code is rounded to one.
   constexpr double kNanoframes = 1e9;
   const base::quantity::TimeCode time_code =
-      range_->start + (static_cast<double>(index) * step_);
+      range_->start + (static_cast<double>(index.Value()) * step_);
   return base::quantity::TimeCode(std::round(time_code.Value() * kNanoframes) /
                                   kNanoframes);
 }
@@ -167,4 +171,4 @@ std::expected<Frames, Error> FramesOf(
   return Frames::Of(*stage, step);
 }
 
-}  // namespace umbra
+}  // namespace umbra::coordinator::directory
