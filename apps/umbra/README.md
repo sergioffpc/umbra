@@ -308,11 +308,9 @@ The scene says what to render in prims of the types that OpenUSD's
   1.
 - **`umbra:pathGuiding`**: a `bool` that turns path guiding on or off.
   umbra reads it on the render settings. When it is not authored, guiding is
-  on in a run on CPU devices, and off in a run on GPU devices, where a guided
-  pass costs more than it gains. Any other type is an error that names the
-  prim. A scene lit
-  straight by its lights gains little from guiding, and a scene whose light
-  comes in through a gap gains much (see
+  on, on CPU and GPU devices alike. Any other type is an error that names the
+  prim. A scene lit straight by its lights gains little from guiding, and a
+  scene whose light comes in through a gap gains much (see
   [Path guiding](#path-guiding)).
 - **`umbra:imageTileOrder`**: the order in which a CPU device renders the
   image. It cuts the image into squares of 16 × 16 pixels, the image tiles,
@@ -559,9 +557,6 @@ alone.
 A frame renders unguided:
 
 - when `umbra:pathGuiding` is false;
-- in a run on GPU devices, when `umbra:pathGuiding` is not authored. A guided
-  pass costs about 5 times an unguided one on a GPU, so a guided render has
-  more noise at equal time. umbra does not warn: the frame's report says why;
 - in a run with `--devices=none,cpu` or `--devices=none,gpu`, which has no
   render node of its own to learn on. umbra warns once;
 - when the samples of the learning phase carry no light, as in a scene with no

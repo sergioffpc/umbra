@@ -244,20 +244,6 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
       << line;
 }
 
-// A frame left unguided because the run renders on GPUs says so in its line.
-TEST(FrameReportTest, AFrameUnguidedOnGpusSaysWhy) {
-  FrameReport report =
-      ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0))});
-  report.guiding.outcome = GuidingOutcome::kOffOnGpus;
-  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
-  ASSERT_TRUE(line.has_value());
-  EXPECT_NE(line->find(R"("guiding":{"guided":false,)"
-                       R"("off_reason":"umbra:pathGuiding is not authored, )"
-                       R"(and a run on GPU devices is unguided by default",)"),
-            std::string::npos)
-      << *line;
-}
-
 // A guided frame's summary says how long its learning phase took, and its
 // line holds the phase's figures in a "guiding" object. An unguided frame's
 // summary says nothing of guiding, and its object says why.

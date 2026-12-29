@@ -81,10 +81,9 @@ namespace umbra::coordinator::run {
 
 // Whether a frame whose umbra:pathGuiding is `guiding` is guided in the run
 // of `request`, or why not: it is guided when it asks for guiding and has the
-// coordinator node's own render node to learn on. A frame that leaves it to
-// the devices (PathGuiding::kByDevice) asks for it on CPU devices alone.
-// kGuided says that it learns; whether it is guided in the end depends on its
-// learning phase.
+// coordinator node's own render node to learn on, on CPU and GPU devices
+// alike. kGuided says that it learns; whether it is guided in the end depends
+// on its learning phase.
 [[nodiscard]] GuidingOutcome GuidingOf(const RunRequest& request,
                                        contract::product::PathGuiding guiding);
 

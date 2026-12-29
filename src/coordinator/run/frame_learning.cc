@@ -143,10 +143,6 @@ GuidingOutcome GuidingOf(const RunRequest& request,
   if (guiding == contract::product::PathGuiding::kOff) {
     return GuidingOutcome::kOffInScene;
   }
-  if (guiding == contract::product::PathGuiding::kByDevice &&
-      request.kind == contract::metric::DeviceKind::kGpu) {
-    return GuidingOutcome::kOffOnGpus;
-  }
   return request.own == OwnRenderNode::kForked
              ? GuidingOutcome::kGuided
              : GuidingOutcome::kNoOwnRenderNode;

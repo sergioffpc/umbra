@@ -221,9 +221,6 @@ enum class GuidingOutcome : std::uint8_t {
   kGuided,
   // umbra:pathGuiding is false.
   kOffInScene,
-  // umbra:pathGuiding is not authored, and the run renders on GPU devices
-  // (contract::product::PathGuiding::kByDevice).
-  kOffOnGpus,
   // The coordinator node has no render node of its own to learn on
   // (--devices=none,cpu or --devices=none,gpu).
   kNoOwnRenderNode,

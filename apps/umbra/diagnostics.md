@@ -84,8 +84,8 @@ frame has no `learning` line.
 
 Path guiding adds three messages:
 
-- a warning, once a run, that the frames render unguided, when the run renders
-  on CPUs with `--devices=none,cpu`;
+- a warning, once a run, that the frames render unguided, when the run has no
+  render node of its own, with `--devices=none,cpu` or `--devices=none,gpu`;
 - a warning that a frame renders unguided because its learning phase found no
   light;
 - the error that ends a run whose learning phase fails: `the learning phase of
@@ -675,7 +675,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_seconds` | The frame's render, from the first commit of the frame that the coordinator node receives, from any render node, to its last partial film folded. The wait for a render node to join, its start, the stage's load and the frame's sync come before the commit, and count in `seconds` alone. It leaves out the learning phase, so the passes per second of a guided frame compare with those of an unguided one. It is 0 when no render node commits the frame. |
 | `guiding` | How the frame was guided (see [Path guiding](README.md#path-guiding)). |
 | `guiding.guided` | Whether the frame rendered with a guiding field. |
-| `guiding.off_reason` | Why it did not, or null: `umbra:pathGuiding is false`, `umbra:pathGuiding is not authored, and a run on GPU devices is unguided by default`, `the coordinator node has no render node of its own`, `the learning phase found no light`, or `the run stopped during the learning phase`. |
+| `guiding.off_reason` | Why it did not, or null: `umbra:pathGuiding is false`, `the coordinator node has no render node of its own`, `the learning phase found no light`, or `the run stopped during the learning phase`. |
 | `guiding.seconds` | The learning phase: from the own render node's commit of the frame until the field went to every render node. The render's time, `render_seconds`, starts after it. The figures below are null for a frame with no learning phase. |
 | `guiding.trace_seconds`, `guiding.train_seconds`, `guiding.send_seconds` | Of `guiding.seconds`, the time that the own render node traced the small images, the time that the coordinator node trained the field, and the time it took to send the field to every render node, each over every round. The rest is the time that messages took between them. |
 | `guiding.render_node` | The number of the render node that traced: the coordinator node's own. |
