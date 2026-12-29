@@ -14,8 +14,8 @@
 // than its caches hold. A density reads the places by a number known only as
 // it runs, so the compiler also puts the whole guided BSDF that holds the
 // region in that memory, and every read of the BSDF waits for it. A guided
-// pass that keeps its regions so costs a GPU about four times an unguided one,
-// with the same rays.
+// pass that keeps its regions so costs a GPU several times as much as an
+// unguided one, with the same rays.
 //
 // The solution. The region keeps where its pivot lies from the point, the
 // normal of the cosine and one scale. At each density, and at each draw, it
@@ -42,8 +42,8 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <numbers>
+#include <optional>
 #include <span>
 
 #include "umbra/base/core/safety.h"
@@ -63,17 +63,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::guiding {
 
-// How a StreamedRegion's lobes stand: as the field has them, or each times
-// the cosine with a normal.
-enum class Product : std::uint8_t {
-  // The lobes alone.
-  kLobes = 0,
-  // Each lobe times the cosine's lobe about the normal.
-  kTimesCosine = 1,
-};
-
 // The region that a bounce chose, read at its point, lobe by lobe (see the
-// file's description). Its members are those of a ChosenRegion.
+// file's description). Density, Sample and TimesCosine answer as a
+// ChosenRegion's do.
 class StreamedRegion {
  public:
   // The region of `lobes`, of pivot `pivot`, read at `point`, in a field
@@ -83,11 +75,8 @@ class StreamedRegion {
       std::span<const Lobe> lobes,
       const base::math::Pointf<base::math::World>& pivot,
       const base::math::Pointf<base::math::World>& point,
-      Parallax parallax) UMBRA_NONBLOCKING
-      : lobes_(lobes),
-        to_pivot_(pivot - point),
-        normal_(base::math::Directionf<base::math::World>::FromUnit({0, 0,
-                                                                     1})) {
+      Parallax parallax) UMBRA_NONBLOCKING : lobes_(lobes),
+                                             to_pivot_(pivot - point) {
     UMBRA_EXPECTS(!lobes.empty(), "a region without lobes is never chosen");
     UMBRA_EXPECTS(lobes.size() <= kMostLobes.Value(),
                   "FieldArrays refuses a region of more than 32 lobes");
@@ -103,7 +92,7 @@ class StreamedRegion {
       UMBRA_NONBLOCKING {
     float sum = 0.0F;
     for (const Lobe& lobe : lobes_) {
-      sum += guiding_internal::WeightedDensity(direction, Read(lobe).numbers);
+      sum += DensityOf(lobe, direction);
     }
     return density::SolidAngleDensity<base::math::World>(sum);
   }
@@ -133,10 +122,9 @@ class StreamedRegion {
   UMBRA_HOST_DEVICE void TimesCosine(
       const base::math::Directionf<base::math::World>& normal)
       UMBRA_NONBLOCKING {
-    UMBRA_EXPECTS(product_ == Product::kLobes,
+    UMBRA_EXPECTS(!normal_.has_value(),
                   "a bounce multiplies its region by one cosine");
     normal_ = normal;
-    product_ = Product::kTimesCosine;
     float sum = 0.0F;
     for (const Lobe& lobe : lobes_) {
       sum += Read(lobe).weight;
@@ -145,12 +133,6 @@ class StreamedRegion {
                   "a region's weights add up to 1, and its products' to more "
                   "than 0");
     scale_ = 1.0F / sum;
-  }
-
-  // The lobes of the region, for a caller that looks at them.
-  UMBRA_HOST_DEVICE [[nodiscard]] std::span<const Lobe> lobes() const
-      UMBRA_NONBLOCKING {
-    return lobes_;
   }
 
  private:
@@ -179,22 +161,44 @@ class StreamedRegion {
     };
   }
 
+  // The density per steradian toward `direction` of `lobe`, its weight
+  // included, as Read's numbers give it. Times the cosine, a product's weight
+  // is the scale times w c₁ c₂ / c e^E (cosine_product.h), and its density
+  // that times c e^(−κ/2 d²). Its peak c cancels, and needs no computing, and
+  // the two exponentials are one.
+  UMBRA_HOST_DEVICE [[nodiscard]] float DensityOf(
+      const Lobe& lobe,
+      const base::math::Directionf<base::math::World>& direction) const
+      UMBRA_NONBLOCKING {
+    const guiding_internal::LobeNumbers own = OwnNumbers(lobe);
+    if (!normal_.has_value()) {
+      return guiding_internal::WeightedDensity(direction, own);
+    }
+    const guiding_internal::ProductMean product =
+        guiding_internal::ProductMeanOf(own, *normal_);
+    return scale_ * own.weighted_peak * guiding_internal::kCosinePeak *
+           guiding_internal::FastExp(
+               guiding_internal::ProductExponentOf(own, *normal_, product) -
+               (product.half_kappa *
+                guiding_internal::SquaredGap(direction, product.mean)));
+  }
+
   // `lobe` as the region reads it: the lobe's own numbers, or those of its
   // product with the cosine, its weight scaled.
   UMBRA_HOST_DEVICE [[nodiscard]] ReadLobe Read(const Lobe& lobe) const
       UMBRA_NONBLOCKING {
     const guiding_internal::LobeNumbers own = OwnNumbers(lobe);
-    if (product_ == Product::kLobes) {
+    if (!normal_.has_value()) {
       return {
           .numbers = own, .weight = lobe.weight.Value(), .spread = lobe.spread};
     }
     const guiding_internal::ProductMean product =
-        guiding_internal::ProductMeanOf(own, normal_);
+        guiding_internal::ProductMeanOf(own, *normal_);
     const float kappa = 2.0F * product.half_kappa;
     const float spread = guiding_internal::SpreadOf(kappa);
     const float peak = guiding_internal::PeakOf(kappa, spread);
-    const float weight =
-        scale_ * guiding_internal::ProductWeightOf(own, normal_, product, peak);
+    const float weight = scale_ * guiding_internal::ProductWeightOf(
+                                      own, *normal_, product, peak);
     return {
         .numbers =
             {
@@ -233,10 +237,9 @@ class StreamedRegion {
   base::math::Vectorf<base::math::World> to_pivot_;
   // Whether the lobes' means turn toward the point.
   Parallax parallax_ = Parallax::kFixed;
-  // The normal of the cosine, once TimesCosine has given one.
-  base::math::Directionf<base::math::World> normal_;
-  // Whether the lobes stand times the cosine.
-  Product product_ = Product::kLobes;
+  // The normal of the cosine that the lobes stand times, once TimesCosine has
+  // given one. None while the lobes stand alone.
+  std::optional<base::math::Directionf<base::math::World>> normal_;
   // What scales the products' weights to add up to 1.
   float scale_ = 1.0F;
 };
