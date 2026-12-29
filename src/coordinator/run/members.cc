@@ -5,7 +5,9 @@
 // src/coordinator/run/members.h says which threads there are, and why.
 //
 // 1. Accepting. The accept thread greets each render node that connects, and
-//    hands its connection over.
+//    hands its connection over. When the listener fails, the thread warns of
+//    it once, and ends. The render nodes that are connected stay in the run,
+//    and no other joins it.
 // 2. A round. Next first admits the connections handed over: each gets an
 //    outbox, which sends it the run. It lets go of the refused render nodes
 //    whose refusal has gone. Then it looks at the connections, from the one
@@ -298,8 +300,12 @@ void Members::Accept(const std::stop_token& stop) {
   while (!stop.stop_requested()) {
     auto accepted = listener_->Accept(kAcceptWait);
     if (!accepted.has_value()) {
+      UMBRA_LOG_WARNING(kCluster,
+                        "No render node can join the run any more: the "
+                        "listener failed: {}",
+                        accepted.error().message());
       const std::scoped_lock lock(mutex_);
-      failed_ = accepted.error();
+      listener_failure_ = accepted.error();
       return;
     }
     if (!accepted->has_value()) {
@@ -311,16 +317,13 @@ void Members::Accept(const std::stop_token& stop) {
   }
 }
 
-std::expected<MemberEvent, base::core::Error> Members::Next() {
+MemberEvent Members::Next() {
   UMBRA_ASSERT(begun_ == Begun::kYes,
                "the coordinator node begins the run among its render nodes "
                "before its first round, which sends them the run");
   std::deque<network::transport::Link> connected;
   {
     const std::scoped_lock lock(mutex_);
-    if (failed_.has_value()) {
-      return std::unexpected(*failed_);
-    }
     connected.swap(connected_);
   }
   for (network::transport::Link& link : connected) {
@@ -621,6 +624,11 @@ const Member* UMBRA_NULLABLE Members::Own() const {
   const auto own = std::ranges::find(
       accepted_, network::protocol::NodeOrigin::kForked, &Member::origin);
   return own != accepted_.end() ? *own : nullptr;
+}
+
+std::optional<base::core::Error> Members::ListenerFailure() {
+  const std::scoped_lock lock(mutex_);
+  return listener_failure_;
 }
 
 bool Members::HasJoining() {

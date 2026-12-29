@@ -11,6 +11,10 @@
 // may fail, hang or stop reading at any moment. None of that may hold up the
 // others, or make them believe that the coordinator node is gone.
 //
+// The listener may fail too. The accept thread then warns of it once and
+// ends, and the run goes on with the render nodes it has
+// (include/umbra/coordinator/run/coordinator_node.h, under Losses).
+//
 // One thread receives. The coordinator node's thread takes the messages of all
 // the render nodes, and changes the state of the run. No other thread touches
 // that state, so it needs no lock. The thread goes round the connections:
@@ -244,8 +248,7 @@ class Members {
   //    d. A joining render node that is slow to open its stage gives no event.
   //       Next warns of it when a line is due.
   // 3. When no connection gives an event, rests 1 ms.
-  // Fails with the listener's error when the listener fails.
-  [[nodiscard]] std::expected<MemberEvent, base::core::Error> Next();
+  [[nodiscard]] MemberEvent Next();
 
   // Posts a copy of `message` to the outbox of `member`, and returns at once.
   // When the send fails later, or does not move, the connection closes. The
@@ -286,6 +289,12 @@ class Members {
   // Whether a render node is on its way into the run: it has connected, and is
   // not accepted, refused or lost yet.
   [[nodiscard]] bool HasJoining() UMBRA_EXCLUDES(mutex_);
+
+  // The listener's error, once the listener has failed, and none while it
+  // accepts. After a failure, no render node connects any more. Those that
+  // connected before it still join the run (HasJoining).
+  [[nodiscard]] std::optional<base::core::Error> ListenerFailure()
+      UMBRA_EXCLUDES(mutex_);
 
   // The coordinator node's own render node, the one that `umbra render`
   // forked, once it is accepted: live, or gone since. Null before.
@@ -437,7 +446,7 @@ class Members {
   // The connections opened that have not been sent the run yet.
   std::deque<network::transport::Link> connected_ UMBRA_GUARDED_BY(mutex_);
   // The listener's error, once it fails.
-  std::optional<base::core::Error> failed_ UMBRA_GUARDED_BY(mutex_);
+  std::optional<base::core::Error> listener_failure_ UMBRA_GUARDED_BY(mutex_);
   // Guards reached_.
   std::mutex reached_mutex_;
   // The render nodes that something is sent to: joining, accepted, or refused

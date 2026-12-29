@@ -20,8 +20,9 @@
 //    partial films that the render nodes send as they leave. Then it writes the
 //    checkpoint and ends the run.
 // 3. A cancel ends the run, and neither writes nor deletes a checkpoint.
-// 4. A run without a cluster that loses its last render node writes a
-//    checkpoint, then fails.
+// 4. A run that loses its last render node, with no cluster or no listener to
+//    bring another, writes a checkpoint, then fails. So does a run whose frame
+//    fits no device.
 // 5. A run resumed from a checkpoint hands out only the passes the checkpoint
 //    lacks. So every pass folds once, whichever render nodes join the run.
 // 6. The coordinator node refuses a checkpoint it cannot resume from, and
@@ -418,6 +419,76 @@ TEST_F(CheckpointsTest,
   EXPECT_EQ(scripted::OneZone(figures->products.front().folded), PassCount(8));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 8U);
   EXPECT_FALSE(std::filesystem::exists(directory / "checkpoint.0001"));
+}
+
+// A frame that ends on an error writes its checkpoint first, as a frame that
+// loses its last render node does. Two render nodes join. The device of the
+// first fits the frame, and the device of the second sits it out. The first
+// folds pass 0 and is lost. No device is left that fits the frame, so the run
+// fails. The checkpoint holds pass 0, and the error names the checkpoint.
+TEST_F(CheckpointsTest, AFrameThatFitsNoDeviceLeavesACheckpointOfWhatFolded) {
+  auto stage = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
+                         WithCheckpoints(directory, std::chrono::hours(1)));
+  FakeRenderNode fit(run, 1, 0, "render-01");
+  ASSERT_TRUE(fit.Join().has_value());
+  EXPECT_EQ(fit.AwaitFrame(), 0U);
+  FakeRenderNode unfit(run, 1, 1, "render-02");
+  ASSERT_TRUE(unfit.Join().has_value());
+  EXPECT_EQ(unfit.AwaitFrame(), 0U);
+  EXPECT_EQ(fit.Ask(0), (Passes{0, 8}));
+  fit.SendFilm(0, 0, 1);
+  fit.Vanish();
+
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kResourceExhausted);
+  EXPECT_NE(figures.error().message().find("checkpoint"), std::string::npos)
+      << figures.error().message();
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(1));
+}
+
+// A run of a cluster whose listener has failed does not wait for a render node
+// that cannot join. The render node folds pass 0 of 8, and the listener fails.
+// The run goes on until the render node is lost. Then nobody is left, and
+// nobody can join. So the run writes the checkpoint, which holds pass 0, and
+// fails with an error that names the listener's error and the checkpoint.
+TEST_F(CheckpointsTest,
+       AFailedListenerAndNoRenderNodeLeftLeaveACheckpointOfWhatFolded) {
+  auto stage = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  checkpoint::RunControl control;
+  CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kYes,
+                         WithCheckpoints(directory, std::chrono::hours(1),
+                                         RunStart::kNew, &control));
+  FakeRenderNode node(run, 1);
+  ASSERT_TRUE(node.Join().has_value());
+  EXPECT_EQ(node.AwaitFrame(), 0U);
+  EXPECT_EQ(node.Ask(0), (Passes{0, 8}));
+  run.FailListener();
+  EXPECT_FALSE(run.EndsWithin(scripted::kQuiet))
+      << "the failed listener ended the run";
+  node.SendFilm(0, 0, 1);
+  node.Vanish();
+
+  const bool ended = run.EndsWithin(kPatience);
+  if (!ended) {
+    // Ends the run, so that the test fails instead of hanging.
+    control.Request(checkpoint::RunStop::kCancel);
+  }
+  ASSERT_TRUE(ended) << "the run waits for a render node that cannot join";
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kUnavailable);
+  EXPECT_NE(figures.error().message().find("accept: invalid argument"),
+            std::string::npos)
+      << figures.error().message();
+  EXPECT_NE(figures.error().message().find("checkpoint"), std::string::npos)
+      << figures.error().message();
+  EXPECT_EQ(PassesIn(directory / "checkpoint.0001"), PassCount(1));
 }
 
 // A run refuses to resume from the checkpoint of another build, and keeps the

@@ -184,8 +184,7 @@ class Run {
 
   // Takes the next event of the render nodes while no frame is in progress.
   // Keeps the figures that come, and takes a lost render node out of the run.
-  // Fails as Members::Next does.
-  [[nodiscard]] std::expected<void, base::core::Error> HearBetweenFrames();
+  void HearBetweenFrames();
 
   // The state of each product of frame `frame`, with the passes to render of
   // it. A frame with a checkpoint goes on from it. Fails as ProductFramesOf and
@@ -216,11 +215,11 @@ class Run {
       base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
-  // Gives the run up at frame `frame`, of `product_frames`, since no render
-  // node is left, for `why`. Writes the checkpoint first, if the run has any,
-  // so that the run can resume. The frame before is written by then. Returns
-  // the error of the run: `why`, with where the checkpoint is, or why it could
-  // not be written.
+  // Gives the run up at frame `frame`, of `product_frames`, for `why`: no
+  // render node is left, or the frame ended on an error. Writes the checkpoint
+  // first, if the run has any, so that the run can resume with what the frame
+  // folded. The frame before is written by then. Returns the error of the run:
+  // `why`, with where the checkpoint is, or why it could not be written.
   [[nodiscard]] base::core::Error Abandon(
       base::quantity::FrameIndex frame,
       const std::vector<std::unique_ptr<ProductFrameState>>& product_frames,

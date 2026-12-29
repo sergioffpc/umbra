@@ -35,7 +35,8 @@
 //    its partial film holds a pass that was not handed to it. The run goes on,
 //    and the other render nodes keep their passes.
 // 6. Once the last render node is gone, a run with a cluster waits for another.
-//    A run without a cluster fails.
+//    A run without a cluster fails. A listener that fails lets nobody join any
+//    more, and the run goes on with the render nodes that are connected.
 // 7. A render node may lose one device and stay in the run. It returns the
 //    passes the device lost, and they answer the next request. A render node
 //    that says it lost passes of the partial film it is sending is at fault,
@@ -53,6 +54,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -847,6 +849,40 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithAClusterTheRunWaitsForAnother) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 2);
+}
+
+// A listener that fails ends no frame while a render node is connected. The
+// render node folds pass 0 of 2, and the listener fails. The coordinator node
+// warns once that no render node joins the run any more. The run goes on: the
+// render node folds pass 1, and the run completes.
+TEST_F(LossesTest, AFailedListenerLeavesTheRunToTheRenderNodesConnected) {
+  const base::diagnostic::testing::LogCapture logged;
+  CoordinatorNodeRun run(2, 1, Cluster::kYes);
+  FakeRenderNode node(run, 1, 0, "render-01");
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  EXPECT_EQ(node.Ask(0), (Passes{0, 2}));
+  node.SendFilm(0, 0, 1);
+
+  run.FailListener();
+  EXPECT_TRUE(logged.HasLoggedWithin("accept: invalid argument", kPatience));
+  EXPECT_FALSE(run.EndsWithin(kQuiet)) << "the failed listener ended the run";
+
+  node.SendFilm(0, 1, 2);
+  EXPECT_TRUE(node.NextZone().IsEmpty());
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  const auto messages = logged.Messages();
+  EXPECT_EQ(std::ranges::count_if(messages,
+                                  [](const auto& message) {
+                                    return message.level ==
+                                               LogLevel::kWarning &&
+                                           message.message.contains("listener");
+                                  }),
+            1)
+      << logged.TextAt(LogLevel::kWarning);
 }
 
 // The coordinator node sends a render node a heartbeat once a second of its

@@ -1224,8 +1224,8 @@ make it whole again are freed. So the frames in progress retire it, and give it
 no change set and no pass again. Only the devices that fit count toward the
 render node's requests and zones. When a frame fits no device of any render
 node in the run, and none is joining, nobody would ask for its passes. The
-coordinator node then fails the run with `kResourceExhausted`, and names the
-frame.
+coordinator node then writes the frame's checkpoint, fails the run with
+`kResourceExhausted`, and names the frame.
 
 **Losing a render node.** The **pass ledger** of a product frame
 (`include/umbra/contract/pass/pass_ledger.h`) says where each pass is, in each
@@ -1322,6 +1322,15 @@ logs at info a leave that was asked for, also before the acceptance.
 
 Once the last render node is lost or has left, a run with `--cluster` waits for
 another (`RunRequest::cluster`), and says so. A run without it fails.
+
+**A listener that fails** lets no render node connect any more: its sockets
+take no connection. A shortage of descriptors or of memory is no such failure,
+since the listener waits it out (`src/network/transport/tcp_transport.cc`). The
+render nodes that are connected are unharmed. So the accept thread warns of it
+once and ends, and the run goes on with the render nodes it has
+(`src/coordinator/run/members.h`). Once none of them is left, in the run or
+joining, the run fails with `kUnavailable`, also with `--cluster`, which would
+otherwise wait for a render node that cannot come.
 
 **A GPU that fails** as it renders does not halt the render while another
 device of its render node is left in the run. It sits out the rest of the run
@@ -1814,7 +1823,8 @@ still goes on ends first, before anything else is written:
 |---|---|---|
 | Suspend | Hands out no more zones, and sends `kStop` to every render node, and to each that joins. Each GPU finishes its step, and each thread of a CPU device its step. Each render node sends its films and leaves (`kBye`), or is lost. Once none is left, it writes the checkpoint, and then the images of the passes so far. | exit status 75 |
 | Cancel | Gives up the frame in progress and sends `kEnd`. It writes nothing of that frame, and deletes nothing. | exit status 130 |
-| The last render node is gone, without a cluster | Writes the checkpoint. | failed, resumable |
+| The last render node is gone, without a cluster, or after the listener has failed | Writes the checkpoint. | failed, resumable |
+| The frame in progress ends on an error: its learning phase fails, or no device has room for it | Writes the checkpoint, with every pass that the frame folded. | failed, resumable |
 | A frame cannot be denoised or written | Gives up the frame that renders, and writes the checkpoint of the frame that failed. | failed, resumable |
 
 If the last frame of the run is already whole when a stop is asked, the run

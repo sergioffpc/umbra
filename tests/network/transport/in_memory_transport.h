@@ -32,6 +32,9 @@
 //   it, once its connection holds as many bytes as SetRoom allows. A send
 //   then waits for room, as over TCP once the socket's buffers fill. It is
 //   the one wait of the transport, and a close ends it.
+// - FailAccept makes the Listener fail, as a TCP listener whose socket fails
+//   does. Every later Accept gives the error. The connections that are open
+//   go on.
 //
 // A close in memory is gentler than a TCP close. The end that closes drops
 // the bytes it has not read. Its peer still receives every byte that the end
@@ -137,9 +140,15 @@ class InMemoryNetwork final : public Listener {
   // handshake runs before the limit holds, so the limit never stalls it.
   void SetRoom(base::quantity::Bytes room);
 
+  // Makes the Listener fail: every later Accept gives `error`, and none of
+  // the render nodes that wait for it. A test uses it to play a coordinator
+  // node that nobody can join any more.
+  void FailAccept(base::core::Error error);
+
   // Gives the next render node that connected, in the order of connection.
   // It gives none at once, whatever `timeout`, when no render node waits.
-  // Listener describes the contract.
+  // Fails with the error of FailAccept, once that is set. Listener describes
+  // the contract.
   [[nodiscard]] std::expected<std::optional<Link>, base::core::Error> Accept(
       std::chrono::milliseconds timeout) override;
 
@@ -160,6 +169,8 @@ class InMemoryNetwork final : public Listener {
   // The most bytes that a later connection holds for its render node to
   // read, or none for no limit.
   std::optional<base::quantity::Bytes> room_ UMBRA_GUARDED_BY(mutex_);
+  // The error that every Accept gives, once FailAccept has set it.
+  std::optional<base::core::Error> accept_failure_ UMBRA_GUARDED_BY(mutex_);
   // The count of render nodes that tried to connect. It is also the port that
   // the coordinator node sees for the latest one.
   std::uint16_t render_nodes_ UMBRA_GUARDED_BY(mutex_) = 0;

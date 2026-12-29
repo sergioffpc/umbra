@@ -139,8 +139,9 @@ enum class FrameEnd : std::uint8_t {
   kSuspended,
   // The run was asked to cancel.
   kCancelled,
-  // No render node is left, and there is no cluster to wait for another. The
-  // run fails for the reason that FrameRun::abandoned() gives.
+  // No render node is left, and none comes: there is no cluster to wait for
+  // another, or the listener has failed. The run fails for the reason that
+  // FrameRun::abandoned() gives.
   kAbandoned,
 };
 
@@ -193,7 +194,7 @@ class FrameRun {
 
   // Why the run has no render node left, once the frame is abandoned
   // (FrameEnd::kAbandoned). The code is kUnavailable, and the message names
-  // the last render node.
+  // the last render node, or says why none comes.
   [[nodiscard]] const std::optional<base::core::Error>& abandoned() const
       UMBRA_LIFETIMEBOUND {
     return abandoned_;
@@ -243,10 +244,6 @@ class FrameRun {
   // Whether every product of the frame holds all its passes.
   [[nodiscard]] bool IsEveryProductDone() const;
 
-  // Waits a moment for the next event among the render nodes, and acts on
-  // it. Fails as Members::Next does.
-  [[nodiscard]] std::expected<void, base::core::Error> Listen();
-
   // Acts on what the run was asked:
   // - It looks for new interrupts, which may confirm a cancel
   //   (include/umbra/coordinator/run/cancel_confirmation.h).
@@ -268,6 +265,12 @@ class FrameRun {
   // still be there, but its connection is closed. Nothing happens while a
   // render node is in the run or joining.
   void AbandonIfTheAwaitedIsGone();
+
+  // Abandons the run when no render node is left in it, and none can join,
+  // since the listener has failed (Members::ListenerFailure). A run of a
+  // cluster would wait forever otherwise. Nothing happens while a render node
+  // is in the run or joining.
+  void AbandonIfNoneCanJoin();
 
   // Writes the periodic checkpoint when it is due. It waits until the frame
   // before is written whole. So every frame up to this one is in its files or
@@ -327,8 +330,8 @@ class FrameRun {
   // 3. Takes back the passes that it held, and answers the requests that wait
   //    for some.
   // When no render node is left, a run without a cluster is abandoned, and one
-  // with a cluster waits for another to join. A run that is suspending does
-  // neither.
+  // with a cluster waits for another to join, unless none can
+  // (AbandonIfNoneCanJoin). A run that is suspending does neither.
   void Gone(Member& member, std::string_view why, Loss loss);
 
   // Adds `passes`, passes of the image taken back from `member`, to its
@@ -362,7 +365,7 @@ class FrameRun {
   // to stop, and no zone goes out.
   enum class Suspending : std::uint8_t { kNo, kYes };
   Suspending suspending_ = Suspending::kNo;
-  // Why the run has no render node left, once it has none and no cluster.
+  // Why the run has no render node left, once it has none and none comes.
   std::optional<base::core::Error> abandoned_;
   // See first_committed().
   std::optional<std::chrono::steady_clock::time_point> first_committed_;

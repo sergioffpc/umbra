@@ -163,6 +163,14 @@
 // With no render node left, a run of a cluster (--cluster) waits for another of
 // its kind of device to join. A run without one fails.
 //
+// The listener may fail too: its sockets then take no connection any more
+// (network::transport::Listener::Accept). A shortage of descriptors or of
+// memory is no such failure, since the listener waits it out. Nobody joins the
+// run after a failure, and the coordinator node warns of it once. The render
+// nodes that are connected are unharmed, and the run goes on with them. It
+// fails only once none of them is left, since a run of a cluster would wait for
+// a render node that cannot come.
+//
 // Checkpoints. A checkpoint is a file from which one frame can go on after the
 // process has ended (include/umbra/coordinator/checkpoint/checkpoint.h). The
 // coordinator node has all that it needs: the product films, and which passes
@@ -209,7 +217,7 @@
 // of device. It refuses to go on if the kind, a layer of the scene or the color
 // configuration has changed (include/umbra/coordinator/checkpoint/resume.h). It
 // does not notice a changed texture, nor a changed file that the configuration
-// names, since the coordinator node's checkpoint records neither. Three other
+// names, since the coordinator node's checkpoint records neither. Four other
 // things end a run early:
 //
 // - A cancel, two Ctrl-C (include/umbra/coordinator/run/cancel_confirmation.h).
@@ -217,8 +225,12 @@
 //   since its last checkpoint, and ends the run (kEnd). It writes nothing of
 //   that frame and deletes nothing. So the same command goes on from the last
 //   checkpoint, as after a crash.
-// - The loss of the last render node, in a run without a cluster. The
-//   coordinator node writes the checkpoint, and the run fails.
+// - The loss of the last render node, in a run without a cluster, or in any
+//   run whose listener has failed. The coordinator node writes the checkpoint,
+//   and the run fails.
+// - An error of the frame in progress: its learning phase fails, or no device
+//   has room for it. The coordinator node writes the checkpoint, which holds
+//   every pass that the frame folded, and the run fails.
 // - A frame that cannot be denoised or written. The coordinator node writes the
 //   checkpoint of that frame, and the run fails.
 //
@@ -419,7 +431,8 @@ struct RunRequest {
 // - at info, each render node that joins, or leaves as it was asked to, and
 //   each product written;
 // - at warning, each render node that is refused, cannot open the stage, is
-//   lost, leaves for a problem, or is slow to open the stage.
+//   lost, leaves for a problem, or is slow to open the stage, and a listener
+//   that fails.
 //
 // It fails with:
 //
@@ -427,9 +440,10 @@ struct RunRequest {
 //   include/umbra/coordinator/run/products.h);
 // - kOutOfRange, when the memory of the product films cannot be had;
 // - kResourceExhausted, when no device has room for a frame;
-// - kUnavailable, when the listener fails, or when a run without a cluster has
-//   no render node left: the last one is lost or left, or the one it waits for
-//   is gone (RunRequest::awaited) or lost;
+// - kUnavailable, when a run without a cluster has no render node left: the
+//   last one is lost or left, or the one it waits for is gone
+//   (RunRequest::awaited) or lost. Also when any run has no render node left,
+//   in it or joining, after its listener has failed;
 // - kFailedPrecondition, and only then, when a checkpoint cannot be resumed.
 //   It cannot be read, is of another run, or holds products that are not the
 //   scene's. The message is "the checkpoint cannot be resumed: <why>";
