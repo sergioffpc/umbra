@@ -8,7 +8,7 @@ at hand follows each device's rate. A device's time lasts the run.
 
 Revised by
 docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: a thread of a CPU
-device keeps its image tile for all the passes of a sweep, in steps of 16.
+device keeps its image tile for all of its passes, in steps of 16.
 
 Revised by
 docs/adr/0092-the-cpus-path-buffer-grows-with-its-data.md: a thread's

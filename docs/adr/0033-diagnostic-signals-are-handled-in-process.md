@@ -5,17 +5,16 @@ of the report, and of the crash report, is written with the function it
 lies in. Abseil's symbolizer reads that function from the object's symbol
 table.
 
-Revised by #1078: the render node that `umbra render` forks writes its
-SIGQUIT report on the terminal itself when its stderr is a pipe to its
-coordinator
-(docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
-
 A running umbra shows where its threads are when it receives a signal. It
 writes the report on stderr:
 
 - SIGUSR1 asks for the report, and umbra carries on.
 - SIGQUIT (Ctrl+\ in the terminal) asks for the same report, and then ends
   umbra.
+
+The render node that `umbra render` forks writes its SIGQUIT report on the
+terminal itself when its stderr is a pipe to its coordinator
+(docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
 Before this, seeing where a render that seems stuck is working took a
 debugger attached from outside (`lldb -p`). Every thread was named `umbra`.

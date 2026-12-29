@@ -1,10 +1,5 @@
 # A host gives up an invocation it does not have
 
-Revised by #1389: the host also gives up an invocation whose container someone
-removed while the agent ran. When podman answers and does not list the
-container, the agent lets go of the invocation, and the rules below then end
-it.
-
 This decision revises
 docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md. That record
 said that the engine takes a task as lost only after L seconds without a
@@ -14,12 +9,13 @@ and does not have the invocation, loses it without that wait.
 ## Why
 
 The engine records an invocation as running before its agent hears of it. In
-three cases, the host then never has it, or no longer has it:
+four cases, the host then never has it, or no longer has it:
 
 - the engine's answer to the agent's call for a task is lost on the network;
 - the agent dies before it creates the container;
 - the invocation ended with a fault of the host, and the report of the fault
-  is lost.
+  is lost;
+- someone removes the invocation's container while the agent runs.
 
 The agent goes on sending heartbeats, so the host is never silent for L
 seconds. Under the rule of ADR 0055, the engine would wait forever. The task
@@ -37,7 +33,10 @@ nothing to wait for.
   carries the invocation that the engine counts as running on that host.
 - **The agent says when the host lacks it.** The agent asks podman for its
   containers. If none is of that invocation, the agent's next heartbeat names
-  the invocation as absent.
+  the invocation as absent. The same follows when someone removes the
+  container while the agent runs: once podman answers and does not list it,
+  the agent lets go of the invocation and names it as absent, and the rules
+  below then end it.
 - **The engine then takes the invocation as lost.** It queues the task again,
   first of its job, and counts no retry. A task that a user stopped ends
   stopped instead.

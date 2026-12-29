@@ -82,6 +82,13 @@ Public headers (`include/umbra/contract/pass/`):
   coordinator node hands a render node; and `FeedBoard`, which tells a device
   that finds its feed empty whether another feed of the frame holds work. This
   file says how the zones reach a render node's devices.
+- `learning.h`: the learning phase of a guided frame, in which a render node
+  traces small images before the frame renders. It holds `LightSample`, what a
+  path keeps of the light at each bounce, from which the coordinator node
+  trains the guiding field; `LearningImage` and `LearningPass`, the small image
+  of a round and its passes; and `FrameGuidance`, which a device's thread asks
+  what to do next (`GuidanceStep`) between its commit and the frame's first
+  product. This file owns the learning phase and the light sample.
 - `pass_ledger.h`: `PassLedger`, where each pass of each zone of a product
   frame is: not handed out, held by a render node, returned, or folded. It
   counts the passes of each image tile in each place. Passes that a device

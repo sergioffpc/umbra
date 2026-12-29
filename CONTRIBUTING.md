@@ -2093,9 +2093,14 @@ A pull request keeps the documents in step with the code it changes:
     the pre-commit hook run it. It fails when a function limit differs
     from `.clang-tidy`, or when a forge command line it cites is one forge
     refuses. It also fails when an ADR it cites does not exist or has
-    another title, and when an ADR is in no entry of its index.
+    another title, and when an ADR is in no entry of its index. And it
+    fails when an entry's "revised by" note names other ADRs than the
+    header of that ADR names.
   - A pull request that adds an ADR adds it to the index, under each
     module it governs.
+  - An ADR that revises another says so in the header of the other:
+    "Revised by docs/adr/<file>.md", and what changes. Each entry of the
+    other in the index then names it: "NNNN *Title*, revised by MMMM".
 - When it changes a reference image (`tests/references/*.exr`; see
   [Testing policy](#testing-policy)), its description names each one by
   its path and says why it changed. The old image, the new one and their

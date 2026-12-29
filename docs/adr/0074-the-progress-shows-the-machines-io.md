@@ -5,48 +5,6 @@ The pressure stall information misses a wait on a FUSE or virtiofs mount. A
 thread of each process samples those waits. The IO line's `blocked` and the
 IO hints read the larger of the two.
 
-Revised by #1078: the render node that `umbra render` forks no longer
-writes on the terminal while the lines show. Its stderr is a pipe that the
-coordinator relays above the progress lines
-(docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
-consequence below about a process that shares the terminal holds for other
-processes only.
-
-Revised by #1211: a CPU device's `ram N%` is no longer its node's
-`MemUsed`. It is the node's memory that only swap or the OOM killer frees,
-close to what the CPU and memory line counts. `MemUsed` is `MemTotal` less
-`MemFree`, so it counts the page cache. It climbs toward 100% on any host
-that has read files, whatever umbra holds. It thus does not say whether
-the node has room for the device. The used memory is `MemTotal − MemFree − (FilePages −
-Shmem) − SReclaimable`:
-
-- `FilePages` is the node's page cache, which the kernel drops as needed.
-- `Shmem` sits in the page cache, yet only swap frees it. It counts, as
-  the cgroup's `shmem` does on the CPU and memory line.
-- `SReclaimable` is the slab the kernel frees under pressure: its caches of
-  file names and inodes, which reading files grows too.
-- `Active(file)` plus `Inactive(file)`, the page cache's reclaim lists,
-  give nearly the same figure, since `Shmem` sits on the anonymous lists.
-  They differ on a few small sets of pages, each counted as dropped here:
-  file pages locked in memory, ramfs pages, and the swap cache. A page of
-  the swap cache has its copy in swap already. `FilePages` and `Shmem`
-  name the page cache and the part of it that stays.
-- The node's figure counts the kernel's own memory too, such as its page
-  tables and unreclaimable slab. The cgroup's `anon` and `shmem` leave it
-  out. It is the closest the node's fields allow.
-
-A node meminfo that lacks one of these fields gives no figure. The kernel
-updates each field on its own, so a read whose fields pass the total gives
-0%.
-
-Revised by #1287: `throttled` on the CPU and memory line is no longer the
-growth of `throttled_usec` over the time. It is the growth of `nr_throttled`
-over that of `nr_periods`: the share of the quota's periods in which the
-quota stopped the cgroup. The kernel stops a cgroup on each CPU by itself,
-and `throttled_usec` adds up the times of all of them. With several CPUs
-stopped at once, it grows faster than the clock, so it gives no share of
-time. The `cpu-limit` hint reads the same share, and fires from 10% on.
-
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md. Under
 them, a phase drawn in place on a terminal shows one line: its name, its
@@ -134,8 +92,13 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
   - `N% busy`: the growth of `usage_usec` of the cgroup's `cpu.stat`, over
     the CPUs umbra may use: the lesser of the quota of `cpu.max` and the
     CPUs of the process's affinity. 100% means umbra uses all it may.
-  - `throttled`: the growth of `cpu.stat`'s `throttled_usec`, the time the
-    quota held the cgroup.
+  - `throttled`: the growth of `cpu.stat`'s `nr_throttled` over that of its
+    `nr_periods`: the share of the quota's periods in which the quota stopped
+    the cgroup. `throttled_usec` gives no share of time. The kernel stops a
+    cgroup on each CPU by itself, and `throttled_usec` adds up the times of
+    all of them, so with several CPUs stopped at once it grows faster than
+    the clock. The `cpu-limit` hint reads the same share, and fires from 10%
+    on.
   - `pressure`: the growth of `cpu.pressure`'s `some` total, the time a
     thread was ready to run and had no CPU.
 - **ram.**
@@ -227,13 +190,36 @@ Rendering cornell_box.exr:  42% (108/256 spp) | 63.5 spp/s, ETA 2.00 s
     100% while it waits. umbra measures it itself, as the report's waits.
   - `ram N%` or `vram N%`: the memory in use over the total. A CPU device's
     is its NUMA node's memory that only swap or the OOM killer frees, over
-    its `MemTotal`, from `/sys/devices/system/node/node<N>/meminfo`. A GPU
-    device's is its VRAM, from NVML.
+    its `MemTotal`, from `/sys/devices/system/node/node<N>/meminfo` (see *A
+    node's used memory* below). A GPU device's is its VRAM, from NVML.
   - `throttled: <reason>`: `thermal` when a CPU node's cores'
     `thermal_throttle/core_throttle_count` grew since the last read, on x86
     alone. A GPU's is `thermal` for NVML's thermal clock event reasons, and
     `power` for its power cap or power brake. Nothing shows without a
     reason.
+- **A node's used memory.** A CPU device's `ram N%` is not its node's
+  `MemUsed`. `MemUsed` is `MemTotal` less `MemFree`, so it counts the page
+  cache. It climbs toward 100% on any host that has read files, whatever
+  umbra holds, and does not say whether the node has room for the device.
+  The used memory is `MemTotal − MemFree − (FilePages − Shmem) −
+  SReclaimable`, close to what the CPU and memory line counts. A node
+  meminfo that lacks one of these fields gives no figure. The kernel updates
+  each field on its own, so a read whose fields pass the total gives 0%. The
+  fields:
+  - `FilePages` is the node's page cache, which the kernel drops as needed.
+  - `Shmem` sits in the page cache, yet only swap frees it. It counts, as
+    the cgroup's `shmem` does on the CPU and memory line.
+  - `SReclaimable` is the slab the kernel frees under pressure: its caches of
+    file names and inodes, which reading files grows too.
+  - `Active(file)` plus `Inactive(file)`, the page cache's reclaim lists,
+    give nearly the same figure, since `Shmem` sits on the anonymous lists.
+    They differ on a few small sets of pages, each counted as dropped here:
+    file pages locked in memory, ramfs pages, and the swap cache. A page of
+    the swap cache has its copy in swap already. `FilePages` and `Shmem`
+    name the page cache and the part of it that stays.
+  - The node's figure counts the kernel's own memory too, such as its page
+    tables and unreclaimable slab. The cgroup's `anon` and `shmem` leave it
+    out. It is the closest the node's fields allow.
 - **Heartbeat.** Each render node's heartbeat carries its devices' figures
   every second. The coordinator keeps the last of each device of each
   render node, on a board in `core`, and forgets a render node that is
@@ -393,8 +379,8 @@ Here `[...]` stands for the reverse video.
   may wait at once. Their sum would count that time twice, and could pass
   100% with neither saturated.
 - **The CPU's use alone.** A CPU device runs the CPUs at 100% by design, so
-  a busy CPU says nothing. The time throttled and the pressure say whether
-  umbra wanted more than it had.
+  a busy CPU says nothing. The share of periods throttled and the pressure
+  say whether umbra wanted more than it had.
 - **The memory in GiB, used of total.** The sizes are fixed for a run, and
   the devices listed at the start show them. A share reads at a glance.
 - **The cgroup's `memory.current` as the memory used.** It counts the page
@@ -421,7 +407,9 @@ Here `[...]` stands for the reverse video.
   own thread. The render's hot path is untouched.
 - A process that shares the terminal and writes on it while the line shows
   may leave its line among the lines drawn in place, until they scroll. The
-  render node that `umbra render` forks writes only its warnings there.
+  render node that `umbra render` forks is no such process: its stderr is a
+  pipe that the coordinator relays above the progress lines
+  (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 - Each heartbeat grows by a few bytes for each device.
 - The GPU module reads NVML once a second for each GPU, on the render
   node's heartbeat thread. Its per-process figures allocate there, off the

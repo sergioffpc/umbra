@@ -5,8 +5,9 @@ disable-model-invocation: true ---
 # Architecture review
 
 Review the architecture of umbra as a whole. umbra is a Hydra render delegate
-and path tracer in C++23. It renders on several devices at once: CPU NUMA
-nodes, GPUs, and the devices of remote render nodes over TCP.
+and path tracer in C++23. It renders on several devices at once: the CPU NUMA
+nodes or the GPUs of its render nodes. A coordinator node, which has no
+devices, reaches the render nodes over TCP, on its own machine or on others.
 
 The only file you write is the report. Do not edit any other file, commit,
 open issues or run CI. Your deliverable is one report, described at the end.
@@ -58,17 +59,17 @@ Find the work in flight: the open issues and pull requests
 3. **The render path and concurrency.** Follow one frame from the commit
    through the devices to the merge and the output files, citing the ADR that
    governs each step. Then follow it again with a checkpoint and with remote
-   workers. Look for these risks:
+   render nodes. Look for these risks:
    - shared state without a single owner;
    - lifetimes that depend on timing;
    - a lock order that could deadlock;
    - places where "a device reads only its own memory" or "no allocation on
      the hot path" is not actually true.
-4. **The distributed design.** Is the remote device still one device to the
-   rest of umbra? How does the protocol cope with a worker failing, leaving
-   or joining? What does tying the protocol version to the major version
-   cost? Are any decisions hard to reverse once the protocol version becomes
-   a major?
+4. **The distributed design.** Does only the render node render, and does the
+   coordinator node hold no device and no scene? How does the protocol cope
+   with a render node failing, leaving or joining? The protocol has no
+   version of its own, and a cluster runs one build of umbra: what does that
+   cost? Which of the few formats that outlive a build are hard to reverse?
 5. **Growth.** Which current structures will the work in flight, or any
    likely next step, strain? Examples: more device kinds, larger scenes,
    animation, more AOVs.
@@ -82,8 +83,8 @@ These are decided. Don't argue against them. Do report where the code fails
 to keep them.
 
 - Imath is the math framework. OpenUSD's Gf stays at the Hydra boundary.
-- Physical realism comes before artistic controls. Non-physical controls were
-  dropped on purpose.
+- Lights take the artistic controls of UsdLux. umbra is not limited to
+  physical light paths.
 - No hot-path allocations. glibc malloc is kept.
 - Each device is self-sufficient while rendering, with a replica per node.
 - Results need to agree only up to float rounding, never bit for bit.
