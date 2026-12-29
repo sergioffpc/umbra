@@ -107,8 +107,9 @@ run without a GPU.
 `backend/` is the module itself, built with `UMBRA_GPU` (see
 `cmake/UmbraCuda.cmake`). clang compiles its host code. nvcc compiles its device
 code (`.cu`) to PTX, an assembly language for GPUs, which is embedded into the
-module. The driver's OptiX compiles the PTX for the GPU at hand when a device
-first renders. The module describes the GPUs, and which of them are usable:
+module. The driver's OptiX compiles the PTX for the GPU at hand before a device
+first renders, unless its disk cache holds the result (see [Compiling the
+programs](#compiling-the-programs)). The module describes the GPUs, and which of them are usable:
 `sm_120` or newer, with a driver whose OptiX the module can use.
 
 | File in `backend/` | What it holds |
@@ -162,6 +163,29 @@ Of each material, a device holds its base color
 the id. It applies the ids as every device does. So a texture id that does not
 apply fails the GPU device's commit as it fails a CPU device's.
 
+### Compiling the programs
+
+OptiX compiles the module's PTX into code for the GPU and its driver. It takes
+seconds, so a device does it once, before the render node joins the run, and
+not as its first frame renders:
+
+1. The render node opens the stage, then asks each device to compile its
+   programs (`ModuleDevice::CompilePrograms`, through the ABI's
+   `compile_programs`). The device makes its pipeline and its path arrays.
+2. OptiX looks for each compiled program in its disk cache, by a key of the
+   PTX, the options, the GPU and the driver. The cache is the directory that
+   `OPTIX_CACHE_PATH` names. OptiX's log says whether each lookup found the
+   program (include/umbra/base/bridge/optix/owners.h), and the device reads
+   the last one: a hit means the programs came from the cache.
+3. A device that compiled says how long it took. The render node adds up its
+   devices' times and sends the sum in its kReady, so the coordinator node
+   reports it, apart from every frame. While the devices compile, its
+   heartbeats say since when, so the coordinator node shows the compile as it
+   lasts.
+
+A device whose compile fails renders nothing until its first render tries
+again, and fails there: it then sits out the frame, as any GPU that fails.
+
 ### Acceleration structures
 
 - One GAS per prototype. A prototype that deforms within the shutter has one
@@ -206,7 +230,7 @@ wavefront
 
 - The paths live in arrays of a fixed capacity, `kPathCapacity`, 2²⁰ paths. The
   arrays take `kPathBytes` per path, 276 bytes, so 276 MiB in all. They are
-  allocated at the device's first render, and kept for every product.
+  allocated as the device compiles its programs, and kept for every product.
 - A step's samples are numbered pass after pass, over the pixels of its zone. A
   wave takes as many of them as the paths hold: whole passes when a pass fits,
   or a part of one pass (`WaveSamples`). A zone of 256 image tiles has 65,536
@@ -272,9 +296,9 @@ math, so their images agree within noise. The tests of
 
 The module makes each product's camera model on the host, from the device's copy
 of the camera. It uses the camera code of `src/render/backend/camera`, which it
-builds in. At its first render, a device compiles the pipeline. It uploads the
-sampler's cache and the spectral tables. Its film, in its memory, grows to the
-largest product it renders, as does the table of its image tiles, which the
+builds in. Before its first render, a device compiles the pipeline. It uploads
+the sampler's cache and the spectral tables. Its film, in its memory, grows to
+the largest product it renders, as does the table of its image tiles, which the
 host numbers in the product's image tile order. The film code of `src/contract/film`, also built in,
 plans the film's layout on the host. The layout travels in each launch's
 parameters.

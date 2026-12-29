@@ -35,6 +35,13 @@ An invocation's container. Invocation 31 runs in the container
 - the host's GPUs. CDI, the Container Device Interface, is a file on the host
   that says which device files and libraries a GPU needs in a container. The
   NVIDIA tools write it;
+- with the GPUs, OptiX's cache. Before a GPU renders, OptiX compiles umbra's
+  programs for it, which takes seconds, and keeps them in a cache on disk. A
+  container's own files go with it, so the cache is a named volume of
+  podman's, ``penumbra-optix-cache``, which podman makes the first time and
+  keeps. It is mounted at ``/var/cache/optix``, and ``OPTIX_CACHE_PATH`` tells
+  OptiX to keep its cache there. The containers of a host share it, and only
+  the first compiles;
 - root as its user, the user with every right. That holds only inside the
   container. The host's podman is rootless: it runs as a plain user, and the
   container's root is that user on the host. So the files that umbra writes
@@ -88,6 +95,11 @@ JOB_LABEL = "penumbra.job"
 TASK_LABEL = "penumbra.task"
 # The CDI device of every NVIDIA GPU of the host.
 GPUS = "nvidia.com/gpu=all"
+# The named volume that keeps OptiX's cache of the host, and where a
+# container with the GPUs mounts it (apps/penumbra/README.md, "OptiX's
+# cache").
+OPTIX_CACHE_VOLUME = "penumbra-optix-cache"
+OPTIX_CACHE_PATH = "/var/cache/optix"
 # The podman socket that the agent's container is given
 # (apps/penumbra/README.md, "Starting an agent on each host").
 DEFAULT_URL = "unix:///run/podman/podman.sock"
@@ -450,7 +462,8 @@ class Podman:
             image: The job's image, by digest.
             arguments: The arguments of umbra.
             mounts: The farm's mounts.
-            gpus: Whether the container gets the host's GPUs.
+            gpus: Whether the container gets the host's GPUs, and OptiX's
+                cache with them.
 
         Raises:
             PodmanError: The container cannot be created, or cannot start.
@@ -480,6 +493,10 @@ class Podman:
         }
         if gpus:
             spec["devices"] = [{"path": GPUS}]
+            spec["volumes"] = [
+                {"Name": OPTIX_CACHE_VOLUME, "Dest": OPTIX_CACHE_PATH}
+            ]
+            spec["env"] = {"OPTIX_CACHE_PATH": OPTIX_CACHE_PATH}
         self._call("POST", "/containers/create", json=spec)
         self._call("POST", f"/containers/{name}/start")
 

@@ -31,6 +31,8 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/spaces.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -109,6 +111,13 @@ struct AccelStructure {
     const Gpu& gpu, const OptixAccelBuildOptions& options,
     std::span<const OptixBuildInput> inputs, AccelStructure& accel,
     std::span<const OptixAccelEmitDesc> emitted = {});
+
+// Builds `ias` over `inputs`, as `options` say, with BuildAccel, and gives the
+// box of everything it holds over the whole shutter, which the build emits.
+// Waits for the build and the box.
+[[nodiscard]] Result<base::math::Boxf<base::math::World>> BuildBoxed(
+    const Gpu& gpu, const OptixAccelBuildOptions& options,
+    std::span<const OptixBuildInput> inputs, AccelStructure& ias);
 
 // The options of a build of `flags` (OptixBuildFlags), as `operation`, with
 // `keys` motion keys over the shutter (MotionOptions).

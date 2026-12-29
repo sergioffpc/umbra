@@ -108,12 +108,20 @@ struct QueuedStep {
 // It grows the device film when a product needs more.
 class Renderer {
  public:
+  // Makes the pipeline, uploads the sampler's cache and the spectral
+  // tables, and allocates the paths, unless the renderer holds them
+  // already. Making the pipeline compiles the programs, which takes seconds
+  // unless OptiX's disk cache holds them (src/device/gpu/README.md,
+  // "Compiling the programs"). So a device does it before its first render,
+  // and the render's time holds none of it.
+  [[nodiscard]] Result<void> Initialize(OptixDeviceContext context,
+                                        cudaStream_t stream);
+
   // Prepares the render of the product that `frame` describes, of `scene`.
-  // At its first render, it makes the pipeline, uploads the sampler's cache
-  // and the spectral tables, and allocates the paths. It lays out the
-  // device film for the vars of `frame`, and sets it to zero. It numbers the
-  // image tiles of the data window in the frame's image tile order, and
-  // uploads their table.
+  // It initializes the renderer first, as Initialize does, when nothing did.
+  // It lays out the device film for the vars of `frame`, and sets it to zero.
+  // It numbers the image tiles of the data window in the frame's image tile
+  // order, and uploads their table.
   [[nodiscard]] Result<void> Prepare(
       const contract::product::FrameParameters& frame, const Scene& scene,
       OptixDeviceContext context, cudaStream_t stream);
@@ -152,11 +160,6 @@ class Renderer {
                                       cudaStream_t stream) const;
 
  private:
-  // Makes the pipeline, uploads the sampler's cache and the spectral
-  // tables, and allocates the paths, unless the renderer holds them
-  // already.
-  [[nodiscard]] Result<void> Initialize(OptixDeviceContext context,
-                                        cudaStream_t stream);
   // The parameters of the launches of `frame`'s product, of `scene`, into
   // a device film of `layout`, before any step.
   [[nodiscard]] LaunchParams ParamsOf(
@@ -183,12 +186,12 @@ class Renderer {
                                         std::uint64_t pixels,
                                         cudaStream_t stream) const;
 
-  // The pipeline, made at the first render. It is empty before.
+  // The pipeline, made by Initialize. It is empty before.
   std::optional<Pipeline> pipeline_;
-  // The sampler's cache, uploaded at the first render
+  // The sampler's cache, uploaded by Initialize
   // (include/umbra/render/backend/sampler/sampler.h). It is empty before.
   base::bridge::cuda::DeviceBuffer sampler_cache_;
-  // The spectral tables, uploaded at the first render
+  // The spectral tables, uploaded by Initialize
   // (include/umbra/render/backend/spectrum/spectral_tables.h). They are empty
   // before.
   base::bridge::cuda::DeviceBuffer spectral_tables_;
@@ -199,11 +202,10 @@ class Renderer {
   std::vector<ImageTileSpan> image_tiles_;
   base::bridge::cuda::DeviceBuffer image_tile_table_;
   // The paths of the wavefront and their queues, every array of
-  // kPathCapacity entries, allocated at the first render. launch_ holds
+  // kPathCapacity entries, allocated by Initialize. launch_ holds
   // where each array lies.
   base::bridge::cuda::DeviceBuffer paths_;
-  // The counts the stages share, a WaveControl, allocated at the first
-  // render.
+  // The counts the stages share, a WaveControl, allocated by Initialize.
   base::bridge::cuda::DeviceBuffer control_;
   // The records of the paths of a learning render, how many each holds, and
   // its light samples (learning.h). Allocated at the first learning render,

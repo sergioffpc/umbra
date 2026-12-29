@@ -1318,6 +1318,7 @@ TEST_F(CoordinatorNodeTest,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                   })
                   .has_value());
   Expect(connection, network::transport::MessageKind::kAccepted);
@@ -1448,6 +1449,7 @@ TEST_F(CoordinatorNodeTest,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                   })
                   .has_value());
   Expect(connection, network::transport::MessageKind::kAccepted);
@@ -2472,6 +2474,7 @@ void ExpectRefused(
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *std::move(identity),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                   })
                   .has_value());
   const auto refusal = network::protocol::ReadRefusal(
@@ -2526,6 +2529,7 @@ TEST_F(CoordinatorNodeTest, HearsTheHeartbeatsOfARenderNodeThatIsNotReady) {
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                   })
                   .has_value());
   Expect(connection, network::transport::MessageKind::kAccepted);
@@ -2572,6 +2576,7 @@ network::protocol::NodeHeartbeat WaitsBeat(std::chrono::nanoseconds disk,
       .devices = {},
       .sampled_disk = disk,
       .sampled_network = network,
+      .compiling = std::nullopt,
   };
 }
 
@@ -2614,6 +2619,7 @@ TEST_F(CoordinatorNodeTest, PostsTheSampledWaitsOfARenderNodeFromItsRunOn) {
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                   })
                   .has_value());
   Expect(connection, network::transport::MessageKind::kAccepted);
@@ -2634,6 +2640,113 @@ TEST_F(CoordinatorNodeTest, PostsTheSampledWaitsOfARenderNodeFromItsRunOn) {
                                    [&](const base::machine::LiveWaits& waits) {
                                      return waits.host == host;
                                    }));
+}
+
+// The events of `shown` whose text begins with `prefix`, in order.
+std::vector<base::diagnostic::testing::ProgressEvent> EventsOf(
+    const base::diagnostic::testing::ProgressCapture& shown,
+    std::string_view prefix) {
+  std::vector<base::diagnostic::testing::ProgressEvent> events;
+  for (base::diagnostic::testing::ProgressEvent& event : shown.Events()) {
+    if (event.text.starts_with(prefix)) {
+      events.push_back(std::move(event));
+    }
+  }
+  return events;
+}
+
+// Whether `shown` holds, within 10 s, an event of the kind `kind` whose text
+// begins with `prefix`.
+bool AwaitEvent(const base::diagnostic::testing::ProgressCapture& shown,
+                std::string_view prefix,
+                base::diagnostic::testing::ProgressEvent::Kind kind) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::chrono::steady_clock::now() < until) {
+    if (std::ranges::any_of(EventsOf(shown, prefix), [kind](const auto& event) {
+          return event.kind == kind;
+        })) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
+}
+
+// A heartbeat of frame 0 that says the render node's gpu0 has compiled its
+// programs for `compiling`.
+network::protocol::NodeHeartbeat CompilingBeat(
+    std::chrono::nanoseconds compiling) {
+  return {
+      .frame = base::quantity::FrameIndex(0),
+      .finished = {},
+      .devices = {},
+      .sampled_disk = std::nullopt,
+      .sampled_network = std::nullopt,
+      .compiling = network::protocol::NodeCompile{.devices = {"gpu0"},
+                                                  .time = compiling},
+  };
+}
+
+// The coordinator node shows the compile of a joining render node's programs
+// as a line of its own, once a heartbeat says it has lasted a second. A
+// heartbeat of half a second shows nothing, since a cache's programs are ready
+// in less. kReady ends the line, with the time that the render node measured.
+// The frame's "Rendering" line begins only with the frame's first commit, so
+// it holds none of the compile.
+TEST_F(CoordinatorNodeTest, ShowsTheCompileOfARenderNodesProgramsUntilReady) {
+  using Kind = base::diagnostic::testing::ProgressEvent::Kind;
+  const base::diagnostic::testing::ProgressCapture shown;
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  network::transport::InMemoryNetwork network;
+  CoordinatorNodeThread coordinating(network, **local, out);
+
+  auto link = network.Connect(network::transport::Endpoint{},
+                              base::identity::HostName("render-08"));
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  network::transport::Connection& connection = *link->control;
+  Expect(connection, network::transport::MessageKind::kRun);
+  const std::string compiling = std::format(
+      "Compiling the GPU programs of render node {} (render-08): gpu0",
+      link->render_node);
+  ASSERT_TRUE(network::protocol::Send(
+                  connection, CompilingBeat(std::chrono::milliseconds(500)))
+                  .has_value());
+  ASSERT_TRUE(network::protocol::Send(
+                  connection, CompilingBeat(std::chrono::milliseconds(1500)))
+                  .has_value());
+  ASSERT_TRUE(AwaitEvent(shown, compiling, Kind::kBegan));
+  EXPECT_EQ(EventsOf(shown, "Compiling").size(), 1U);
+  EXPECT_TRUE(EventsOf(shown, "Rendering").empty());
+
+  ASSERT_TRUE(network::protocol::Send(
+                  connection,
+                  network::protocol::NodeReady{
+                      .devices = {{.name = "cpu0",
+                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .memory_bytes = base::quantity::Bytes()}},
+                      .identity = *(*local)->Identity(),
+                      .load_time = {},
+                      .compile_time = std::chrono::milliseconds(8125),
+                  })
+                  .has_value());
+  Expect(connection, network::transport::MessageKind::kAccepted);
+  ASSERT_TRUE(AwaitEvent(shown, compiling, Kind::kFinished));
+  const auto events = EventsOf(shown, compiling);
+  ASSERT_EQ(events.size(), 2U);
+  EXPECT_NEAR(events.back().time.count(), 8.125, 1e-6);
+  EXPECT_TRUE(EventsOf(shown, "Rendering").empty());
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
+  connection.Close();
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_FALSE(EventsOf(shown, "Rendering").empty());
 }
 
 // The coordinator node turns away a render node that sends anything but a

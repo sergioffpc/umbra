@@ -83,6 +83,14 @@ inline constexpr std::string_view kAskedToStop = "it was asked to stop";
 //   failure was a frame announced out of order.
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 
+// A compile of the GPU programs that the heartbeats tell of while it lasts.
+struct CompileSince {
+  // When it began, by the run's clock.
+  std::chrono::steady_clock::time_point since;
+  // The devices that compile, by name.
+  std::vector<std::string> devices;
+};
+
 // What the heartbeats tell of, all of which outlives them: how far `feeds` are,
 // and the live figures of the devices of `stage`, which render for `node` on
 // `host`.
@@ -97,6 +105,9 @@ struct BeatSources {
   // Null until the render node is ready (kReady). A heartbeat then holds
   // nothing of a frame, a pass or a device.
   const NodeStage* UMBRA_NULLABLE stage UMBRA_GUARDED_BY(ready);
+  // The compile of the GPU programs, while it lasts: when it began, by the
+  // run's clock, and the devices that compile. None at any other time.
+  std::optional<CompileSince> compiling UMBRA_GUARDED_BY(ready);
   // The render node, whose devices the board names.
   const RenderNode* node;
   // The host name of the render node's machine, which the board names too.
@@ -134,8 +145,10 @@ class FrameService {
  public:
   // Renders the frames of `run`, announced on `connection`, on `stage`. The
   // products take their passes from `feeds`. The service judges the
-  // coordinator node's silence on `clock`. Every argument outlives the service.
-  // It leaves the run cleanly once `leave` is requested.
+  // coordinator node's silence on `clock`. `compile` is the time the stage's
+  // devices took to compile their programs, if they compiled any, which goes
+  // with the first frame's figures. Every argument outlives the service. It
+  // leaves the run cleanly once `leave` is requested.
   // NOLINTNEXTLINE(readability-function-size): the service's inputs.
   FrameService(transport::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
                Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -144,6 +157,7 @@ class FrameService {
                NodeStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
                FrameFeeds& feeds UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
+               std::optional<contract::metric::PhaseTime> compile,
                std::stop_token leave)
       : connection_(&connection),
         outbox_(&outbox),
@@ -152,6 +166,7 @@ class FrameService {
         stage_(&stage),
         feeds_(&feeds),
         silence_(clock),
+        compile_(compile),
         leave_(std::move(leave)) {}
 
   // Receives and acts on the coordinator node's messages until the run ends.
@@ -347,6 +362,9 @@ class FrameService {
   // speech. It is judged only when a receive found nothing waiting (see
   // liveness.h).
   protocol::SilenceWatch silence_;
+  // The time the devices took to compile their programs, which goes with the
+  // load, or none when they compiled none.
+  std::optional<contract::metric::PhaseTime> compile_;
   // Requested when the render node is to leave the run.
   std::stop_token leave_;
   // When the calling thread found that the render node had left, its

@@ -66,6 +66,7 @@
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/coordinator/run/product_progress.h"
+#include "umbra/network/protocol/named_figures.h"
 #include "umbra/network/protocol/protocol.h"
 
 namespace umbra::coordinator::run {
@@ -625,6 +626,10 @@ void FramePasses::Release() {
 }
 
 void FramePasses::BeginProgress() {
+  if (held_ == Held::kYes || progress_ == Progress::kBegun) {
+    return;
+  }
+  progress_ = Progress::kBegun;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
     product_frame->phase = std::make_unique<base::diagnostic::ProgressPhase>(
@@ -641,8 +646,9 @@ void FramePasses::BeginProgress() {
 }
 
 void FramePasses::Advance() {
-  // A held frame's products have no progress line yet.
-  if (held_ == Held::kYes) {
+  // The products of a held frame, or of a frame that no render node has
+  // committed, have no progress line yet.
+  if (progress_ == Progress::kNotBegun) {
     return;
   }
   while (shown_.Position() < product_frames_->size()) {

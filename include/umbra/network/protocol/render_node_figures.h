@@ -35,7 +35,8 @@
 // When they go. The figures of N go once N is over: when N+1 is announced, or
 // when the run ends. A render node that was asked to leave sends those of its
 // last frame in its kBye. The load, which opens the scene's files, happens once
-// per run. Its figures go with the first frame that the render node renders.
+// per run, and so does the compile of the devices' programs, after it. Their
+// figures go with the first frame that the render node renders.
 //
 // Waiting for work. A device waits for work while a frame is current and the
 // device has no pass to render. That happens in two cases:
@@ -117,6 +118,10 @@ struct RenderNodeFigures {
   // The load of the stage. It comes with the first frame the render node
   // renders, and is empty with every later one.
   std::optional<contract::metric::LoadStatistics> load;
+  // The time the devices took to compile their programs, after the load
+  // (include/umbra/device/pipeline/device.h). It comes with the first frame,
+  // as the load does, and only when a device compiled them.
+  std::optional<contract::metric::PhaseTime> compile;
   // The frame's sync on the host, which ran while the frame before
   // rendered.
   contract::metric::SyncStatistics sync;

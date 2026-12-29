@@ -37,14 +37,16 @@
 // 3. Guide. Drop the guiding field held, copy the new one, if any, into the
 //    GPU's memory (field.h), and count the bytes held again. The commit drops
 //    the field too, before it counts.
-// 4. PrepareRender. Make the product's camera model from the held camera. The
+// 4. CompilePrograms. Have the renderer make its pipeline, and say from the
+//    context's last lookup whether OptiX compiled it or found it in its cache.
+// 5. PrepareRender. Make the product's camera model from the held camera. The
 //    renderer lays out the device film, numbers the image tiles, and fills in
 //    the launch's parameters, with the address of the guiding field.
-// 5. RenderStep. Run the step's waves over the zone's pixels, and wait once.
+// 6. RenderStep. Run the step's waves over the zone's pixels, and wait once.
 //    Learn runs the waves of a batch over every image tile, keeping the paths'
 //    light samples, and copies the samples into host memory (learning.h).
-// 6. CopyFilm. Copy the device film into host memory.
-// 7. ClearFilm. Set the device film to zero.
+// 7. CopyFilm. Copy the device film into host memory.
+// 8. ClearFilm. Set the device film to zero.
 //
 // Each commit rebuilds the IAS, and never refits it. Instances come and go, and
 // a refit cannot change how many records the IAS was built over.
@@ -296,46 +298,6 @@ std::uint64_t CountGases(const Table& table) {
     gases += held.gas.handle == 0 ? 0 : 1;
   });
   return gases;
-}
-
-// The box that an IAS build wrote into `box`, an OptixAabb in the GPU's
-// memory, brought to the host. It holds every instance over the whole shutter.
-// Waits for the copy.
-Result<base::math::Boxf<base::math::World>> ReadBox(const DeviceBuffer& box,
-                                                    cudaStream_t stream) {
-  std::array<OptixAabb, 1> read{};
-  return box.Read(std::as_writable_bytes(std::span(read)), {}, stream)
-      .and_then([&] {
-        return base::bridge::cuda::Synchronize(
-            stream, "cannot read the box of the IAS");
-      })
-      .transform([&] {
-        const OptixAabb& aabb = read.front();
-        return base::math::Boxf<base::math::World>(
-            {aabb.minX, aabb.minY, aabb.minZ},
-            {aabb.maxX, aabb.maxY, aabb.maxZ});
-      });
-}
-
-// Builds `ias` over `inputs`, and gives the box of everything it holds over
-// the whole shutter, which the build emits. Waits for the build and the box.
-Result<base::math::Boxf<base::math::World>> BuildBoxed(
-    const backend::Gpu& gpu, std::span<const OptixBuildInput> inputs,
-    backend::AccelStructure& ias) {
-  auto box = DeviceBuffer::Allocate(
-      base::quantity::BytesOf<OptixAabb>(1),
-      backend::AccountOf(contract::metric::MemoryKind::kStructures));
-  if (!box.has_value()) {
-    return std::unexpected(box.error());
-  }
-  const std::array emitted = {
-      OptixAccelEmitDesc{
-          .result = box->address(),
-          .type = OPTIX_PROPERTY_TYPE_AABBS,
-      },
-  };
-  return backend::BuildAccel(gpu, StaticBuild(), inputs, ias, emitted)
-      .and_then([&] { return ReadBox(*box, gpu.stream); });
 }
 
 // The emitters of every light of `lights`, joined in the order of their
@@ -626,6 +588,21 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
       });
 }
 
+Result<ReadiedPrograms> ModuleDevice::CompilePrograms() {
+  return MakeCurrent().and_then([&] -> Result<ReadiedPrograms> {
+    const auto start = std::chrono::steady_clock::now();
+    return renderer_.Initialize(context_.get(), stream_.get()).transform([&] {
+      const bool cached = context_.last_cache_lookup() ==
+                          base::bridge::optix::CacheLookup::kHit;
+      return ReadiedPrograms{
+          .source = cached ? ProgramSource::kCache : ProgramSource::kCompiled,
+          .time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - start),
+      };
+    });
+  });
+}
+
 Result<void> ModuleDevice::PrepareRender(
     const contract::product::FrameParameters& frame) {
   return MakeCurrent().and_then([&] -> Result<void> {
@@ -774,7 +751,7 @@ Result<void> ModuleDevice::BuildIas() {
   // apart.
   backend::Gpu untallied = gpu();
   untallied.tally = nullptr;
-  return BuildBoxed(untallied, inputs, ias_)
+  return backend::BuildBoxed(untallied, StaticBuild(), inputs, ias_)
       .transform([&](const base::math::Boxf<base::math::World>& read) {
         world_box_ = read;
         Log(base::diagnostic::LogLevel::kTrace,

@@ -5,9 +5,10 @@
 // renderer keeps, zone_pixels.h for how a thread finds its pixel, and paths.h
 // for the stages of a wave.
 //
-// 1. At the first render, make the pipeline. Upload the sampler's cache, which
-//    the host computes, and the spectral tables. Allocate the paths and their
-//    queues, and the counts the stages share.
+// 1. Initialize, before the first render, or at it when nothing did: make the
+//    pipeline. Upload the sampler's cache, which the host computes, and the
+//    spectral tables. Allocate the paths and their queues, and the counts the
+//    stages share.
 // 2. Prepare a product:
 //    a. Lay out the device film for the product's vars.
 //    b. Number the image tiles of the data window, and make their table.

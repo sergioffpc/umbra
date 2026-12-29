@@ -305,6 +305,7 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                   })
                   .has_value());
   Expect(connection, network::transport::MessageKind::kAccepted);
@@ -433,6 +434,7 @@ TEST_F(CoordinatorNodeDisplayTest, AGuidedFrameShowsItsSmallImageFirst) {
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
+                      .compile_time = std::nullopt,
                       .origin = network::protocol::NodeOrigin::kForked,
                   })
                   .has_value());

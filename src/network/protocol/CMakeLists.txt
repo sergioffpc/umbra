@@ -7,6 +7,7 @@ umbra_add_module(
   figures_wire.cc
   film_sender.cc
   learning_messages.cc
+  named_figures.cc
   protocol.cc
   DEPENDS
   base::core

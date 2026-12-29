@@ -444,6 +444,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
           .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
                        .color_config = {.source = "builtin", .sha1 = "cd"}},
           .load_time = std::chrono::nanoseconds(5),
+          .compile_time = std::nullopt,
           .origin = network::protocol::NodeOrigin::kForked});
   WriteRemoteSeed(dir, "refusal", MessageKind::kRefused,
                   network::protocol::Refusal{.reason = "another stage"});
@@ -488,6 +489,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .devices = {HeartbeatFiguresOfADevice()},
                       .sampled_disk = std::chrono::milliseconds(250),
                       .sampled_network = std::chrono::nanoseconds(0),
+                      .compiling = std::nullopt,
                   });
   WriteRemoteSeed(dir, "heartbeat-no-sampler", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
@@ -496,6 +498,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .devices = {HeartbeatFiguresOfADevice()},
                       .sampled_disk = std::nullopt,
                       .sampled_network = std::nullopt,
+                      .compiling = std::nullopt,
                   });
   WriteRemoteSeed(dir, "heartbeat-not-ready", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
@@ -504,6 +507,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .devices = {},
                       .sampled_disk = std::chrono::milliseconds(40),
                       .sampled_network = std::chrono::milliseconds(10),
+                      .compiling = std::nullopt,
                   });
   WriteRemoteSeed(dir, "figures-cpu-limit", MessageKind::kFigures,
                   FiguresUnderACpuLimit());

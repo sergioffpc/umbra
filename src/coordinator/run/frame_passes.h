@@ -200,8 +200,12 @@ class FramePasses {
 
   // Gives each product frame its line "Rendering <file>", and the progress
   // that counts into it. A product that goes on from a checkpoint starts with
-  // the passes of the checkpoint. The frame calls it once, as its passes may
-  // first go out: at once, or at Release for a frame held.
+  // the passes of the checkpoint. The frame calls it as a render node first
+  // commits the frame, so that the line's time, like the report's, holds none
+  // of the wait for the render nodes: their load of the stage, the compile of
+  // their programs, their sync. It calls it too once every product is done
+  // before any commit. It does nothing for a frame held, whose progress begins
+  // at Release, and nothing once the progress has begun.
   void BeginProgress();
 
  private:
@@ -365,6 +369,10 @@ class FramePasses {
   // Whether the zone requests are held (Hold).
   enum class Held : std::uint8_t { kNo, kYes };
   Held held_ = Held::kNo;
+  // Whether the products' progress has begun (BeginProgress). Until then, no
+  // product frame has a line.
+  enum class Progress : std::uint8_t { kNotBegun, kBegun };
+  Progress progress_ = Progress::kNotBegun;
   // Which render nodes know of which products' ends, as pairs of the render
   // node's number and the product's index. A render node counts only when it
   // had committed the frame as it was told.

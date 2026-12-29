@@ -31,10 +31,13 @@
 //    c. Open the stage and time it. Its products take their passes from
 //       FrameFeeds. If the stage does not open, or a layer cannot be read, say
 //       so straight on the connection (kBye) and end.
-//    d. Say that the render node is ready, with the stage identity (kReady),
-//       and wait to be accepted.
+//    d. Have the devices compile their programs. Meanwhile each heartbeat says
+//       how long they have been at it.
+//    e. Say that the render node is ready, with the stage identity and the
+//       compile's time (kReady), and wait to be accepted.
 //    A request to stop is looked at in each wait, and as soon as the stage is
-//    open. The render node then leaves at once (kBye).
+//    open and the programs are compiled. The render node then leaves at once
+//    (kBye).
 // 2. Go through the frames, on the frame's thread:
 //    a. Wait for the first frame announced, which is the run's frame in
 //       progress. Prepare its feeds and sync it. The stage's products take
@@ -122,6 +125,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "frame_feeds.h"
 #include "frame_service.h"
@@ -130,6 +134,7 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -318,6 +323,8 @@ struct OpenedStage {
   contract::provenance::StageIdentity identity;
   // How long the stage took to open, by the run's clock.
   std::chrono::nanoseconds load_time{};
+  // How long its devices took to compile their programs, when one did.
+  std::optional<contract::metric::PhaseTime> compile_time;
 };
 
 // Opens the stage of `run` with `open`, its products' passes taken from
@@ -358,7 +365,40 @@ std::expected<OpenedStage, EarlyLeave> OpenStage(
       .identity = *std::move(identity),
       .load_time =
           std::chrono::duration_cast<std::chrono::nanoseconds>(loaded - start),
+      .compile_time = std::nullopt,
   };
+}
+
+// Has the devices of `opened`'s stage make their programs ready, and keeps the
+// time they took in `opened`. Meanwhile the heartbeats of `sources` name the
+// GPUs, which compile, and say how long they have been at it, by `clock`. A CPU
+// has nothing to compile. The compile cannot be interrupted, so a stop that
+// `leave` asks for meanwhile is answered once it ends.
+std::expected<void, EarlyLeave> CompilePrograms(OpenedStage& opened,
+                                                BeatSources& sources,
+                                                const protocol::Clock& clock,
+                                                const std::stop_token& leave)
+    UMBRA_EXCLUDES(sources.ready) {
+  std::vector<std::string> gpus;
+  for (const protocol::NodeDevice& device : sources.node->devices) {
+    if (device.kind == contract::metric::DeviceKind::kGpu) {
+      gpus.push_back(device.name);
+    }
+  }
+  if (!gpus.empty()) {
+    const std::scoped_lock lock(sources.ready);
+    sources.compiling =
+        CompileSince{.since = clock(), .devices = std::move(gpus)};
+  }
+  opened.compile_time = opened.stage->CompilePrograms();
+  {
+    const std::scoped_lock lock(sources.ready);
+    sources.compiling.reset();
+  }
+  if (leave.stop_requested()) {
+    return std::unexpected(AskedToStop());
+  }
+  return {};
 }
 
 // Says that the render node of `sources` is ready, with `opened`. kReady goes
@@ -367,20 +407,26 @@ std::expected<OpenedStage, EarlyLeave> OpenStage(
 void PostReady(Outbox& outbox, OpenedStage& opened, BeatSources& sources)
     UMBRA_EXCLUDES(sources.ready) {
   const std::scoped_lock lock(sources.ready);
-  outbox.Post([ready = protocol::NodeReady{
-                   .devices = sources.node->devices,
-                   .identity = std::move(opened.identity),
-                   .load_time = opened.load_time,
-                   .origin = sources.node->origin,
-               }](transport::Connection& sending) {
-    return protocol::Send(sending, ready);
-  });
+  outbox.Post(
+      [ready = protocol::NodeReady{
+           .devices = sources.node->devices,
+           .identity = std::move(opened.identity),
+           .load_time = opened.load_time,
+           .compile_time = opened.compile_time.transform(
+               [](contract::metric::PhaseTime time) {
+                 return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     time);
+               }),
+           .origin = sources.node->origin,
+       }](transport::Connection& sending) {
+        return protocol::Send(sending, ready);
+      });
   sources.stage = opened.stage.get();
 }
 
 }  // namespace
 
-// NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
+// NOLINTNEXTLINE(readability-function-size): its inputs and join steps.
 RunEnd ServeRun(transport::Link& link, const RenderNode& node,
                 const StageOpener& open, const protocol::Clock& clock,
                 std::stop_token leave, const protocol::Clock& silence) {
@@ -408,6 +454,7 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
       .feeds = &feeds,
       .ready = {},
       .stage = nullptr,
+      .compiling = std::nullopt,
       .node = &node,
       .host = &link.host,
   };
@@ -417,6 +464,10 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   if (!opened.has_value()) {
     return LeaveBeforeJoining(connection, opened.error());
   }
+  if (const auto compiled = CompilePrograms(*opened, sources, clock, leave);
+      !compiled.has_value()) {
+    return LeaveBeforeJoining(connection, compiled.error());
+  }
   PostReady(outbox, *opened, sources);
   // A kReady not sent leaves the connection closed, which the wait finds.
   if (const auto ended = AwaitAcceptance(connection, leave, watch)) {
@@ -425,7 +476,7 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
                  link.render_node, link.host, run->scene);
   return FrameService(connection, outbox, *run, node, *opened->stage, feeds,
-                      silence, std::move(leave))
+                      silence, opened->compile_time, std::move(leave))
       .Run();
 }
 

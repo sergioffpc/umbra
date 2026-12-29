@@ -17,7 +17,9 @@
 // makes a ProgressPhase as it starts. The phase holds:
 //
 // - its name: what it does, such as "Syncing scene";
-// - its unit: what its work counts, such as "prims", the objects of a scene;
+// - its unit: what its work counts, such as "prims", the objects of a scene.
+//   A phase with no unit counts no work, and shows only its time, such as a
+//   compile that umbra waits for;
 // - its total: how many units there are, once that is known;
 // - a counter of the units done so far.
 //

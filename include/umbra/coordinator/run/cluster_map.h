@@ -17,6 +17,7 @@
 //   Cluster map: 4,096 passes on 2 render nodes
 //     render node 1 (render-01), 2 devices
 //       passes: 3,072 (75%), 102.4 passes/s
+//       compile: 8.12 s, before the first frame
 //       per frame: sync 2.31 s, commit 312 ms
 //       peak RSS: 9.77 GiB, 3.21 GiB at most on a device
 //       waiting: 1.20 s (2%)
@@ -117,6 +118,9 @@ struct RenderNodeRow {
   base::quantity::Fraction share{0.0F};
   // The render node's time in the render. See the file description.
   contract::metric::PhaseTime render{};
+  // The time the render node's devices took to compile their programs before
+  // its first frame, as its figures say. None when they compiled none.
+  std::optional<contract::metric::PhaseTime> compile;
   // The frames the render node sent figures of.
   base::quantity::FrameCount frames_with_figures;
   // The render node's mean sync per frame, over the frames with figures.

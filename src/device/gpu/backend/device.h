@@ -134,6 +134,13 @@ class ModuleDevice {
     return last_commit_;
   }
 
+  // Makes the device's programs ready before its first render: OptiX
+  // compiles them, unless its disk cache holds them (render.h). Gives whether
+  // OptiX compiled them, as the context's last lookup in the cache says, and
+  // the time it took. Fails when the pipeline cannot be made, or the tables
+  // uploaded, or the paths allocated.
+  [[nodiscard]] backend::Result<ReadiedPrograms> CompilePrograms();
+
   // Prepares the render of the product that `frame` describes, from what
   // the device committed. It prepares the camera model of the frame's
   // camera, the device film of the product's vars, at zero, and the table of

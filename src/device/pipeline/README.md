@@ -27,6 +27,11 @@ field that a device takes for a frame.
 
 ## A frame, step by step
 
+Before the first frame, the render node asks each device to make its programs
+ready (`Device::CompilePrograms`). A GPU compiles them, unless OptiX's cache
+holds them, and says how long it took. A CPU has nothing to compile. So no
+frame waits for a compile.
+
 1. The session adds the frame (`FramePipeline::Add`).
 2. Each device commits the frame's change set into its own memory. All the
    devices do so at once, each on a host thread of its own. Then each takes

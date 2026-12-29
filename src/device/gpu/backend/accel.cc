@@ -21,8 +21,10 @@
 
 #include "accel.h"
 
+#include <driver_types.h>
 #include <optix_types.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -34,6 +36,9 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
 #include "umbra/base/bridge/optix/host.h"
+#include "umbra/base/math/box.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 
 namespace umbra::device::gpu::backend {
@@ -112,6 +117,25 @@ Result<void> BuildUncounted(const Gpu& gpu,
   });
 }
 
+// The box that an IAS build wrote into `box`, an OptixAabb in the GPU's
+// memory, brought to the host. It holds every instance over the whole shutter.
+// Waits for the copy.
+Result<base::math::Boxf<base::math::World>> ReadBox(const DeviceBuffer& box,
+                                                    cudaStream_t stream) {
+  std::array<OptixAabb, 1> read{};
+  return box.Read(std::as_writable_bytes(std::span(read)), {}, stream)
+      .and_then([&] {
+        return base::bridge::cuda::Synchronize(
+            stream, "cannot read the box of the IAS");
+      })
+      .transform([&] {
+        const OptixAabb& aabb = read.front();
+        return base::math::Boxf<base::math::World>(
+            {aabb.minX, aabb.minY, aabb.minZ},
+            {aabb.maxX, aabb.maxY, aabb.maxZ});
+      });
+}
+
 }  // namespace
 
 Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
@@ -158,6 +182,26 @@ OptixMotionOptions MotionOptions(std::uint32_t keys) {
       .timeBegin = kMotionBegin,
       .timeEnd = kMotionEnd,
   };
+}
+
+Result<base::math::Boxf<base::math::World>> BuildBoxed(
+    const Gpu& gpu, const OptixAccelBuildOptions& options,
+    std::span<const OptixBuildInput> inputs, AccelStructure& ias) {
+  auto box = DeviceBuffer::Allocate(
+      base::quantity::BytesOf<OptixAabb>(1),
+      AccountOf(contract::metric::MemoryKind::kStructures));
+  if (!box.has_value()) {
+    return std::unexpected(box.error());
+  }
+  const std::array emitted = {
+      OptixAccelEmitDesc{
+          .result = box->address(),
+          .type = OPTIX_PROPERTY_TYPE_AABBS,
+      },
+  };
+  return BuildAccel(gpu, options, inputs, ias, emitted).and_then([&] {
+    return ReadBox(*box, gpu.stream);
+  });
 }
 
 }  // namespace umbra::device::gpu::backend

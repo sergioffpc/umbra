@@ -16,6 +16,11 @@
 // 4. FinishFrame waits for the frame's products and ends the frame.
 //    FrameFigures returns the figures that the session kept of the frame.
 //
+// 0. CompilePrograms has each device make its programs ready, one after
+//    another, before the first frame. It adds up the times of the devices that
+//    compiled theirs. One after another, the second GPU of a model finds in
+//    OptiX's disk cache what the first compiled.
+//
 // Three functions belong to no step. Identity says which scene the stage is.
 // LoadFigures says what opening it took. LiveFigures asks each device what it
 // is doing now.
@@ -37,6 +42,8 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
@@ -128,6 +135,28 @@ class SessionStage final : public network::service::NodeStage {
 
   [[nodiscard]] contract::metric::LoadStatistics LoadFigures() const override {
     return session_->load_statistics();
+  }
+
+  [[nodiscard]] std::optional<contract::metric::PhaseTime> CompilePrograms()
+      override {
+    std::optional<contract::metric::PhaseTime> total;
+    for (device::pipeline::Device* const device : devices_) {
+      const auto compiled = device->CompilePrograms();
+      if (!compiled.has_value()) {
+        UMBRA_LOG_DEBUG(kDevice,
+                        "{} cannot compile its programs, and fails again as "
+                        "it renders: {}",
+                        device->name(), compiled.error().message());
+        continue;
+      }
+      if (compiled->has_value()) {
+        UMBRA_LOG_DEBUG(kDevice, "{} compiled its programs in {}",
+                        device->name(),
+                        base::diagnostic::FormatDuration(**compiled));
+        total = total.value_or(contract::metric::PhaseTime()) + **compiled;
+      }
+    }
+    return total;
   }
 
   [[nodiscard]] std::vector<base::machine::LiveFigures> LiveFigures()

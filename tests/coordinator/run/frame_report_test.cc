@@ -497,6 +497,29 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
   EXPECT_NE(line->find(R"("device":"cpu1")"), std::string::npos) << *line;
 }
 
+// A render node whose GPUs compiled their programs fires gpu-compile about it,
+// and its entry holds the compile's time. Without a compile, the same frame
+// fires no hint, and the entry has no such member.
+TEST(FrameReportTest, ARenderNodeThatCompiledFiresAndIsReported) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  EXPECT_TRUE(ReportHints(report).empty());
+  const auto plain = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(plain.has_value());
+  EXPECT_EQ(plain->find("compile_seconds"), std::string::npos) << *plain;
+
+  report.render_nodes.front().figures->compile = PhaseTime(8.125);
+  report.hints = ReportHints(report);
+  ASSERT_EQ(report.hints.size(), 1U);
+  EXPECT_EQ(report.hints.front().rule, "gpu-compile");
+  EXPECT_EQ(report.hints.front().render_node,
+            base::identity::HostName("render-01"));
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("compile_seconds":8.125)"), std::string::npos)
+      << *line;
+}
+
 // A run on CPUs that left a GPU of the coordinator node's machine idle fires
 // idle-gpu, however fast the frame. The hint is about the choice of devices, so
 // it names no render node. Without an idle GPU, the same frame fires none.
