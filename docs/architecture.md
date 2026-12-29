@@ -213,6 +213,7 @@ How the devices render:
 | --- | --- |
 | A frame renders in sample passes taken from one counter ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames render one after another ([ADR 0036](adr/0036-frames-render-one-after-another.md)) | Each device takes the next zone of image tiles, with every pass left of them, when it is done with the last one. So devices of any speed share a product without a scheduler. A display shows the whole image early, and its noise fades as the passes add up. |
 | An image tile renders all its passes in one go ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)) | On CPU devices, the coordinator node hands out zones of the image with all their passes, and a thread takes an image tile from its first pass to its last, in steps of 16. Its textures stay in the caches. The display fills along the image tile order. |
+| Paths are guided, unless the stage says otherwise ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)) | A guided frame starts with a learning phase. The coordinator node's own render node traces a small image through each camera of the frame, and keeps a sample of the light at each bounce. The coordinator node trains a guiding field on those samples with Open PGL, and sends it to every render node. A bounce then draws its direction from the field and the material together. `umbra:pathGuiding` on the render settings turns guiding off, and a run with `--devices=none,cpu` or `none,gpu` has none, since it has no render node of its own to learn with. |
 | The path tracer is a wavefront of single-source stages ([ADR 0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | A device takes many paths at once through one step, a wavefront stage, before the next step. What a stage computes for a path is written once, for clang and nvcc (**The path tracer**, below). |
 | CPU and GPU devices run their own execution strategy, and share the math ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
 | Densities are typed by their measure ([ADR 0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density says how likely a random sample is to fall around a place, per steradian, per square meter or per nanometer. The type of a density says which. So comparing two densities of different measures does not compile (`include/umbra/render/backend/density/density.h`). |
@@ -273,7 +274,7 @@ ways:
 | --- | --- | --- |
 | What is slow | Reading memory outside a core's caches | Threads of one group that do different things |
 | How the work is cut | The image is cut into image tiles, small squares of pixels, and the coordinator node hands out zones of them. One thread takes an image tile through every pass of its zone, in steps of 16, then takes the next one. | The device takes larger zones of image tiles, and renders all their pixels at once, in steps of 16 passes, each cut into waves of at most 2²⁰ paths |
-| Where the paths lie | In a buffer of each thread, small enough for its caches | In arrays of a fixed size, allocated at the first render |
+| Where the paths lie | In a buffer of each thread, a structure of arrays on its NUMA node, which holds what its paths need | In arrays of a fixed size, allocated at the first render |
 | What runs a stage | The thread that has the image tile | One OptiX launch, over all the paths that wait for the stage |
 | Owner | `src/device/cpu/zone_render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
 
@@ -414,7 +415,7 @@ the USD stage, through Hydra                 the stage's render settings
 │ │ │ delegate    │ │ sampler  density │ │ │        │ │ checkpoint   │ │
 │ │ │ subdivision │ │ spectrum light   │ │ │        │ │ directory    │ │
 │ │ │ ies  scene  │ │ material camera  │ │ │        │ │ image        │ │
-│ │ │ commit      │ │ pixel            │ │ │        │ └──────────────┘ │
+│ │ │ commit      │ │ pixel    guiding │ │ │        │ └──────────────┘ │
 │ │ │ session     │ │ integrator       │ │ │        └──────────────────┘
 │ │ └─────────────┘ └──────────────────┘ │ │                 │
 │ └──────────────────────────────────────┘ │                 ▼
@@ -825,8 +826,10 @@ kind of its var, which says how two films of it are joined
 single-source code for the light: the camera rays, the pixel filter, the
 sampler, the wavelengths, the lights, the materials, the integrator and the
 film. clang compiles that code for the CPU, and nvcc for the GPU. So both draw
-the same samples and compute the same light, and they share a frame. They
-differ in how they trace rays and how they split the work
+the same samples and compute the same light. A run renders on one kind alone
+([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)), so
+every device of a frame is of that kind. The two kinds differ in how they
+trace rays and how they split the work
 ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
 
 | | CPU device | GPU device |
@@ -936,6 +939,16 @@ The messages of a run, in their order
                                                commits N
                                  ◄──────────── kCommitted: which devices fit
                                                syncs N+1 meanwhile
+   a guided frame, with the own
+   render node only
+   kLearn: round 0, the cameras  ────────────► traces the small images
+                                 ◄──────────── kSmallImage, with a display
+                                 ◄──────────── kSamples: light samples
+   trains; kField; kLearn: 1     ────────────► traces again, guided
+                                 ◄──────────── kSamples
+   … up to the last round
+   trains; kField, to every      ────────────► holds the field
+     render node
                                  ◄──────────── kZoneRequest  ┐
    kZone: a zone, T              ────────────► renders       │ until every
                                  ◄──────────── kFilmReady    │ pass is folded
@@ -954,7 +967,9 @@ The messages of a run, in their order
 
 No scene crosses the protocol. Each render node opens the stage itself, by its
 path. The protocol has no version of its own
-([Formats that outlive a build](#formats-that-outlive-a-build)).
+([Formats that outlive a build](#formats-that-outlive-a-build)). A frame
+without guiding has no `kLearn`, `kSmallImage`, `kSamples` or `kField`
+([A distributed render](#a-distributed-render) tells the learning phase).
 
 **The coordinator node** (`include/umbra/coordinator/run/coordinator_node.h`)
 prepares the run in these steps:
@@ -3445,7 +3460,11 @@ image and a pass, are taken from one counter, and each unit's samples are
 drawn by its pixels and pass alone. So the samples are the same, whatever the
 number of devices that trace them, and Open PGL trains the same field from the
 same samples, whatever their order and its threads. Every render node renders
-every pass with that field. A difference in rounding moves the samples of
+every pass of the frame with that field. One case differs: a run that resumes
+a guided frame with `--devices=none,cpu` or `none,gpu` has no render node of
+its own to learn with, so the passes left of that frame render without a field
+([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). A
+difference in rounding moves the samples of
 paths that pass close to a light, and the field moves with them, so two
 processors of other models may learn slightly different fields: the mean of
 their images is the same, and the noise may differ.

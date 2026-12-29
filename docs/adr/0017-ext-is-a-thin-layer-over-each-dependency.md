@@ -9,22 +9,6 @@ Revised by docs/adr/0075-modules-are-grouped-by-component.md, by name. A bridge
 is `umbra::base::bridge::<dep>` under `src/base/bridge/<dep>`. What a bridge
 holds does not change.
 
-Revised by #657. The errors of the GPU module and of the CUDA and OptiX
-bridges stay messages. But out of memory is told apart. A device that runs
-out of memory at its commit sits out the rest of the run
-(docs/adr/0036-frames-render-one-after-another.md). Any other failure
-stops the run. Out of memory crosses in three steps:
-
-1. Each of the two bridges says whether a message of its own is out of
-   memory (`IsOutOfMemory`). It tells by the error's name it wrote into
-   the message.
-2. The module's status carries it across the ABI as an outcome of its own,
-   `ModuleOutcome::kOutOfMemory`.
-3. The loader turns that outcome into `kResourceExhausted`.
-
-The Embree bridge turns `RTC_ERROR_OUT_OF_MEMORY` into
-`kResourceExhausted`.
-
 `src/ext/` holds umbra's bridges to third-party libraries. Over time they
 also took in umbra's own logic. The render delegate grew inside the OpenUSD
 bridge, the CPU device inside the Embree bridge, and the denoise inside the
@@ -54,6 +38,21 @@ The CUDA bridge is a layer over the CUDA runtime API, linked statically.
 The GPU's host code has always called that API. The runtime loads the
 driver. Moving to the driver API would change behavior for nothing the
 bridge needs.
+
+Out of memory is told apart from those messages. A device that runs out of
+memory at its commit sits out the rest of the run
+(docs/adr/0036-frames-render-one-after-another.md). Any other failure
+stops the run. Out of memory crosses in three steps:
+
+1. Each of the two bridges says whether a message of its own is out of
+   memory (`IsOutOfMemory`). It tells by the error's name it wrote into
+   the message.
+2. The module's status carries it across the ABI as an outcome of its own,
+   `ModuleOutcome::kOutOfMemory`.
+3. The loader turns that outcome into `kResourceExhausted`.
+
+The Embree bridge turns `RTC_ERROR_OUT_OF_MEMORY` into
+`kResourceExhausted`.
 
 A bridge decides nothing about how umbra renders. It has no algorithm, no
 policy and no choice of device. Code that decides lives in the module that
