@@ -57,9 +57,11 @@ Public headers (`include/umbra/render/backend/integrator/`):
   `DrawCameraSamples` draws from them where the camera's ray crosses the pixel
   and the lens, and when. `DrawWavelengths` draws the path's wavelengths.
 - `surface_met.h`: what a path takes from a surface that its ray meets.
-  `SurfaceMet` is the hit as a device's trace finds it. `ShadedPointAt` gives
-  the point to shade, with its reach. `FirstSurfaceAt` gives what the pixel of
-  a camera ray averages.
+  `SurfaceMet` is the hit as a device's trace finds it, with the point met
+  and where the rays that leave it start. `SurfacePointAlong` finds those
+  along the ray, from the point's reach, for a surface tested in software.
+  `ShadedPointAt` gives the point to shade. `FirstSurfaceAt` gives what the
+  pixel of a camera ray averages.
 - `direct_light.h`: the direct light at a vertex of a path. This file owns the
   theory of light transport: the rendering equation, the cosine factor and the
   shadow ray. `DrawLightUniforms` draws the numbers that choose a point on a

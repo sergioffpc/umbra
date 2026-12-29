@@ -272,12 +272,10 @@ class ModuleDevice {
   base::bridge::cuda::DeviceBuffer light_shapes_;
   // What UploadTables uploads:
   // - a base::colorimetry::Color per light id;
-  // - a backend::PrototypeMaterials and a box per prototype id, with their
-  //   count;
+  // - a backend::PrototypeMaterials per prototype id, with their count;
   // - a base::colorimetry::Color per material id, with its count.
   base::bridge::cuda::DeviceBuffer light_colors_;
   base::bridge::cuda::DeviceBuffer prototype_materials_;
-  base::bridge::cuda::DeviceBuffer prototype_boxes_;
   std::uint32_t prototype_count_ = 0;
   base::bridge::cuda::DeviceBuffer base_colors_;
   std::uint32_t base_color_count_ = 0;

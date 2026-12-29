@@ -48,7 +48,6 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
@@ -68,7 +67,7 @@ namespace {
 using ::umbra::contract::prim::ChangeFlags;
 
 // Uploads the points of every motion key, one after another, into
-// `held.points`, and boxes them into `held.bounds`. The buffer is
+// `held.points`. The buffer is
 // reallocated only when its size changes. A refit thus writes the same
 // memory the GAS was built from.
 Result<void> UploadPoints(
@@ -86,16 +85,12 @@ Result<void> UploadPoints(
     held.points = std::move(*buffer);
   }
   base::quantity::Bytes offset;
-  held.bounds = {};
   for (const std::span<const contract::prim::Float3> key : points) {
     if (auto written = held.points.Write(std::as_bytes(key), offset, stream);
         !written.has_value()) {
       return written;
     }
     offset += base::quantity::BytesOf<contract::prim::Float3>(key.size());
-    for (const contract::prim::Float3& point : key) {
-      held.bounds.ExtendBy(point.value);
-    }
   }
   held.point_count = static_cast<std::uint32_t>(count);
   held.motion_keys = static_cast<std::uint32_t>(points.size());

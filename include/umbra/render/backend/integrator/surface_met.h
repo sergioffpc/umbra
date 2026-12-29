@@ -17,12 +17,20 @@
 // along (0, 0, −1) for 3 m is at (0, 0, 2).
 //
 // Floats round each step of that sum, so the point lies a tiny bit off the
-// surface. How far off it may be grows with the size of the numbers that placed
-// it: the ray's origin, the step along the ray, and the transform that places
-// the surface in the world. Their sizes add up to the reach of the point. A ray
-// that leaves the point starts off the surface by a distance that follows from
-// the reach, so that it does not meet the same surface again
-// (include/umbra/base/math/reach.h).
+// surface. A ray that leaves the point starts off the surface, so that it does
+// not meet the same surface again (include/umbra/base/math/reach.h). How far
+// off depends on how the device's test of the surface rounds, so the device
+// finds the point and the starts:
+//
+// - A CPU device, and a GPU device for the lights' shapes, test the surface in
+//   software. The point is o + t·d. How far off it may be grows with the size
+//   of the numbers that placed it: the ray's origin, the step along the ray,
+//   and the transform that places the surface in the world. Their sizes add up
+//   to the reach of the point, and the starts follow from it
+//   (SurfacePointAlong).
+// - A GPU device tests a triangle in its ray tracing hardware. NVIDIA's OptiX
+//   Toolkit gives the point and the starts there
+//   (src/device/gpu/backend/wavefront.cu).
 //
 // The code is single-source (include/umbra/base/core/single_source.h), on the
 // hot path, and does not allocate
@@ -59,32 +67,46 @@ struct SurfaceMet {
   // How far along the ray the hit lies: t of the ray
   // (include/umbra/base/math/ray.h).
   base::math::RayParameter<float> parameter{0.0F};
-  // The normal of the surface's shape, on the side that the ray comes from.
-  base::math::Normalf<base::math::World> normal;
-  // How large the numbers are that place the surface in the world
-  // (base::math::ReachOf). It is the surface's own part of the reach.
-  base::math::Reach placement;
+  // The point met, the normal of the surface's shape on the side that the ray
+  // comes from, and where the rays that leave the point start.
+  SurfacePoint surface;
   // The surface's base color, linear RGB in ACEScg.
   base::colorimetry::Color base_color;
 };
 
-// The point where the ray of `met` meets the surface, ready to be shaded. Its
-// reach adds up three parts: the surface's placement, the ray's origin and
-// the step along the ray.
+// The point o + t·d where a ray from `origin` along `direction` meets a
+// surface, at t = `parameter`, with the starts of the rays that leave it.
+// `normal` is the surface's on the side the ray comes from. `placement` is
+// how large the numbers are that place the surface in the world
+// (base::math::ReachOf): the surface's own part of the reach. The point's
+// reach adds up three parts: the placement, the ray's origin and the step
+// along the ray. The starts lie off the surface by the distance that follows
+// from it (base::math::OffSurface).
+UMBRA_HOST_DEVICE [[nodiscard]] inline SurfacePoint SurfacePointAlong(
+    const base::math::Pointf<base::math::World>& origin,
+    const base::math::Directionf<base::math::World>& direction,
+    base::math::RayParameter<float> parameter,
+    const base::math::Normalf<base::math::World>& normal,
+    const base::math::Reach& placement) UMBRA_NONBLOCKING {
+  const base::math::Vectorf<base::math::World> step =
+      parameter * direction.AsVector();
+  const base::math::Reach reach =
+      placement + base::math::Reach(origin) +
+      base::math::Reach(base::math::Pointf<base::math::World>() + step);
+  const base::math::Pointf<base::math::World> point = origin + step;
+  return {
+      .point = point,
+      .normal = normal,
+      .front = base::math::OffSurface(point, normal, reach),
+      .back = base::math::OffSurface(point, -normal, reach),
+  };
+}
+
+// The point where the ray of `met` meets the surface, ready to be shaded.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShadedPoint ShadedPointAt(
     const SurfaceMet& met) UMBRA_NONBLOCKING {
-  const base::math::Vectorf<base::math::World> step =
-      met.parameter * met.direction.AsVector();
-  const base::math::Reach reach =
-      met.placement + base::math::Reach(met.origin) +
-      base::math::Reach(base::math::Pointf<base::math::World>() + step);
   return {
-      .surface =
-          {
-              .point = met.origin + step,
-              .normal = met.normal,
-              .reach = reach,
-          },
+      .surface = met.surface,
       .outgoing = -met.direction,
       .base_color = met.base_color,
       .time = met.time,
@@ -97,7 +119,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline FirstSurface FirstSurfaceAt(
     const SurfaceMet& met) UMBRA_NONBLOCKING {
   return {
       .distance = base::math::DistanceAlong(met.direction, met.parameter),
-      .normal = met.normal.AsVector(),
+      .normal = met.surface.normal.AsVector(),
       .base_color = met.base_color,
   };
 }
