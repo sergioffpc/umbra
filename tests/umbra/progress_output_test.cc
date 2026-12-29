@@ -499,7 +499,8 @@ base::machine::MachineSample BusyDisk() {
 // phase's line while the phase runs. The phase's last line erases them:
 // the end clears down to the screen's end, after the cursor moves up to the
 // phase's line. The terminal writes each newline as a return and a
-// newline.
+// newline. The terminal may hand over a line in several reads, so the test
+// waits for the end of the last line too, not only its start.
 TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
   StderrTerminal terminal(120);
   if (!terminal.IsOpen()) {
@@ -522,7 +523,8 @@ TEST(ProgressOnATerminalTest, TheMachinesLinesFollowThePhasesLineUntilItsEnd) {
   EXPECT_TRUE(terminal.HasDrawnWithin(
       "\r\x1b[2ALoading stage: 100% (4/4 layers)", kLineDeadline))
       << terminal.drawn();
-  EXPECT_TRUE(terminal.drawn().contains("done.\x1b[J\r\n")) << terminal.drawn();
+  EXPECT_TRUE(terminal.HasDrawnWithin("done.\x1b[J\r\n", kLineDeadline))
+      << terminal.drawn();
 }
 
 // A machine with one render device, heard every 100 ms, that waits all the
