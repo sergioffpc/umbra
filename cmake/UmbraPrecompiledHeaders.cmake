@@ -44,6 +44,16 @@
 # precompiled header built again is the same file, and the sloppiness that
 # UmbraCompiler.cmake gives ccache lets it cache the compiles that use one.
 #
+# A precompiled header records the absolute paths of the files it is built
+# from, and clang refuses to load one whose files are gone. ccache rewrites
+# the paths under its base directory as relative ones, so the command that
+# builds a precompiled header is the same in every checkout, and ccache may
+# hand one build tree the precompiled header of another, which may be deleted
+# since. -fmodules-embed-all-files puts the content of those files in the
+# precompiled header, and clang reads them from there: it loads wherever it
+# was built. So every checkout shares the cached precompiled header, and the
+# compiles that load it.
+#
 # The settings apply at the end of the configure, to every target that
 # umbra_apply_settings (UmbraModules.cmake) recorded.
 
@@ -92,7 +102,9 @@ function(umbra_define_precompiled_header target options_out)
   endif()
   get_target_property(options ${target} COMPILE_OPTIONS)
   set(${options_out} "${options}" PARENT_SCOPE)
-  target_compile_options(${target} PRIVATE "SHELL:-Xclang -fno-pch-timestamp")
+  target_compile_options(
+    ${target} PRIVATE "SHELL:-Xclang -fno-pch-timestamp"
+    "SHELL:-Xclang -fmodules-embed-all-files")
   target_precompile_headers(${target} PRIVATE ${UMBRA_PRECOMPILED_HEADERS})
 endfunction()
 
