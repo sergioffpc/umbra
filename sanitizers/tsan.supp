@@ -37,3 +37,14 @@ called_from_lib:libsanitizer-collection.so
 # lock, and reports the pool's threads registering themselves as a race.
 # umbra uses no tsl::robin_map of its own.
 race:tsl::detail_robin_hash::robin_hash<std::__1::pair<std::__1::__thread_id
+
+# OpenImageIO: ImageInput::read_image, inlined into umbra from OpenImageIO's
+# header, hands the scanlines of an image to that pool as tasks, each with a
+# std::promise it makes, and waits on their futures. The pool's threads take
+# the tasks, run them and destroy the promises in libOpenImageIO_Util, which
+# is not instrumented: TSan does not see the queue that hands a promise from
+# one thread to the other, and reports the promise's shared state, made by
+# one thread and locked or freed by the other, as a race. The match is on
+# OpenImageIO's own function, which every such report holds on the thread
+# that reads; umbra's code only calls it.
+race:OpenImageIO::*::ImageInput::read_image
