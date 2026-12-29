@@ -176,20 +176,46 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline GuidingUniforms DrawGuidingUniforms(
 // and a path uses it wherever it would use the BSDF.
 //
 // `Bsdf` is a material's BSDF, such as Lambert's. Its HasDeltaLobe says
-// whether it has a delta lobe.
-template <typename Bsdf>
+// whether it has a delta lobe. `Region` is how the device reads the region
+// that the bounce chose: a CPU device's ChosenRegion keeps its lobes, and a GPU
+// device's StreamedRegion reads them again at each density
+// (include/umbra/render/backend/guiding/streamed_region.h).
+template <typename Bsdf, typename Region = guiding::ChosenRegion>
 class GuidedBsdf {
  public:
   // `bsdf` mixed with `region`, the region that the bounce chose, or none
   // where the field has nothing to say. `strategy`, in [0, 1), chooses the
   // field when it lies below kGuidedShare. A BSDF with a delta lobe ignores
   // the region.
+  UMBRA_HOST_DEVICE GuidedBsdf(const Bsdf& bsdf,
+                               const std::optional<Region>& region,
+                               base::quantity::Fraction strategy)
+      UMBRA_NONBLOCKING : bsdf_(bsdf),
+                          region_(bsdf.HasDeltaLobe() ? std::nullopt : region),
+                          strategy_(strategy) {}
+
+  // `bsdf` mixed with the region of `field` that the bounce at `point`, seen
+  // from `outgoing`, chooses with `uniforms`, times the cosine (see Guide).
+  // The region is made in place: it is too large to copy on a GPU (see
+  // GuidingField::ChooseInto). A BSDF with a delta lobe chooses none.
   UMBRA_HOST_DEVICE GuidedBsdf(
-      const Bsdf& bsdf, const std::optional<guiding::ChosenRegion>& region,
-      base::quantity::Fraction strategy) UMBRA_NONBLOCKING
+      const Bsdf& bsdf, const guiding::GuidingField& field,
+      const base::math::Pointf<base::math::World>& point,
+      const base::math::Directionf<base::math::World>& outgoing,
+      const GuidingUniforms& uniforms) UMBRA_NONBLOCKING
       : bsdf_(bsdf),
-        region_(bsdf.HasDeltaLobe() ? std::nullopt : region),
-        strategy_(strategy) {}
+        strategy_(uniforms.strategy) {
+    if (bsdf.HasDeltaLobe()) {
+      return;
+    }
+    field.ChooseInto(region_, point, uniforms.region.Value());
+    if (region_.has_value()) {
+      const float side =
+          std::copysign(1.0F, base::math::Cosine(bsdf.normal(), outgoing));
+      region_->TimesCosine(base::math::Directionf<base::math::World>::FromUnit(
+          side * bsdf.normal().AsVector()));
+    }
+  }
 
   // f(ωᵢ, ωₒ) per steradian, the BSDF's own.
   UMBRA_HOST_DEVICE [[nodiscard]] spectrum::SampledSpectrum operator()(
@@ -267,7 +293,7 @@ class GuidedBsdf {
     if (!sample.has_value()) {
       return std::nullopt;
     }
-    const guiding::ChosenRegion& region = *region_;
+    const Region& region = *region_;
     const base::math::Directionf<base::math::World> incoming = sample->incoming;
     sample->density = sample->density.Visit(
         [&](const DirectionDensities& drawn) {
@@ -330,7 +356,7 @@ class GuidedBsdf {
   Bsdf bsdf_;
   // The region the bounce chose, or none when the bounce draws from the BSDF
   // alone.
-  std::optional<guiding::ChosenRegion> region_;
+  std::optional<Region> region_;
   // Chooses the field when below kGuidedShare.
   base::quantity::Fraction strategy_;
 };
@@ -348,9 +374,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float DrawnOverOwn(
 }
 
 // The same for a guided bounce (GuidedBsdf::DrawnOverOwn).
-template <typename Bsdf>
+template <typename Bsdf, typename Region>
 UMBRA_HOST_DEVICE [[nodiscard]] inline float DrawnOverOwn(
-    const GuidedBsdf<Bsdf>& bsdf,
+    const GuidedBsdf<Bsdf, Region>& bsdf,
     const material::BsdfSample<base::math::World>& sample,
     const base::math::Directionf<base::math::World>& outgoing)
     UMBRA_NONBLOCKING {
@@ -358,22 +384,15 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float DrawnOverOwn(
 }
 
 // `bsdf` at `point`, guided by `field` with `uniforms`: the bounce chooses its
-// region of `field` here, once (see the file's description).
-template <typename Bsdf>
-UMBRA_HOST_DEVICE [[nodiscard]] inline GuidedBsdf<Bsdf> Guide(
+// region of `field` here, once (see the file's description), and reads it as
+// a `Region`.
+template <typename Region = guiding::ChosenRegion, typename Bsdf>
+UMBRA_HOST_DEVICE [[nodiscard]] inline GuidedBsdf<Bsdf, Region> Guide(
     const Bsdf& bsdf, const guiding::GuidingField& field,
     const base::math::Pointf<base::math::World>& point,
     const base::math::Directionf<base::math::World>& outgoing,
     const GuidingUniforms& uniforms) UMBRA_NONBLOCKING {
-  std::optional<guiding::ChosenRegion> region =
-      field.Choose(point, uniforms.region.Value());
-  if (region.has_value()) {
-    const float side =
-        std::copysign(1.0F, base::math::Cosine(bsdf.normal(), outgoing));
-    region->TimesCosine(base::math::Directionf<base::math::World>::FromUnit(
-        side * bsdf.normal().AsVector()));
-  }
-  return {bsdf, region, uniforms.strategy};
+  return GuidedBsdf<Bsdf, Region>(bsdf, field, point, outgoing, uniforms);
 }
 
 }  // namespace umbra::render::backend::integrator

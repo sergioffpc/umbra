@@ -117,9 +117,9 @@ inline constexpr std::string_view kSamplesPerPixelName =
     "umbra:samplesPerPixel";
 
 // The attribute that turns path guiding on or off: a bool in umbra's
-// namespace, on a RenderSettings prim. When it is not authored, the run's
-// kind of device decides (PathGuiding::kByDevice). Only the coordinator node
-// reads it, and tells the render nodes.
+// namespace, on a RenderSettings prim. When it is not authored, guiding is
+// on, on CPU and GPU devices alike. Only the coordinator node reads it, and
+// tells the render nodes.
 inline constexpr std::string_view kPathGuidingName = "umbra:pathGuiding";
 
 // Whether the bounces of a frame's paths follow a guiding field, which a
@@ -130,11 +130,6 @@ enum class PathGuiding : std::uint8_t {
   kOn,
   // The bounces draw from the materials alone.
   kOff,
-  // The stage does not say. The frame is guided on CPU devices, and unguided
-  // on GPU devices, where a guided pass costs more than it gains
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The
-  // fallback.
-  kByDevice,
 };
 
 // The message a render gives when nothing names its RenderSettings prim.

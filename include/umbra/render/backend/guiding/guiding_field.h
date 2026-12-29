@@ -207,19 +207,35 @@ struct GuidingField {
   UMBRA_HOST_DEVICE [[nodiscard]] std::optional<ChosenRegion> Choose(
       const base::math::Pointf<base::math::World>& point,
       float uniform) const UMBRA_NONBLOCKING {
+    std::optional<ChosenRegion> chosen;
+    ChooseInto(chosen, point, uniform);
+    return chosen;
+  }
+
+  // Choose, made in `chosen`, which holds no region before. `Kept` is a
+  // ChosenRegion, or the StreamedRegion of a GPU device
+  // (include/umbra/render/backend/guiding/streamed_region.h). A ChosenRegion
+  // holds about 900 bytes, so a bounce makes it once, where it keeps it, and
+  // never copies it.
+  template <typename Kept>
+  UMBRA_HOST_DEVICE void ChooseInto(
+      std::optional<Kept>& chosen,
+      const base::math::Pointf<base::math::World>& point,
+      float uniform) const UMBRA_NONBLOCKING {
     UMBRA_EXPECTS(base::math::IsWithinUnit(uniform),
                   "the sampler draws its numbers from [0, 1]");
+    UMBRA_EXPECTS(!chosen.has_value(), "the region is made where it is kept");
     if (!IsInside(point)) {
-      return std::nullopt;
+      return;
     }
     const RegionIndex leaf = LeafOf(point);
     const RegionIndex index =
         lookup == Lookup::kNearest ? NearestOf(leaf, point, uniform) : leaf;
     const Region& region = regions.subspan(index.Position(), 1).front();
     if (region.lobe_count == LobeCount()) {
-      return std::nullopt;
+      return;
     }
-    return ChosenRegion(
+    chosen.emplace(
         lobes.subspan(region.first_lobe.Position(), region.lobe_count.Value()),
         region.pivot, point, parallax);
   }

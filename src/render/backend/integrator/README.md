@@ -76,7 +76,9 @@ Public headers (`include/umbra/render/backend/integrator/`):
   off the surface. `NextVertex` gives the sampler of the next vertex.
   `ShadeVertex` does all that a path does at a surface, with what it reads of
   the scene in a `ShadingScene`: the lights, the spectral tables, and the
-  frame's guiding field when the device holds one.
+  frame's guiding field when the device holds one. Its template parameter
+  says how the device reads the region it chooses: a CPU device's
+  `ChosenRegion`, or a GPU device's `StreamedRegion`.
 - `guided_bsdf.h`: a bounce that a guiding field guides. This file owns the
   mix of the BSDF and the field, and the share of bounces that the field
   draws, `kGuidedShare`, one half. `DrawGuidingUniforms` draws the numbers

@@ -107,6 +107,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
+#include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/guided_bsdf.h"
@@ -257,6 +258,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeWith(
 // - it traces the shadow ray, and adds the light when nothing blocks it;
 // - when the path goes on, it traces the next ray, and takes the sampler of
 //   the next vertex (NextVertex).
+//
+// `Region` is how the device reads the region of the field that the vertex
+// chooses (GuidedBsdf): a CPU device's ChosenRegion, or a GPU device's
+// StreamedRegion.
+template <typename Region = guiding::ChosenRegion>
 UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeVertex(
     const PathVertex& vertex, const sampler::Sampler& sampler,
     const ShadingScene& scene, BounceCount bounces) UMBRA_NONBLOCKING {
@@ -268,8 +274,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline VertexShading ShadeVertex(
   }
   return indirect_light_internal::ShadeWith(
       vertex,
-      Guide(bsdf, *scene.field, vertex.shaded.surface.point,
-            vertex.shaded.outgoing, DrawGuidingUniforms(sampler)),
+      Guide<Region>(bsdf, *scene.field, vertex.shaded.surface.point,
+                    vertex.shaded.outgoing, DrawGuidingUniforms(sampler)),
       sampler, scene, bounces);
 }
 

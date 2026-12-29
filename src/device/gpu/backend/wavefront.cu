@@ -53,6 +53,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/render/backend/guiding/streamed_region.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
@@ -369,17 +370,19 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
     AddEmitterLight(path, bounces, ray, hit);
     return {};
   }
-  const integrator::VertexShading shading = integrator::ShadeVertex(
-      {
-          .shaded = integrator::ShadedPointAt(SurfaceMetOf(ray, hit)),
-          .wavelengths = paths.wavelengths[path],
-          .path =
-              {
-                  .throughput = paths.throughputs[path],
-                  .ratios = integrator::RatiosAfter(paths.scatterings[path]),
-              },
-      },
-      paths.samplers[path], SceneOf(), integrator::BounceCount(bounces));
+  const integrator::VertexShading shading =
+      integrator::ShadeVertex<render::backend::guiding::StreamedRegion>(
+          {
+              .shaded = integrator::ShadedPointAt(SurfaceMetOf(ray, hit)),
+              .wavelengths = paths.wavelengths[path],
+              .path =
+                  {
+                      .throughput = paths.throughputs[path],
+                      .ratios =
+                          integrator::RatiosAfter(paths.scatterings[path]),
+                  },
+          },
+          paths.samplers[path], SceneOf(), integrator::BounceCount(bounces));
   Shaded shaded;
   if (!integrator::IsBlack(shading.direct.light)) {
     paths.pending[path] = {.ray = shading.direct.shadow_ray,

@@ -152,16 +152,14 @@ scene through the same camera, and keeps the samples of its bounces:
   image for each. One field learns from all of them, since it describes the scene.
   Otherwise a second camera that looks elsewhere would have more noise.
 - **A stage can turn guiding off**, with `umbra:pathGuiding` on its render settings.
-  Guiding is on when that is not authored, in a run on CPU devices. A scene of
-  direct light gains little from it, and pays for it at each bounce.
-- **A run on GPU devices is unguided when the stage does not author
-  `umbra:pathGuiding`**, until #1465 makes a guided pass cheap on GPUs. A guided
-  pass costs 5.06 times an unguided one there, so a guided render has more noise
-  at equal time (see the measures below). The run does not warn: the frame's
-  report and its stats give the reason, as for the other reasons a frame is
-  unguided. A stage that authors `umbra:pathGuiding = true` is guided on GPUs
-  too, so #1465 can measure it. When #1465 is fixed, an unauthored stage is
-  guided on GPU devices again, as on CPU devices.
+  Guiding is on when that is not authored, on CPU and GPU devices alike. A
+  scene of direct light gains little from it, and pays for it at each bounce.
+- **A run on GPU devices was unguided when the stage did not author
+  `umbra:pathGuiding`**, until #1465 made a guided pass cheaper on GPUs. A
+  guided pass cost 5.06 times an unguided one there, so a guided render had
+  more noise at equal time (see the measures below). The frame's report and its
+  stats gave the reason. Since #1465, an unauthored stage is guided on GPU
+  devices too, and that reason is gone.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
 - **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator has no
@@ -498,7 +496,28 @@ tiles on demand.
   CPU trains on them in 1.8 s. The guided image has the mean of the unguided
   one and of the CPU's. ALab and the island scene do not fit in the memory of
   that GPU, guided or not, and are not measured on it. So a run on GPU devices
-  is unguided unless its stage authors `umbra:pathGuiding = true`, until #1465.
+  was unguided unless its stage authored `umbra:pathGuiding = true`, until
+  #1465.
+- **#1465 found where a guided GPU pass spent its time, and cut it.** A
+  region keeps about 900 bytes per thread, which a GPU holds in its local
+  memory, its slow main memory, and the compiler put the whole guided BSDF
+  there with it. A guided bounce also copied its region twice. Now a bounce
+  makes its region where it keeps it, a GPU device reads each lobe from the
+  field again at each density instead of keeping the region
+  (`include/umbra/render/backend/guiding/streamed_region.h`), and a density
+  times the cosine takes one exponential. The shading stages hold 512 and 128
+  bytes of local memory per thread, from 3,136 and 2,824. Measured as above,
+  against an unguided reference of 8,192 passes:
+
+  | the sunlit room of examples/ | noise of a pass | time of a pass | learning phase | noise at equal time, 64 / 256 / 1024 passes |
+  | ---------------------------- | --------------- | -------------- | -------------- | ------------------------------------------- |
+  | GPU, before #1465            | 62% less        | 5.06 times     | 3.8 s          | 124% / 99% / 93% more                       |
+  | GPU, after #1465             | 65% less        | 2.24 times     | 3.8 s          | 8% more / 14% less / 20% less               |
+
+  An unguided pass takes 69 ms, and a guided one 155 ms. So a run on GPU
+  devices is guided unless its stage turns guiding off. The rest of a guided
+  pass's cost is the field's lobes, which the product's scale, the draw and
+  each density read again, three or four times per bounce.
 - **A larger learning phase lowers the noise of a pass a little.** In the room at
   4K, the phase of 4 rounds of 4 passes of 1 pixel in 16 traces 19 million
   samples in 4 s, half of it training. 16 times the samples lower the noise of a

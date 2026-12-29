@@ -30,10 +30,12 @@
 // as −d²/2, as a density takes it (guiding_field.h). The weights of the region
 // are then scaled to add up to 1.
 //
-// The products are taken eight lobes at a time, in steps that the processor
-// computes for the eight at once
-// (include/umbra/render/backend/guiding/lanes.h): first the means and widths,
-// then the peaks, then the weights.
+// Each step is a function of one lobe: first the mean and width, then the
+// peak, then the weight. A CPU device's ChosenRegion takes them eight lobes
+// at a time, step by step, which the processor computes for the eight at once
+// (include/umbra/render/backend/guiding/lanes.h). A GPU device's
+// StreamedRegion takes them one lobe at a time
+// (include/umbra/render/backend/guiding/streamed_region.h).
 //
 // The code is single-source (include/umbra/base/core/single_source.h), and
 // neither allocates nor waits (docs/adr/0003-no-allocations-on-the-hot-path.md,
@@ -58,6 +60,7 @@
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/render/backend/guiding/lanes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -91,6 +94,79 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SpreadOf(float kappa)
       twice * (1.0F - (0.5F * twice *
                        (1.0F - (twice / 3.0F * (1.0F - (0.25F * twice))))));
   return twice < kSeriesBelow ? series : 1.0F - FastExp(-twice);
+}
+
+// The numbers of one lobe that its product with the cosine needs.
+struct LobeNumbers {
+  // Its mean, a vector of length 1.
+  base::math::Vectorf<base::math::World> mean;
+  // κ / 2.
+  float half_kappa = 0;
+  // Its weight times its peak c.
+  float weighted_peak = 0;
+};
+
+// The mean and κ / 2 of a product of two lobes.
+struct ProductMean {
+  // The mean, a vector of length 1.
+  base::math::Vectorf<base::math::World> mean;
+  // κ / 2.
+  float half_kappa = 0;
+};
+
+// The mean and κ / 2 of the product of `lobe` with the lobe that stands for
+// the cosine with `normal`: the direction and half the length of κ₁ μ₁ + κ₂ μ₂
+// (see the file's description). A product shorter than kShortestKappa keeps
+// the lobe's mean, with κ 0.
+UMBRA_HOST_DEVICE [[nodiscard]] inline ProductMean ProductMeanOf(
+    const LobeNumbers& lobe,
+    const base::math::Directionf<base::math::World>& normal) UMBRA_NONBLOCKING {
+  const float kappa = 2.0F * lobe.half_kappa;
+  const base::math::Vectorf<base::math::World> sum =
+      (kappa * lobe.mean) + (kCosineKappa * normal.AsVector());
+  const float length = std::sqrt(base::math::Dot(sum, sum));
+  // 1 where the product has a mean, and 0 where it keeps the lobe's.
+  const float kept = length > kShortestKappa ? 1.0F : 0.0F;
+  const float scale = kept / std::fmax(length, kShortestKappa);
+  return {
+      .mean = (scale * sum) + ((1.0F - kept) * lobe.mean),
+      .half_kappa = 0.5F * kept * length,
+  };
+}
+
+// The peak c of a lobe of width `kappa` and spread `spread`, 1 − e^(−2κ):
+// κ / (2π (1 − e^(−2κ))), or 1/(4π) when κ is 0.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float PeakOf(float kappa, float spread)
+    UMBRA_NONBLOCKING {
+  return kappa > 0.0F ? kappa / (2.0F * std::numbers::pi_v<float> * spread)
+                      : kWholeSpherePeak;
+}
+
+// The exponent of the weight of the product of `lobe` with the cosine's lobe
+// about `normal`, whose mean is `product`: κ₁ (μ₁·μ − 1) + κ₂ (μ₂·μ − 1), each
+// μᵢ·μ − 1 taken as −d²/2 (see the file's description).
+UMBRA_HOST_DEVICE [[nodiscard]] inline float ProductExponentOf(
+    const LobeNumbers& lobe,
+    const base::math::Directionf<base::math::World>& normal,
+    const ProductMean& product) UMBRA_NONBLOCKING {
+  const base::math::Vectorf<base::math::World> from_lobe =
+      lobe.mean - product.mean;
+  const base::math::Vectorf<base::math::World> from_normal =
+      normal.AsVector() - product.mean;
+  return (-lobe.half_kappa * base::math::Dot(from_lobe, from_lobe)) -
+         (0.5F * kCosineKappa * base::math::Dot(from_normal, from_normal));
+}
+
+// The weight of the product of `lobe` with the cosine's lobe about `normal`,
+// before the weights of the region are scaled to add up to 1: the lobe's
+// weight times c₁ c₂ / c e^(exponent), where `product` is the product's mean
+// and `peak` its peak c.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float ProductWeightOf(
+    const LobeNumbers& lobe,
+    const base::math::Directionf<base::math::World>& normal,
+    const ProductMean& product, float peak) UMBRA_NONBLOCKING {
+  return lobe.weighted_peak * kCosinePeak / peak *
+         FastExp(ProductExponentOf(lobe, normal, product));
 }
 
 // The numbers of kLanes lobes, one array per number. They are copies, which
@@ -127,39 +203,41 @@ struct LaneProducts {
   Lanes weight{};
 };
 
+// The numbers of the lobe at `lane` of `lobes`.
+UMBRA_HOST_DEVICE [[nodiscard]] inline LobeNumbers NumbersAt(
+    const LaneLobes& lobes, std::size_t lane) UMBRA_NONBLOCKING {
+  return {
+      .mean = base::math::Vectorf<base::math::World>(
+          LaneOf(lobes.mean_x, lane), LaneOf(lobes.mean_y, lane),
+          LaneOf(lobes.mean_z, lane)),
+      .half_kappa = LaneOf(lobes.half_kappa, lane),
+      .weighted_peak = LaneOf(lobes.weighted_peak, lane),
+  };
+}
+
+// The mean of the product at `lane` of `into`.
+UMBRA_HOST_DEVICE [[nodiscard]] inline ProductMean MeanAt(
+    const LaneProducts& into, std::size_t lane) UMBRA_NONBLOCKING {
+  return {
+      .mean = base::math::Vectorf<base::math::World>(LaneOf(into.mean_x, lane),
+                                                     LaneOf(into.mean_y, lane),
+                                                     LaneOf(into.mean_z, lane)),
+      .half_kappa = LaneOf(into.half_kappa, lane),
+  };
+}
+
 // Puts into `into` the mean and κ / 2 of the product of each lobe of `lobes`
-// with the lobe that stands for the cosine with `normal`: the direction and
-// half the length of κ₁ μ₁ + κ₂ μ₂ (see the file's description). A product
-// shorter than kShortestKappa keeps the lobe's mean, with κ 0.
+// with the lobe that stands for the cosine with `normal` (ProductMeanOf).
 UMBRA_HOST_DEVICE inline void ProductMeans(
     const LaneLobes& lobes,
     const base::math::Directionf<base::math::World>& normal,
     LaneProducts& into) UMBRA_NONBLOCKING {
   for (std::size_t lane = 0; lane < kLanes; ++lane) {
-    const float kappa = 2.0F * LaneOf(lobes.half_kappa, lane);
-    SetLane(into.mean_x, lane,
-            (kappa * LaneOf(lobes.mean_x, lane)) + (kCosineKappa * normal.x()));
-    SetLane(into.mean_y, lane,
-            (kappa * LaneOf(lobes.mean_y, lane)) + (kCosineKappa * normal.y()));
-    SetLane(into.mean_z, lane,
-            (kappa * LaneOf(lobes.mean_z, lane)) + (kCosineKappa * normal.z()));
-  }
-  for (std::size_t lane = 0; lane < kLanes; ++lane) {
-    const float sum_x = LaneOf(into.mean_x, lane);
-    const float sum_y = LaneOf(into.mean_y, lane);
-    const float sum_z = LaneOf(into.mean_z, lane);
-    const float length =
-        std::sqrt((sum_x * sum_x) + (sum_y * sum_y) + (sum_z * sum_z));
-    // 1 where the product has a mean, and 0 where it keeps the lobe's.
-    const float kept = length > kShortestKappa ? 1.0F : 0.0F;
-    const float scale = kept / std::fmax(length, kShortestKappa);
-    SetLane(into.half_kappa, lane, 0.5F * kept * length);
-    SetLane(into.mean_x, lane,
-            (scale * sum_x) + ((1.0F - kept) * LaneOf(lobes.mean_x, lane)));
-    SetLane(into.mean_y, lane,
-            (scale * sum_y) + ((1.0F - kept) * LaneOf(lobes.mean_y, lane)));
-    SetLane(into.mean_z, lane,
-            (scale * sum_z) + ((1.0F - kept) * LaneOf(lobes.mean_z, lane)));
+    const ProductMean product = ProductMeanOf(NumbersAt(lobes, lane), normal);
+    SetLane(into.mean_x, lane, product.mean.x());
+    SetLane(into.mean_y, lane, product.mean.y());
+    SetLane(into.mean_z, lane, product.mean.z());
+    SetLane(into.half_kappa, lane, product.half_kappa);
   }
 }
 
@@ -171,47 +249,20 @@ UMBRA_HOST_DEVICE inline void ProductPeaks(LaneProducts& into)
     const float kappa = 2.0F * LaneOf(into.half_kappa, lane);
     const float spread = SpreadOf(kappa);
     SetLane(into.spread, lane, spread);
-    SetLane(into.peak, lane,
-            kappa > 0.0F ? kappa / (2.0F * std::numbers::pi_v<float> * spread)
-                         : kWholeSpherePeak);
+    SetLane(into.peak, lane, PeakOf(kappa, spread));
   }
 }
 
-// The exponent of the weight of the product at `lane`: κ₁ (μ₁·μ − 1) + κ₂
-// (μ₂·μ − 1), each μᵢ·μ − 1 taken as −d²/2 (see the file's description). The
-// first lobe is the one at `lane` of `lobes`, the second the cosine's about
-// `normal`, and μ is the mean at `lane` of `into`.
-UMBRA_HOST_DEVICE [[nodiscard]] inline float ProductExponent(
-    const LaneLobes& lobes,
-    const base::math::Directionf<base::math::World>& normal,
-    const LaneProducts& into, std::size_t lane) UMBRA_NONBLOCKING {
-  const float mean_x = LaneOf(into.mean_x, lane);
-  const float mean_y = LaneOf(into.mean_y, lane);
-  const float mean_z = LaneOf(into.mean_z, lane);
-  const float lobe_x = LaneOf(lobes.mean_x, lane) - mean_x;
-  const float lobe_y = LaneOf(lobes.mean_y, lane) - mean_y;
-  const float lobe_z = LaneOf(lobes.mean_z, lane) - mean_z;
-  const float normal_x = normal.x() - mean_x;
-  const float normal_y = normal.y() - mean_y;
-  const float normal_z = normal.z() - mean_z;
-  return (-LaneOf(lobes.half_kappa, lane) *
-          ((lobe_x * lobe_x) + (lobe_y * lobe_y) + (lobe_z * lobe_z))) -
-         (0.5F * kCosineKappa *
-          ((normal_x * normal_x) + (normal_y * normal_y) +
-           (normal_z * normal_z)));
-}
-
 // Puts into `into` the weight of each product, before the weights are scaled
-// to add up to 1: the lobe's weight times c₁ c₂ / c e^(exponent).
+// to add up to 1 (ProductWeightOf).
 UMBRA_HOST_DEVICE inline void ProductWeights(
     const LaneLobes& lobes,
     const base::math::Directionf<base::math::World>& normal,
     LaneProducts& into) UMBRA_NONBLOCKING {
   for (std::size_t lane = 0; lane < kLanes; ++lane) {
     SetLane(into.weight, lane,
-            LaneOf(lobes.weighted_peak, lane) * kCosinePeak /
-                LaneOf(into.peak, lane) *
-                FastExp(ProductExponent(lobes, normal, into, lane)));
+            ProductWeightOf(NumbersAt(lobes, lane), normal, MeanAt(into, lane),
+                            LaneOf(into.peak, lane)));
   }
 }
 
