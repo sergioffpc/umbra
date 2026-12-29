@@ -121,6 +121,16 @@ constexpr std::chrono::milliseconds kPoll{20};
 // - The image is stored in floats, so the file holds the values that were
 //   computed, not rounded further.
 //
+// The stage turns path guiding off. A guided frame first learns a guiding
+// field from passes of its own, then renders guided, which costs several times
+// an unguided frame. Under the sanitizers, that cost would take a render past
+// kPatience. These tests check what the executable puts together, not
+// guiding, which tests/coordinator/run/frame_learning_test.cc and the renders
+// of the reference scenes (tests/references/) check. A cluster also
+// renders unguided when no render node of the coordinator node's own learns
+// its field, so an unguided stage lets one machine and a cluster draw the same
+// samples.
+//
 // The product's file name holds the frame. StageOf fills in `{frames}`,
 // `{resolution}` and `{samples}`.
 constexpr std::string_view kStage = R"(#usda 1.0
@@ -169,6 +179,7 @@ def Scope "Render"
         rel camera = </World/camera>
         int2 resolution = ({resolution})
         int umbra:samplesPerPixel = {samples}
+        bool umbra:pathGuiding = false
         rel products = </Render/beauty>
     }
 
@@ -806,19 +817,14 @@ def Scope "Render"
 // with `umbra render` alone. Then it renders the stage again on a coordinator
 // node with two render nodes, which find it by mDNS. Each image is 160 × 128
 // pixels, so two zones, which the render nodes share. The color and the depth
-// match, in each frame. The cluster has no render node of the coordinator
-// node's own to learn a guiding field, so it renders unguided. The stage turns
-// guiding off, so that one machine draws the same samples. The test skips on a
-// machine with no multicast interface.
+// match, in each frame. Both render unguided, as the stage says (kStage). The
+// test skips on a machine with no multicast interface.
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
     GTEST_SKIP() << "no interface with multicast for mDNS";
   }
-  std::string stage = StageOf(2, 160, 128, 8);
-  stage.insert(stage.find("rel products"),
-               "bool umbra:pathGuiding = false\n        ");
-  const auto scene = WriteScene(stage);
+  const auto scene = WriteScene(StageOf(2, 160, 128, 8));
 
   const Ended local = Render("local", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(local.status, 0) << local.errors;
