@@ -18,11 +18,11 @@
 #   # <library>: <report and why it is a false positive>.
 #   called_from_lib:<library file name>   (or race:<its namespace>::)
 #
-# oneTBB and Embree are the exception: oneTBB's synchronization is in libtbb
-# while the code that relies on it is inlined into umbra and into Embree's
-# builds, so the tsan preset links a libtbb and a libembree4 instrumented with
-# ThreadSanitizer (see cmake/UmbraSanitizers.cmake) instead of suppressing
-# anything.
+# oneTBB, Embree and Open PGL are the exception: oneTBB's synchronization is
+# in libtbb while the code that relies on it is inlined into umbra, into
+# Embree's builds and into Open PGL's training, so the tsan preset links a
+# libtbb, a libembree4 and a libopenpgl instrumented with ThreadSanitizer (see
+# cmake/UmbraSanitizers.cmake) instead of suppressing anything.
 
 # compute-sanitizer: `python3 -m forge check --preset tsan --label REGEX` runs
 # the tests under NVIDIA's compute-sanitizer, which injects this library into

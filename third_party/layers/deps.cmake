@@ -384,6 +384,43 @@ ExternalProject_Add_Step(embree tsan
   DEPENDEES install
   USES_TERMINAL TRUE)
 
+# A second libopenpgl, instrumented with ThreadSanitizer, in the same prefix
+# <prefix>/tsan (lib/, include/openpgl/, lib/cmake/openpgl-<version>/), built
+# against the libtbb above, which RUNPATH $ORIGIN finds next to it. Open PGL
+# trains a field on oneTBB tasks, through the parallel loops of Embree's
+# tasking code that it carries, inlined into libopenpgl: uninstrumented, the
+# waits that order those tasks are invisible, and TSan reports races on the
+# task group contexts that the training keeps on the caller's stack, as it
+# does for Embree's builds. Instrumented, TSan sees those waits.
+#
+# Like the libtbb above, it leaves the ThreadSanitizer runtime to the
+# executable. It is a step of the openpgl project, and runs after oneTBB's
+# whole project, that step included.
+ExternalProject_Get_Property(openpgl BINARY_DIR)
+set(umbra_openpgl_tsan_dir "${BINARY_DIR}-tsan")
+ExternalProject_Add_Step(openpgl tsan
+  COMMENT "Building the ThreadSanitizer libopenpgl"
+  COMMAND ${CMAKE_COMMAND} -S <SOURCE_DIR> -B "${umbra_openpgl_tsan_dir}"
+          -G "${CMAKE_GENERATOR}"
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+          "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+          "-DCMAKE_AR=${CMAKE_AR}"
+          "-DCMAKE_RANLIB=${CMAKE_RANLIB}"
+          ${umbra_deps_cmake_args}
+          "-DCMAKE_PREFIX_PATH=${UMBRA_STAGING_DIR}${CMAKE_INSTALL_PREFIX}/tsan"
+          "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}/tsan"
+          "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag} -fsanitize=thread"
+          "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++ -fsanitize=thread"
+          "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags -fsanitize=thread"
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF
+          -C "${CMAKE_CURRENT_LIST_DIR}/../config/openpgl.cmake"
+  COMMAND ${CMAKE_COMMAND} --build "${umbra_openpgl_tsan_dir}"
+  COMMAND ${CMAKE_COMMAND} -E env ${umbra_tsan_install_env}
+          ${CMAKE_COMMAND} --install "${umbra_openpgl_tsan_dir}"
+  DEPENDEES install
+  USES_TERMINAL TRUE)
+
 # The static clangd index over all dependency sources. It is rebuilt whenever
 # the layer is.
 #
