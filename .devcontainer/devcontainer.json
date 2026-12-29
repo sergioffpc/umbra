@@ -17,7 +17,7 @@
   // fails when it differs from the hash of the current deps inputs. The tag
   // is a manifest list of a linux/amd64 and a linux/arm64 image, and podman
   // pulls the one of the host's architecture.
-  "image": "ghcr.io/sergioffpc/umbra-deps:b10ef6217c4f56af",
+  "image": "ghcr.io/sergioffpc/umbra-deps:e10e54eeee35439e",
 
   // No "hostRequirements.gpu": its probe runs `podman info -f
   // {{.Runtimes.nvidia}}`, a Docker-only field, and podman fails the start.
@@ -91,13 +91,12 @@
     "source=${localEnv:HOME}/.ssh,target=/home/dev/.ssh,type=bind,readonly"
   ],
 
-  // Developer-only tools are installed when the container is created, never
-  // baked into the CI images.
-  "features": {
-    "ghcr.io/devcontainers/features/github-cli:1": {
-      "version": "2.103.3"
-    }
-  },
+  // Developer-only tools, the GitHub CLI and Claude Code, are installed when
+  // the container is created, never baked into the CI images. The
+  // configuration has no features: with none, the Dev Containers extension
+  // runs the image as it is. A feature makes it build an image over this one,
+  // which podman builds in the OCI format: that format has no SHELL, so podman
+  // warns at every step that it drops the SHELL of the toolchain image.
   "postCreateCommand": "python3 .devcontainer/post_create.py",
 
   // The settings live in .vscode/settings.json; the extensions are installed

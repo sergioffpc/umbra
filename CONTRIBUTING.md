@@ -258,10 +258,10 @@ When it is created it:
 - enables SSH commit and tag signing in the repository's local configuration
   (`gpg.format ssh`, `commit.gpgsign`, `tag.gpgsign`);
 - configures the debug CMake preset;
-- installs the GitHub CLI (`gh`, pinned devcontainer feature) and Claude Code
-  (Anthropic's native installer), with the `mattpocock-skills` plugin that
-  `.claude/settings.json` enables. These developer tools are never part of
-  the CI images.
+- installs the GitHub CLI (`gh`, a release pinned by version and SHA-256, in
+  `~/.local/bin`) and Claude Code (Anthropic's native installer), with the
+  `mattpocock-skills` plugin that `.claude/settings.json` enables. These
+  developer tools are never part of the CI images.
 
 Your Claude Code and `gh` logins live in the named volumes `umbra-claude` and
 `umbra-gh`, so they survive rebuilds.
