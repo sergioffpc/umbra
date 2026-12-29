@@ -22,7 +22,6 @@
 
 #include "umbra/network/protocol/protocol.h"
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -274,30 +273,6 @@ base::machine::LiveFigures GetLiveFigures(WireReader& wire) {
 }
 
 }  // namespace
-
-base::machine::NamedFigures NamedFiguresOf(
-    const NodeDevice& device, const base::machine::LiveFigures& figures) {
-  return {
-      .device = device.name,
-      .memory = device.kind == contract::metric::DeviceKind::kGpu
-                    ? base::machine::DeviceMemory::kVram
-                    : base::machine::DeviceMemory::kRam,
-      .figures = figures,
-  };
-}
-
-std::vector<base::machine::NamedFigures> NamedFiguresOf(
-    std::span<const NodeDevice> devices,
-    std::span<const base::machine::LiveFigures> figures) {
-  std::vector<base::machine::NamedFigures> named;
-  const std::size_t count = std::min(figures.size(), devices.size());
-  named.reserve(count);
-  for (std::size_t index = 0; index < count; ++index) {
-    named.push_back(NamedFiguresOf(devices.subspan(index).front(),
-                                   figures.subspan(index).front()));
-  }
-  return named;
-}
 
 std::expected<void, Error> Send(transport::Connection& connection,
                                 const RunMessage& run) {

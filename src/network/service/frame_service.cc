@@ -54,6 +54,7 @@
 #include "umbra/contract/metric/peak_rss.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/network/protocol/named_figures.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/service/render_node.h"

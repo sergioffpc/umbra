@@ -77,6 +77,9 @@ Public headers (`include/umbra/network/protocol/`):
   one a sign of life, and `FieldAssembly` and `SmallImageAssembly` put a field
   and a small image back together. A render node marks itself as the coordinator node's own in its
   `kReady` (`NodeOrigin`), and a frame's announcement says whether it is guided.
+- `named_figures.h`: `NamedFiguresOf`, which names the live figures of a
+  heartbeat by the devices of the render node's `kReady`, for the board of
+  live figures.
 - `liveness.h`: how each end knows that the other is still there. This file owns
   the heartbeat.
   - `kHeartbeatInterval` and `kSilence`: how often each end sends a heartbeat,

@@ -300,46 +300,6 @@ std::uint64_t CountGases(const Table& table) {
   return gases;
 }
 
-// The box that an IAS build wrote into `box`, an OptixAabb in the GPU's
-// memory, brought to the host. It holds every instance over the whole shutter.
-// Waits for the copy.
-Result<base::math::Boxf<base::math::World>> ReadBox(const DeviceBuffer& box,
-                                                    cudaStream_t stream) {
-  std::array<OptixAabb, 1> read{};
-  return box.Read(std::as_writable_bytes(std::span(read)), {}, stream)
-      .and_then([&] {
-        return base::bridge::cuda::Synchronize(
-            stream, "cannot read the box of the IAS");
-      })
-      .transform([&] {
-        const OptixAabb& aabb = read.front();
-        return base::math::Boxf<base::math::World>(
-            {aabb.minX, aabb.minY, aabb.minZ},
-            {aabb.maxX, aabb.maxY, aabb.maxZ});
-      });
-}
-
-// Builds `ias` over `inputs`, and gives the box of everything it holds over
-// the whole shutter, which the build emits. Waits for the build and the box.
-Result<base::math::Boxf<base::math::World>> BuildBoxed(
-    const backend::Gpu& gpu, std::span<const OptixBuildInput> inputs,
-    backend::AccelStructure& ias) {
-  auto box = DeviceBuffer::Allocate(
-      base::quantity::BytesOf<OptixAabb>(1),
-      backend::AccountOf(contract::metric::MemoryKind::kStructures));
-  if (!box.has_value()) {
-    return std::unexpected(box.error());
-  }
-  const std::array emitted = {
-      OptixAccelEmitDesc{
-          .result = box->address(),
-          .type = OPTIX_PROPERTY_TYPE_AABBS,
-      },
-  };
-  return backend::BuildAccel(gpu, StaticBuild(), inputs, ias, emitted)
-      .and_then([&] { return ReadBox(*box, gpu.stream); });
-}
-
 // The emitters of every light of `lights`, joined in the order of their
 // ids, as a CPU device makes them. Appends to `records` the emitter of each
 // record of the lights' instances in the IAS, in the order of the records.
@@ -791,7 +751,7 @@ Result<void> ModuleDevice::BuildIas() {
   // apart.
   backend::Gpu untallied = gpu();
   untallied.tally = nullptr;
-  return BuildBoxed(untallied, inputs, ias_)
+  return backend::BuildBoxed(untallied, StaticBuild(), inputs, ias_)
       .transform([&](const base::math::Boxf<base::math::World>& read) {
         world_box_ = read;
         Log(base::diagnostic::LogLevel::kTrace,

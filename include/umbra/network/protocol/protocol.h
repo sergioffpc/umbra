@@ -181,18 +181,6 @@ struct NodeDevice {
   base::quantity::Bytes memory_bytes{0};
 };
 
-// `figures` with the name of `device`, and with its memory named for its kind:
-// RAM for a CPU, VRAM for a GPU. The board of live figures holds them so
-// (include/umbra/base/machine/live_devices.h).
-[[nodiscard]] base::machine::NamedFigures NamedFiguresOf(
-    const NodeDevice& device, const base::machine::LiveFigures& figures);
-
-// The same for each device: the first of `figures` goes with the first of
-// `devices`, and so on. Whatever is left over in the longer list is dropped.
-[[nodiscard]] std::vector<base::machine::NamedFigures> NamedFiguresOf(
-    std::span<const NodeDevice> devices,
-    std::span<const base::machine::LiveFigures> figures);
-
 // How a render node came to the run.
 enum class NodeOrigin : std::uint8_t {
   // It joined from a cluster (`umbra join`), or from a test.

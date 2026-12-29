@@ -66,6 +66,7 @@
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/coordinator/run/product_progress.h"
+#include "umbra/network/protocol/named_figures.h"
 #include "umbra/network/protocol/protocol.h"
 
 namespace umbra::coordinator::run {
