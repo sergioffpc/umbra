@@ -6,7 +6,6 @@
 
 #include "stats_guiding.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -21,6 +20,7 @@
 #include "stats_files.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/word_list.h"
 
 namespace umbra::stats {
 namespace {
@@ -85,12 +85,7 @@ std::string ImagesText(const Value& guiding) {
   if (sizes.empty()) {
     return {};
   }
-  std::string text = " of " + sizes.front();
-  for (std::size_t index = 1; index < sizes.size(); ++index) {
-    text += index + 1 == sizes.size() ? " and " : ", ";
-    text += sizes.at(index);
-  }
-  return text;
+  return " of " + base::diagnostic::WordList(sizes);
 }
 
 // The trace line of `guiding`, in the frame of `report`.

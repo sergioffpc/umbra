@@ -46,10 +46,12 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "stderr_output.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/word_list.h"
 
 namespace umbra::diagnostics {
 namespace {
@@ -102,15 +104,13 @@ std::optional<LogComponent> ParseComponent(std::string_view name) {
 // last>". The list reads LogComponentName, so the error and ParseComponent
 // cannot drift apart.
 std::string ComponentList() {
-  std::string list;
+  std::vector<std::string_view> names;
+  names.reserve(kLogComponentCount);
   for (std::size_t index = 0; index < kLogComponentCount; ++index) {
-    if (index > 0) {
-      list += index + 1 == kLogComponentCount ? " and " : ", ";
-    }
-    list +=
-        base::diagnostic::LogComponentName(static_cast<LogComponent>(index));
+    names.push_back(
+        base::diagnostic::LogComponentName(static_cast<LogComponent>(index)));
   }
-  return list;
+  return base::diagnostic::WordList(names);
 }
 
 // The error for an entry that UMBRA_LOG rejects. It quotes the entry and
