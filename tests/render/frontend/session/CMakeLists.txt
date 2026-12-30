@@ -29,6 +29,7 @@ umbra_add_test(
   contract::prim
   contract::product
   contract::provenance
+  contract::stage_digest
   coordinator::run
   device::cpu
   device::pipeline
@@ -73,6 +74,7 @@ if(UMBRA_GPU_ENABLED)
     contract::pass
     contract::product
     contract::provenance
+    contract::stage_digest
     device::cpu
     device::gpu
     device::pipeline

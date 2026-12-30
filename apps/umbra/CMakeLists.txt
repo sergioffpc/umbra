@@ -97,6 +97,7 @@ umbra_add_executable(umbra
                              contract::metric
                              contract::pass
                              contract::product contract::provenance
+                             contract::stage_digest
                              coordinator::checkpoint coordinator::directory
                              coordinator::image coordinator::run denoise
                              device::cpu

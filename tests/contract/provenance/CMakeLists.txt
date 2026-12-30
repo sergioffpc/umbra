@@ -6,5 +6,4 @@ umbra_add_test(
   SOURCES
   stage_identity_test.cc
   DEPENDS
-  base::core
   contract::provenance)

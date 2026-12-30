@@ -57,6 +57,7 @@
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_digest/stage_digest.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/products.h"
@@ -237,7 +238,7 @@ std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
         .text = std::move(layer.text),
     });
   }
-  return contract::provenance::IdentityOf(sources);
+  return contract::stage_digest::IdentityOf(sources);
 }
 
 // Reads the products of every frame of `request` into `read`, and whether

@@ -1,113 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the stage identity, by which a coordinator node tells whether a
-// render node opened the same scene
-// (include/umbra/contract/provenance/stage_identity.h). They check two things:
+// Tests of the comparison of two stage identities, by which a coordinator node
+// tells whether a render node opened the same scene
+// (include/umbra/contract/provenance/stage_identity.h). The comparison finds
+// each kind of difference, and names it. It finds none when only the order of
+// the layers or the path of the config differs.
 //
-// - The digests are of the contents, wherever a content comes from. So the
-//   same content always compares equal.
-// - The comparison finds each kind of difference, and names it. It finds none
-//   when only the order of the layers or the path of the config differs.
-//
-// The tests of the comparison write both identities by hand, with short made-up
-// digests. The two differ in one thing only, so the text returned can come only
-// from that.
+// The tests write both identities by hand, with short made-up digests. The two
+// differ in one thing only, so the text returned can come only from that.
 
 #include "umbra/contract/provenance/stage_identity.h"
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
-#include <array>
-#include <cstdint>
-#include <filesystem>
-#include <format>
-#include <fstream>
 #include <optional>
-#include <string>
-#include <system_error>
 #include <utility>
-
-#include "umbra/base/core/error.h"
 
 namespace umbra::contract::provenance {
 namespace {
-
-// A directory of the test's own. Its destructor removes it with everything
-// in it.
-class ScratchDirectory {
- public:
-  // Creates the directory under the system's temporary directory. Its name
-  // holds the process's ID and this object's address, so no two live
-  // directories share it, even in tests that run at once.
-  ScratchDirectory()
-      : path_(std::filesystem::temp_directory_path() /
-              std::format("umbra-stage-identity-{}-{}", ::getpid(),
-                          reinterpret_cast<std::uintptr_t>(this))) {
-    std::filesystem::create_directories(path_);
-  }
-  ScratchDirectory(const ScratchDirectory&) = delete;
-  ScratchDirectory& operator=(const ScratchDirectory&) = delete;
-  ScratchDirectory(ScratchDirectory&&) = delete;
-  ScratchDirectory& operator=(ScratchDirectory&&) = delete;
-  ~ScratchDirectory() {
-    std::error_code ignored;
-    std::filesystem::remove_all(path_, ignored);
-  }
-
-  // See path_.
-  [[nodiscard]] const std::filesystem::path& path() const { return path_; }
-
- private:
-  // The directory's absolute path.
-  std::filesystem::path path_;
-};
-
-// A layer's digest depends only on its bytes, whether they come from a file or
-// from the layer's text. Here a file and a text of the same bytes give the same
-// 40 hexadecimal digits.
-TEST(StageIdentityTest, DigestsALayerByItsFileOrItsText) {
-  const ScratchDirectory scratch;
-  const std::filesystem::path file = scratch.path() / "shot.usda";
-  std::ofstream(file) << "#usda 1.0\n";
-  const std::array<LayerSource, 2> layers = {{
-      {.identifier = file.string(), .file = file.string(), .text = {}},
-      {.identifier = "anon:session", .file = {}, .text = "#usda 1.0\n"},
-  }};
-
-  const auto digests = DigestLayers(layers);
-
-  ASSERT_TRUE(digests.has_value()) << digests.error().message();
-  ASSERT_EQ(digests->size(), 2U);
-  EXPECT_EQ(digests->at(0).identifier, file.string());
-  EXPECT_EQ(digests->at(1).identifier, "anon:session");
-  // The same bytes, whether read from the file or held as text.
-  EXPECT_EQ(digests->at(0).sha1, digests->at(1).sha1);
-  EXPECT_EQ(digests->at(0).sha1.size(), 40U);
-}
-
-// Digesting fails when a layer's file cannot be read. Here the file is
-// missing.
-TEST(StageIdentityTest, DigestingALayerThatCannotBeReadFails) {
-  const ScratchDirectory scratch;
-  const std::string missing = (scratch.path() / "gone.usda").string();
-  const std::array<LayerSource, 1> layers = {
-      {{.identifier = missing, .file = missing, .text = {}}},
-  };
-
-  EXPECT_FALSE(DigestLayers(layers).has_value());
-}
-
-// The process always has a color configuration: a source to name it, and
-// a SHA-1 of 40 hexadecimal digits.
-TEST(StageIdentityTest, ThisProcessHasAColorConfiguration) {
-  const auto config = ThisColorConfig();
-
-  ASSERT_TRUE(config.has_value()) << config.error().message();
-  EXPECT_FALSE(config->source.empty());
-  EXPECT_EQ(config->sha1.size(), 40U);
-}
 
 // The identity that the tests of the comparison start from: a shot of two
 // layers, the shot itself and a ball, under OpenColorIO's built-in config.

@@ -34,6 +34,7 @@
 #include "umbra/base/bridge/usd/scene.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_digest/stage_digest.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD's work then
 // runs on one thread, as tests/base/bridge/usd/stage_test.cc explains.
@@ -178,7 +179,7 @@ contract::provenance::StageIdentity IdentityOf(
                        .file = layer.file,
                        .text = layer.text});
   }
-  auto identity = contract::provenance::IdentityOf(sources);
+  auto identity = contract::stage_digest::IdentityOf(sources);
   EXPECT_TRUE(identity.has_value())
       << (identity ? "" : identity.error().message());
   return identity.value_or(contract::provenance::StageIdentity{});

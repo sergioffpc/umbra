@@ -73,23 +73,25 @@
 // records the stage identity of its run. A render goes on from it only while
 // the layers and the config have the same digests, and the config is read from
 // the same place (include/umbra/coordinator/checkpoint/resume.h).
+//
+// Computing. This file holds the identity's values and their comparison, and
+// links no library of images or colors. A process computes its identity with
+// include/umbra/contract/stage_digest/stage_digest.h.
 
 #pragma once
 
-#include <expected>
 #include <optional>
-#include <span>
 #include <string>
 #include <vector>
 
-#include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::provenance {
 
-// A layer of the stage, and where its content is: what DigestLayers reads.
+// A layer of the stage, and where its content is: what the digest of a layer
+// is computed from (include/umbra/contract/stage_digest/stage_digest.h).
 struct LayerSource {
   // The layer's identifier: its path, or an anonymous layer's tag.
   std::string identifier;
@@ -115,11 +117,6 @@ struct LayerDigest {
   friend bool operator==(const LayerDigest&, const LayerDigest&) = default;
 };
 
-// Returns the digest of each of `layers`, in their order. It reads every file
-// whole. Fails with kUnavailable when a file cannot be read.
-[[nodiscard]] std::expected<std::vector<LayerDigest>, base::core::Error>
-DigestLayers(std::span<const LayerSource> layers);
-
 // The OpenColorIO config that a process converts colors with, by its digest.
 struct ColorConfig {
   // Where the config was read from: the value of $OCIO, or
@@ -136,10 +133,6 @@ struct ColorConfig {
   friend bool operator==(const ColorConfig&, const ColorConfig&) = default;
 };
 
-// Returns the color configuration of this process. Fails with kUnavailable when
-// OpenColorIO cannot load or write it.
-[[nodiscard]] std::expected<ColorConfig, base::core::Error> ThisColorConfig();
-
 // The scene that one process opened: its layers and its color configuration,
 // by their digests. Use IdentityDifference to tell whether two processes opened
 // the same scene. The operator == is stricter: it also compares the order of
@@ -153,12 +146,6 @@ struct StageIdentity {
 
   friend bool operator==(const StageIdentity&, const StageIdentity&) = default;
 };
-
-// Returns the identity of the stage made of `layers`, in this process: the
-// digests of the layers, and this process's color configuration. Fails as
-// DigestLayers and ThisColorConfig do.
-[[nodiscard]] std::expected<StageIdentity, base::core::Error> IdentityOf(
-    std::span<const LayerSource> layers);
 
 // Returns what differs between `expected`, the coordinator node's identity, and
 // `other`, a render node's, or nothing when they are the same. The coordinator

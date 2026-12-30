@@ -227,11 +227,13 @@ APART: dict[str, tuple[str, ...]] = {
     # its code.
     "umbra_render_backend_*": OPENUSD + BRIDGES,
     # What a device's code reads of the contract stands on no bridge, and
-    # neither do a device's check and its memory.
+    # neither do a device's check and its memory. The stage identity's values
+    # stand on none either: the network carries them without computing them.
     "umbra_contract_film": BRIDGES,
     "umbra_contract_pass": BRIDGES,
     "umbra_contract_prim": BRIDGES,
     "umbra_contract_product": BRIDGES,
+    "umbra_contract_provenance": BRIDGES,
     "umbra_device_memory": BRIDGES,
     "umbra_device_validation": BRIDGES,
 }
