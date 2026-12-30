@@ -69,7 +69,17 @@ prints every arrow. Then it makes these checks:
 5. A module includes its own headers, and those of the modules it depends on
    directly. A module's files are those under src/<module>/ and
    include/umbra/<module>/. The include "umbra/<module>/<header>.h" names
-   the module it is of.
+   the module it is of. The program's files, under apps/umbra/, are held to
+   the same rule, each by the target that compiles it.
+
+The program. apps/umbra/ builds the executable umbra and the libraries it
+links, umbra_app_diagnostics and umbra_app_stats. They stand above every
+group, so they may reach any module, and no group or APART rule holds of
+them. Check 5 holds of their files: a file includes the headers of the
+modules its own target depends on directly. The debug configure's
+compile_commands.json says which target compiles each source file. A header
+belongs to the target of the source file with its name, and a header
+without one, as program.h, to the executable.
 
 Why check 5 says directly. Suppose that a uses b, and b uses c. The build
 then lets a include c's headers, though a never says that it needs c. When b
@@ -86,6 +96,8 @@ Usage: python3 -m forge lint --only modules
 import argparse
 from collections.abc import Iterable, Sequence
 import fnmatch
+import json
+import pathlib
 import re
 
 from checks import git
@@ -109,6 +121,15 @@ UNLINKED = "build/debug/unlinked-edges.txt"
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]umbra/(?P<header>[^">]+)[">]')
 # The roots of a module's files, each followed by the module's path.
 MODULE_ROOTS = ("src/", "include/umbra/")
+# The root of the program's files, and its executable, the target of a
+# header that no source file of the program shares its name with.
+APP_ROOT = "apps/umbra/"
+APP_EXECUTABLE = "umbra"
+# The compile commands of the debug build, one per source file.
+COMPILE_COMMANDS = "build/debug/compile_commands.json"
+# The directory of a target's object files in a compile command's output:
+# .../CMakeFiles/<target>.dir/<file>.o.
+OBJECT_DIRECTORY = re.compile(r"/CMakeFiles/(?P<target>[^/]+)\.dir/")
 
 
 # The libraries of Hydra, the part of OpenUSD that hands a scene to a
@@ -459,11 +480,12 @@ def naming_nothing(targets: Iterable[str]) -> list[str]:
         targets: The targets of the graph.
 
     Returns:
-        The patterns of GROUPS, the keys of APART and the umbra targets in
-        its values that match no module target, sorted.
+        The patterns of GROUPS, the keys of APART, the umbra targets in
+        its values and the program's executable that match no module
+        target, sorted.
     """
     names = sorted(set(targets))
-    patterns = set(GROUPS.values()) | set(APART)
+    patterns = set(GROUPS.values()) | set(APART) | {APP_EXECUTABLE}
     for apart in APART.values():
         patterns.update(name for name in apart if name.startswith("umbra_"))
     return sorted(
@@ -554,6 +576,57 @@ def file_modules(directories: Iterable[str]) -> dict[str, str]:
     return found
 
 
+def app_file_targets(commands: str) -> dict[str, str]:
+    """Returns the C++ files of the program, each with its target.
+
+    Args:
+        commands: The text of the debug build's compile_commands.json.
+
+    Returns:
+        Each tracked C++ file under apps/umbra/, with the target that
+        compiles it: for a source file, the target its compile command
+        names; for a header, the target of the source file with its name,
+        or the executable when there is none.
+    """
+    compiled = {}
+    for entry in json.loads(commands):
+        path = pathlib.Path(entry["directory"], entry["file"]).resolve()
+        if not path.is_relative_to(git.REPO_ROOT):
+            continue
+        file = path.relative_to(git.REPO_ROOT).as_posix()
+        match = OBJECT_DIRECTORY.search(entry.get("output", ""))
+        if file.startswith(APP_ROOT) and match is not None:
+            compiled[file] = match["target"]
+    found = {}
+    for file in sources.tracked():
+        if not file.startswith(APP_ROOT) or not sources.is_cpp(file):
+            continue
+        stem = file.rsplit(".", 1)[0]
+        found[file] = compiled.get(
+            file, compiled.get(stem + ".cc", APP_EXECUTABLE)
+        )
+    return found
+
+
+def file_targets(directories: dict[str, str]) -> dict[str, str]:
+    """Returns the C++ files that check 5 holds to, each with its target.
+
+    Args:
+        directories: The modules' paths, each with its target.
+
+    Returns:
+        The files of the modules and of the program, each with the target
+        whose includes it is held to.
+    """
+    found = {
+        file: directories[module]
+        for file, module in file_modules(directories).items()
+    }
+    commands = (git.REPO_ROOT / COMPILE_COMMANDS).read_text(encoding="utf-8")
+    found.update(app_file_targets(commands))
+    return found
+
+
 def includes_of(file: str) -> list[tuple[int, str]]:
     """Returns the includes of module headers in a file.
 
@@ -580,17 +653,18 @@ def stray_includes(
     A module includes its own headers and those of the modules it depends on
     directly: those it links, those whose headers it sees and those whose
     sources it compiles. A module it reaches only through another is not one
-    of them. The files of a module with no target, as the GPU module in a
-    build without CUDA, are left out.
+    of them. A file of the program is held to the same rule by its target.
+    The files of a module with no target, as the GPU module in a build
+    without CUDA, are left out.
 
     Args:
         pairs: The edges, from a target to a target it depends on.
         targets: The targets of the graph.
 
     Returns:
-        Each include of a module's file that names another module, or no
-        module, as the file and a message, in the order of the files and
-        their lines.
+        Each include of a module's or the program's file that names a module
+        its target does not depend on, or no module, as the file and a
+        message, in the order of the files and their lines.
     """
     directories = module_directories()
     names = set(targets)
@@ -598,8 +672,7 @@ def stray_includes(
     for source, target in pairs:
         allowed.setdefault(source, {source}).add(target)
     found = []
-    for file, module in file_modules(directories).items():
-        target = directories[module]
+    for file, target in sorted(file_targets(directories).items()):
         if target not in names:
             continue
         for number, header in includes_of(file):
