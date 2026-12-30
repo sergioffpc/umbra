@@ -9,6 +9,7 @@ umbra_add_module(
   device_threads.cc
   frame_render.cc
   frame_schedule.cc
+  memory_check.cc
   memory_estimate.cc
   memory_tree.cc
   DEPENDS

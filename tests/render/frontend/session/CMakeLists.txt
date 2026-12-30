@@ -13,6 +13,7 @@ umbra_add_test(
   frames_in_progress_test.cc
   full_gpu.cc
   learning_render_test.cc
+  memory_hints_test.cc
   render_settings_reader_test.cc
   session_test.cc
   stage_render.cc
@@ -35,7 +36,8 @@ umbra_add_test(
   device::pipeline
   render::backend::spectrum
   render::frontend::delegate
-  render::frontend::session)
+  render::frontend::session
+  render::frontend::subdivision)
 target_link_libraries(umbra_render_frontend_session_tests PRIVATE
                       umbra_base_diagnostic_test_support
                       umbra_render_backend_integrator_test_support)
