@@ -19,10 +19,15 @@ The steps. Each step is one shell script, which prints ``changed`` or
 the scripts on a host, over ``ssh`` (penumbra.commands.host_add), and
 ``setup`` on its own machine (penumbra.commands.setup), through a Shell. The
 tests give a fake one, which knows each step by its name.
+
+A dry run, which ``penumbra host sync`` makes with ``--dry-run``, runs only
+the part of each step that looks. Where the step would change the machine,
+its script stops there and prints ``changed``.
 """
 
 from collections.abc import Callable
 import dataclasses
+import enum
 import hashlib
 import subprocess
 
@@ -38,10 +43,14 @@ DIGEST_LABEL = "penumbra.digest"
 LOG_LINES = 30
 
 # The start of every script: it stops at the first command that fails, and
-# finds the user's systemd as a login does.
+# finds the user's systemd as a login does. ``dry`` is 1 in a dry run.
 PREAMBLE = """set -eu
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
+dry={dry}
 """
+# The line of a step's script that ends a dry run where the step would
+# change the machine.
+WOULD = '[ "$dry" = 0 ] || { echo changed; exit 0; }'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -87,6 +96,13 @@ class Local(Shell):
         return Ran(ran.returncode, ran.stdout, ran.stderr)
 
 
+class Run(enum.Enum):
+    """Whether the steps change the machine, or only say what they would."""
+
+    APPLY = "apply"
+    DRY = "dry"
+
+
 @dataclasses.dataclass(frozen=True)
 class Host:
     """A machine that a command installs, and how it reaches it.
@@ -98,6 +114,9 @@ class Host:
     shell: Shell
     destination: str
     say: Callable[[str], None] = print
+    run: Run = Run.APPLY
+    # The name by which the engine knows the machine, if it does.
+    name: str | None = None
 
 
 def run_step(host: Host, step: str, body: str, stdin: str = "") -> str:
@@ -106,7 +125,8 @@ def run_step(host: Host, step: str, body: str, stdin: str = "") -> str:
     Raises:
         CommandError: The script failed. The message gives its stderr.
     """
-    ran = host.shell.run(step, PREAMBLE + body, stdin)
+    dry = 1 if host.run == Run.DRY else 0
+    ran = host.shell.run(step, PREAMBLE.format(dry=dry) + body, stdin)
     if ran.status == 255:
         raise common.CommandError(
             common.EXIT_FAILURE,
@@ -188,6 +208,7 @@ def make_secret(
         f"""have=$(podman secret inspect --format \
 '{{{{index .Spec.Labels "{DIGEST_LABEL}"}}}}' {secret} 2>/dev/null || true)
 if [ "$have" = {digest} ]; then echo unchanged; exit 0; fi
+{WOULD}
 systemctl --user stop {service} 2>/dev/null || true
 podman secret rm {secret} >/dev/null 2>&1 || true
 podman secret create --label {DIGEST_LABEL}={digest} {secret} - >/dev/null
@@ -202,13 +223,16 @@ echo changed
     return changed
 
 
-def enable_lingering(host: Host, user: str, again: str) -> None:
+def enable_lingering(host: Host, user: str, again: str) -> bool:
     """Has the user linger, unless it does.
 
     Args:
         host: The machine.
         user: The user, whom the message names.
         again: The command that the message says to run again.
+
+    Returns:
+        Whether the user lingers now, and did not before.
 
     Raises:
         CommandError: The user may not linger. The message gives the
@@ -217,11 +241,14 @@ def enable_lingering(host: Host, user: str, again: str) -> None:
     stdout = run_step(
         host,
         "lingering",
-        """user=$(id -un)
+        f"""user=$(id -un)
 if [ "$(loginctl show-user "$user" --property=Linger --value \
 2>/dev/null || true)" = yes ]; then
   echo unchanged
-elif loginctl enable-linger "$user" >/dev/null 2>&1; then
+  exit 0
+fi
+{WOULD}
+if loginctl enable-linger "$user" >/dev/null 2>&1; then
   echo changed
 else
   echo refused
@@ -235,7 +262,9 @@ fi
             f" run 'sudo loginctl enable-linger {user}' on the machine, and"
             f" {again} again",
         )
-    report(host, "lingering", "enabled" if outcome(stdout) else "unchanged")
+    changed = outcome(stdout)
+    report(host, "lingering", "enabled" if changed else "unchanged")
+    return changed
 
 
 def escape(value: str) -> str:
@@ -243,11 +272,15 @@ def escape(value: str) -> str:
     return value.replace("%", "%%")
 
 
-def write_unit(host: Host, name: str, text: str, detail: str = "") -> bool:
+def write_unit(
+    host: Host, name: str, text: str, detail: str = ""
+) -> list[str] | None:
     """Writes a Quadlet unit, unless the machine has it already.
 
     The text goes on stdin, into a file of another name, which then takes the
-    unit's place. So the unit is never half written.
+    unit's place. So the unit is never half written. When the unit differs,
+    the script prints the machine's unit, an empty line and its last line, so
+    that a unit without a newline at its end leaves the last line apart.
 
     Args:
         host: The machine.
@@ -257,17 +290,28 @@ def write_unit(host: Host, name: str, text: str, detail: str = "") -> bool:
         detail: What the step's line adds, after a comma.
 
     Returns:
-        Whether the unit changed.
+        None when the unit is the same. Otherwise how it changes: each line
+        that the new unit adds, after ``+``, then each line of the machine's
+        that it drops, after ``-``. A machine without a unit gives no line.
     """
     file = f"{UNIT_DIRECTORY}/{name}"
     stdout = run_step(
         host,
         "unit",
         f"""file="$HOME/{file}"
+if [ "$dry" = 1 ]; then
+  if cmp -s - "$file"; then echo unchanged; exit 0; fi
+  cat "$file" 2>/dev/null || true
+  echo
+  echo changed
+  exit 0
+fi
 mkdir -p "$(dirname "$file")"
 new=$(mktemp "$(dirname "$file")/.{name}.XXXXXX")
 cat >"$new"
 if cmp -s "$new" "$file"; then rm -f "$new"; echo unchanged; exit 0; fi
+cat "$file" 2>/dev/null || true
+echo
 mv "$new" "$file"
 echo changed
 """,
@@ -280,7 +324,15 @@ echo changed
         f"~/{file} {"written" if changed else "unchanged"}"
         + (f", {detail}" if detail else ""),
     )
-    return changed
+    if not changed:
+        return None
+    before = [line for line in stdout.split("\n")[:-2] if line]
+    if not before:
+        return []
+    after = text.split("\n")
+    return [f"+{line}" for line in after if line and line not in before] + [
+        f"-{line}" for line in before if line and line not in after
+    ]
 
 
 def start(
@@ -301,14 +353,15 @@ def start(
     stdout = run_step(
         host,
         step,
-        f"""{"systemctl --user daemon-reload" if reload else ":"}
-if {"false" if restart else "true"} \
+        f"""if {"false" if restart else "true"} \
 && systemctl --user is-active --quiet {service}; then
   echo unchanged
-else
-  systemctl --user restart {service}
-  echo changed
+  exit 0
 fi
+{WOULD}
+{"systemctl --user daemon-reload" if reload else ":"}
+systemctl --user restart {service}
+echo changed
 """,
     )
     started = outcome(stdout)

@@ -727,7 +727,11 @@ def install(
         host, UNIT, unit(penumbra.image(), engine_config.data)
     )
     quadlet.start(
-        host, "engine", SERVICE, reload=written, restart=changed or written
+        host,
+        "engine",
+        SERVICE,
+        reload=written is not None,
+        restart=changed or written is not None,
     )
 
 

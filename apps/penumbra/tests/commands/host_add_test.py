@@ -5,7 +5,8 @@
 The engine is the API of a farm in the test's process. The host is a fake
 shell, which takes the place of ``ssh``. It knows each step by its name, and
 does to a fake host what the step's script would do: it holds the host's
-secret, units, image and services. Its agent joins the farm as it starts. So
+secret, units, image and services. In a dry run, it changes none of them, and
+says what would change. Its agent joins the farm as it starts. So
 the tests run no SSH and no podman. They do not show that a real host runs the
 scripts the same way.
 """
@@ -54,21 +55,27 @@ class FakeHost:
     joins: bool = True
     # How many times systemd started the agent.
     starts: int = 0
+    # The host's name, as uname -n prints it.
+    name: str = "render07"
 
 
 class FakeShell(quadlet.Shell):
     """A host's shell, which does to a FakeHost what each step's script does.
 
-    It records each step's name, script and stdin.
+    It records each step's name, script and stdin. ``stop`` is called when
+    systemd stops a running agent, before it starts again.
     """
 
-    def __init__(self, host: FakeHost, farm_introduce):
+    def __init__(self, host: FakeHost, farm_introduce, stop=lambda: None):
         self.host = host
         self.introduce = farm_introduce
+        self.stop = stop
         self.ran: list[tuple[str, str, str]] = []
+        self.dry = False
 
     def run(self, step, script, stdin=""):
         self.ran.append((step, script, stdin))
+        self.dry = "\ndry=1\n" in script
         stdout = getattr(self, "_" + step.replace(" ", "_").replace(".", "_"))(
             script, stdin
         )
@@ -80,14 +87,15 @@ class FakeShell(quadlet.Shell):
             return "missing\n"
         rootless = "true" if self.host.rootless else "false"
         cdi = "gpus" if self.host.cdi else "cpus"
-        return f"{rootless} {self.host.podman}\nfarm\nrender07\n{cdi}\n"
+        return f"{rootless} {self.host.podman}\nfarm\n{self.host.name}\n{cdi}\n"
 
     def _mounts(self, script, stdin):
         del stdin  # Unused: the step reads nothing.
+        mounts = script.split("for mount in ")[1].split("; do")[0].split()
         return "".join(
             f"{mount}\n"
-            for mount in ("/mnt/renders", "/mnt/shots")
-            if mount in script and mount not in self.host.directories
+            for mount in mounts
+            if mount not in self.host.directories
         )
 
     def _farm_token(self, script, stdin):
@@ -95,7 +103,11 @@ class FakeShell(quadlet.Shell):
         assert digest in script
         if self.host.secret_digest == digest:
             return "unchanged\n"
+        if self.dry:
+            return "changed\n"
         self.host.secret_digest = digest
+        if self.host.active:
+            self.stop()
         self.host.active = False
         return "changed\n"
 
@@ -103,6 +115,8 @@ class FakeShell(quadlet.Shell):
         del script, stdin  # Unused: the step has no arguments.
         if self.host.socket:
             return "unchanged\n"
+        if self.dry:
+            return "changed\n"
         self.host.socket = True
         return "changed\n"
 
@@ -110,6 +124,8 @@ class FakeShell(quadlet.Shell):
         del script, stdin  # Unused: the step has no arguments.
         if self.host.linger:
             return "unchanged\n"
+        if self.dry:
+            return "changed\n"
         if not self.host.may_linger:
             return "refused\n"
         self.host.linger = True
@@ -121,6 +137,8 @@ class FakeShell(quadlet.Shell):
         assert image in script
         if self.host.tagged == image:
             return "unchanged\n"
+        if self.dry:
+            return "changed\n"
         self.host.tagged = image
         return "changed\n"
 
@@ -128,13 +146,19 @@ class FakeShell(quadlet.Shell):
         del script  # Unused: the unit is on stdin.
         if self.host.unit == stdin:
             return "unchanged\n"
-        self.host.unit = stdin
-        return "changed\n"
+        before = self.host.unit or ""
+        if not self.dry:
+            self.host.unit = stdin
+        return before + "\nchanged\n"
 
     def _agent(self, script, stdin):
         del stdin  # Unused: the step reads nothing.
         if "if true" in script and self.host.active:
             return "unchanged\n"
+        if self.dry:
+            return "changed\n"
+        if self.host.active:
+            self.stop()
         self.host.active = True
         self.host.starts += 1
         if self.host.joins:
@@ -207,6 +231,11 @@ class StepsTest(HostAddTestCase):
         self.assertEqual(len(self.lines), 9)
         self.assertIn("render07 is in the farm", self.lines[-1])
         self.assertEqual([h.name for h in self.farm.hosts()], ["render07"])
+
+    def test_the_destination_is_recorded_with_the_engine(self):
+        """The engine keeps the destination under the host's name."""
+        self.add()
+        self.assertEqual(self.farm.hosts()[0].destination, "farm@render07")
 
     def test_the_token_goes_on_stdin_and_is_printed_nowhere(self):
         """The farm token reaches the host only on the stdin of its step.

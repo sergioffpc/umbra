@@ -62,6 +62,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [Choosing the database](#choosing-the-database)
 - [Upgrading the farm](#upgrading-the-farm)
 - [Adding a host](#adding-a-host)
+- [Syncing the hosts](#syncing-the-hosts)
 - [Starting an agent by hand](#starting-an-agent-by-hand)
 - [What an agent does on its host](#what-an-agent-does-on-its-host)
 - [Installing the command line](#installing-the-command-line)
@@ -381,6 +382,11 @@ agent never moves to another version than the engine's, an older one included.
 An agent that cannot reach the engine stays as it is. An agent that you started
 by hand ends, and you start it again with the engine's version.
 
+The version alone needs nothing on the hosts. When the upgrade also changes
+what an agent's unit holds, as a mount of `engine.toml` or the engine's
+address, run `penumbra host sync` once the engine runs again (see [Syncing the
+hosts](#syncing-the-hosts)).
+
 Jobs that are in the queue go on with the image that they were submitted
 with. The new `image` is for the jobs submitted after the restart. If you
 render an older job again to resume it, penumbra submits it with the new
@@ -441,7 +447,12 @@ farm@render07: engine: render07 is in the farm
 Run the command again whenever you like: it changes only what differs, and
 the lines of the rest say `unchanged`. For example, after you add a GPU, or a
 mount to `engine.toml`, it writes the unit again and restarts the agent. After
-a new farm token, it makes the secret again.
+a new farm token, it makes the secret again. To do so on every host at once,
+run `penumbra host sync` (see [Syncing the hosts](#syncing-the-hosts)).
+
+At its end, the command records `farm@render07` with the engine, as the
+destination of the host `render07`. The API gives it as the host's
+`destination`.
 
 On the host, systemd runs the agent as the service `penumbra-agent` of the
 farm's user:
@@ -451,6 +462,54 @@ systemctl --user status penumbra-agent    # whether it runs
 journalctl --user -u penumbra-agent       # what it printed
 systemctl --user stop penumbra-agent      # stop it, with the grace period
 ```
+
+## Syncing the hosts
+
+An agent's unit holds what `penumbra host add` took from the engine's
+configuration: the engine's address and the farm's mounts. The host holds the
+farm token as a podman secret. It gives the GPUs only to a host that has
+`/etc/cdi/nvidia.yaml`. After you change one of these, bring every host to the
+engine's configuration from your machine:
+
+```sh
+penumbra host sync --engine=http://engine.example:8740
+```
+
+The command asks the engine for its hosts, and runs the steps of `penumbra
+host add` again on each, through your `ssh`, at the destination that `host
+add` recorded. It takes the farm token and `--engine` as `host add` does. A
+host changes only where it differs. One line per host says what the command
+did:
+
+```text
+render01: same
+render02: changed: unit (+Volume=/mnt/textures:/mnt/textures), agent
+render03: failed: cannot reach farm@render03 over ssh: ssh: connect to host render03 port 22: No route to host
+render04: skipped: its agent was started by hand: run 'penumbra host add <destination>' once
+```
+
+- `same`: the host has the engine's configuration, and its agent goes on.
+- `changed:` names the steps of `host add` that changed the host. After
+  `unit` come the lines that the unit adds, after `+`, and those it drops,
+  after `-`. `agent` means that the agent started again.
+- `failed:` says why, and the command goes on to the next host.
+- `skipped:` is a host whose agent was started by hand, or a name of `--host`
+  that the engine does not list. Run `penumbra host add` once on such a host.
+
+The command exits with 0 when every host is `same` or `changed`, and with 1
+otherwise.
+
+An agent that starts again stops its task first, with the grace period, as
+`systemctl --user stop penumbra-agent` does (see [What an agent does on its
+host](#what-an-agent-does-on-its-host)). The task goes back into the queue,
+and resumes on the next free host. So the command syncs one host at a time,
+and the rest of the farm goes on rendering.
+
+| Option | What it does |
+| --- | --- |
+| `--dry-run` | Says, for each host, what would change, after `would change:`, and changes nothing. |
+| `--host NAME` | Syncs only the host of that name. Give it again for more. |
+| `--parallel N` | Syncs N hosts at once. Each of them may stop its task at the same time. |
 
 ## Starting an agent by hand
 

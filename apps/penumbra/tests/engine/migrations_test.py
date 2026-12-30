@@ -248,6 +248,58 @@ class MigrationsTest(unittest.TestCase):
             kinds = connection.execute(sa.select(schema.jobs.c.device_kind))
             self.assertEqual(kinds.scalars().all(), ["cpu"])
 
+    def test_the_hosts_there_get_no_destination(self):
+        """The revision that adds a host's destination keeps the hosts there.
+
+        A host of the revision before it has none. If the revision stops
+        after its one change, it can run again.
+        """
+        database.migrate(self.engine, "0003")
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.insert(
+                    sa.table(
+                        "hosts",
+                        *(
+                            sa.column(name)
+                            for name in (
+                                "name",
+                                "state",
+                                "cpus",
+                                "gpus",
+                                "memory",
+                                "version",
+                                "last_seen",
+                                "faults",
+                                "missing",
+                            )
+                        ),
+                    )
+                ).values(
+                    name="h1",
+                    state="enabled",
+                    cpus=1,
+                    gpus=0,
+                    memory=1,
+                    version="0",
+                    last_seen=0,
+                    faults=0,
+                    missing="",
+                )
+            )
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = '0003'")
+            )
+        database.migrate(self.engine)
+        self.assertEqual(self.differences(), [])
+        with self.engine.connect() as connection:
+            destinations = connection.execute(
+                sa.select(schema.hosts.c.destination)
+            )
+            self.assertEqual(destinations.scalars().all(), [None])
+
     def test_an_older_sqlite_file_goes_on(self):
         """A file of SQLite with the older types goes on with its rows.
 
