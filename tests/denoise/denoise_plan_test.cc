@@ -15,6 +15,9 @@
 // - it marks a frame whose run holds its checkpoint as not finished;
 // - it leaves out a product without a color var, and one that
 //   --exclude-product names, and refuses a name that names no product;
+// - it refuses a product with a color var and without a var of the albedo or
+//   the normal before it reads a file, as CheckDenoiseProducts does, naming
+//   the product, what it lacks and --exclude-product;
 // - it refuses a product whose frames lack the color, the albedo or the
 //   normal, naming the product, what it lacks and --exclude-product. It
 //   reads the headers of the frames within --frames alone;
@@ -280,26 +283,59 @@ TEST_F(DenoisePlanTest, RefusesAnExclusionThatNamesNoProduct) {
       << plan.error().message();
 }
 
-// A product with a color var and without a normal var lacks the normal in
-// every frame. The error names the product, what it lacks, and the way to
-// leave it out.
-TEST_F(DenoisePlanTest, RefusesAProductWithoutTheNormal) {
+// A product with a color var and without a normal var is refused before any
+// file is read: the plan refuses it with no frame on disk, and with the error
+// of CheckDenoiseProducts. The error names the product, what it lacks, and the
+// way to leave it out.
+TEST_F(DenoisePlanTest, RefusesAProductWithoutTheNormalVar) {
   const std::vector<FoundRun> runs = {RunOf(settings(), 1.0, 2.0)};
-  WriteFrame(settings() / "1-2/beauty.0001.exr", 1.0, {.normal = {}});
-  WriteFrame(settings() / "1-2/beauty.0002.exr", 2.0, {.normal = {}});
   const std::array<std::string_view, 1> normal{"normal"};
   const std::array products{
       ProductOf("/Render/beauty", "beauty.$F4.exr", normal)};
 
   const auto plan = PlanDenoise(RequestOf(products, runs));
+  const auto checked = CheckDenoiseProducts(RequestOf(products, {}));
 
   ASSERT_FALSE(plan.has_value());
   EXPECT_EQ(plan.error().code(), ErrorCode::kInvalidArgument);
   const std::string message(plan.error().message());
-  EXPECT_TRUE(message.contains("/Render/beauty lacks the normal in 2 frames"))
+  EXPECT_TRUE(message.contains("/Render/beauty has no var of the normal"))
       << message;
   EXPECT_TRUE(message.contains("--exclude-product='beauty.$F4.exr'"))
       << message;
+  ASSERT_FALSE(checked.has_value());
+  EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_EQ(checked.error().message(), plan.error().message());
+}
+
+// CheckDenoiseProducts passes a product with the three vars, leaves out an
+// excluded one and one without a color var, and refuses a name of
+// --exclude-product that names no product, as PlanDenoise does. It needs no
+// run directory.
+TEST_F(DenoisePlanTest, CheckDenoiseProductsNeedsNoFile) {
+  const std::array<std::string_view, 1> color{"color"};
+  const std::array<std::string_view, 1> normal{"normal"};
+  const std::array products{
+      ProductOf("/Render/beauty", "beauty.$F4.exr"),
+      ProductOf("/Render/depth", "depth.$F4.exr", color),
+      ProductOf("/Render/fx", "fx.$F4.exr", normal),
+  };
+  DenoiseRequest request = RequestOf(products, {});
+  const std::array<std::string_view, 1> excluded{"fx.$F4.exr"};
+  request.excluded = excluded;
+  DenoiseRequest wrong = request;
+  const std::array<std::string_view, 1> unknown{"/Render/fx"};
+  wrong.excluded = unknown;
+
+  const auto checked = CheckDenoiseProducts(request);
+  const auto refused = CheckDenoiseProducts(wrong);
+
+  ASSERT_TRUE(checked.has_value()) << checked.error().message();
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(std::string(refused.error().message())
+                  .contains("--exclude-product='/Render/fx' names no product"))
+      << refused.error().message();
 }
 
 // A product with a color var whose file of frame 2 lacks the color's layer is
@@ -369,7 +405,8 @@ TEST_F(DenoisePlanTest, TheImplicitProductIsLeftOutByTheNameOfItsFiles) {
   EXPECT_EQ(ImplicitProductName("scenes/shot010.usda"), "shot010.$FF.exr");
   ASSERT_FALSE(refused.has_value());
   EXPECT_TRUE(std::string(refused.error().message())
-                  .contains("the implicit product lacks the albedo and normal"))
+                  .contains("the implicit product has no var of the albedo "
+                            "and normal"))
       << refused.error().message();
   ASSERT_TRUE(left_out.has_value()) << left_out.error().message();
   EXPECT_TRUE(left_out->frames.empty());
