@@ -212,6 +212,16 @@ class Client:
             self._call("POST", f"/hosts/{segment(host)}/enable")
         )
 
+    def set_destination(self, host: str, destination: str) -> models.HostView:
+        """Records how ``ssh`` reaches a host."""
+        return models.HostView.model_validate(
+            self._call(
+                "PUT",
+                f"/hosts/{segment(host)}/destination",
+                json=models.Destination(destination=destination).model_dump(),
+            )
+        )
+
     def _call(self, method: str, path: str, **kwargs) -> object:
         """Calls the API and returns its JSON."""
         return self._request(method, path, **kwargs).json()

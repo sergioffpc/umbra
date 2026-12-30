@@ -357,6 +357,22 @@ class HostView(Model):
     reason: str | None = pydantic.Field(
         description="Why it takes no work, if it does not."
     )
+    destination: str | None = pydantic.Field(
+        default=None,
+        description="What ssh takes to reach it, such as farm@render07, as"
+        " penumbra host add recorded it. None for a host whose agent was"
+        " started by hand.",
+    )
+
+
+class Destination(Model):
+    """The SSH destination of a host, as ``penumbra host add`` records it."""
+
+    destination: str = pydantic.Field(
+        min_length=1,
+        description="What ssh takes to reach the host, such as"
+        " farm@render07.",
+    )
 
 
 class OutputKind(enum.StrEnum):

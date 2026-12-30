@@ -54,6 +54,12 @@ token, the image or the unit changed, or if it does not run.
 
 penumbra.commands.quadlet holds the steps that ``penumbra setup`` runs too:
 the secret, lingering, the unit and the start.
+
+At the end, the command records the destination with the engine, under the
+host's name. ``penumbra host sync`` reaches the host there, and runs the same
+steps on it (penumbra.commands.host_sync). A dry run, which ``host sync``
+makes with ``--dry-run``, runs only the part of each step that looks, and
+reports what the rest would change.
 """
 
 import argparse
@@ -141,18 +147,8 @@ class Facts:
 
 def run(arguments: argparse.Namespace) -> int:
     """Installs the agent on the host that ``arguments.host`` names."""
-    url = arguments.engine or client_module.engine_url()
-    refuse_loopback(url)
-    farm_token = getattr(arguments, "token", None)
-    if farm_token is None:
-        try:
-            farm_token = token_module.load(
-                pathlib.Path(arguments.token_file)
-                if arguments.token_file
-                else None
-            )
-        except token_module.TokenError as error:
-            raise common.CommandError(common.EXIT_USAGE, str(error)) from error
+    url = engine_address(arguments)
+    farm_token = load_token(arguments)
     engine = common.client(arguments)
     shell = getattr(arguments, "shell", None) or Ssh(arguments.host)
     install(
@@ -164,6 +160,37 @@ def run(arguments: argparse.Namespace) -> int:
         sleep=getattr(arguments, "sleep", time.sleep),
     )
     return common.EXIT_SUCCESS
+
+
+def engine_address(arguments: argparse.Namespace) -> str:
+    """Returns the engine's URL, which the hosts' agents call.
+
+    Raises:
+        CommandError: The URL names this machine.
+    """
+    url = arguments.engine or client_module.engine_url()
+    refuse_loopback(url)
+    return url
+
+
+def load_token(arguments: argparse.Namespace) -> str:
+    """Returns the farm token, which the hosts' agents hold.
+
+    It is the one that the caller of cli.main gave, as the tests do, or the
+    one of the command's options.
+
+    Raises:
+        CommandError: There is no farm token.
+    """
+    farm_token = getattr(arguments, "token", None)
+    if farm_token is not None:
+        return farm_token
+    try:
+        return token_module.load(
+            pathlib.Path(arguments.token_file) if arguments.token_file else None
+        )
+    except token_module.TokenError as error:
+        raise common.CommandError(common.EXIT_USAGE, str(error)) from error
 
 
 def refuse_loopback(url: str) -> None:
@@ -195,7 +222,7 @@ def install(
     farm_token: str,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
-) -> None:
+) -> list[str]:
     """Runs the steps of the module on a host.
 
     Args:
@@ -205,6 +232,11 @@ def install(
         farm_token: The farm token.
         clock: A clock that never goes back, in seconds.
         sleep: Waits so many seconds.
+
+    Returns:
+        What changed on the host, or would in a dry run: the names of the
+        steps that changed it. The unit's name is followed by the lines that
+        it gains, after ``+``, and loses, after ``-``.
 
     Raises:
         CommandError: A step failed. The message says what the host lacks,
@@ -216,19 +248,36 @@ def install(
     refuse_in_unit(url)
     facts = check_podman(host)
     check_mounts(host, needs.mounts)
-    changed = quadlet.make_secret(
+    changes = []
+    secret = quadlet.make_secret(
         host, "farm token", SECRET, farm_token, SERVICE
     )
-    enable_socket(host)
-    quadlet.enable_lingering(host, facts.user, "penumbra host add")
-    changed |= tag_image(host, needs.image)
+    if secret:
+        changes.append("farm token")
+    if enable_socket(host):
+        changes.append("podman.socket")
+    if quadlet.enable_lingering(host, facts.user, "penumbra host add"):
+        changes.append("lingering")
+    image = tag_image(host, needs.image)
+    if image:
+        changes.append("image")
     text = unit(url, facts.name, needs.mounts, needs.grace, facts.gpus)
     kind = "with the GPUs" if facts.gpus else "without GPUs"
     written = quadlet.write_unit(host, UNIT, text, kind)
-    quadlet.start(
-        host, "agent", SERVICE, reload=written, restart=changed or written
-    )
-    wait_for_host(host, engine, facts.name, needs.version, clock, sleep)
+    if written is not None:
+        changes.append(f"unit ({", ".join(written)})" if written else "unit")
+    if quadlet.start(
+        host,
+        "agent",
+        SERVICE,
+        reload=written is not None,
+        restart=secret or image or written is not None,
+    ):
+        changes.append("agent")
+    if host.run == quadlet.Run.APPLY:
+        wait_for_host(host, engine, facts.name, needs.version, clock, sleep)
+        record_destination(host, engine, facts.name)
+    return changes
 
 
 def refuse_in_unit(value: str) -> None:
@@ -309,25 +358,28 @@ def check_mounts(host: quadlet.Host, mounts: Sequence[str]) -> None:
     quadlet.report(host, "mounts", ", ".join(mounts) or "none")
 
 
-def enable_socket(host: quadlet.Host) -> None:
-    """Enables and starts podman's service, unless it runs."""
+def enable_socket(host: quadlet.Host) -> bool:
+    """Enables and starts podman's service, unless it runs.
+
+    Returns:
+        Whether the service changed.
+    """
     stdout = quadlet.run_step(
         host,
         "podman.socket",
-        """if systemctl --user is-enabled --quiet podman.socket \
+        f"""if systemctl --user is-enabled --quiet podman.socket \
 && systemctl --user is-active --quiet podman.socket; then
   echo unchanged
-else
-  systemctl --user enable --now podman.socket >/dev/null 2>&1
-  echo changed
+  exit 0
 fi
+{quadlet.WOULD}
+systemctl --user enable --now podman.socket >/dev/null 2>&1
+echo changed
 """,
     )
-    quadlet.report(
-        host,
-        "podman.socket",
-        "enabled" if quadlet.outcome(stdout) else "unchanged",
-    )
+    changed = quadlet.outcome(stdout)
+    quadlet.report(host, "podman.socket", "enabled" if changed else "unchanged")
+    return changed
 
 
 def tag_image(host: quadlet.Host, image: str) -> bool:
@@ -340,11 +392,15 @@ def tag_image(host: quadlet.Host, image: str) -> bool:
         host,
         "image",
         f"""image={shlex.quote(image)}
-podman image exists "$image" || podman pull -q "$image" >/dev/null
+if ! podman image exists "$image"; then
+  {quadlet.WOULD}
+  podman pull -q "$image" >/dev/null
+fi
 want=$(podman image inspect --format '{{{{.Id}}}}' "$image")
 have=$(podman image inspect --format '{{{{.Id}}}}' {AGENT_TAG} \
 2>/dev/null || true)
 if [ "$want" = "$have" ]; then echo unchanged; exit 0; fi
+{quadlet.WOULD}
 podman tag "$image" {AGENT_TAG}
 echo changed
 """,
@@ -459,6 +515,22 @@ def wait_for_host(
         f"the engine does not list {name} after {WAIT:g} s. The agent's"
         f" log:\n{log.rstrip()}",
     )
+
+
+def record_destination(
+    host: quadlet.Host, engine: client_module.Client, name: str
+) -> None:
+    """Records the host's destination with the engine, under its name.
+
+    Raises:
+        CommandError: The engine refused it.
+    """
+    try:
+        engine.set_destination(name, host.destination)
+    except client_module.ClientError as error:
+        quadlet.fail(
+            host, f"the engine does not record the destination: {error}"
+        )
 
 
 def hosts(engine: client_module.Client) -> list[models.HostView]:

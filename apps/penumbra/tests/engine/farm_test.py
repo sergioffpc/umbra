@@ -538,5 +538,33 @@ class HostNeedsTest(fixtures.FarmTestCase):
         )
 
 
+class DestinationTest(fixtures.FarmTestCase):
+    """The SSH destination of a host, which penumbra host sync reaches."""
+
+    def test_a_host_has_no_destination_until_one_is_recorded(self):
+        """A host that joined has none, and keeps the one recorded for it.
+
+        It keeps it when its agent introduces itself again.
+        """
+        self.introduce("render07")
+        self.assertIsNone(self.farm.hosts()[0].destination)
+        view = self.farm.set_destination("render07", "farm@render07")
+        self.assertEqual(view.destination, "farm@render07")
+        self.introduce("render07")
+        self.assertEqual(self.farm.hosts()[0].destination, "farm@render07")
+
+    def test_a_long_destination_is_kept(self):
+        """A destination of a thousand characters is kept whole."""
+        self.introduce("render07")
+        destination = "farm@" + "r" * 1000
+        self.farm.set_destination("render07", destination)
+        self.assertEqual(self.farm.hosts()[0].destination, destination)
+
+    def test_the_destination_of_an_unknown_host_is_not_found(self):
+        """A host that never introduced itself gets no destination."""
+        with self.assertRaises(farm_module.NotFound):
+            self.farm.set_destination("render07", "farm@render07")
+
+
 if __name__ == "__main__":
     unittest.main()

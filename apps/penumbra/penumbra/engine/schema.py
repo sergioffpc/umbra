@@ -129,6 +129,10 @@ hosts = sa.Table(
     # The farm's mounts the host lacks, comma-separated. Empty when it
     # lacks none.
     sa.Column("missing", sa.Text, nullable=False, default=""),
+    # What ``ssh`` takes to reach the host, such as ``farm@render07``, as
+    # ``penumbra host add`` recorded it. Null for a host whose agent was
+    # started by hand.
+    sa.Column("destination", sa.Text, nullable=True),
 )
 
 invocations = sa.Table(

@@ -429,6 +429,18 @@ def create_app(
     def enable(host: str) -> models.HostView:
         return farm.enable(host)
 
+    @public.put(
+        "/hosts/{host}/destination",
+        responses=NOT_FOUND,
+        summary="Record how ssh reaches a host",
+        description="`penumbra host add` records it, and `penumbra host sync`"
+        " reaches the host there.",
+    )
+    def set_destination(
+        host: str, destination: models.Destination
+    ) -> models.HostView:
+        return farm.set_destination(host, destination.destination)
+
     @agent.post("/introduce")
     def introduce(introduction: models.Introduction) -> models.Welcome:
         return farm.introduce(introduction)

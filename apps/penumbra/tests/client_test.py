@@ -103,6 +103,11 @@ class PublicCallsTest(ClientTestCase):
         self.assertEqual(
             self.client.enable("h1").state, models.HostState.ENABLED
         )
+        self.assertEqual(
+            self.client.set_destination("h1", "farm@h1").destination,
+            "farm@h1",
+        )
+        self.assertEqual(self.client.hosts()[0].destination, "farm@h1")
 
     def test_a_task_name_with_a_step_and_a_fraction(self):
         """A task's name reaches the engine whole, as one segment of the path.
@@ -201,6 +206,7 @@ class OpenApiTest(ClientTestCase):
             ("GET", "/hosts"),
             ("POST", "/hosts/{host}/disable"),
             ("POST", "/hosts/{host}/enable"),
+            ("PUT", "/hosts/{host}/destination"),
         }
         routes = {(method, f"{api.PREFIX}{path}") for method, path in public}
         listed = {
@@ -261,6 +267,7 @@ class OpenApiTest(ClientTestCase):
                 "hosts",
                 "disable",
                 "enable",
+                "set_destination",
             },
         )
         templates = [

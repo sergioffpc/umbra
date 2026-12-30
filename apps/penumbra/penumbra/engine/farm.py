@@ -522,6 +522,21 @@ class Farm:
             self._event(c, f"host {name} enabled", host=name)
             return self._host_view(c, self._host_row(c, name))
 
+    def set_destination(self, name: str, destination: str) -> models.HostView:
+        """Records how ``ssh`` reaches a host, for ``penumbra host sync``.
+
+        Raises:
+            NotFound: No such host introduced itself.
+        """
+        with self._lock, self._db.begin() as c:
+            host = self._host_row(c, name)
+            c.execute(
+                schema.hosts.update()
+                .where(schema.hosts.c.id == host.id)
+                .values(destination=destination)
+            )
+            return self._host_view(c, self._host_row(c, name))
+
     # The reads of the stream of output.
 
     def last_event(self) -> int:
@@ -1394,4 +1409,5 @@ class Farm:
             memory=row.memory,
             version=row.version,
             reason=reason,
+            destination=row.destination,
         )
