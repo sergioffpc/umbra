@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -43,6 +44,7 @@
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -53,11 +55,12 @@ namespace umbra::base::bridge::oidn {
 // returns its errors, and OIDN never prints them.
 class UMBRA_OWNER Device {
  public:
-  // Creates and commits OIDN's CPU device. Its threads are left unpinned,
-  // so its arena takes the process's oneTBB threads
-  // (docs/adr/0001-onetbb-thread-pool.md). Fails with kUnavailable when OIDN
-  // cannot create it, with OIDN's cause.
-  [[nodiscard]] static std::expected<Device, core::Error> CreateCpu();
+  // Creates and commits OIDN's CPU device, with `threads` threads, or as many
+  // as oneTBB has when none. Its threads are left unpinned, so its arena takes
+  // the process's oneTBB threads (docs/adr/0001-onetbb-thread-pool.md). Fails
+  // with kUnavailable when OIDN cannot create it, with OIDN's cause.
+  [[nodiscard]] static std::expected<Device, core::Error> CreateCpu(
+      std::optional<machine::CpuCount> threads);
 
   // Creates and commits OIDN's CUDA device on the GPU of CUDA ordinal
   // `ordinal`. OIDN takes the ordinal as an int. The device runs on the

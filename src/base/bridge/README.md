@@ -210,7 +210,8 @@ color to the frames on disk.
 The Open Image Denoise bridge, `umbra::base::bridge::oidn`, logs OIDN's
 version (`oidn.h`). It owns OIDN's devices, buffers and filters, and makes the
 calls through them (`owners.h`). It creates each OIDN device with its output
-off. On the CPU, it leaves the device's threads to oneTBB. It turns the errors
+off. On the CPU, it leaves the device's threads to oneTBB, and sets their
+count when the caller gives one. It turns the errors
 an OIDN device reports into a `core::Error`. It converts umbra's image formats
 and qualities into OIDN's. `umbra::coordinator::image`
 (`src/coordinator/image/`) denoises with the bridge.

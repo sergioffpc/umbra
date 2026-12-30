@@ -13,6 +13,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -20,12 +21,17 @@
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "devices.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/diagnostic/word_list.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_affinity.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/image/denoiser.h"
@@ -56,16 +62,44 @@ struct DenoiseRequest {
   std::vector<std::string_view> excluded;
   // What --overwrite says.
   denoise::Overwrite overwrite = denoise::Overwrite::kSkip;
+  // What --devices asks for.
+  devices::DeviceChoice devices;
 };
+
+// Reads --devices of `command`, with the code of `umbra render`. Fails with
+// kInvalidArgument when it is malformed, or asks for none: the command has no
+// render nodes to denoise in their place.
+std::expected<devices::DeviceChoice, Error> ParseDenoiseDevices(
+    const cli::ParsedCommand& command) {
+  auto choice = devices::ParseDevices(command.Value("devices"));
+  if (!choice.has_value()) {
+    return std::unexpected(choice.error());
+  }
+  if (choice->pick == devices::DevicePick::kNone) {
+    const std::string_view kind =
+        contract::metric::DeviceKindName(choice->kind);
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("denoise: --devices=none,{} names no device, and umbra "
+                    "denoise has no render nodes to denoise on; give "
+                    "--devices=all,{}, or the names of the devices",
+                    kind, kind)));
+  }
+  return choice;
+}
 
 // Reads the scene and options of `umbra denoise`. Fails with kInvalidArgument
 // when there is not exactly one scene, --root or --exclude-product is empty, or
-// --frames is malformed.
+// --frames or --devices is malformed, or --devices names no device.
 std::expected<DenoiseRequest, Error> ParseDenoise(
     const cli::ParsedCommand& command) {
   const auto scene = SceneOf(command);
   if (!scene.has_value()) {
     return std::unexpected(scene.error());
+  }
+  auto devices = ParseDenoiseDevices(command);
+  if (!devices.has_value()) {
+    return std::unexpected(devices.error());
   }
   DenoiseRequest request{
       .scene = *scene,
@@ -77,6 +111,7 @@ std::expected<DenoiseRequest, Error> ParseDenoise(
       .overwrite = command.Count("overwrite") > 0
                        ? denoise::Overwrite::kDenoiseAgain
                        : denoise::Overwrite::kSkip,
+      .devices = *std::move(devices),
   };
   if (request.root.empty()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
@@ -134,6 +169,7 @@ std::expected<denoise::DenoisePlan, int> PlanOf(const DenoiseRequest& request) {
       .frames = request.frames,
       .excluded = request.excluded,
       .overwrite = request.overwrite,
+      .device = request.devices.kind,
   });
   if (!planned.has_value()) {
     return std::unexpected(Refused(planned.error()));
@@ -202,22 +238,140 @@ int Recorded(const denoise::DenoisePlan& plan,
   return kExitSuccess;
 }
 
-// Denoises the frames of `plan` on the CPU, with a denoiser made for them.
-// Returns the exit status, and reports a failure.
-int DenoiseOnCpu(const denoise::DenoisePlan& plan) {
-  auto denoiser = coordinator::image::Denoiser::Create(
-      coordinator::image::DenoiseDeviceOf({}));
-  if (!denoiser.has_value()) {
-    return Failure(Error(denoiser.error().code(),
-                         std::format("denoise: cannot make the denoiser: {}",
-                                     denoiser.error().message())));
+// The devices that --devices chooses on this machine, all of one kind. On
+// failure, it reports the error and returns the exit status: a usage error for
+// a device that the machine lacks, such as every GPU of a machine with no
+// usable GPU, and a failure for hardware that cannot be read.
+std::expected<std::vector<devices::RenderDevice>, int> ChosenDevices(
+    const devices::DeviceChoice& choice) {
+  const auto hardware = devices::ReadHardwareFor(choice.kind);
+  if (!hardware.has_value()) {
+    return std::unexpected(Failure(hardware.error()));
   }
-  coordinator::image::Denoiser& made = **denoiser;
+  auto chosen = devices::ResolveDevices(choice, *hardware);
+  if (!chosen.has_value()) {
+    return std::unexpected(UsageError(
+        Error(chosen.error().code(),
+              std::format("denoise: {}", chosen.error().message()))));
+  }
+  return *std::move(chosen);
+}
+
+// The names of `chosen`, as a sentence lists them: "cpu0 and cpu1".
+std::string NamesOf(std::span<const devices::RenderDevice> chosen) {
+  std::vector<std::string_view> names;
+  names.reserve(chosen.size());
+  for (const devices::RenderDevice& device : chosen) {
+    names.push_back(device.name);
+  }
+  return base::diagnostic::WordList(names);
+}
+
+// The error of CPUs `chosen` that the process cannot be kept on.
+Error CannotKeep(std::span<const devices::RenderDevice> chosen,
+                 const Error& error) {
+  return {error.code(),
+          std::format("denoise: cannot keep the denoiser on {}: {}",
+                      NamesOf(chosen), error.message())};
+}
+
+// Where the CPU's denoiser runs for `choice`: on every thread for every CPU
+// node, and on the threads of the nodes named otherwise. For named nodes, it
+// keeps every thread of the process on their CPUs
+// (include/umbra/base/machine/cpu_affinity.h), and the denoiser runs one
+// thread per CPU. Fails as CpusOfNodes and RunEveryThreadOn do, naming the
+// nodes.
+std::expected<coordinator::image::DenoiseDevice, Error> CpuDenoiseDevice(
+    const devices::DeviceChoice& choice,
+    std::span<const devices::RenderDevice> chosen) {
+  coordinator::image::DenoiseDevice device{
+      .cuda_ordinal = std::nullopt,
+      .name = {},
+      .threads = std::nullopt,
+  };
+  if (choice.pick != devices::DevicePick::kNamed) {
+    return device;
+  }
+  std::vector<base::identity::NumaNode> nodes;
+  for (const devices::RenderDevice& cpu : chosen) {
+    nodes.push_back(std::get<base::identity::NumaNode>(cpu.id));
+  }
+  const auto cpus = base::machine::CpusOfNodes(nodes);
+  if (!cpus.has_value()) {
+    return std::unexpected(CannotKeep(chosen, cpus.error()));
+  }
+  auto threads = base::machine::RunEveryThreadOn(*cpus);
+  if (!threads.has_value()) {
+    return std::unexpected(CannotKeep(chosen, threads.error()));
+  }
+  device.threads = *threads;
+  return device;
+}
+
+// Where the denoisers of `choice` run: one on the CPU, or one on each GPU of
+// `chosen`. Fails as CpuDenoiseDevice does.
+std::expected<std::vector<coordinator::image::DenoiseDevice>, Error>
+DenoiseDevicesOf(const devices::DeviceChoice& choice,
+                 std::span<const devices::RenderDevice> chosen) {
+  if (choice.kind == contract::metric::DeviceKind::kCpu) {
+    return CpuDenoiseDevice(choice, chosen)
+        .transform([](coordinator::image::DenoiseDevice device) {
+          return std::vector{std::move(device)};
+        });
+  }
+  std::vector<coordinator::image::DenoiseDevice> gpus;
+  for (const devices::RenderDevice& gpu : chosen) {
+    gpus.push_back({
+        .cuda_ordinal = std::get<base::identity::CudaOrdinal>(gpu.id),
+        .name = gpu.name,
+        .threads = std::nullopt,
+    });
+  }
+  return gpus;
+}
+
+// The denoisers of `request`, one for each of the devices `chosen`. Fails
+// with the device named when one cannot be made, or as DenoiseDevicesOf does.
+std::expected<std::vector<std::unique_ptr<coordinator::image::Denoiser>>, Error>
+MakeDenoisers(const DenoiseRequest& request,
+              std::span<const devices::RenderDevice> chosen) {
+  const auto devices = DenoiseDevicesOf(request.devices, chosen);
+  if (!devices.has_value()) {
+    return std::unexpected(devices.error());
+  }
+  std::vector<std::unique_ptr<coordinator::image::Denoiser>> denoisers;
+  for (const coordinator::image::DenoiseDevice& device : *devices) {
+    auto denoiser = coordinator::image::Denoiser::Create(device);
+    if (!denoiser.has_value()) {
+      return std::unexpected(
+          Error(denoiser.error().code(),
+                std::format("denoise: cannot make the denoiser on {}: {}",
+                            device.name.empty() ? "the CPU" : device.name,
+                            denoiser.error().message())));
+    }
+    denoisers.push_back(*std::move(denoiser));
+  }
+  return denoisers;
+}
+
+// Denoises the frames of `plan` with a denoiser on each device of `chosen`,
+// made for them. Returns the exit status, and reports a failure.
+int DenoiseOn(const DenoiseRequest& request, const denoise::DenoisePlan& plan,
+              std::span<const devices::RenderDevice> chosen) {
+  auto denoisers = MakeDenoisers(request, chosen);
+  if (!denoisers.has_value()) {
+    return Failure(denoisers.error());
+  }
+  std::vector<denoise::DenoiseFunction> functions;
+  for (const std::unique_ptr<coordinator::image::Denoiser>& made : *denoisers) {
+    functions.emplace_back(
+        [&denoiser = *made](const coordinator::image::DenoiseImages& images,
+                            base::diagnostic::ProgressPhase& phase) {
+          return denoiser.Denoise(images, phase);
+        });
+  }
   const auto summary = denoise::DenoiseFrames(
-      plan.frames, [&made](const coordinator::image::DenoiseImages& images,
-                           base::diagnostic::ProgressPhase& phase) {
-        return made.Denoise(images, phase);
-      });
+      plan.frames, {.kind = request.devices.kind, .functions = functions});
   if (!summary.has_value()) {
     return Failure(summary.error());
   }
@@ -235,11 +389,15 @@ int Denoise(const cli::ParsedCommand& denoise) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
+  const auto chosen = ChosenDevices(request->devices);
+  if (!chosen.has_value()) {
+    return chosen.error();
+  }
   const auto plan = PlanOf(*request);
   if (!plan.has_value()) {
     return plan.error();
   }
-  return DenoiseOnCpu(*plan);
+  return DenoiseOn(*request, *plan, *chosen);
 }
 
 }  // namespace umbra::commands

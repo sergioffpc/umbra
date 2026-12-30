@@ -11,11 +11,14 @@
 // 3. Leave out the products that --exclude-product names, and those without a
 //    color var.
 // 4. Find the frames of each other product in the run directories.
-// 5. Read the header of each frame within --frames. Note what it lacks of the
-//    color, the albedo and the normal. Skip it when it has the umbraDenoise
-//    layer, unless --overwrite. Note whether its run has its checkpoint.
+// 5. Read the header of each frame. Within --frames, note what it lacks of
+//    the color, the albedo and the normal. Skip it when it has the
+//    umbraDenoise layer, unless --overwrite. Note whether its run has its
+//    checkpoint. A frame that is not planned and holds the layer of the other
+//    kind of device is noted too.
 // 6. Refuse the products whose frames lack a layer, all in one error, so that
-//    the user sees every product at once.
+//    the user sees every product at once. Then refuse, the same way, the
+//    products that the plan would leave with frames of both kinds.
 
 #include "umbra/denoise/denoise_plan.h"
 
@@ -30,6 +33,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/oiio/oiio.h"
@@ -37,10 +41,12 @@
 #include "umbra/base/diagnostic/word_list.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/product_frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/denoise/denoise.h"
 
 namespace umbra::denoise {
 namespace {
@@ -49,6 +55,7 @@ using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::quantity::FrameCount;
 using ::umbra::base::quantity::TimeCode;
+using ::umbra::contract::metric::DeviceKind;
 using ::umbra::contract::product::RenderVarSource;
 using ::umbra::coordinator::directory::FramedProduct;
 
@@ -302,6 +309,62 @@ DenoiseLayers LayersOfFrame(const VarLayers& layers) {
   };
 }
 
+// A product whose frames the plan would leave denoised on two kinds of
+// device.
+struct MixedProduct {
+  // The product as messages name it.
+  std::string product;
+  // The kind of the frames that the plan keeps.
+  DeviceKind kind = DeviceKind::kCpu;
+  // The first frame that the plan keeps of that kind.
+  std::filesystem::path first;
+  // The frames that the plan keeps of that kind.
+  FrameCount frames;
+};
+
+// The kind of device that denoised the frame of `header`: the one that its
+// attribute kDenoiseDeviceAttribute names, when it has the umbraDenoise
+// layer. None for a frame without the layer, or with no such attribute.
+std::optional<DeviceKind> DenoisedKindOf(
+    const base::bridge::oiio::ExrHeader& header) {
+  if (!std::ranges::contains(header.layers, kDenoiseLayer,
+                             &base::bridge::oiio::ExrHeaderLayer::name)) {
+    return std::nullopt;
+  }
+  const auto attribute =
+      std::ranges::find(header.attributes, kDenoiseDeviceAttribute,
+                        &base::bridge::oiio::ExrReadAttribute::name);
+  if (attribute == header.attributes.end()) {
+    return std::nullopt;
+  }
+  const auto* const name = std::get_if<std::string>(&attribute->value);
+  return name == nullptr ? std::nullopt
+                         : contract::metric::DeviceKindOfName(*name);
+}
+
+// The usage error for the products `mixed`, which the plan would leave with
+// frames of two kinds of device. A denoise on `device` is what is asked.
+Error Mixed(std::span<const MixedProduct> mixed, DeviceKind device) {
+  std::string products;
+  for (const MixedProduct& product : mixed) {
+    products += std::format(
+        "{}{} has {} {} denoised on the {}, the first '{}': denoise it on the "
+        "{} too, with --devices=all,{}, or denoise all its frames again on the "
+        "{}, with --overwrite and without a --frames that leaves some out",
+        products.empty() ? "" : "; ", product.product, product.frames.Value(),
+        product.frames == FrameCount(1) ? "frame" : "frames",
+        contract::metric::DeviceKindLabel(product.kind), product.first.string(),
+        contract::metric::DeviceKindLabel(product.kind),
+        contract::metric::DeviceKindName(product.kind),
+        contract::metric::DeviceKindLabel(device));
+  }
+  return {ErrorCode::kInvalidArgument,
+          std::format("denoise: the CPU and the GPU need not denoise a frame "
+                      "alike, so a product's frames are denoised on one kind "
+                      "of device, and {}",
+                      products)};
+}
+
 // What the plan of a request gathers as it goes.
 struct Planning {
   // The plan so far.
@@ -310,6 +373,11 @@ struct Planning {
   std::vector<LackingProduct> lacking;
   // What the frames of the product being planned lack.
   LackingProduct product;
+  // The products that the plan would leave with frames of two kinds.
+  std::vector<MixedProduct> mixed;
+  // The frames of the product being planned that the plan keeps, and that
+  // hold the layer of the other kind.
+  MixedProduct other_kind;
 };
 
 // Plans the frame `frame` of `product`, whose file's header is `header`, into
@@ -352,6 +420,22 @@ FrameCount MissingWithin(
   return within;
 }
 
+// Notes in `planning` the frame `file`, of `header`, which the plan keeps as it
+// is, when it holds the layer of a kind other than `device`.
+void NoteKept(const std::filesystem::path& file,
+              const base::bridge::oiio::ExrHeader& header, DeviceKind device,
+              Planning& planning) {
+  const std::optional<DeviceKind> kind = DenoisedKindOf(header);
+  if (!kind.has_value() || *kind == device) {
+    return;
+  }
+  if (planning.other_kind.frames == FrameCount()) {
+    planning.other_kind.first = file;
+  }
+  planning.other_kind.kind = *kind;
+  planning.other_kind.frames += FrameCount(1);
+}
+
 // Plans `frames`, the frames of `product` on disk, into `planning`. A frame
 // whose file has gone since it was found counts as not found. Fails with
 // kUnavailable when a header cannot be read.
@@ -370,8 +454,12 @@ std::expected<void, Error> PlanFrames(
           Error(ErrorCode::kUnavailable,
                 std::format("denoise: {}", header.error().message())));
     }
+    const std::size_t planned = planning.plan.frames.size();
     if (IsWithin(request.frames, header->time_code)) {
       PlanFrame(request, product, frame, *header, planning);
+    }
+    if (planning.plan.frames.size() == planned) {
+      NoteKept(frame.file, *header, request.device, planning);
     }
   }
   return {};
@@ -394,12 +482,23 @@ std::expected<void, Error> PlanProduct(const DenoiseRequest& request,
       .first = {},
       .frames = FrameCount(),
   };
+  planning.other_kind = {
+      .product = product.framed.name,
+      .kind = DeviceKind::kCpu,
+      .first = {},
+      .frames = FrameCount(),
+  };
+  const std::size_t before = planning.plan.frames.size();
   if (auto planned = PlanFrames(request, product, found->frames, planning);
       !planned.has_value()) {
     return planned;
   }
   if (planning.product.frames > FrameCount()) {
     planning.lacking.push_back(std::move(planning.product));
+  }
+  if (planning.plan.frames.size() > before &&
+      planning.other_kind.frames > FrameCount()) {
+    planning.mixed.push_back(std::move(planning.other_kind));
   }
   return {};
 }
@@ -441,6 +540,9 @@ std::expected<DenoisePlan, Error> PlanDenoise(const DenoiseRequest& request) {
   }
   if (!planning.lacking.empty()) {
     return std::unexpected(Lacking(planning.lacking));
+  }
+  if (!planning.mixed.empty()) {
+    return std::unexpected(Mixed(planning.mixed, request.device));
   }
   return std::move(planning.plan);
 }

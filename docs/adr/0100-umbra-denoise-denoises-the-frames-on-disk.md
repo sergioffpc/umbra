@@ -82,7 +82,10 @@ What the later issues decide:
   never changes kind on its own, and `none,<kind>` is a usage error. It refuses
   to denoise the frames of a product with one kind while other frames of it hold
   the attribute of the other kind, since the CPU and the GPU need not give the
-  same result.
+  same result. #1566 built this. Named CPU nodes, as `cpu0`, keep every thread
+  of the command on their cores, through the threads' affinity, since Open
+  Image Denoise makes its own arena of oneTBB, which umbra cannot bind to a
+  node.
 - **Figures (#1567).** The command writes `stats.denoise.json` in the settings'
   directory: one entry for each product and frame that it denoised, with the
   time, the device and whether the frame was not finished, at schema version 1.

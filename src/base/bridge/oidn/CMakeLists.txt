@@ -12,6 +12,7 @@ umbra_add_bridge(
   base::core
   base::diagnostic
   base::identity
+  base::machine
   base::quantity
   LINK
   OpenImageDenoise)

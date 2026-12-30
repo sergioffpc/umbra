@@ -219,6 +219,16 @@ struct ExrWritten {
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
     const ExrImage& image);
 
+// An attribute of a part's header as ReadExrHeader and ReadMultipartExr read
+// it, which owns its name and value.
+struct ExrReadAttribute {
+  // Its name ("umbra:passes").
+  std::string name;
+  // Its value: a string, an integer, a double, or floats. A float, a vector
+  // or a matrix gives its floats in order, a matrix row after row.
+  std::variant<std::string, std::int32_t, double, std::vector<float>> value;
+};
+
 // A layer of an OpenEXR file, as ReadExrHeader reads it.
 struct ExrHeaderLayer {
   // Its name: the part of its channels' names before the last dot. The
@@ -252,6 +262,9 @@ struct ExrHeader {
   // OpenEXR's denominator is unsigned. So the attribute counts when its
   // denominator is from 1 to 2³¹ − 1.
   std::optional<quantity::Rational> frames_per_second;
+  // The attributes of its header that are strings, integers, doubles or made
+  // of floats, as ReadMultipartExr reads them.
+  std::vector<ExrReadAttribute> attributes;
 };
 
 // Reads the header of the first part of the OpenEXR file `file`, without
@@ -343,16 +356,6 @@ struct ExrPart {
 // the one exception that WriteExr has.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts);
-
-// An attribute of a part's header as ReadMultipartExr reads it, which owns
-// its name and value.
-struct ExrReadAttribute {
-  // Its name ("umbra:passes").
-  std::string name;
-  // Its value: a string, an integer, a double, or floats. A float, a vector
-  // or a matrix gives its floats in order, a matrix row after row.
-  std::variant<std::string, std::int32_t, double, std::vector<float>> value;
-};
 
 // One part of a multipart OpenEXR file, as ReadMultipartExr reads it back.
 // Its channels are floats, over its data window.

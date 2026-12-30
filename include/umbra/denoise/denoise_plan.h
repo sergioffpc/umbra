@@ -31,8 +31,18 @@
 //       └── the rest                               denoised
 //
 // So the check of the color, the albedo and the normal covers the frames
-// within --frames alone. A frame outside it that lacks one is not read, and
-// refuses nothing.
+// within --frames alone. A frame outside it that lacks one refuses nothing.
+//
+// One kind of device in a product. The CPU and the GPU need not give the same
+// denoised color: the two run other code, and round otherwise. An animation
+// whose frames are denoised on both may then change from frame to frame where
+// nothing moves. So a product's frames are all denoised on one kind of device.
+// A frame's file names its kind in the attribute kDenoiseDeviceAttribute
+// (include/umbra/denoise/denoise.h). The plan refuses a product when it
+// denoises some of its frames on one kind, and keeps others that hold the
+// layer of the other kind: frames outside --frames, or skipped for their
+// layer. There are two ways out: the same kind, or --overwrite over all the
+// product's frames, which denoises every one of them again on the new kind.
 //
 // The frames of a product are found as `umbra encode` finds them
 // (include/umbra/coordinator/directory/product_frames.h), with or without a
@@ -69,6 +79,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -106,6 +117,8 @@ struct DenoiseRequest {
   std::span<const std::string_view> excluded;
   // What --overwrite says.
   Overwrite overwrite = Overwrite::kSkip;
+  // The kind of device that denoises the frames, which --devices says.
+  contract::metric::DeviceKind device = contract::metric::DeviceKind::kCpu;
 };
 
 // The layers of a frame's file that its denoise reads.
@@ -194,7 +207,10 @@ struct DenoisePlan {
 //   the directories;
 // - a frame within --frames of a product with a color var lacks the color, the
 //   albedo or the normal, naming each such product, what it lacks, and
-//   --exclude-product.
+//   --exclude-product;
+// - the plan denoises frames of a product on the kind `request.device`, and
+//   keeps other frames of it that hold the layer of the other kind, naming
+//   each such product and the two ways out.
 // Fails with kUnavailable when a directory or a file's header cannot be read.
 [[nodiscard]] std::expected<DenoisePlan, base::core::Error> PlanDenoise(
     const DenoiseRequest& request);

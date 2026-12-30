@@ -8,7 +8,7 @@
 //       why.
 //    b. The device's output is silenced.
 //    c. A CPU device's threads are left unpinned, so they share oneTBB's
-//       arena.
+//       arena. Their count is OIDN's choice, unless the caller gives one.
 //    d. The device is committed.
 // 2. Buffers and filters are created on the device's handle. A null handle
 //    becomes an empty owner. The device's next Check reports the cause.
@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -32,6 +33,7 @@
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 
 namespace umbra::base::bridge::oidn {
@@ -144,13 +146,19 @@ void Buffer::Release(void* buffer) { oidnReleaseBuffer(AsBuffer(buffer)); }
 
 void Filter::Release(void* filter) { oidnReleaseFilter(AsFilter(filter)); }
 
-std::expected<Device, Error> Device::CreateCpu() {
+std::expected<Device, Error> Device::CreateCpu(
+    std::optional<machine::CpuCount> threads) {
   // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
   const OIDNDevice created = oidnNewDevice(OIDN_DEVICE_TYPE_CPU);
   if (created == nullptr) {
     return std::unexpected(CreationError());
   }
   Device device(created);
+  if (threads.has_value()) {
+    // OIDN takes the count as an int, and a machine has fewer CPUs than an
+    // int counts.
+    oidnSetDeviceInt(created, "numThreads", static_cast<int>(threads->Value()));
+  }
   return Commit(created, DeviceKind::kCpu).transform([&device] {
     return std::move(device);
   });

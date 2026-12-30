@@ -1776,6 +1776,11 @@ Linux places a page of memory on the node of the first thread that touches it,
 not of the one that asked for it.
 _Owner:_ `include/umbra/base/machine/memory_policy.h`
 
+**Affinity**:
+A thread's affinity is the set of logical CPUs that it may run on. A new thread
+starts with the affinity of the thread that creates it.
+_Owner:_ `include/umbra/base/machine/cpu_affinity.h`
+
 **Shared caches**:
 A cache is a small, fast memory close to a core. Some cores and threads share
 one.

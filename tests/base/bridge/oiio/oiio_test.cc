@@ -7,7 +7,7 @@
 // They are right when:
 // - the channels come in the order asked, whatever the order of the file;
 // - a channel that the layer lacks, or a file that is not there, is refused;
-// - the header gives each layer its format.
+// - the header gives each layer its format, and the attributes of the file.
 //
 // The channels are 32-bit floats, and not the 16-bit ones that a render may
 // write. OpenImageIO would convert those on threads of its own, which
@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -74,8 +75,10 @@ class ReadExrLayerTest : public ::testing::Test {
     std::filesystem::remove_all(directory_, error);
   }
 
-  // Writes a file of the layer "color", of R, G and B. Returns its path.
-  [[nodiscard]] std::string WriteFile() const {
+  // Writes a file of the layer "color", of R, G and B, with `attributes`.
+  // Returns its path.
+  [[nodiscard]] std::string WriteFile(
+      std::span<const ExrAttribute> attributes = {}) const {
     const std::string file = (directory_ / "beauty.exr").string();
     const std::array<ExrLayer, 1> layers{{
         {
@@ -98,7 +101,7 @@ class ReadExrLayerTest : public ::testing::Test {
         .software = "umbra tests",
         .time_code = std::nullopt,
         .frames_per_second = std::nullopt,
-        .attributes = {},
+        .attributes = attributes,
     });
     EXPECT_TRUE(written.has_value()) << written.error().message();
     return file;
@@ -151,6 +154,21 @@ TEST_F(ReadExrLayerTest, TheHeaderGivesEachLayerItsFormat) {
       std::ranges::find(header->layers, "color", &ExrHeaderLayer::name);
   ASSERT_NE(layer, header->layers.end());
   EXPECT_EQ(layer->format, ChannelFormat::kFloat);
+}
+
+// The header gives the file's attributes, a string among them, with its value.
+TEST_F(ReadExrLayerTest, TheHeaderGivesTheAttributes) {
+  const std::array attributes{ExrAttribute{.name = "umbra:denoiseDevice",
+                                           .value = std::string_view("gpu")}};
+  const std::string file = WriteFile(attributes);
+
+  const auto header = ReadExrHeader(file);
+
+  ASSERT_TRUE(header.has_value()) << header.error().message();
+  const auto attribute = std::ranges::find(
+      header->attributes, "umbra:denoiseDevice", &ExrReadAttribute::name);
+  ASSERT_NE(attribute, header->attributes.end());
+  EXPECT_EQ(attribute->value, (decltype(attribute->value)(std::string("gpu"))));
 }
 
 }  // namespace
