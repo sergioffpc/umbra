@@ -1008,9 +1008,8 @@ any time:
 1. The two ends greet each other
    (`include/umbra/network/transport/transport.h`). A render node of another
    build of umbra is refused here.
-2. The coordinator node sends the run (`kRun`), with its kind of device, its
-   image tile order and the frame in progress. A render node of the other kind
-   leaves here.
+2. The coordinator node sends the run (`kRun`), with its kind of device and its
+   image tile order. A render node of the other kind leaves here.
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.

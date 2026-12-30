@@ -246,7 +246,6 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
       .image_tile_order = contract::product::ImageTileOrder::kSpiral,
       .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
                      base::quantity::TimeCode(1001.5)},
-      .current_frame = FrameIndex(2),
   };
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
 
@@ -257,7 +256,6 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->kind, contract::metric::DeviceKind::kGpu);
   EXPECT_EQ(run->image_tile_order, contract::product::ImageTileOrder::kSpiral);
   EXPECT_EQ(run->time_codes, sent.time_codes);
-  EXPECT_EQ(run->current_frame, FrameIndex(2));
 }
 
 // A join reads back with its devices and its stage identity. A render

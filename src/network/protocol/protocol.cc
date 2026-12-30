@@ -286,7 +286,6 @@ std::expected<void, Error> Send(transport::Connection& connection,
        run.time_codes) {
     PutTimeCode(out, time_code);
   }
-  out.Put(run.current_frame);
   return SendWritten(connection, MessageKind::kRun, out);
 }
 
@@ -444,7 +443,6 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));
   }
-  run.current_frame = wire.Get<base::quantity::FrameIndex>();
   return Whole(wire, std::move(run), MessageKind::kRun);
 }
 

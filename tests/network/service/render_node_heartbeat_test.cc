@@ -240,14 +240,11 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
         clock.AsClock());
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  EXPECT_TRUE(
-      protocol::Send(
-          coordinator_node,
-          protocol::RunMessage{.scene = "scene.usda",
-                               .settings = "/Render/final",
-                               .time_codes = {std::nullopt},
-                               .current_frame = base::quantity::FrameIndex(0)})
-          .has_value());
+  EXPECT_TRUE(protocol::Send(coordinator_node,
+                             protocol::RunMessage{.scene = "scene.usda",
+                                                  .settings = "/Render/final",
+                                                  .time_codes = {std::nullopt}})
+                  .has_value());
 
   int bare = 0;
   for (int beat = 0; beat < 3; ++beat) {
@@ -305,15 +302,13 @@ TEST(RenderNodeHeartbeatTest, SaysHowLongItsDevicesHaveCompiled) {
         clock.AsClock()));
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  EXPECT_TRUE(
-      protocol::Send(
-          coordinator_node,
-          protocol::RunMessage{.scene = "scene.usda",
-                               .settings = "/Render/final",
-                               .kind = contract::metric::DeviceKind::kGpu,
-                               .time_codes = {std::nullopt},
-                               .current_frame = base::quantity::FrameIndex(0)})
-          .has_value());
+  EXPECT_TRUE(protocol::Send(coordinator_node,
+                             protocol::RunMessage{
+                                 .scene = "scene.usda",
+                                 .settings = "/Render/final",
+                                 .kind = contract::metric::DeviceKind::kGpu,
+                                 .time_codes = {std::nullopt}})
+                  .has_value());
 
   std::vector<std::chrono::nanoseconds> compiling;
   for (int message = 0; message < 50 && compiling.size() < 3; ++message) {
@@ -373,14 +368,11 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
         clock.AsClock());
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  ASSERT_TRUE(
-      protocol::Send(
-          coordinator_node,
-          protocol::RunMessage{.scene = "scene.usda",
-                               .settings = "/Render/final",
-                               .time_codes = {std::nullopt},
-                               .current_frame = base::quantity::FrameIndex(0)})
-          .has_value());
+  ASSERT_TRUE(protocol::Send(coordinator_node,
+                             protocol::RunMessage{.scene = "scene.usda",
+                                                  .settings = "/Render/final",
+                                                  .time_codes = {std::nullopt}})
+                  .has_value());
 
   // The coordinator node accepts the render node's join and announces the
   // frame. At the first zone request, the coordinator node sends every pass of

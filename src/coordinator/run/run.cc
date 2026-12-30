@@ -669,7 +669,6 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
   FrameLearning learning(frame, announced.time_code, guiding,
                          CamerasToLearn(*request_, product_frames),
                          request_->awaited);
-  members_->SetCurrentFrame(frame);
   Announce(announced);
   FrameRun run(announced, *members_, product_frames,
                SharesOf(previous, learning), request_->display);

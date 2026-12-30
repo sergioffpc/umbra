@@ -224,16 +224,9 @@ class Members {
   // Stops accepting, and closes every connection.
   ~Members();
 
-  // Sets the frame in progress. The run sent to each render node that
-  // connects from now on names this frame.
-  void SetCurrentFrame(base::quantity::FrameIndex frame) {
-    run_.current_frame = frame;
-  }
-
   // Gives the run, once it is known. Every render node is then sent `run`,
-  // those that connected before included. Its frame in progress is the one that
-  // SetCurrentFrame gave last. A render node is accepted when its stage
-  // identity equals `identity`. Call Begin once, before the first Next.
+  // those that connected before included. A render node is accepted when its
+  // stage identity equals `identity`. Call Begin once, before the first Next.
   void Begin(network::protocol::RunMessage run,
              contract::provenance::StageIdentity identity) {
     UMBRA_ASSERT(begun_ == Begun::kNo,

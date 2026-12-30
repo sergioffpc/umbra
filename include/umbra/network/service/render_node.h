@@ -48,9 +48,9 @@
 //
 // 1. The coordinator node sends the run (kRun): the path of the scene's file,
 //    the settings to render it with, the kind of device that the run renders
-//    on, the image tile order of every product, the time code of each frame,
-//    and the frame in progress. The stage gives the image tile order to the
-//    devices in the frame parameters.
+//    on, the image tile order of every product, and the time code of each
+//    frame. The stage gives the image tile order to the devices in the frame
+//    parameters.
 // 2. The render node compares that kind with its own. A render node has one
 //    kind of device, and a run renders on one kind
 //    (include/umbra/contract/metric/device_kind.h). If they differ, the render

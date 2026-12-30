@@ -27,7 +27,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -291,28 +290,16 @@ std::unique_ptr<Checkpoints> CheckpointsOf(
       request.checkpoints->interval, clock, start.Checkpoints());
 }
 
-// The index of the first frame that the run renders, or 0 when it renders none.
-base::quantity::FrameIndex FirstToRender(const RunStartAt& start) {
-  const auto first =
-      std::ranges::find(start.frames, FrameWork::kRender, &FrameStart::work);
-  return base::quantity::FrameIndex(
-      first == start.frames.end()
-          ? 0U
-          : static_cast<std::uint32_t>(first - start.frames.begin()));
-}
-
-// What each render node is told of the run of `request`, which starts at
-// `start`. `read` is what was read of its stage.
+// What each render node is told of the run of `request`. `read` is what was
+// read of its stage.
 network::protocol::RunMessage RunMessageOf(const RunRequest& request,
-                                           const StageRead& read,
-                                           const RunStartAt& start) {
+                                           const StageRead& read) {
   return {
       .scene = request.scene,
       .settings = read.settings,
       .kind = request.kind,
       .image_tile_order = read.image_tile_order,
       .time_codes = request.time_codes,
-      .current_frame = FirstToRender(start),
   };
 }
 
@@ -346,7 +333,7 @@ std::expected<RunFigures, Error> Coordinate(
   }
   LogCheckpointSpace(request, read->products, *start);
   auto checkpoints = CheckpointsOf(request, *read, *start, clock);
-  members.Begin(RunMessageOf(request, *read, *start), read->identity);
+  members.Begin(RunMessageOf(request, *read), read->identity);
   // The rounds of the frames look for a cancel from here on.
   watch.reset();
   return Run(request, *read, members, *std::move(product_films), clock,

@@ -764,7 +764,6 @@ class RenderNodeRun {
                 .time_codes =
                     std::vector<std::optional<base::quantity::TimeCode>>(
                         frames_, std::nullopt),
-                .current_frame = base::quantity::FrameIndex(0),
             })
             .has_value());
     ASSERT_EQ(Next(kPatience).kind, MessageKind::kReady);
@@ -1380,7 +1379,6 @@ protocol::RunMessage OneFrameRun() {
       .scene = "/scene.usda",
       .settings = "/Render/final",
       .time_codes = {std::nullopt},
-      .current_frame = base::quantity::FrameIndex(0),
   };
 }
 

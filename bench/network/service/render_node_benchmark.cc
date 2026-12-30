@@ -376,14 +376,12 @@ class CoordinatorNode {
   // Sends the run, starts the heartbeats, accepts the render node once it is
   // ready, and announces frame 0.
   std::expected<void, Error> Start() {
-    if (auto sent =
-            protocol::Send(*connection_,
-                           protocol::RunMessage{
-                               .scene = "/bench.usda",
-                               .settings = "/Render/bench",
-                               .time_codes = {std::nullopt},
-                               .current_frame = base::quantity::FrameIndex(0),
-                           });
+    if (auto sent = protocol::Send(*connection_,
+                                   protocol::RunMessage{
+                                       .scene = "/bench.usda",
+                                       .settings = "/Render/bench",
+                                       .time_codes = {std::nullopt},
+                                   });
         !sent.has_value()) {
       return sent;
     }
