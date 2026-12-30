@@ -1303,7 +1303,7 @@ the denoise and write of the last. Both run beside the render:
 commit (`kResourceExhausted`) **sits out** this frame and every later one.
 Sitting out is no error, and the other devices render its share. The device
 cannot come back: its commit stopped halfway, and the host copies that could
-make it whole again are freed. So the frames in progress retire it, and give it
+make it whole again are freed. So the frame pipeline keeps it out, and gives it
 no change set and no pass again. Only the devices that fit count toward the
 render node's requests and zones. When a frame fits no device of any render
 node in the run, and none is joining, nobody would ask for its passes. The
@@ -2312,7 +2312,9 @@ the render as any other device does in these cases:
 
 - it ran out of memory as it rendered;
 - its counter has no feed that takes passes back;
-- no other device of its render node is left in the run;
+- no other device of its render node renders the frame. The GPU decides once
+  every device's commit of the frame is counted, since a device still in its
+  commit may yet run out of memory;
 - the render is halted already.
 
 **From frame to frame.** Products overlap on the devices, and frames do not

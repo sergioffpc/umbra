@@ -77,8 +77,9 @@ enum class Failure : std::uint8_t {
 };
 
 // The schedule of one frame. Every device's thread and the calling thread share
-// it. The devices call RenderOn, Enter, CountCommitted and LeaveAll. The
-// calling thread calls the Await members and FinishInOrder.
+// it. The devices call RenderOn, Enter, CountCommitted, EntryOf and LeaveAll,
+// and a device whose render fails calls AwaitCommitted. The calling thread
+// calls the Await members and FinishInOrder.
 class FrameSchedule {
  public:
   // The schedule of `products` on `devices` devices, which tells `events`.
@@ -150,6 +151,11 @@ class FrameSchedule {
 
   // Waits until every device has committed the frame, or never will.
   void AwaitCommitted() UMBRA_EXCLUDES(mutex_);
+
+  // The entry of the `index`th device, once it has counted its commit. It is
+  // empty before.
+  [[nodiscard]] std::optional<Entry> EntryOf(base::quantity::DeviceIndex index)
+      UMBRA_EXCLUDES(mutex_);
 
   // Waits until the `index`th device has counted its commit, and returns its
   // entry. The device's rendering thread calls it. The call is the last

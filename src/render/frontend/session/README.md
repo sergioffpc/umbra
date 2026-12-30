@@ -82,10 +82,10 @@ Sources (`src/render/frontend/session/`):
       buffers and statistics. The session and the render task reach a frame only
       through it.
     - It frees the host copies once every device has committed the change set.
-    - It retires a device whose commit runs out of memory
-      (`kResourceExhausted`). The device sits out every later frame, and gets no
-      change set and no pass. A GPU that fails as it renders sits out every later
-      frame too. Its frames count it as sat out.
+    - It warns once as a device's commit runs out of memory
+      (`kResourceExhausted`). The frame pipeline keeps the device from every
+      later frame, as it does a GPU that fails as it renders, so the device
+      gets no change set and no pass. Its frames count it as sat out.
   - `learning_render.h`: the learning phase of a guided frame on the render
     node's devices. The devices take the units of a round from one counter,
     trace them (`Device::Learn`), and send their light samples. In a round

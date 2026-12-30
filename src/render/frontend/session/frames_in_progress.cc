@@ -32,11 +32,11 @@
 //       and Begin, on two threads, never both free them.
 // 3. Two kinds of device sit a frame out, and count as committed:
 //    a. A device whose commit fails with kResourceExhausted ran out of memory.
-//       The frames retire it, under a lock of their own. Every later frame
-//       counts it as sitting out, without calling its Commit. So the device
-//       gets no change set, and no pass, for the rest of the run.
-//    b. A GPU may fail as it renders. The frame pipeline then keeps it from
-//       every later frame, and calls SitsOut in place of Commit.
+//       The frame warns once. The frame pipeline keeps the device from every
+//       later frame, and calls SitsOut in place of Commit. So the device gets
+//       no change set, and no pass, for the rest of the run.
+//    b. A GPU may fail as it renders. The frame pipeline keeps it from every
+//       later frame in the same way.
 // 4. The frame pipeline tells the frame as each product starts, becomes the
 //    oldest, and is finished. The frame tells the product's render pass, and
 //    keeps how the product ended.
@@ -325,27 +325,19 @@ std::expected<void, base::core::Error> FrameInProgress::Commit(
     return std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                              "the frame has no change set"));
   }
-  std::expected<void, base::core::Error> committed;
-  std::chrono::steady_clock::duration time{};
-  if (owner_->IsRetired(device)) {
-    committed = std::unexpected(
-        base::core::Error(base::core::ErrorCode::kResourceExhausted,
-                          "it ran out of memory at an earlier frame"));
-  } else {
-    const auto start = std::chrono::steady_clock::now();
-    committed = device.Commit(*changes_);
-    time = std::chrono::steady_clock::now() - start;
-    if (IsOutOfMemory(committed)) {
-      owner_->Retire(device);
-      UMBRA_LOG_WARNING(kDevice,
-                        "{} ran out of memory: {}; it sits out the rest of "
-                        "the run",
-                        device.name(), committed.error().message());
-    }
-  }
+  const auto start = std::chrono::steady_clock::now();
+  std::expected<void, base::core::Error> committed = device.Commit(*changes_);
+  const std::chrono::steady_clock::duration time =
+      std::chrono::steady_clock::now() - start;
   // A device that ran out of memory sits the frame out. It counts as
-  // committed.
+  // committed. The frame pipeline gives it no later frame, so it warns once.
   const bool sits_out = IsOutOfMemory(committed);
+  if (sits_out) {
+    UMBRA_LOG_WARNING(kDevice,
+                      "{} ran out of memory: {}; it sits out the rest of the "
+                      "run",
+                      device.name(), committed.error().message());
+  }
   // The last device to commit frees the host copies. Nothing reads them
   // from then on.
   if ((committed.has_value() || sits_out) && commit_ != nullptr &&
@@ -417,24 +409,7 @@ void FrameInProgress::FreeHostCopies() {
 FramesInProgress::FramesInProgress(
     std::span<device::pipeline::Device* const> devices,
     std::function<void()> free_host_copies)
-    : devices_(devices),
-      free_host_copies_(std::move(free_host_copies)),
-      standings_(devices.size(), Standing::kInRun) {}
-
-void FramesInProgress::Retire(const device::pipeline::Device& device) {
-  const std::size_t index = IndexOf(devices_, device);
-  const std::scoped_lock lock(standings_mutex_);
-  if (index < standings_.size()) {
-    standings_.at(index) = Standing::kRetired;
-  }
-}
-
-bool FramesInProgress::IsRetired(const device::pipeline::Device& device) const {
-  const std::size_t index = IndexOf(devices_, device);
-  const std::scoped_lock lock(standings_mutex_);
-  return index < standings_.size() &&
-         standings_.at(index) == Standing::kRetired;
-}
+    : devices_(devices), free_host_copies_(std::move(free_host_copies)) {}
 
 FramesInProgress::~FramesInProgress() = default;
 
