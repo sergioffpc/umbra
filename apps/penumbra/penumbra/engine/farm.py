@@ -140,6 +140,7 @@ from penumbra import config as config_module
 from penumbra import exit_status
 from penumbra import frames
 from penumbra import models
+from penumbra.engine import database as database_module
 from penumbra.engine import output as output_module
 from penumbra.engine import schema
 
@@ -264,6 +265,54 @@ def model_of[T: pydantic.BaseModel](
         return None
 
 
+def host_counts(hosts: Sequence[models.HostView]) -> models.HostCounts:
+    """Counts the hosts: offline, or else by their state."""
+    states = collections.Counter(
+        one.state if one.online else None for one in hosts
+    )
+    return models.HostCounts(
+        total=len(hosts),
+        enabled=states[models.HostState.ENABLED],
+        disabled=states[models.HostState.DISABLED],
+        quarantined=states[models.HostState.QUARANTINED],
+        offline=states[None],
+    )
+
+
+def gpu_groups(gpus: Iterable[models.Gpu]) -> list[models.GpuGroup]:
+    """Groups GPUs by product, memory and reason: the largest group first,
+    and groups of one count in the order in which they first come."""
+    counts = collections.Counter(
+        (gpu.product, gpu.memory_bytes, gpu.reason) for gpu in gpus
+    )
+    return [
+        models.GpuGroup(
+            product=product, memory_bytes=size, count=count, reason=reason
+        )
+        for (product, size, reason), count in counts.most_common()
+    ]
+
+
+def device_totals(hosts: Sequence[models.HostView]) -> models.DeviceTotals:
+    """Adds up the devices of the hosts that are not offline.
+
+    A host whose agent has not sent its devices adds none, and is named.
+    """
+    counted = [one for one in hosts if one.online]
+    described = [one.devices for one in counted if one.devices is not None]
+    nodes = [node for devices in described for node in devices.cpus]
+    gpus = [gpu for devices in described for gpu in devices.gpus]
+    return models.DeviceTotals(
+        hosts=len(counted),
+        cpu_nodes=len(nodes),
+        cores=sum(node.cores for node in nodes),
+        memory_bytes=sum(node.memory_bytes for node in nodes),
+        gpus=gpu_groups(gpu for gpu in gpus if gpu.usable),
+        unusable=gpu_groups(gpu for gpu in gpus if not gpu.usable),
+        unknown=[one.name for one in counted if one.devices is None],
+    )
+
+
 ACTIVE = tuple(str(state) for state in models.ACTIVE_TASK_STATES)
 
 
@@ -291,6 +340,7 @@ class Farm:
         self._output = output
         self._clock = clock
         self._lock = threading.Lock()
+        self._started = clock()
 
     @property
     def output(self) -> output_module.Output:
@@ -309,6 +359,27 @@ class Farm:
             version=penumbra.__version__,
             image=self._config.image,
             mounts=list(self._config.mounts),
+        )
+
+    def view(self) -> models.FarmView:
+        """Returns the farm as a whole: the engine, the totals of the hosts,
+        and the hosts.
+
+        The view names the database by its kind alone, and never by its URL,
+        which may hold a password.
+        """
+        hosts = self.hosts()
+        return models.FarmView(
+            version=penumbra.__version__,
+            commit=penumbra.__commit__,
+            started=self._started,
+            now=self._clock(),
+            image=self._config.image,
+            mounts=list(self._config.mounts),
+            database=database_module.kind(self._db),
+            host_counts=host_counts(hosts),
+            devices=device_totals(hosts),
+            hosts=hosts,
         )
 
     def host_needs(self) -> models.HostNeeds:

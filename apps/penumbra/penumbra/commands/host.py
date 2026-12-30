@@ -242,8 +242,16 @@ def host(arguments: argparse.Namespace) -> int:
     return common.EXIT_SUCCESS
 
 
-def host_table(hosts: Sequence[models.HostView]) -> str:
-    """Returns the table of the hosts."""
+def host_table(
+    hosts: Sequence[models.HostView], engine_version: str | None = None
+) -> str:
+    """Returns the table of the hosts.
+
+    Args:
+        hosts: The hosts.
+        engine_version: The engine's version, if known. A host of another
+            version then says its own in the column WHY.
+    """
     rows = [
         (
             one.name,
@@ -252,13 +260,24 @@ def host_table(hosts: Sequence[models.HostView]) -> str:
             cpu_models(one.devices),
             gpu_models(one.devices),
             gibibytes(one.memory),
-            one.reason or "",
+            why(one, engine_version),
         )
         for one in hosts
     ]
     return common.table(
         rows, ("HOST", "STATE", "TASK", "CPUS", "GPUS", "MEMORY", "WHY")
     )
+
+
+def why(one: models.HostView, engine_version: str | None) -> str:
+    """Returns the column WHY of a host: why it takes no work, and its
+    version when it is not the engine's."""
+    parts = [one.reason] if one.reason else []
+    if engine_version is not None and one.version != engine_version:
+        parts.append(
+            f"penumbra {one.version}, not the engine's {engine_version}"
+        )
+    return "; ".join(parts)
 
 
 def find(hosts: Sequence[models.HostView], name: str) -> models.HostView:

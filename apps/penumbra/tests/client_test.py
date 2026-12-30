@@ -69,6 +69,7 @@ class PublicCallsTest(ClientTestCase):
         """
         farm = self.client.farm()
         self.assertEqual(farm.mounts, list(self.configuration.mounts))
+        self.assertEqual(self.client.farm_view().mounts, farm.mounts)
         needs = self.client.host_needs()
         self.assertEqual(needs.mounts, list(self.configuration.mounts))
         job = self.client.submit(fixtures.job(frames=(1, 2, 3)))
@@ -193,6 +194,7 @@ class OpenApiTest(ClientTestCase):
         public = {
             ("GET", "/farm"),
             ("GET", "/farm/host"),
+            ("GET", "/farm/view"),
             ("POST", "/jobs"),
             ("GET", "/jobs"),
             ("GET", "/jobs/{job}"),
@@ -254,6 +256,7 @@ class OpenApiTest(ClientTestCase):
             methods,
             {
                 "farm",
+                "farm_view",
                 "host_needs",
                 "submit",
                 "jobs",

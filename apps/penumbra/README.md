@@ -70,6 +70,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [What happens to a task](#what-happens-to-a-task)
 - [Following a job](#following-a-job)
 - [Stopping and resuming a job](#stopping-and-resuming-a-job)
+- [Looking at the farm](#looking-at-the-farm)
 - [Looking at a host](#looking-at-a-host)
 - [Taking a host out](#taking-a-host-out)
 - [Scripting the farm: the HTTP API](#scripting-the-farm-the-http-api)
@@ -853,6 +854,56 @@ job](#rendering-a-job)). The tasks that completed are left out. This also
 works after a task failed and you corrected the cause, and after the engine
 has forgotten the job.
 
+## Looking at the farm
+
+```sh
+penumbra farm          # the engine, the totals of the hosts, and the hosts
+penumbra farm --json   # the engine's view of the farm, as one object
+```
+
+`penumbra farm` shows the farm as a whole: the engine and how long it has run,
+the umbra image that a job takes when it names none, the shared mounts, the
+kind of the engine's database, what the hosts add up to, and then the table of
+`penumbra host`:
+
+```text
+engine   http://engine.example:8740   penumbra X.Y.Z (a1b2c3d), up 3 days
+umbra    ghcr.io/sergioffpc/umbra:X.Y.Z
+mounts   /mnt/renders, /mnt/shots
+database PostgreSQL
+hosts    12: 10 enabled, 1 disabled, 1 offline
+devices  22 CPU nodes, 1 408 cores, 5.5 TiB, on the 11 hosts online
+         20 GPUs: 16 × NVIDIA RTX 6000 Ada (48 GiB), 4 × NVIDIA L4 (24 GiB)
+         2 GPUs that umbra cannot use: 2 × NVIDIA GeForce RTX 4090 (24 GiB), older than sm_120
+unknown  the devices of cpu03, whose agent has not sent them
+
+HOST   STATE             TASK     CPUS                          GPUS              MEMORY   WHY
+cpu03  enabled           -        unknown                       unknown           128 GiB
+gpu01  enabled           -        2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  256 GiB
+gpu02  enabled           12/9-16  2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  256 GiB
+gpu07  disabled          -        2 × AMD EPYC 9354 (64 cores)  none              256 GiB  disabled
+gpu08  enabled, offline  -        2 × AMD EPYC 9354 (64 cores)  2 × L4            256 GiB  offline; penumbra X.Y.W, not the engine's X.Y.Z
+…
+```
+
+- `database` is SQLite, PostgreSQL or MariaDB. It never shows the URL, the
+  server or a password.
+- `hosts` counts each host once: as offline, whatever its state, or else by
+  its state.
+- `devices` adds up the CPU nodes, their cores and memory, and the GPUs of the
+  hosts that are not offline, and says how many those are. The GPUs are those
+  that umbra can use, grouped by model and memory. Those that it cannot use
+  have a line of their own, with why.
+- `unknown` names the hosts that are counted but whose agents have not sent
+  their devices. They add none to the totals.
+- A host whose penumbra is of another version than the engine's says its own
+  in `WHY`. The engine gives it no work until its agent moves to the engine's
+  version.
+
+`--json` prints the engine's view, `GET /api/v1/farm/view`, with the engine's
+URL as `engine`. Its `host_counts` holds the counts, `devices` the totals, and
+`hosts` each host as `penumbra host --json` shows it.
+
 ## Looking at a host
 
 ```sh
@@ -927,6 +978,7 @@ TOKEN=$(cat ~/.config/penumbra/token)
 api() { curl -sS -H "Authorization: Bearer ${TOKEN}" "$@"; }
 api "${PENUMBRA_ENGINE}/api/v1/farm"
 # {"version":"X.Y.Z","image":"ghcr.io/sergioffpc/umbra:X.Y.Z","mounts":["/mnt/renders","/mnt/shots"]}
+api "${PENUMBRA_ENGINE}/api/v1/farm/view"   # what penumbra farm shows
 api "${PENUMBRA_ENGINE}/api/v1/farm/host"   # what a host needs to join
 # {"version":"X.Y.Z","image":"ghcr.io/sergioffpc/penumbra:X.Y.Z","mounts":[…],"grace":300.0}
 ```

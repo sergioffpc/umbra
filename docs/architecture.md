@@ -2994,7 +2994,8 @@ ones with its heartbeats. umbra's answer also describes each CPU node and GPU.
 The agent sends that once, in the first heartbeat after the answer, or in the
 introduction when the engine has forgotten the host. The engine keeps it with
 the host, with the software that the introduction gives: podman's version, the
-OS, the kernel and when the agent started. `penumbra host` shows them, and a
+OS, the kernel and when the agent started. `penumbra host` shows them,
+`penumbra farm` adds up those of the hosts that are online, and a
 host without them shows them as unknown. No inventory of penumbra's own reads
 the hardware. The question goes on beside the steps, since the image may take
 long to download. Until umbra answers, the host counts 0 GPUs. If the question
