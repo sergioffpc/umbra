@@ -246,7 +246,7 @@ How umbra is written and shipped:
 | Diagnostic signals are handled in-process ([ADR 0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [ADR 0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes the stack of every thread, and umbra carries on. SIGQUIT writes them, and umbra dies ([Errors and diagnostics](#errors-and-diagnostics)). |
 | Releases are a chiseled image ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)) | The image holds only what umbra loads, with no shell and no package manager. |
 | Movies are encoded by FFmpeg with libaom ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md), [ADR 0084](adr/0084-color-samples-lie-on-the-top-left-pixel.md), [ADR 0090](adr/0090-a-frame-can-be-seen-before-it-is-finished.md), [ADR 0099](adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md)) | `umbra encode` finds the runs of a scene and settings, and joins their frames, finished or not. It encodes each product into one MP4 movie, in two passes: one measures the light, and one encodes. A movie has one name, and replaces one that exists only with `--overwrite`. |
-| `umbra stats` shows a run's report ([ADR 0073](adr/0073-umbra-stats-shows-a-runs-report.md), [ADR 0080](adr/0080-umbra-stats-draws-a-runs-frames.md), [ADR 0081](adr/0081-umbra-stats-takes-the-scene.md)) | A render ends with a short summary, and names the command that shows the rest. `umbra stats` takes the scene as `umbra encode` does. It joins the stats files of every run, lays out their figures one per line, and can compare them with those of other runs. |
+| `umbra stats` shows a run's report ([ADR 0073](adr/0073-umbra-stats-shows-a-runs-report.md), [ADR 0080](adr/0080-umbra-stats-draws-a-runs-frames.md), [ADR 0081](adr/0081-umbra-stats-takes-the-scene.md), [ADR 0102](adr/0102-umbra-stats-names-the-frames-to-look-at-from-figures-their-writer-measures.md)) | A render ends with a short summary, and names the command that shows the rest. `umbra stats` takes the scene as `umbra encode` does. It joins the stats files of every run, lays out their figures one per line, names the frames to look at, and can compare them with those of other runs. |
 
 **The path tracer.** The problem: no path can visit every light and every
 surface, so each path draws its way at random. At each surface that a path
@@ -1523,7 +1523,13 @@ gives:
 - the frame's `stats.<frame>.json`, which the app writes from the report
   (`RunRequest::frame_ended`). Its `render_nodes` hold the raw figures of every
   render node, device by device. The entry of a lost render node holds
-  `lost: true`, the reason, and what the coordinator node measured.
+  `lost: true`, the reason, and what the coordinator node measured. Each
+  product's entry holds `lit_pixels`, the pixels of its `color` that hold
+  light, which the frame's write counts from the film it holds
+  (`include/umbra/coordinator/image/lit_pixels.h`). `umbra stats` names a frame
+  whose count is 0 among the frames to look at, with those that dropped samples
+  or that a device sat out
+  ([ADR 0102](adr/0102-umbra-stats-names-the-frames-to-look-at-from-figures-their-writer-measures.md)).
 
 **The cluster map** (`include/umbra/coordinator/run/cluster_map.h`) adds the
 reports up at the end of the run, in the log at info. For each render node and

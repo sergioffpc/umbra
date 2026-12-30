@@ -29,6 +29,7 @@
 
 #include "stats_fields.h"
 #include "stats_files.h"
+#include "stats_findings.h"
 #include "stats_guiding.h"
 #include "stats_hints.h"
 #include "stats_io.h"
@@ -616,17 +617,6 @@ std::vector<Seconds> TimesOf(std::span<const FrameFile> frames,
   return times;
 }
 
-// Adds how `times` spread over the frames, then their sparkline.
-void AddSpread(Lines& lines, std::string_view label,
-               std::span<const Seconds> times) {
-  const Spread spread = SpreadOf(times);
-  lines.Add(1, label,
-            std::format("median {}, 95th percentile {}, {} to {}",
-                        Duration(spread.median), Duration(spread.percentile_95),
-                        Duration(spread.least), Duration(spread.most)));
-  lines.Add(2, Sparkline(times));
-}
-
 // The frames of `frames` whose time, in `times`, is over kOutlierRatio
 // times the median: "12, 31", "none", or the first kOutliersNamed and how
 // many more.
@@ -650,14 +640,15 @@ std::string OutliersText(std::span<const FrameFile> frames,
   return text;
 }
 
-// Adds the spread of the frames' times and of their render times, and the
-// frames whose time stands out.
+// Adds the spread of the frames' times and of their render times, the frames
+// whose time stands out, and the frames to look at.
 void AddFrameSpreads(Lines& lines, std::span<const FrameFile> frames) {
   const std::vector<Seconds> wholes = TimesOf(frames, "seconds");
   AddSpread(lines, "frame time", wholes);
   AddSpread(lines, "render time", TimesOf(frames, "render_seconds"));
   lines.Add(1, std::format("frames over {}× the median", kOutlierRatio),
             OutliersText(frames, wholes));
+  AddFramesToLookAt(lines, frames);
 }
 
 // The runs of `not_completed`, each with the frames it has written:
@@ -736,6 +727,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     return lines.Take();
   }
   AddFrameFigures(lines, report);
+  lines.Add(1, "look at", FindingsText(report));
   AddGuiding(lines, report);
   for (const Value& product : Elements(report, "products")) {
     AddProduct(lines, report, product);
@@ -768,7 +760,7 @@ Value JoinedReport(std::span<const FrameFile> frames) {
   Array reports;
   reports.reserve(frames.size());
   for (const FrameFile& frame : frames) {
-    reports.push_back(frame.report);
+    reports.push_back(WithFindings(frame.report));
   }
   const Value peak = totals.largest == nullptr
                          ? Value()

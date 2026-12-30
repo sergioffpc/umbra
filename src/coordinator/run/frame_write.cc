@@ -15,8 +15,10 @@
 // 2. If the product has a denoised var, denoise the color, with the help of the
 //    albedo and the normals. All denoised vars hold the same image, so it is
 //    made once and copied to the others.
-// 3. Write the file, and measure its time and its IO.
-// 4. Free the product film.
+// 3. Count the pixels of the color that hold light, for the frame's report
+//    (include/umbra/coordinator/image/lit_pixels.h).
+// 4. Write the file, and measure its time and its IO.
+// 5. Free the product film.
 
 #include "frame_write.h"
 
@@ -54,6 +56,7 @@
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/coordinator/image/film_color.h"
+#include "umbra/coordinator/image/lit_pixels.h"
 #include "umbra/coordinator/image/product_file.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -128,6 +131,19 @@ std::span<const float> BufferOf(const ProductFrameState& product_frame,
     }
   }
   return {};
+}
+
+// The pixels of the color of `product_frame` in `buffers` that hold light. None
+// when the product has no color.
+std::optional<base::quantity::PixelCount> LitPixelsOf(
+    const ProductFrameState& product_frame, const FrameBuffers& buffers) {
+  for (std::size_t index = 0; index < product_frame.slots.size(); ++index) {
+    const contract::product::BufferSlot& slot = product_frame.slots.at(index);
+    if (slot.source == contract::product::RenderVarSource::kColor) {
+      return image::CountLitPixels(buffers.pixels.at(index), slot.channels);
+    }
+  }
+  return std::nullopt;
 }
 
 // Copies the first denoised buffer of `buffers`, the denoise's output,
@@ -237,6 +253,7 @@ std::expected<ProductReport, Error> WriteImage(ProductFrameState& product_frame,
       .pixels = base::quantity::PixelCount(
           static_cast<std::uint64_t>(product_frame.product.window.width()) *
           static_cast<std::uint64_t>(product_frame.product.window.height())),
+      .lit_pixels = LitPixelsOf(product_frame, buffers),
       .samples_per_pixel = product_frame.product.samples_per_pixel,
       .passes = product_frame.FoldedPasses(),
       .films = product_frame.product_film->films(),

@@ -725,6 +725,66 @@ TEST_F(CoordinatorNodeTest, ARenderNodePreparesNoProductFile) {
       std::filesystem::exists(std::filesystem::current_path() / directory));
 }
 
+// Renders `stage` with one render node, and returns the report of its one
+// frame's products.
+std::vector<ProductReport> ProductsOfOneFrame(std::string_view stage) {
+  auto local = StageRender::Open(stage);
+  EXPECT_TRUE(local.has_value()) << local.error().message();
+  if (!local.has_value()) {
+    return {};
+  }
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  network::transport::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .idle_gpus = {},
+                                      .directory = out.string(),
+                                      .time_codes = {std::nullopt},
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
+  EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
+  EXPECT_TRUE(figures.has_value()) << figures.error().message();
+  if (!figures.has_value() || figures->frames.size() != 1) {
+    ADD_FAILURE() << "the run has no one frame";
+    return {};
+  }
+  return figures->frames.front().products;
+}
+
+// The report of a frame counts the pixels of each product's color that hold
+// light. The lit ball covers part of the beauty's 24 × 16 pixels, and the
+// background around it is black. The aux has no color, so it has no count.
+TEST_F(CoordinatorNodeTest, TheReportCountsThePixelsOfAColorThatHoldLight) {
+  const std::vector<ProductReport> products = ProductsOfOneFrame(kStage);
+  ASSERT_EQ(products.size(), 2U);
+  const ProductReport& beauty = products.front();
+  ASSERT_TRUE(beauty.lit_pixels.has_value());
+  EXPECT_GT(*beauty.lit_pixels, base::quantity::PixelCount(0));
+  EXPECT_LT(*beauty.lit_pixels, beauty.pixels);
+  EXPECT_FALSE(products.back().lit_pixels.has_value());
+}
+
+// A stage with no light renders a black color, whose count is 0.
+TEST_F(CoordinatorNodeTest, AStageWithNoLightCountsNoPixelThatHoldsLight) {
+  std::string stage(kStage);
+  const std::size_t sun = stage.find("    def DistantLight \"sun\"");
+  ASSERT_NE(sun, std::string::npos);
+  const std::size_t end =
+      stage.find("    }\n", sun) + std::string_view("    }\n").size();
+  stage.erase(sun, end - sun);
+  const std::vector<ProductReport> products = ProductsOfOneFrame(stage);
+  ASSERT_EQ(products.size(), 2U);
+  EXPECT_EQ(products.front().lit_pixels, base::quantity::PixelCount(0));
+}
+
 // kStage with a ball that moves from frame 1 to frame 3. Each file's name holds
 // its frame's number, so each frame writes files of its own.
 std::string MovingStage() {

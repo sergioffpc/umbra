@@ -201,6 +201,10 @@ struct ProductReport {
   std::string file;
   // The pixels of the product's data window.
   base::quantity::PixelCount pixels;
+  // The pixels of the product's color that hold light
+  // (include/umbra/coordinator/image/lit_pixels.h). 0 when the color is black.
+  // None when the product has no color var.
+  std::optional<base::quantity::PixelCount> lit_pixels;
   // The product's samples per pixel.
   base::quantity::SampleCount samples_per_pixel;
   // The passes that its image holds. They are fewer than its samples per pixel

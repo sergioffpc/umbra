@@ -1431,6 +1431,8 @@ they show how the times of the frames spread:
 - A row of blocks, a sparkline, draws the times, one column per frame.
 - The frames that took over 1.5 times the median are named, the first eight
   of them.
+- The frames to look at are named, one line per frame with all its findings.
+  The findings follow.
 
 The times of the renders alone follow the same way. Then come the slowest
 frame, the largest peak memory of the coordinator node, and the IO summed
@@ -1449,6 +1451,10 @@ Frames 1 to 48: 48 frames in 51.98 s
   render time: median 537 ms, 95th percentile 585 ms, 402 ms to 614 ms
     ▁▆▅▅▆▅▅▅▅▆▅▇█▆▆▅▇▆▆▅▅▇▆▅▆▅▅▆▆▆▅▅▅▆▆▆▆▇▆▆▆▆▆▆▆▆▆█
   frames over 1.5× the median: none
+  frames to look at: 3 of 48
+    frame 7    black in beauty.exr
+    frame 21   1,204 samples dropped as NaN or infinite (most on gpu1)
+    frame 22   gpu0 sat out; 30 samples dropped as NaN or infinite (most on cpu0)
   slowest frame: 12, 1.18 s
   peak RSS: 399 MiB, coordinator node, frame 45
   load IO: blocked 0 ms, 0 B read, 0 B written
@@ -1459,6 +1465,24 @@ hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while
       top -o %CPU
       in 47 of 48 frames, as in frame 2, the slowest
 ```
+
+A frame can be wrong and still be written with success. The frames to look at
+are those with one of these findings, each by a rule with no threshold:
+
+- *black*: every pixel of a product's `color` is 0. The line names the black
+  products, or says only `black` when every product with a count is black. A
+  product whose report has no count is never black;
+- *sat out*: a device sat the frame out, as its memory was too small for it;
+- *samples dropped*: the devices dropped at least one sample as not a number or
+  infinite. The line gives the total, and the device that dropped the most.
+
+A device is named alone when the frame has one render node, and after its
+render node's host, as `render-02 gpu0`, when it has several. The first 20
+frames are named, and a last line counts the rest: `and 4 more frames`. A run
+with no finding shows `frames to look at: none`. A frame's detail shows its
+findings on a line `look at`, under its phases. A finding is a warning: only you
+know whether a black frame is a fault or the shot, so the exit status of
+`umbra stats` stays the same.
 
 When `umbra denoise` has denoised frames, a section of the denoise follows the
 frames, from `stats.denoise.json` (see [Denoising the
@@ -1506,7 +1530,18 @@ for a run of the default time. `--node` takes a render node's number, and needs
 one frame. It leaves out the checkpoints, which the coordinator node writes.
 
 `--json` writes one JSON object. `frames` holds the reports of the files as
-they are. `totals` holds these figures over the frames, without those that no
+they are, each with a member `findings`: an array with one object per finding of
+the frame, empty when it has none. Each object names its `kind`, and its
+figures:
+
+- `{"kind": "black", "product": "beauty.exr"}`, one per black product;
+- `{"kind": "sat_out", "host": "render-01", "device": "gpu0"}`, one per device
+  that sat the frame out;
+- `{"kind": "dropped_samples", "samples": 1204, "most": {"host": "render-01",
+  "device": "gpu1", "samples": 1180}}`, with the total and the device that
+  dropped the most.
+
+`totals` holds these figures over the frames, without those that no
 frame has:
 
 - the number of `frames`;

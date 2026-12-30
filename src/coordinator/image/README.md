@@ -55,5 +55,9 @@ Public headers (`include/umbra/coordinator/image/`):
   fraction that the file holds.
 - `display.h`: `Display`, which shows the products while they render, one at a
   time.
+- `lit_pixels.h`: `CountLitPixels`, the pixels of a color that hold light,
+  which the report of a frame keeps. This file owns why only the red, the green
+  and the blue count.
 
-The tests are in `tests/coordinator/image/`. They cover `film_color.h`.
+The tests are in `tests/coordinator/image/`. They cover `film_color.h`,
+`product_file.h` and `lit_pixels.h`.
