@@ -56,6 +56,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_digest/stage_digest.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/image/product_file.h"
@@ -761,7 +762,7 @@ TEST_F(CheckpointsTest, RefusesToResumeUnderAnotherColorConfiguration) {
   }
   auto stored = checkpoint::ReadCheckpoint(checkpoint);
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
-  const auto config = contract::provenance::ThisColorConfig();
+  const auto config = contract::stage_digest::ThisColorConfig();
   ASSERT_TRUE(config.has_value()) << config.error().message();
   EXPECT_EQ(stored->identity.color_config, *config);
   stored->identity.color_config.sha1 =

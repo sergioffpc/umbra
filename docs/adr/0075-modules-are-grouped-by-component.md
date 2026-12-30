@@ -45,7 +45,7 @@ layout and the pass counter out of `device`. The single-source modules and
   | `render/backend` | the single-source rendering code | `sampler`, `density`, `spectrum`, `camera`, `pixel`, `light`, `material`, `integrator` |
   | `device` | what a device holds and runs | `validation`, `memory`, `pipeline`, `cpu`, `gpu` |
   | `coordinator` | a run, from its passes to its files | `run`, `checkpoint`, `directory`, `image` |
-  | `contract` | what umbra's parts agree on | `product`, `film`, `pass`, `metric`, `provenance`, `prim` |
+  | `contract` | what umbra's parts agree on | `product`, `film`, `pass`, `metric`, `provenance`, `stage_digest`, `prim` |
   | `base` | what every module stands on | `core`, `quantity`, `identity`, `diagnostic`, `machine`, `thread`, `math`, `colorimetry`, `bridge` |
 
   A render node runs `network`, `render` and `device`. The coordinator node

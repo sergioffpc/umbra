@@ -138,10 +138,10 @@ class StageRender {
   [[nodiscard]] const std::filesystem::path& scene() const UMBRA_LIFETIMEBOUND;
 
   // Returns the identity of the session's stage, as a render node computes
-  // it to join a coordinator node's run. contract::provenance::IdentityOf
+  // it to join a coordinator node's run. contract::stage_digest::IdentityOf
   // digests the session's layers
-  // (include/umbra/contract/provenance/stage_identity.h). Fails as
-  // Session::Layers and contract::provenance::IdentityOf fail.
+  // (include/umbra/contract/stage_digest/stage_digest.h). Fails as
+  // Session::Layers and contract::stage_digest::IdentityOf fail.
   [[nodiscard]] std::expected<contract::provenance::StageIdentity,
                               base::core::Error>
   Identity() const;

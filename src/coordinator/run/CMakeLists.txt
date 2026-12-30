@@ -43,6 +43,7 @@ umbra_add_module(
   contract::pass
   contract::product
   contract::provenance
+  contract::stage_digest
   coordinator::checkpoint
   coordinator::directory
   coordinator::image

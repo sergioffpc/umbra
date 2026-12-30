@@ -66,6 +66,7 @@
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_vars.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_digest/stage_digest.h"
 #include "umbra/render/frontend/session/session.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD's work then
@@ -395,7 +396,7 @@ StageRender::Identity() const {
   // Open sets the session before it returns the render.
   return session_->Layers().and_then(
       [](const std::vector<contract::provenance::LayerSource>& layers) {
-        return contract::provenance::IdentityOf(layers);
+        return contract::stage_digest::IdentityOf(layers);
       });
 }
 

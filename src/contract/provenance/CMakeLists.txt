@@ -6,6 +6,4 @@ umbra_add_module(
   SOURCES
   stage_identity.cc
   DEPENDS
-  base::bridge::ocio
-  base::bridge::oiio
   base::core)

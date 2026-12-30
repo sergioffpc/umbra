@@ -51,6 +51,7 @@ umbra_add_test(
   contract::prim
   contract::product
   contract::provenance
+  contract::stage_digest
   coordinator::checkpoint
   coordinator::image
   coordinator::run

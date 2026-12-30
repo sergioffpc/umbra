@@ -31,6 +31,8 @@ there.
 - `film`, `pass`, `product`, `metric` and `provenance`, of `contract`, for
   what the coordinator node and the render nodes agree on. `ProductFilm` adds
   the results up (`include/umbra/contract/film/product_film.h`);
+- `stage_digest`, of `contract`, which computes the stage identity of the
+  coordinator node's stage;
 - `core`, `quantity`, `identity`, `diagnostic`, `machine`, `thread` and `math`,
   of `base`;
 - `bridge::usd`, to read the scene, `bridge::json`, for the report,

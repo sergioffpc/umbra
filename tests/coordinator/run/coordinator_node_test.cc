@@ -101,6 +101,7 @@
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_digest/stage_digest.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/image/channels.h"
@@ -310,7 +311,7 @@ class SessionStage final : public network::service::NodeStage {
   Identity() const override {
     return session_->Layers().and_then(
         [](const std::vector<contract::provenance::LayerSource>& layers) {
-          return contract::provenance::IdentityOf(layers);
+          return contract::stage_digest::IdentityOf(layers);
         });
   }
 
@@ -2915,7 +2916,7 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherLayersDigest) {
 // another OpenColorIO config, and names both configs. The same scene would give
 // other colors.
 TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherColorConfiguration) {
-  const auto config = contract::provenance::ThisColorConfig();
+  const auto config = contract::stage_digest::ThisColorConfig();
   ASSERT_TRUE(config.has_value()) << config.error().message();
   ExpectRefused(
       [](contract::provenance::StageIdentity& identity) {

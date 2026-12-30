@@ -8,12 +8,9 @@ a short text computed from the content, of each layer that the scene is
 combined from, and one of the color configuration. Two processes compare their
 identities instead of their files.
 
-The module depends on `core` and on two bridges:
-
-- `bridge::oiio`, the OpenImageIO bridge, which gives the SHA-1 of each
-  layer and of the configuration's text;
-- `bridge::ocio`, the OpenColorIO bridge, which reads the color
-  configuration.
+The module holds the identity's values and their comparison. It depends on
+`core` alone, and on no bridge. `stage_digest` computes an identity, with the
+OpenImageIO and OpenColorIO bridges.
 
 These modules use the identity:
 
@@ -28,7 +25,8 @@ Public headers (`include/umbra/contract/provenance/`):
 
 - `stage_identity.h` owns what a stage identity is, what it covers and what it
   does not.
-  - `IdentityOf` computes the identity of a stage in this process.
+  - `StageIdentity`, `LayerDigest`, `ColorConfig` and `LayerSource` are its
+    values.
   - `IdentityDifference` says what differs between two identities.
 
 The tests are in `tests/contract/provenance/`.
