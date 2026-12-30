@@ -42,6 +42,7 @@ target_link_libraries(umbra_app_stats PUBLIC
                       umbra::base::core
                       umbra::base::diagnostic
                       umbra::base::identity
+                      umbra::base::quantity
                       umbra::contract::metric
                       umbra::coordinator::directory
                       umbra::coordinator::run
@@ -69,7 +70,8 @@ umbra_add_executable(umbra
                              base::bridge::osl
                              base::bridge::sodium base::bridge::usd base::core
                              base::diagnostic base::identity base::machine
-                             base::quantity base::thread contract::metric
+                             base::math base::quantity base::thread
+                             contract::metric
                              contract::pass
                              contract::product contract::provenance
                              coordinator::checkpoint coordinator::directory

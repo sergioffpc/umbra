@@ -506,8 +506,14 @@ The GPU module, `libumbra-gpu.so`, is loaded as umbra runs. It links
 the modules in its `HEADERS`, and compiles some of their sources into itself.
 Each of those modules is an edge of the graph, as a link is.
 
+`apps/umbra` builds the executable `umbra` and two libraries it links,
+`umbra_app_diagnostics` and `umbra_app_stats`. They stand above every group and
+may reach any module. A file of `apps/umbra` includes the headers of the
+modules that its own target depends on directly, as a module's file does.
+
 `forge lint --only modules` ([forge/modules.py](../forge/modules.py)) checks
-the graph against these rules:
+the graph against these rules, and the includes of the modules and of
+`apps/umbra`:
 
 - A module reaches its own group and the groups that it stands on, and no
   other ([ADR 0075](adr/0075-modules-are-grouped-by-component.md)).

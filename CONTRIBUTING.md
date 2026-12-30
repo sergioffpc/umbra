@@ -1080,7 +1080,12 @@ it is different: `#pragma once` below.
   it. Its tables are `BELOW`, the order of the groups, and `APART`, in
   `forge/modules.py`. It fails on an `#include "umbra/<module>/..."`, in
   `src/<module>/` or `include/umbra/<module>/`, of a module that is neither
-  the file's own nor one it depends on directly. A rule that names no
+  the file's own nor one it depends on directly. It holds the files of
+  `apps/umbra/` to the same rule, each by the target that compiles it:
+  `umbra`, `umbra_app_diagnostics` or `umbra_app_stats`. A header goes with
+  the source file of its name, and a header without one with `umbra`. Those
+  targets stand above every group and may reach any module, but each names
+  the modules it includes. A rule that names no
   target fails it, and so do `HEADERS` that name no module. It also fails
   when a target other than a test or a benchmark reaches a test-support
   library (see [Testing policy](#testing-policy)).
@@ -1612,8 +1617,11 @@ and the same step, plain:
   The formatters and the shared validators still check them (see
   [Style and lint](#style-and-lint)).
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
-  mostly glues what they offer together. So it has no benchmarks of its own
-  parts. It has unit tests only of the parts it owns beyond the glue:
+  glues what they offer together. Logic with rules of its own, such as the
+  parse of an option, the choice of devices or the plan of a movie, lives
+  in the module of `src/` that owns its subject, and is tested there. So
+  the program has no benchmarks of its own parts. It has unit tests only of
+  the parts it owns beyond the glue:
   - how it presents the diagnostics the libraries report through `diagnostic`
     (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). Its
     log and progress outputs on stderr are built as the library
