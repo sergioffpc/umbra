@@ -476,6 +476,16 @@ class DatabaseTest(SetupTestCase):
                 self.assertIn("127.0.0.1", failed.exception.message)
                 self.assertNotIn("s3cretpw", failed.exception.message)
 
+    def test_a_server_that_does_not_answer_is_asked_again(self):
+        """A database that refuses is named, and its question asked again,
+        before any other question."""
+        url = "postgresql+psycopg://penumbra:pw@127.0.0.1:1/penumbra"
+        prompt = FakePrompt([self.mounts, "", url, "", "", ADDRESS])
+        self.assertEqual(self.setup(prompt=prompt), 0, self.stderr)
+        self.assertIn("cannot connect to the database", self.stderr)
+        self.assertEqual(prompt.questions[2], prompt.questions[3])
+        self.assertEqual(config.load(self.config).database, "")
+
     def test_an_sqlite_file_outside_the_volume_is_refused(self):
         """An SQLite file outside the engine's data would not outlive it."""
         with self.assertRaises(common.CommandError) as failed:

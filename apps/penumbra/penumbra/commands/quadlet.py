@@ -185,14 +185,12 @@ def make_secret(
     stdout = run_step(
         host,
         step,
-        f"""value=$(cat)
-have=$(podman secret inspect --format \
+        f"""have=$(podman secret inspect --format \
 '{{{{index .Spec.Labels "{DIGEST_LABEL}"}}}}' {secret} 2>/dev/null || true)
 if [ "$have" = {digest} ]; then echo unchanged; exit 0; fi
 systemctl --user stop {service} 2>/dev/null || true
 podman secret rm {secret} >/dev/null 2>&1 || true
-printf '%s' "$value" | podman secret create \
---label {DIGEST_LABEL}={digest} {secret} - >/dev/null
+podman secret create --label {DIGEST_LABEL}={digest} {secret} - >/dev/null
 echo changed
 """,
         stdin=value,

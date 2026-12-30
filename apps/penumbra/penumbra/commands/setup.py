@@ -106,13 +106,16 @@ ADDRESS_LINE = "# Hosts and users reach the engine at {}"
 ADDRESS_PATTERN = re.compile(r"^# Hosts and users reach the engine at (\S+)$")
 # The times that --advanced asks, and the type of each.
 TIMES = {
-    "grace": float,
-    "heartbeat": float,
-    "fence": float,
-    "loss": float,
-    "retries": int,
-    "quarantine": int,
-    "retention": float,
+    key: config_module.EngineConfig.model_fields[key].annotation
+    for key in (
+        "grace",
+        "heartbeat",
+        "fence",
+        "loss",
+        "retries",
+        "quarantine",
+        "retention",
+    )
 }
 
 
@@ -218,19 +221,17 @@ def run(arguments: argparse.Namespace) -> int:
         )
     except config_module.ConfigError as error:
         raise common.CommandError(common.EXIT_USAGE, str(error)) from error
-    check_database(answers.database, engine_config.data)
     token_file = arguments.token_file or token_module.default_file()
     host = quadlet.Host(
         getattr(arguments, "shell", None) or quadlet.Local(), "engine"
     )
     farm_token = ensure_token(host, token_file.expanduser())
-    write_private(host, config_file, text)
-    started = install(host, engine_config, farm_token, text)
-    if started and current is not None:
+    if write_private(host, config_file, text) and current is not None:
         host.say(
-            "a restart that takes longer than fence"
+            "the engine restarts: a restart that takes longer than fence"
             f" ({engine_config.fence:g} s) makes the agents stop their tasks"
         )
+    install(host, engine_config, farm_token, text)
     engine = getattr(arguments, "client", None) or client_module.Client.connect(
         local_url(engine_config), farm_token
     )
@@ -312,7 +313,11 @@ def decide(
     answers.image = questions.text(
         "The farm's umbra image", arguments.image, answers.image or UMBRA_IMAGE
     )
-    answers.database = questions.database(arguments.database, answers.database)
+    answers.database = questions.database(
+        arguments.database,
+        answers.database,
+        answers.rest.get("data", config_module.DEFAULT_DATA),
+    )
     answers.listen = questions.listen(arguments.listen, answers.listen)
     answers.address = questions.address(
         arguments.address, answers.address or default_address(answers.listen)
@@ -377,18 +382,27 @@ class Questions:
             mounts,
         )
 
-    def database(self, given: str | None, default: str) -> str:
-        """Returns the database's URL, with its password."""
+    def database(self, given: str | None, default: str, data: str) -> str:
+        """Returns the database's URL, with its password, once it is checked.
+
+        Args:
+            given: The option.
+            default: The current URL.
+            data: The engine's data directory (see check_database).
+        """
         shown = database.shown(default) if default else "sqlite"
         return self.answer(
             "The database: sqlite, or the URL of a PostgreSQL or MariaDB"
             " server",
             given,
             shown,
-            lambda answer: with_password(
-                default if answer == shown and default else answer,
-                self._prompt,
-                self._ask,
+            lambda answer: checked_database(
+                with_password(
+                    default if answer == shown and default else answer,
+                    self._prompt,
+                    self._ask,
+                ),
+                data,
             ),
         )
 
@@ -432,7 +446,10 @@ def no_space(answer: str) -> str:
     """
     if not answer:
         raise common.CommandError(common.EXIT_USAGE, "the answer is empty")
-    host_add.refuse_in_unit(answer)
+    if any(character.isspace() for character in answer):
+        raise common.CommandError(
+            common.EXIT_USAGE, f"'{answer}' holds a space"
+        )
     return answer
 
 
@@ -502,6 +519,7 @@ def public_address(answer: str) -> str:
     """
     no_space(answer)
     host_add.refuse_loopback(answer)
+    host_add.refuse_in_unit(answer)
     return answer
 
 
@@ -531,6 +549,12 @@ def with_password(url: str, prompt: Prompt, ask: bool) -> str:
     if not password:
         return url
     return parsed.set(password=password).render_as_string(hide_password=False)
+
+
+def checked_database(url: str, data: str) -> str:
+    """Returns a database's URL, once check_database passed it."""
+    check_database(url, data)
+    return url
 
 
 def check_database(url: str, data: str) -> None:
@@ -652,19 +676,24 @@ def ensure_token(host: quadlet.Host, path: pathlib.Path) -> str:
     return farm_token
 
 
-def write_private(host: quadlet.Host, path: pathlib.Path, text: str) -> None:
+def write_private(host: quadlet.Host, path: pathlib.Path, text: str) -> bool:
     """Writes a file that only its owner reads, unless it holds the text.
 
     The text goes into a file of another name, which then takes the file's
-    place. So the file is never half written.
+    place. So the file is never half written. A file that holds the text
+    becomes its owner's alone too.
+
+    Returns:
+        Whether the file changed.
 
     Raises:
         CommandError: The file cannot be written.
     """
     try:
         if path.exists() and path.read_text(encoding="utf-8") == text:
+            path.chmod(0o600)
             quadlet.report(host, "configuration", f"{path} unchanged")
-            return
+            return False
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         new = path.with_name(f".{path.name}.new")
         new.unlink(missing_ok=True)
@@ -677,6 +706,7 @@ def write_private(host: quadlet.Host, path: pathlib.Path, text: str) -> None:
             common.EXIT_FAILURE, f"cannot write '{path}': {error.strerror}"
         ) from error
     quadlet.report(host, "configuration", f"{path} written")
+    return True
 
 
 def install(
@@ -684,12 +714,8 @@ def install(
     engine_config: config_module.EngineConfig,
     farm_token: str,
     text: str,
-) -> bool:
-    """Runs the steps of podman and systemd, and starts the engine.
-
-    Returns:
-        Whether the engine started.
-    """
+) -> None:
+    """Runs the steps of podman and systemd, and starts the engine."""
     check_podman(host)
     changed = quadlet.make_secret(
         host, "farm token", TOKEN_SECRET, farm_token, SERVICE
@@ -700,7 +726,7 @@ def install(
     written = quadlet.write_unit(
         host, UNIT, unit(penumbra.image(), engine_config.data)
     )
-    return quadlet.start(
+    quadlet.start(
         host, "engine", SERVICE, reload=written, restart=changed or written
     )
 
