@@ -82,7 +82,7 @@
 //
 // Handing out passes. A ledger for each product frame says where each pass is:
 // not handed out, held by a render node, returned or folded
-// (include/umbra/contract/pass/pass_ledger.h). A render node asks for passes
+// (src/coordinator/run/pass_ledger.h). A render node asks for passes
 // before its devices run out. The coordinator node answers with a zone of the
 // first product of the frame that has passes to hand out. Passes that came back
 // from a lost render node go first. When the frame has none left, the request

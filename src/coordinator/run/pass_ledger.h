@@ -92,7 +92,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::contract::pass {
+namespace umbra::coordinator::run {
 
 // The ledger of one product frame, as the file description says. A render node
 // is named by its id in the run. The class is not thread-safe: only the
@@ -105,8 +105,8 @@ class PassLedger {
   // from one, holds the passes of `folded`, so the ledger hands out only the
   // others.
   PassLedger(base::quantity::SampleCount samples_per_pixel,
-             std::span<const product::Zone> zones,
-             const film::ZonePasses& folded = {});
+             std::span<const contract::product::Zone> zones,
+             const contract::film::ZonePasses& folded = {});
 
   // Hands `render_node` a zone with every pass left of its image tiles
   // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md): the
@@ -118,17 +118,18 @@ class PassLedger {
   // another zone of the ledger. It is empty when no pass is left to hand out
   // now. For example, of image tiles of 64 passes each, work of 200 passes of
   // image tiles gives 3 image tiles.
-  [[nodiscard]] TakenZone TakeZone(base::identity::RenderNodeId render_node,
-                                   base::quantity::ImageTilePassTotal work);
+  [[nodiscard]] contract::pass::TakenZone TakeZone(
+      base::identity::RenderNodeId render_node,
+      base::quantity::ImageTilePassTotal work);
 
   // Records that a partial film of `render_node` with the passes of `passes`
   // is folded. The render node no longer holds those passes.
   void Folded(base::identity::RenderNodeId render_node,
-              const film::ZonePasses& passes);
+              const contract::film::ZonePasses& passes);
 
   // Records that `render_node` is lost, or leaves. Every pass it holds
   // returns, and the ledger hands those passes out first. Returns them.
-  [[nodiscard]] film::ZonePasses Return(
+  [[nodiscard]] contract::film::ZonePasses Return(
       base::identity::RenderNodeId render_node);
 
   // Records that a device of `render_node` lost the passes of `lost`, the
@@ -136,15 +137,16 @@ class PassLedger {
   // will come. Those that the render node holds return, as a lost render
   // node's do. The render node keeps holding the rest. Returns the passes
   // that returned.
-  [[nodiscard]] film::ZonePasses Return(
-      base::identity::RenderNodeId render_node, const film::ZonePasses& lost);
+  [[nodiscard]] contract::film::ZonePasses Return(
+      base::identity::RenderNodeId render_node,
+      const contract::film::ZonePasses& lost);
 
   // Whether `render_node` holds at least as many passes as `passes` names, in
   // each image tile. A partial film folds only when its render node holds the
   // passes it names. A film that names more would fold passes handed to
   // another render node, or folded already.
   [[nodiscard]] bool IsHolding(base::identity::RenderNodeId render_node,
-                               const film::ZonePasses& passes) const;
+                               const contract::film::ZonePasses& passes) const;
 
   // The passes that each image tile of the next zone holds (TakeZone): those
   // of the first zone of returned passes that no render node holds a pass of,
@@ -158,25 +160,25 @@ class PassLedger {
 
  private:
   // The passes that the render nodes hold, added up.
-  [[nodiscard]] film::ZonePasses Held() const;
+  [[nodiscard]] contract::film::ZonePasses Held() const;
   // The returned passes of the image tiles that no render node holds a pass
   // of: those that TakeZone may hand out.
-  [[nodiscard]] film::ZonePasses Free() const;
+  [[nodiscard]] contract::film::ZonePasses Free() const;
 
   // The passes of each image tile.
   base::quantity::PassCount samples_per_pixel_;
   // The zones the ledger was made with, sorted. A zone handed out never
   // reaches past one of them.
-  std::vector<product::Zone> zones_;
+  std::vector<contract::product::Zone> zones_;
   // The passes never handed out.
-  film::ZonePasses left_;
+  contract::film::ZonePasses left_;
   // The passes returned and not handed out again.
-  film::ZonePasses returned_;
+  contract::film::ZonePasses returned_;
   // The passes each render node holds, by its id. A render node that holds
   // nothing has no entry.
-  std::map<base::identity::RenderNodeId, film::ZonePasses> held_;
+  std::map<base::identity::RenderNodeId, contract::film::ZonePasses> held_;
 };
 
-}  // namespace umbra::contract::pass
+}  // namespace umbra::coordinator::run
 
 UMBRA_ASSUME_NONNULL_END

@@ -36,7 +36,7 @@
 // 6. The film's last float copies the film's runs from the second buffer into
 //    the current one, plane by plane, and adds the film's passes to the folded
 //    ones. The coordinator node checks, before Begin, that its render node
-//    holds them (include/umbra/contract/pass/pass_ledger.h), so none of them
+//    holds them (src/coordinator/run/pass_ledger.h), so none of them
 //    is folded already: a pass folded twice would count its samples twice.
 
 #include "umbra/contract/film/product_film.h"

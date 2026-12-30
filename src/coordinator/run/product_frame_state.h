@@ -7,7 +7,7 @@
 //
 // - the product, with all that its file needs;
 // - the ledger, which says where each pass is
-//   (include/umbra/contract/pass/pass_ledger.h);
+//   (src/coordinator/run/pass_ledger.h);
 // - the product film, in which the coordinator node adds up what the render
 //   nodes send (include/umbra/contract/film/product_film.h).
 //
@@ -40,6 +40,7 @@
 #include <string_view>
 #include <vector>
 
+#include "pass_ledger.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
@@ -50,7 +51,6 @@
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
@@ -75,7 +75,7 @@ struct ProductFrameState {
   contract::film::FilmLayout layout;
   // Where each pass of the product is: not handed out yet, held by a
   // render node, returned, or folded. HandOut makes it.
-  std::unique_ptr<contract::pass::PassLedger> ledger;
+  std::unique_ptr<PassLedger> ledger;
   // The zone of the whole image of the product's window
   // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
   contract::product::Zone zone;

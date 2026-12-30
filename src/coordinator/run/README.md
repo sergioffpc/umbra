@@ -27,11 +27,9 @@ there.
   (`include/umbra/network/service/outbox.h`);
 - `checkpoint` and `image`, of `coordinator`, for the checkpoint's file, the
   denoise, the images and the display;
-- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`. The two
-  types at the heart of a run come from there. `PassLedger` says where each
-  pass of an image is (`include/umbra/contract/pass/pass_ledger.h`).
-  `ProductFilm` adds the results up
-  (`include/umbra/contract/film/product_film.h`);
+- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`, for
+  what the coordinator node and the render nodes agree on. `ProductFilm` adds
+  the results up (`include/umbra/contract/film/product_film.h`);
 - `core`, `quantity`, `identity`, `diagnostic`, `machine`, `thread` and `math`,
   of `base`;
 - `bridge::usd`, to read the scene, `bridge::json`, for the report,
@@ -85,6 +83,10 @@ They are in `src/coordinator/run/`.
     the results. It holds the zone requests of a guided frame until its field
     has gone out. It shows the small images of the learning phase on the
     display until the frame's own pixels replace them.
+  - `pass_ledger.h`: `PassLedger`, where each pass of each zone of a product
+    frame is: not handed out, held by a render node, returned, or folded. It
+    counts the passes of each image tile in each place. Passes that a device
+    lost return once no render node holds earlier passes of those image tiles.
   - `frame_learning.h`: `FrameLearning` runs a guided frame's learning phase:
     it asks the own render node for each round, trains the field on a thread
     of its own, and sends it to every render node. In a run with a display, it

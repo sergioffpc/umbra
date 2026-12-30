@@ -649,7 +649,7 @@ _Owner:_ `include/umbra/network/protocol/liveness.h`
 **Pass ledger**:
 The pass ledger records where each pass is: not handed out, held by a render
 node, returned or folded.
-_Owner:_ `include/umbra/contract/pass/pass_ledger.h`
+_Owner:_ `src/coordinator/run/pass_ledger.h`
 
 **Progress count**:
 The progress counts the passes folded, plus those that render nodes report as
