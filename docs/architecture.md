@@ -30,6 +30,7 @@ detail: each module's README, the C++ file that owns a concept, and
   - [A commit](#a-commit)
   - [Sample passes from one counter](#sample-passes-from-one-counter)
   - [A distributed render](#a-distributed-render)
+  - [Denoising the frames](#denoising-the-frames)
   - [Encoding a movie](#encoding-a-movie)
   - [Finding the coordinator node](#finding-the-coordinator-node)
   - [The farm's engine](#the-farms-engine)
@@ -137,6 +138,9 @@ with:
                                                  │         │     and frame
  $OCIO     ── how to convert colors ───────────▶ │         │ ──▶ MP4 movies
  (optional)                                      │         │     (umbra encode)
+                                                 │         │ ◀─▶ OpenEXR files,
+                                                 │         │     denoised in place
+                                                 │         │     (umbra denoise)
                                                  │         │ ──▶ tev (optional),
  other     ◀─ mDNS, TCP ───────────────────────▶ │         │     images over TCP
  machines     (--cluster)                        └────┬────┘
@@ -154,7 +158,7 @@ with:
 | User | In: the command and its options. Out, on stderr: the devices that a render runs on, its progress, warnings and errors ([ADR 0002](adr/0002-cli-diagnostics-on-stderr.md)). Out, on stdout: results, such as the list of `umbra devices`. Out: the exit status. |
 | USD stage | The prims that Hydra syncs: meshes, lights, cameras, materials, instancers, and the render settings, products and vars. A stage's layers are the files that it is made of: USD files, or Alembic archives (`.abc`, Ogawa only). OpenUSD's usdAbc plugin reads an archive as prims, and umbra builds that plugin against the Alembic submodule. A material may name texture files and `.oso` shaders. They cross as file paths, and no device reads them. |
 | OpenColorIO config | How to convert each color space that the stage's colors are in. Without `$OCIO`, umbra uses OpenColorIO's built-in `ocio://cg-config-latest`. |
-| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. |
+| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. `umbra denoise` adds the layer `umbraDenoise` to each, and keeps the rest of the file ([ADR 0098](adr/0098-umbra-denoise-denoises-the-frames-on-disk.md)). |
 | MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Beside the movies, `stats.encode.json` holds their figures, which `umbra stats` shows. |
 | tev | The whole image of the product that renders, over tev's TCP protocol. umbra sends it again each time that new samples join it. |
 | Other machines of a cluster | How they find each other, and the work of a render (see below). |
@@ -444,11 +448,15 @@ the USD stage, through Hydra                 the stage's render settings
 ┌──────────────────────────────────────────────────────────────────────┐
 │ movie  for `umbra encode`: a product's frames into an MP4 movie      │
 └──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│ denoise  for `umbra denoise`: the frames on disk, each denoised into │
+│          its own file                                                │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
 **Modules and groups.** A module is a directory of code with one
-responsibility. A directory of `src/` is a group of modules, and `movie` is a
-module of its own. A module's directory, namespace and CMake target are one
+responsibility. A directory of `src/` is a group of modules, and `movie` and
+`denoise` are modules of their own. A module's directory, namespace and CMake target are one
 name: `src/render/backend/sampler`, `umbra::render::backend::sampler` and
 `umbra_render_backend_sampler`. `include/umbra/`, `tests/` and `bench/`
 mirror the tree ([ADR 0075](adr/0075-modules-are-grouped-by-component.md)).
@@ -476,9 +484,9 @@ from a group to the one it stands on, and a group may use every group along
 its arrows:
 
 ```text
-render/frontend
-       │
-       ▼
+render/frontend      denoise
+       │                │
+       ▼                ▼
     device         coordinator
        │                │
        ▼                ▼
@@ -492,7 +500,8 @@ render/backend       network      movie
 ```
 
 `network` and `coordinator` use nothing of `render` or `device`. `movie`
-stands on `base` alone.
+stands on `base` alone. `denoise` stands on `coordinator`, whose `directory`
+finds the frames and whose `image` holds the denoiser.
 
 Each module is a static CMake library, or an interface library when it has
 headers alone. The graph between the modules has no cycle. A module links its
@@ -518,8 +527,8 @@ the graph against these rules:
   ([ADR 0019](adr/0019-imath-is-the-math-framework.md)). `run` reads the stage's
   render settings through that bridge, and reaches no Hydra
   ([ADR 0035](adr/0035-only-the-render-node-renders.md)). `contract`, `network`,
-  `device`, the render backend, `movie`, and the other modules of `base` and
-  `coordinator` reach neither OpenUSD's libraries nor that bridge.
+  `device`, the render backend, `movie`, `denoise`, and the other modules of
+  `base` and `coordinator` reach neither OpenUSD's libraries nor that bridge.
 - The render backend reaches no bridge. Both clang and nvcc compile its code
   ([ADR
   0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
@@ -557,6 +566,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | `umbra render` | It finds the run directory with `directory`, and has `run` direct the render. It forks the render node of its machine. With `--cluster`, it announces its cluster through `discovery`. It turns the stop signals into a suspend or a cancel, and the end of the run into an exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). |
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
 | `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that lacks the image of a frame, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
+| `umbra denoise` | It reads the render settings, finds every run directory of a scene and settings with `directory`, and has `denoise` plan and denoise the frames on the CPU, with the denoiser of `image` ([Denoising the frames](#denoising-the-frames)). |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
 | `umbra devices`, `version`, `help`, `completion` | They list the devices, as text or as JSON for the agents of a render farm, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
@@ -668,6 +678,7 @@ its headers. In the order of the drawing:
 | `base/colorimetry` | A color as three numbers, in ACEScg or in CIE XYZ, and the step from one to the other. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
 | `base/bridge` | One thin layer over each third-party library bridged ([Bridges to third-party libraries](#bridges-to-third-party-libraries)). | [src/base/bridge/README.md](../src/base/bridge/README.md) |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It names the movie, chooses the layer that it shows, and refuses a movie that exists. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. It writes and reads `stats.encode.json`, the figures of the movies. | [src/movie/README.md](../src/movie/README.md) |
+| `denoise` | The denoise of the frames on disk. It finds every frame of every product in the run directories, refuses a product whose frames lack the albedo or the normal, and adds the denoised color to each frame's file as the layer `umbraDenoise`, unless the file changed since it was read. | [src/denoise/README.md](../src/denoise/README.md) |
 
 ### Level 2: inside the render delegate
 
@@ -2485,6 +2496,69 @@ node hands out again the passes that no film held. A render node that is not
 accepted yet has rendered nothing, and only says that it leaves. If its stage is
 opening, it does so once the stage is open. A second signal ends the render node
 at once.
+
+### Denoising the frames
+
+A render leaves some noise in each frame. `umbra denoise` takes it out of the
+frames on disk, after the render, so that a frame can be denoised again without
+rendering it again
+([ADR 0098](adr/0098-umbra-denoise-denoises-the-frames-on-disk.md)). The result
+goes into the frame's own file, as the layer `umbraDenoise`.
+
+```text
+umbra denoise scene.usda
+
+ step                                                    module
+ ─────────────────────────────────────────────────────   ─────────────────
+ plan
+   read the render settings and the products' vars       render/frontend/
+     from the stage's layers                               session
+   list every run directory of                           coordinator/
+     <root>/<scene>/<settings>; refuse if there is         directory
+     none
+   leave out the products of --exclude-product, and      denoise
+     those without a color var
+   for each other product: gather its frames from        coordinator/
+     every run directory, with or without a frame          directory
+     token; refuse a frame that two of them hold;
+     count those that a run directory lacks
+   for each frame within --frames: read its header;      denoise,
+     note a lack of the color, the albedo or the           bridge::oiio
+     normal; skip it if it has umbraDenoise, unless
+     --overwrite; note whether its run holds its
+     checkpoint
+   refuse the products whose frames lack a layer         denoise
+ make the denoiser on the CPU                            coordinator/image
+ for each frame
+   note which file it is: its inode, size and times      denoise
+   read the color, the albedo and the normal             bridge::oiio
+   [denoising] denoise them                              coordinator/image
+   read the whole file, add umbraDenoise and             bridge::oiio
+     umbra:denoiseDevice, write <file>.tmp
+   if the file is still the one read, rename the         denoise,
+     temporary file over it; else drop it, and count       bridge::oiio
+     the frame as changed
+ log the summary line                                    apps/umbra
+```
+
+What the plan refuses is a usage error, and nothing is written. A failure
+midway is a failure: the frames denoised by then keep their layer.
+
+- **The file is the frame's own.** Every channel and attribute of the old file
+  keeps its value and its format. A half is read as a float with the same
+  value, and written back as the same half.
+- **A file that changed.** A resumed render may write a frame again while the
+  command denoises it. The check before the rename finds a new inode, size or
+  time, and the command keeps the new file. The check is not atomic.
+- **One frame at a time.** Each frame is denoised alone, with the denoiser that
+  a run uses (`include/umbra/coordinator/image/denoiser.h`), on the threads of
+  oneTBB.
+
+The bracketed step is a phase of the progress, `Denoising <file>`.
+`include/umbra/denoise/denoise_plan.h` owns which frames are denoised, and
+`include/umbra/denoise/denoise.h` how a frame's file is written.
+[apps/umbra/README.md](../apps/umbra/README.md#denoising-the-frames) gives the
+command's options and every reason to refuse.
 
 ### Encoding a movie
 

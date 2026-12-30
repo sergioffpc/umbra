@@ -110,8 +110,8 @@ int Refused(const base::core::Error& error);
 [[nodiscard]] std::expected<void, base::core::Error> InitializeLibraries();
 
 // The scene that `command` works on, which is its one argument. The
-// command is `render`, `encode` or `stats`. Fails with kInvalidArgument when
-// the command has no argument, or more than one.
+// command is `render`, `denoise`, `encode` or `stats`. Fails with
+// kInvalidArgument when the command has no argument, or more than one.
 [[nodiscard]] std::expected<std::string_view, base::core::Error> SceneOf(
     const cli::ParsedCommand& command);
 

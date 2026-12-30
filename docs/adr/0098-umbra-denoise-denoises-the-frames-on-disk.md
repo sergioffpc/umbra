@@ -1,0 +1,116 @@
+# umbra denoise denoises the frames on disk
+
+The maintainer decided this on 2026-12-30, in the triage of #1542. It is built
+in parts. #1542 builds the command on the CPU. #1566, #1567, #1568, #1569,
+#1570, #1571 and #1572 build the rest, and each says so here when it lands.
+
+## Why
+
+umbra took the noise out of each frame in the run that rendered it, once its
+image was whole, for a product with a `denoised` var. That is the wrong place:
+
+- The denoise is tied to the render. To denoise again, with another denoiser or
+  other settings, the frame has to render again.
+- A steady animation needs the frames around each frame, and a run does not
+  always have them. A penumbra task holds one frame by default, and its
+  neighbors render on other hosts.
+
+RenderMan's denoiser is a tool that runs on frames already on disk, for the
+same reasons.
+
+## The decision
+
+- **A run never denoises**, neither an animation nor one image. The `denoised`
+  var leaves umbra (#1568). Until then, a run still denoises a product that has
+  a `denoised` var, and the command works beside it.
+- **A command, `umbra denoise`, denoises frames that are on disk**, of
+  animations and of single images:
+
+  ```text
+  umbra render --frames=1..240     frames with their noise, on any number of hosts
+          ↓
+  umbra denoise                    adds the umbraDenoise layer to each frame's file
+          ↓
+  umbra encode                     the movie
+  ```
+
+- **It finds the frames as `umbra encode` does**, with `--render-settings` and
+  `--root`, and the same code: every frame of every product in every run
+  directory of the settings, the products without a frame token and the run of
+  the default time included.
+- **The result is a layer named `umbraDenoise`, in the frame's own file.** The
+  other layers and the attributes keep their values. The file is replaced
+  through a temporary file, as umbra writes its files. The attribute
+  `umbra:denoiseDevice` names the kind of device that denoised the frame.
+- **A file that changed is left alone.** Before it replaces a frame's file, the
+  command checks that the file is still the one that it read. If it changed, as
+  when a resumed render wrote the frame again, the command drops its result and
+  counts the frame as changed. The check is not atomic.
+- **`--frames=<range>`** limits the frames, with the syntax of `umbra render`.
+  Frames that are not on disk are counted, and no error.
+  **`--exclude-product=<productName>`** leaves a product out, and may be given
+  more than once. The implicit product, which has no productName, is left out
+  by the name of its files, `<scene>.$FF.exr`. **`--overwrite`** denoises
+  again the frames that already have the layer. By default they are skipped and
+  counted. A layer named `denoised`, which a run writes, does not count as done.
+- **A frame that is not finished is denoised too**, and counted apart: its run
+  directory holds its checkpoint, after `--to-pass` or a suspend.
+- **What it refuses, before it writes anything**, with exit status 2: a product
+  that has a color var and lacks the albedo or the normal in any of its frames,
+  which it learns from the header of every frame's file; a name of
+  `--exclude-product` that names no product; a frame that two run directories
+  hold.
+- **What it leaves out without an error**: a product without a color var. The
+  summary names it.
+- **What it shows**: a progress while it runs, and one summary line at the end,
+  with the frames denoised, those skipped because they have the layer, those not
+  finished, those that changed, those not found, the products left out, and the
+  time. A failure midway ends the command with exit status 1, and the frames
+  already denoised stay denoised.
+- **The command's logic is a module of its own, `denoise`**, beside `movie`,
+  standing on `coordinator`. `apps/umbra` holds the glue alone.
+- **Each frame is denoised alone**, so an animation still flickers. Denoising
+  across neighboring frames is #1556.
+
+What the later issues decide:
+
+- **Devices (#1566).** `umbra denoise` takes `--devices`, with the syntax and
+  the code of `umbra render`, and the CPU by default. With GPUs, one denoiser
+  runs per GPU, and each takes the next frame from one shared list. The command
+  never changes kind on its own, and `none,<kind>` is a usage error. It refuses
+  to denoise the frames of a product with one kind while other frames of it hold
+  the attribute of the other kind, since the CPU and the GPU need not give the
+  same result.
+- **Figures (#1567).** The command writes `stats.denoise.json` in the settings'
+  directory: one entry for each product and frame that it denoised, with the
+  time, the device and whether the frame was not finished, at schema version 1.
+  It joins with the file that is there, drops the entries of frames that it
+  visits without the layer, and reads the file again when it changed before the
+  replace. There is no lock file. `umbra stats` shows a denoise section, and a
+  `denoise` member in `--json`.
+- **The run stops denoising (#1568).** `denoised` leaves the table of render
+  vars. A render var whose name starts with `umbra` and an uppercase letter is
+  refused, since umbra keeps such names for the layers that it adds. A run warns
+  of a product that has the color and lacks the albedo or the normal. The
+  denoiser moves into the module `denoise`.
+- **`umbra encode` chooses the layer for a whole product (#1569).** It shows
+  `umbraDenoise` when every frame has it, the color with a warning when none
+  has, and refuses a product that has it in some frames only, unless `--layer`
+  decides.
+- **`stats.encode.json` (#1570)**, and its section in `umbra stats`.
+- **penumbra (#1571)** gains a denoise step in a job.
+- **A farm (#1572).** `umbra denoise` gains `--dry-run`, and the exit statuses
+  and the SIGTERM rule of `umbra render`: 75 on SIGTERM, after it finishes the
+  frames that it denoises. Going on is running the command again.
+
+## Consequences
+
+- A frame can be denoised again, and with another denoiser, without rendering
+  it again.
+- A render farm denoises in a job of its own, after the frames of a shot are
+  rendered.
+- Writing into a frame's file reads and writes all of it again, a cost of the
+  order of the denoise itself for a large frame. Keeping the denoised color in
+  the frame's file keeps one file per frame, which every tool already reads.
+- The layer names that start with `umbra` and an uppercase letter belong to
+  umbra.

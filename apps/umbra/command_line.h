@@ -130,6 +130,9 @@ class UMBRA_POINTER ParsedCommand {
   // The last value given to the option with `long_name`, or empty when the
   // option was not given.
   [[nodiscard]] std::string_view Value(std::string_view long_name) const;
+  // Every value given to the option with `long_name`, in the order given.
+  [[nodiscard]] std::vector<std::string_view> Values(
+      std::string_view long_name) const;
   // The arguments that are not options, in order.
   [[nodiscard]] std::span<const std::string_view> arguments() const
       UMBRA_LIFETIMEBOUND {

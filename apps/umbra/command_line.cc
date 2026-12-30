@@ -59,6 +59,17 @@ std::string_view ParsedCommand::Value(std::string_view long_name) const {
                                                  : last->value;
 }
 
+std::vector<std::string_view> ParsedCommand::Values(
+    std::string_view long_name) const {
+  std::vector<std::string_view> values;
+  for (const Occurrence& occurrence : occurrences_) {
+    if (occurrence.long_name == long_name) {
+      values.push_back(occurrence.value);
+    }
+  }
+  return values;
+}
+
 // Parses the arguments of one command at a time. It is a class so that
 // ParsedCommand can grant it access to its fields.
 class Parser {
