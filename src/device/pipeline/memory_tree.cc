@@ -31,6 +31,7 @@
 #include "umbra/device/pipeline/memory_tree.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -92,10 +93,12 @@ std::string_view CommonAncestor(std::string_view first,
   return slash == 0 ? kRoot : first.substr(0, slash);
 }
 
-// The path of the parent of `path`, which is not the root.
+// The path of the parent of `path`, which is not the root. A path with no
+// slash, which no node of the stage has, has the root for its parent.
 std::string_view ParentOf(std::string_view path) {
   const std::size_t slash = path.rfind('/');
-  return slash == 0 ? kRoot : path.substr(0, slash);
+  return slash == 0 || slash == std::string_view::npos ? kRoot
+                                                       : path.substr(0, slash);
 }
 
 // A node of `kind` named `path`, with no bytes and no children.
@@ -203,8 +206,11 @@ struct Placement {
 // materials, placed by the prototypes, then the textures, placed by the
 // materials and the lights.
 enum class Pass : std::uint8_t {
+  // The meshes, the lights and the cameras, by their own paths.
   kOwn,
+  // The materials, by the prototypes that bind them.
   kMaterials,
+  // The textures, by the materials and the lights that read them.
   kTextures,
 };
 
@@ -279,8 +285,11 @@ Placement OwnPlacement(const PrimEstimate& prim,
 
 // The prims of an estimate, and the placement of each placed so far.
 struct Placing {
+  // The position of each prim, by its key.
   PrimPositions positions;
+  // The places the stage gives, by the positions of their prims.
   PlacesByPosition places;
+  // The placement of each prim, by its position, once it is placed.
   std::vector<std::optional<Placement>> placements;
 };
 
@@ -300,13 +309,15 @@ std::expected<Placement, Error> UsersPlacement(
     if (placed == nullptr || !placed->has_value()) {
       return std::unexpected(Error(
           ErrorCode::kInvalidArgument,
-          std::format("a user of {} is no prim of the estimate", prim.path)));
+          std::format(
+              "a user of {} is no prim of the estimate, or one placed after it",
+              prim.path)));
     }
     const std::string& place = (*placed)->place;
     placement.place = placement.place.empty()
                           ? place
                           : std::string(CommonAncestor(placement.place, place));
-    if (placement.named.size() < kNamedUsers) {
+    if (placement.named.size() < kNamedUsers.Value()) {
       placement.named.push_back(prims.at(position->second).path);
     }
   }
@@ -388,34 +399,36 @@ void Describe(const PrimEstimate& prim, Placement placement,
     node.instances = prim.instances;
   }
   const bool is_shared = node.users.Value() > 1 || node.instances.Value() > 1;
-  const bool is_high =
+  const bool is_at_top =
       placement.place == kRoot || placement.place == default_prim;
-  if (is_shared && is_high) {
+  if (is_shared && is_at_top) {
     node.named = std::move(placement.named);
   }
 }
 
-// Whether a node whose maximum is `maximum` is shown, after `shown` shown
-// children of its parent, with `threshold` for the least maximum shown.
-bool IsShown(base::quantity::Bytes maximum, std::size_t shown,
-             double threshold) {
-  return shown < kShownChildren &&
-         static_cast<double>(maximum.Value()) >= threshold;
+// Whether a child whose maximum is `maximum` is shown, as the `rank`th
+// largest child of its parent, of whom the `few` largest are shown. A child
+// whose maximum reaches `threshold` is always shown.
+bool IsShown(base::quantity::Bytes maximum, NodeCount rank, NodeCount few,
+             base::quantity::Bytes threshold) {
+  return maximum >= threshold || rank < few;
 }
 
 // Adds to `cut` the children of `node`, a node of `tree`, as the children of
-// the node at `parent`: those shown, and the rest folded into one. Gives the
+// the node at `parent`: those shown, and the rest folded into one. The
+// kShownChildren largest are shown when `node` reaches `threshold`. Gives the
 // pairs of each shown child's index in `tree` and in `cut`.
-std::vector<std::pair<NodeIndex, NodeIndex>> CutChildren(const MemoryTree& tree,
-                                                         const MemoryNode& node,
-                                                         NodeIndex parent,
-                                                         double threshold,
-                                                         MemoryTree& cut) {
+std::vector<std::pair<NodeIndex, NodeIndex>> CutChildren(
+    const MemoryTree& tree, const MemoryNode& node, NodeIndex parent,
+    base::quantity::Bytes threshold, MemoryTree& cut) {
+  const NodeCount few =
+      node.bytes.total().maximum >= threshold ? kShownChildren : NodeCount(0);
   std::vector<std::pair<NodeIndex, NodeIndex>> shown;
   MemoryNode rest = NodeOf(NodeKind::kRest, node.path);
+  NodeCount rank;
   for (const NodeIndex child : node.children) {
     const MemoryNode& kept = tree.at(child);
-    if (IsShown(kept.bytes.total().maximum, shown.size(), threshold)) {
+    if (IsShown(kept.bytes.total().maximum, rank, few, threshold)) {
       const NodeIndex index(cut.nodes.size());
       cut.nodes.push_back(kept);
       cut.nodes.back().children.clear();
@@ -425,6 +438,7 @@ std::vector<std::pair<NodeIndex, NodeIndex>> CutChildren(const MemoryTree& tree,
       rest.bytes += kept.bytes;
       rest.folded += NodeCount(1);
     }
+    rank += NodeCount(1);
   }
   if (rest.folded.Value() > 0) {
     cut.nodes.at(parent.Position()).children.emplace_back(cut.nodes.size());
@@ -438,7 +452,7 @@ std::vector<std::pair<NodeIndex, NodeIndex>> CutChildren(const MemoryTree& tree,
 void Places::Add(std::string_view path) {
   ancestor_ = ancestor_.empty() ? std::string(path)
                                 : std::string(CommonAncestor(ancestor_, path));
-  if (named_.size() < kNamedUsers) {
+  if (named_.size() < kNamedUsers.Value()) {
     named_.emplace_back(path);
   }
 }
@@ -478,8 +492,11 @@ std::expected<MemoryTree, Error> BuildMemoryTree(const MemoryEstimate& estimate,
 }
 
 MemoryTree CutForDisplay(const MemoryTree& tree) {
+  // A maximum reaches the share when it is at least the share of the whole,
+  // rounded up to a whole byte.
   const auto whole = static_cast<double>(tree.ByKind().total().maximum.Value());
-  const double threshold = whole * static_cast<double>(kShownShare.Value());
+  const base::quantity::Bytes threshold(static_cast<std::uint64_t>(
+      std::ceil(whole * static_cast<double>(kShownShare.Value()))));
   MemoryTree cut{
       .nodes = {tree.root()},
       .not_of_a_prim = tree.not_of_a_prim,

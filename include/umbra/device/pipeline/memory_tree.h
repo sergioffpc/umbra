@@ -75,7 +75,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::pipeline {
 
 // The paths where one prim is shown, summed up as they are added: their
-// nearest common ancestor, their count, and the first few of them. A
+// nearest common ancestor, and the first few of them. A
 // prototype of a million instances is summed up in a few strings, and never
 // holds a million paths.
 class Places {
@@ -136,6 +136,7 @@ enum class NodeKind : std::uint8_t {
 
 // Is the tag of the nodes of a memory tree.
 struct MemoryTreeNode {
+  // Nodes are counted in 64 bits.
   using Rep = std::uint64_t;
 };
 // A node's position among the nodes of its tree.
@@ -199,24 +200,30 @@ struct MemoryTree {
 };
 
 // The most users or instances a node names.
-inline constexpr std::size_t kNamedUsers = 3;
+inline constexpr contract::metric::PrimCount kNamedUsers{3};
 // The share of the device's whole maximum that a node's maximum reaches to
-// be shown by CutForDisplay.
+// be shown by CutForDisplay, whatever its size among its siblings.
 inline constexpr base::quantity::Fraction kShownShare{0.01F};
-// The most children of a node that CutForDisplay shows.
-inline constexpr std::size_t kShownChildren = 5;
+// The largest children of a node that CutForDisplay shows whatever their
+// size, when the node reaches kShownShare.
+inline constexpr NodeCount kShownChildren{5};
 
 // The tree of `estimate`, whose prims are placed by their paths and by
 // `stage` (see the top of this file). Fails with kInvalidArgument when a
-// place is not an absolute path, or names a prim that the estimate has not.
+// place is not an absolute path, or names a prim that the estimate has not,
+// and when a prim's user is no prim of the estimate, or one of a kind placed
+// after it.
 [[nodiscard]] std::expected<MemoryTree, base::core::Error> BuildMemoryTree(
     const MemoryEstimate& estimate, const StagePaths& stage);
 
-// `tree` as a person reads it. Under each node, a child is shown when its
-// maximum is at least kShownShare of the tree's whole maximum, and it is among
-// the kShownChildren largest. The other children fold into one kRest node,
-// whose bytes are their sum. So every node's bytes still sum its children's
-// and its own, and the root and the bytes of no prim still sum to the whole.
+// `tree` as a person reads it. Under a shown node, a child is shown when its
+// maximum is at least kShownShare of the tree's whole maximum, or when it is
+// among the kShownChildren largest children of a node that reaches that share
+// itself. A node below the share shows none of its children, since none of
+// them reaches it, so a deep stage does not show its whole depth. The other
+// children fold into one kRest node, whose bytes are their sum. So every node's
+// bytes still sum its children's and its own, and the root and the bytes of no
+// prim still sum to the whole.
 [[nodiscard]] MemoryTree CutForDisplay(const MemoryTree& tree);
 
 // The name of `node` for a person: its path, "not of a prim", or "the rest of

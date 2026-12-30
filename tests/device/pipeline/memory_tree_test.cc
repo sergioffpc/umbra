@@ -284,14 +284,14 @@ TEST(PlacesTest, SumsUpThePathsOfInstances) {
   EXPECT_EQ(across.ancestor(), "/");
 }
 
-// Of seven children of /World, the five largest that reach 1% of the total
-// are shown. The sixth, too many, and the seventh, too small, fold into the
-// rest of /World. Every sum stays whole.
+// Of eight children of /World, the five largest are shown, and so is the
+// sixth, which reaches 1% of the total. The two smallest fold into the rest
+// of /World. Every sum stays whole.
 TEST(CutForDisplayTest, FoldsTheSmallChildrenIntoTheRest) {
   MemoryEstimate estimate;
-  for (std::uint32_t child = 0; child < 7; ++child) {
-    constexpr std::array<std::uint64_t, 7> kSizes = {5000, 4000, 3000, 2000,
-                                                     1000, 900,  10};
+  constexpr std::array<std::uint64_t, 8> kSizes = {5000, 4000, 3000, 2000,
+                                                   1000, 900,  10,   9};
+  for (std::uint32_t child = 0; child < kSizes.size(); ++child) {
     estimate.prims.push_back(Mesh(child, std::format("/World/c{}", child),
                                   Range(kSizes.at(child), kSizes.at(child)),
                                   Range(0, 0)));
@@ -305,33 +305,39 @@ TEST(CutForDisplayTest, FoldsTheSmallChildrenIntoTheRest) {
   const MemoryNode& world = Child(cut, cut.root(), "/World");
   EXPECT_THAT(ChildPaths(cut, world),
               ElementsAre("/World/c0", "/World/c1", "/World/c2", "/World/c3",
-                          "/World/c4", "/World"));
+                          "/World/c4", "/World/c5", "/World"));
   const MemoryNode& rest = cut.at(world.children.back());
   EXPECT_EQ(rest.kind, NodeKind::kRest);
   EXPECT_EQ(NameOf(rest), "the rest of /World");
   EXPECT_EQ(rest.folded, NodeCount(2));
-  EXPECT_EQ(rest.bytes.total(), Range(910, 910));
+  EXPECT_EQ(rest.bytes.total(), Range(19, 19));
   RangeByKind children;
   for (const NodeIndex child : world.children) {
     children += cut.at(child).bytes;
   }
   EXPECT_EQ(children, world.bytes);
-  EXPECT_EQ(world.bytes.total(), Range(15910, 15910));
+  EXPECT_EQ(world.bytes.total(), Range(15919, 15919));
   EXPECT_EQ(cut.ByKind(), estimate.ByKind());
 }
 
-// A child below the share folds even when it is among the largest few.
-TEST(CutForDisplayTest, FoldsAChildBelowTheShare) {
+// A small child of a large node is shown, as one of its largest. Its own
+// children reach no share, and fold.
+TEST(CutForDisplayTest, FoldsTheChildrenOfANodeBelowTheShare) {
   MemoryEstimate estimate;
   estimate.prims = {Mesh(0, "/World/big", Range(10000, 10000), Range(0, 0)),
-                    Mesh(1, "/World/small", Range(99, 99), Range(0, 0))};
+                    Mesh(1, "/World/tiny/a", Range(50, 50), Range(0, 0)),
+                    Mesh(2, "/World/tiny/b", Range(40, 40), Range(0, 0))};
   const auto tree = BuildMemoryTree(estimate, {});
   ASSERT_TRUE(tree.has_value()) << tree.error().message();
 
   const MemoryTree cut = CutForDisplay(*tree);
 
-  EXPECT_THAT(ChildPaths(cut, Child(cut, cut.root(), "/World")),
-              ElementsAre("/World/big", "/World"));
+  const MemoryNode& world = Child(cut, cut.root(), "/World");
+  EXPECT_THAT(ChildPaths(cut, world), ElementsAre("/World/big", "/World/tiny"));
+  const MemoryNode& tiny = Child(cut, world, "/World/tiny");
+  EXPECT_THAT(ChildPaths(cut, tiny), ElementsAre("/World/tiny"));
+  EXPECT_EQ(NameOf(cut.at(tiny.children.front())), "the rest of /World/tiny");
+  EXPECT_EQ(cut.at(tiny.children.front()).bytes.total(), Range(90, 90));
 }
 
 // The tree of the estimated scene, with bytes given to each prim: the noise
