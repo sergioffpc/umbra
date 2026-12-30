@@ -55,6 +55,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/ffmpeg/movie.h"
@@ -601,9 +602,10 @@ struct Passes {
 
 // The first pass: measures how bright the pictures of `sequence` are. The
 // progress shows the phase "Measuring <file>". Measure adds the time it took to
-// the time of `passes`. It gives none once the stop token of `passes` asks it
-// to stop.
-std::expected<std::optional<base::bridge::ffmpeg::ContentLightLevel>, Error>
+// the time of `passes`. It ends as Stopped once the stop token of `passes`
+// asks it to stop.
+std::expected<std::variant<base::bridge::ffmpeg::ContentLightLevel, Stopped>,
+              Error>
 Measure(const Sequence& sequence, std::string_view file, Passes& passes) {
   Pixels& pixels = passes.pixels;
   base::diagnostic::ProgressPhase phase(std::format("Measuring {}", file),
@@ -612,7 +614,7 @@ Measure(const Sequence& sequence, std::string_view file, Passes& passes) {
   LightLevels levels;
   for (const std::string& frame : sequence.files) {
     if (passes.stop.stop_requested()) {
-      return std::nullopt;
+      return Stopped{};
     }
     if (auto loaded = LoadPicture(sequence, frame, pixels);
         !loaded.has_value()) {
@@ -657,10 +659,10 @@ base::bridge::ffmpeg::MovieSpec MovieSpecOf(
 // The second pass: encodes the pictures of `sequence` into the movie `file`,
 // which carries the light levels `light_level`. The progress shows the phase
 // "Encoding <file>". EncodePictures adds the time it took to the time of
-// `passes`. When it fails, or gives none once the stop token of `passes` asks
-// it to stop, the movie is destroyed unfinished, which removes its temporary
-// file.
-std::expected<std::optional<base::bridge::ffmpeg::MovieWritten>, Error>
+// `passes`. When it fails, or ends as Stopped once the stop token of `passes`
+// asks it to stop, the movie is destroyed unfinished, which removes its
+// temporary file.
+std::expected<std::variant<base::bridge::ffmpeg::MovieWritten, Stopped>, Error>
 EncodePictures(const Sequence& sequence, std::string_view file,
                base::bridge::ffmpeg::ContentLightLevel light_level,
                Passes& passes) {
@@ -676,7 +678,7 @@ EncodePictures(const Sequence& sequence, std::string_view file,
   YCbCrPicture planes;
   for (const std::string& frame : sequence.files) {
     if (passes.stop.stop_requested()) {
-      return std::nullopt;
+      return Stopped{};
     }
     if (auto loaded = LoadPicture(sequence, frame, pixels);
         !loaded.has_value()) {
@@ -752,9 +754,9 @@ std::expected<Sequence, Error> ReadSequence(std::span<const std::string> files,
   return SequenceOf(std::move(*frames), std::string(layer));
 }
 
-std::expected<std::optional<Encoded>, Error> Encode(
-    const Sequence& sequence, std::string_view file,
-    const std::stop_token& stop) {
+std::expected<EncodeEnd, Error> Encode(const Sequence& sequence,
+                                       std::string_view file,
+                                       const std::stop_token& stop) {
   if (auto checked = base::bridge::ocio::ConvertToDisplay(kDisplay, kView, {});
       !checked.has_value()) {
     return std::unexpected(checked.error());
@@ -769,18 +771,19 @@ std::expected<std::optional<Encoded>, Error> Encode(
   if (!light_level.has_value()) {
     return std::unexpected(light_level.error());
   }
-  if (!light_level->has_value()) {
-    return std::nullopt;
+  if (std::holds_alternative<Stopped>(*light_level)) {
+    return Stopped{};
   }
-  encoded.light_level = **light_level;
-  auto written = EncodePictures(sequence, file, **light_level, passes);
+  encoded.light_level =
+      std::get<base::bridge::ffmpeg::ContentLightLevel>(*light_level);
+  auto written = EncodePictures(sequence, file, encoded.light_level, passes);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
-  if (!written->has_value()) {
-    return std::nullopt;
+  if (std::holds_alternative<Stopped>(*written)) {
+    return Stopped{};
   }
-  encoded.written = **written;
+  encoded.written = std::get<base::bridge::ffmpeg::MovieWritten>(*written);
   encoded.time = passes.time;
   return encoded;
 }

@@ -124,17 +124,9 @@ NamedMovie NameMovie(const Product& product, std::string_view scene,
       coordinator::directory::FrameFilesOf(product.framed.pattern, settings);
   return NamedMovie{
       .product = product.framed,
-      .movie =
-          {
-              .product = product.framed.name,
-              .file = beside.directory /
-                      movie::MovieName(scene,
-                                       StemOf(product.framed, beside.pattern)),
-              .frames = {},
-              .directories = {},
-              .layer = product.layer,
-              .unfinished = {},
-          },
+      .file = beside.directory /
+              movie::MovieName(scene, StemOf(product.framed, beside.pattern)),
+      .layer = product.layer,
   };
 }
 
@@ -153,19 +145,19 @@ std::expected<std::vector<NamedMovie>, Error> NameMovies(
   }
   const std::string name = std::filesystem::path(scene).stem().string();
   std::vector<NamedMovie> named;
-  std::vector<PlannedMovie> movies;
+  std::vector<movie::MovieFile> files;
   for (const Product& product : products) {
     NamedMovie movie = NameMovie(product, name, settings);
-    if (auto checked = movie::CheckMovieFile(movie.movie, movies);
+    movie::MovieFile file{.product = movie.product.name, .file = movie.file};
+    if (auto checked = movie::CheckMovieFile(file, files);
         !checked.has_value()) {
       return std::unexpected(checked.error());
     }
-    movies.push_back(movie.movie);
+    files.push_back(std::move(file));
     named.push_back(std::move(movie));
   }
   if (existing == ExistingMovies::kRefused) {
-    if (auto checked = movie::CheckNoMovieExists(movies);
-        !checked.has_value()) {
+    if (auto checked = movie::CheckNoMovieExists(files); !checked.has_value()) {
       return std::unexpected(checked.error());
     }
   }
@@ -183,11 +175,14 @@ std::expected<std::vector<PlannedMovie>, Error> FindMovieFrames(
     if (!frames.has_value()) {
       return std::unexpected(frames.error());
     }
-    PlannedMovie planned = movie.movie;
-    planned.frames = std::move(frames->frames);
-    planned.directories = std::move(frames->directories);
-    planned.unfinished = frames->unfinished;
-    movies.push_back(std::move(planned));
+    movies.push_back({
+        .product = movie.product.name,
+        .file = movie.file,
+        .frames = std::move(frames->frames),
+        .directories = std::move(frames->directories),
+        .layer = movie.layer,
+        .unfinished = frames->unfinished,
+    });
   }
   return movies;
 }

@@ -58,7 +58,7 @@ umbra_add_executable(umbra
                              commands/render_request.cc commands/run_plan.cc
                              commands/stats.cc commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
-                             movies.cc node_stage.cc
+                             movies.cc node_stage.cc stop_signals.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
                      DEPENDS base::bridge::embree base::bridge::ffmpeg

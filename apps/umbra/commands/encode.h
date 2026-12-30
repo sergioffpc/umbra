@@ -53,15 +53,18 @@
 //
 //   status   when
 //   0        every movie was written
-//   75       SIGTERM stopped the encode
+//   75       SIGTERM or SIGINT stopped the encode
 //   1        a failure midway
 //   2        a usage error, found before anything is encoded
 //
-// On SIGTERM, the command stops the movie that it is encoding before its next
-// frame, and removes its temporary file. The movies that are complete stay, and
-// the same command with --overwrite encodes them all again. A second SIGTERM,
-// or SIGINT, ends umbra at once. A temporary file may then be left, but no
-// movie is ever half written.
+// On SIGTERM or SIGINT, the command stops (apps/umbra/stop_signals.h). During
+// the plan, it stops after the step in progress, and writes nothing. During an
+// encode, it stops the movie that it is encoding before its next frame, and
+// removes its temporary file. The movies that are complete stay, and the same
+// command with --overwrite encodes them all again. A second signal changes
+// nothing: it prints "already stopping; Ctrl-\ ends at once". Only Ctrl-\
+// (SIGQUIT) ends umbra at once (apps/umbra/thread_stacks.h). A temporary file
+// may then be left, but no movie is ever half written.
 //
 // An encode takes long, so the command checks everything first:
 //
@@ -76,9 +79,10 @@
 // 3. Encode each movie in two passes. A summary line ends each movie.
 // 4. Write the figures of the movies into `stats.encode.json`, in the
 //    settings' directory (include/umbra/movie/encode_stats.h). The file holds
-//    the movies of this command alone. When a movie fails, or SIGTERM stops
+//    the movies of this command alone. When a movie fails, or a signal stops
 //    one, the file holds those before it. A command refused in steps 1 and 2,
-//    and a dry run, leave the file as it was.
+//    one stopped before its first movie is complete, and a dry run, leave the
+//    file as it was.
 
 #pragma once
 
@@ -128,7 +132,7 @@ inline constexpr cli::CommandSpec kEncodeCommand = {
 // encodes each and ends it with a summary line, then writes their figures.
 // With --dry-run, it checks
 // the movies and prints their line instead. Returns umbra's exit status: 0, 1,
-// 2, or 75 when SIGTERM stops the encode.
+// 2, or 75 when SIGTERM or SIGINT stops the encode.
 int Encode(const cli::ParsedCommand& encode);
 
 }  // namespace umbra::commands

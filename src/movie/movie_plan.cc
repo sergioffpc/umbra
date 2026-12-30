@@ -68,9 +68,9 @@ std::string DefaultLayer(std::span<const MovieLayer> layers) {
   return {};
 }
 
-std::expected<void, Error> CheckMovieFile(
-    const PlannedMovie& movie, std::span<const PlannedMovie> planned) {
-  for (const PlannedMovie& other : planned) {
+std::expected<void, Error> CheckMovieFile(const MovieFile& movie,
+                                          std::span<const MovieFile> named) {
+  for (const MovieFile& other : named) {
     if (other.file == movie.file) {
       return std::unexpected(Error(
           ErrorCode::kInvalidArgument,
@@ -94,9 +94,9 @@ std::string OverwriteToEncodeAgain(
 }
 
 std::expected<void, Error> CheckNoMovieExists(
-    std::span<const PlannedMovie> movies) {
+    std::span<const MovieFile> movies) {
   std::vector<std::filesystem::path> existing;
-  for (const PlannedMovie& movie : movies) {
+  for (const MovieFile& movie : movies) {
     std::error_code error;
     const bool exists = std::filesystem::exists(movie.file, error);
     if (error != std::error_code()) {

@@ -981,21 +981,35 @@ initialize.
 
 ### Stopping an encode
 
-An encode takes long, and a render farm may stop it with SIGTERM:
+An encode takes long, and a render farm may stop it with SIGTERM, or a user
+with Ctrl-C (SIGINT):
 
 | Exit status | When |
 | --- | --- |
 | 0 | every movie was written |
-| 75 | it received SIGTERM |
+| 75 | it received SIGTERM or SIGINT |
 | 1 | a failure midway |
 | 2 | a usage error, found before anything is encoded |
 
-On SIGTERM, `umbra encode` stops the movie that it is encoding before its next
-frame, and removes its temporary file. The movies that are complete stay, and
-it exits with 75. `stats.encode.json` holds the figures of the movies that are
-complete, as after a failure midway. The same command with `--overwrite`
-encodes every movie again. A second SIGTERM, or SIGINT, ends umbra at once. Its temporary file may
-then be left, but no movie is ever half written.
+On either signal, `umbra encode` stops the movie that it is encoding before its
+next frame, and removes its temporary file. The movies that are complete stay,
+and it exits with 75. `stats.encode.json` holds the figures of the movies that
+are complete, as after a failure midway. The same command with `--overwrite`
+encodes every movie again.
+
+A signal that comes during the checks stops the encode once the step in
+progress ends. A stop before the first movie is complete writes nothing, not
+even `stats.encode.json`, as a refused command does.
+
+A second signal changes nothing, and says so:
+
+```text
+already stopping; Ctrl-\ ends at once
+```
+
+Only Ctrl-\ (SIGQUIT) ends umbra at once (see
+[Where umbra is working](diagnostics.md#where-umbra-is-working)). Its temporary
+file may then be left, but no movie is ever half written.
 
 ### Reading a movie
 
@@ -2143,7 +2157,7 @@ of the earlier frames say.
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: umbra cannot do what the command asks, and trying again fails the same way. The list below gives the cases. |
 | 3 | A run with `--to-pass` whose frames all reached the pass, and some have passes left. The same command without `--to-pass` renders the rest (see [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)). |
-| 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. Or an encode stopped by SIGTERM, whose complete movies stay (see [Stopping an encode](#stopping-an-encode)). |
+| 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. Or an encode stopped by SIGTERM or SIGINT, whose complete movies stay (see [Stopping an encode](#stopping-an-encode)). |
 | 130 | A run cancelled by SIGINT, confirmed by a second SIGINT within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](diagnostics.md#when-umbra-crashes)). As 131, umbra was ended by SIGQUIT (Ctrl-\\), after it wrote what its threads were doing (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). |
 

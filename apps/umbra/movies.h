@@ -21,6 +21,7 @@
 #include <expected>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -49,11 +50,13 @@ enum class ExistingMovies : std::uint8_t {
 
 // A movie named and checked, before its frames are found.
 struct NamedMovie {
-  // The product, as its frames are searched for.
+  // The product, as its frames are searched for. Its name is the product as
+  // messages name it.
   coordinator::directory::FramedProduct product;
-  // The movie: its product, its file and its layer. It has no frames and no
-  // directories yet.
-  PlannedMovie movie;
+  // The movie's file; see PlannedMovie::file.
+  std::filesystem::path file;
+  // The layer the movie shows by default; see PlannedMovie::layer.
+  std::string layer;
 };
 
 // Names the movies of `scene`, whose render plan is `plan`, in the settings'

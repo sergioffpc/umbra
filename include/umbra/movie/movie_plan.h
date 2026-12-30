@@ -32,7 +32,8 @@
 // product, is `<scene>.mp4`.
 //
 // A movie always has the same name, whether its frames are finished or not. So
-// each try of one encode, as a render farm makes them, writes the same file.
+// each try of one encode, as a render farm makes them, writes the same file
+// (docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md).
 //
 // What umbra refuses:
 //
@@ -40,7 +41,7 @@
 // - A movie that exists already, unless the user gives --overwrite. With it,
 //   the new movie replaces the old one once it is complete
 //   (include/umbra/movie/encode.h). Until then the old movie stays.
-
+//
 // What the movie shows. An image file has several layers, one for each render
 // var, such as the color and the depth
 // (include/umbra/contract/product/render_vars.h). A movie shows one. It is the
@@ -66,6 +67,16 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::movie {
+
+// The file of a movie, and the product that makes it, as the refusals of a
+// movie name them.
+struct MovieFile {
+  // The product as messages name it: its prim's path, or "the implicit
+  // product".
+  std::string product;
+  // The movie's file, `<scene>-<product>.mp4`.
+  std::filesystem::path file;
+};
 
 // A movie to encode: a product's frames and the file of its movie.
 struct PlannedMovie {
@@ -128,11 +139,11 @@ struct MovieLayer {
 // color, else the first color. Empty when there is neither.
 [[nodiscard]] std::string DefaultLayer(std::span<const MovieLayer> layers);
 
-// Checks that `movie` shares its file with none of `planned`. Fails with
+// Checks that `movie` shares its file with none of `named`. Fails with
 // kInvalidArgument, naming both products and the file, and saying to give
 // their productNames different file names.
 [[nodiscard]] std::expected<void, base::core::Error> CheckMovieFile(
-    const PlannedMovie& movie, std::span<const PlannedMovie> planned);
+    const MovieFile& movie, std::span<const MovieFile> named);
 
 // The advice that ends the refusal of `umbra encode` when its movies already
 // exist. A movie is replaced only on demand:
@@ -149,7 +160,7 @@ struct MovieLayer {
 // that exists in OverwriteToEncodeAgain's words. Fails with kUnavailable when a
 // movie's file cannot be checked.
 [[nodiscard]] std::expected<void, base::core::Error> CheckNoMovieExists(
-    std::span<const PlannedMovie> movies);
+    std::span<const MovieFile> movies);
 
 }  // namespace umbra::movie
 

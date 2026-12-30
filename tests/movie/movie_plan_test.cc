@@ -35,16 +35,9 @@ namespace {
 
 using ::umbra::base::core::ErrorCode;
 
-// The planned movie of `product` in `file`, with no frames.
-PlannedMovie MovieOf(std::string product, std::filesystem::path file) {
-  return {
-      .product = std::move(product),
-      .file = std::move(file),
-      .frames = {},
-      .directories = {},
-      .layer = {},
-      .unfinished = {},
-  };
+// The movie of `product` in `file`.
+MovieFile MovieOf(std::string product, std::filesystem::path file) {
+  return {.product = std::move(product), .file = std::move(file)};
 }
 
 // A directory of the test's own under GoogleTest's temporary directory,
@@ -124,7 +117,7 @@ TEST(MoviePlanTest, ShowsTheFirstColorWithoutADenoisedOne) {
 // when neither directory comes before the token. The error names both
 // products and the file.
 TEST(MoviePlanTest, RefusesTwoProductsWithOneMovie) {
-  const std::vector<PlannedMovie> planned = {
+  const std::vector<MovieFile> planned = {
       MovieOf("/Render/beauty", "final/shot010-beauty.mp4"),
       MovieOf("/Render/depth", "final/shot010-depth.mp4"),
   };
@@ -161,7 +154,7 @@ TEST(MoviePlanTest, SaysToGiveOverwriteToEncodeAgain) {
 // Nothing is deleted.
 TEST(MoviePlanTest, RefusesEveryMovieThatExists) {
   const std::filesystem::path directory = EmptyDirectory("umbra_movie_plan");
-  const std::vector<PlannedMovie> movies = {
+  const std::vector<MovieFile> movies = {
       MovieOf("/Render/beauty", directory / "a-beauty.mp4"),
       MovieOf("/Render/depth", directory / "a-depth.mp4"),
       MovieOf("/Render/albedo", directory / "a-albedo.mp4"),
@@ -188,7 +181,7 @@ TEST(MoviePlanTest, RefusesEveryMovieThatExists) {
 // A file whose name is longer than a file system takes cannot be checked. That
 // is a failure of the machine, and not a movie that exists.
 TEST(MoviePlanTest, FailsWhenAMovieCannotBeChecked) {
-  const std::vector<PlannedMovie> movies = {
+  const std::vector<MovieFile> movies = {
       MovieOf("/Render/beauty", std::filesystem::path(::testing::TempDir()) /
                                     (std::string(4096, 'a') + ".mp4")),
   };
@@ -206,7 +199,7 @@ TEST(MoviePlanTest, FailsWhenAMovieCannotBeChecked) {
 TEST(MoviePlanTest, AcceptsMoviesThatDoNotExist) {
   const std::filesystem::path directory =
       EmptyDirectory("umbra_movie_plan_new");
-  const std::vector<PlannedMovie> movies = {
+  const std::vector<MovieFile> movies = {
       MovieOf("/Render/beauty", directory / "a-beauty.mp4"),
   };
 

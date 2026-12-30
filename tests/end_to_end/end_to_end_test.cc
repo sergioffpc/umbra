@@ -1801,8 +1801,10 @@ TEST_F(EndToEndTest, AnEncodeDryRunChecksTheMoviesWithoutAFrame) {
 
 // SIGTERM stops an encode. The case has two products, encoded in their order:
 // beauty, then plate. Once plate's temporary file is there, SIGTERM stops the
-// encode: it exits with 75, and says so. The first movie stays, and the second
-// one and its temporary file are not there.
+// encode, and a SIGINT after it changes nothing but a line. The encode exits
+// with 75, and says so. The first movie stays, and the second one and its
+// temporary file are not there. stats.encode.json holds the first movie
+// alone.
 TEST_F(EndToEndTest, SigtermStopsAnEncodeAndKeepsTheMoviesThatAreComplete) {
   const auto scene = WriteScene(TwoProducts(StageOf(24, 320, 180, 1)));
   const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
@@ -1813,17 +1815,22 @@ TEST_F(EndToEndTest, SigtermStopsAnEncodeAndKeepsTheMoviesThatAreComplete) {
   auto encode = Encode("run", scene);
   ASSERT_TRUE(AwaitFile(plate.string() + ".tmp"));
   encode->Signal(SIGTERM);
+  encode->Signal(SIGINT);
   const Ended stopped = encode->Wait();
 
   EXPECT_EQ(stopped.status, 75) << stopped.errors;
   EXPECT_TRUE(stopped.errors.contains(std::format(
-      "encode: SIGTERM stopped it before '{}' was complete; 1 of 2 movies are "
-      "written",
+      "encode: stopped before '{}' was complete; 1 of 2 movies are written",
       plate.string())))
+      << stopped.errors;
+  EXPECT_TRUE(stopped.errors.contains("already stopping; Ctrl-\\ ends at once"))
       << stopped.errors;
   EXPECT_GT(std::filesystem::file_size(beauty), 0U);
   EXPECT_FALSE(std::filesystem::exists(plate));
   EXPECT_FALSE(std::filesystem::exists(plate.string() + ".tmp"));
+  const std::string figures = Contents(SettingsOf("run") / "stats.encode.json");
+  EXPECT_TRUE(figures.contains("\"scene-beauty.mp4\"")) << figures;
+  EXPECT_FALSE(figures.contains("scene-plate.mp4")) << figures;
 }
 
 // --devices=none,<kind> without --cluster is a usage error. With it, umbra

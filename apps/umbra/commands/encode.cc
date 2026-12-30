@@ -4,28 +4,16 @@
 // How `umbra encode` plans and encodes its movies. See
 // apps/umbra/commands/encode.h for the steps.
 //
-// How SIGTERM stops the encode. A signal interrupts a thread anywhere, so the
-// function that handles it may touch nothing but a lock-free atomic. But
-// movie::Encode stops through a stop token. So there are two parts:
-//
-// 1. The handler of SIGTERM sets a flag, once. It resets as it runs, so a
-//    second SIGTERM has its default action, and ends the process at once.
-// 2. A thread watches the flag, and requests the stop of the token that the
-//    encode of each movie looks at before each frame.
-//
-// SIGINT keeps its default action, and ends the process at once too.
+// How a stop signal stops the encode. SIGINT and SIGTERM request a stop
+// (apps/umbra/stop_signals.h). A StopWatch, started before the plan, turns the
+// request into the stop of a token. The plan looks at the token between its
+// steps, and the encode of each movie before each frame. A signal after the
+// first changes nothing but a line on stderr. Only Ctrl-\ (SIGQUIT) ends umbra
+// at once.
 
 #include "commands/encode.h"
 
-// sigaction and its flags are POSIX's, which <csignal> does not declare.
-// NOLINTNEXTLINE(modernize-deprecated-headers): see above.
-#include <signal.h>
-
-#include <atomic>
-#include <cerrno>
 #include <chrono>
-#include <csignal>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -38,13 +26,14 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "command_line.h"
 #include "commands/command.h"
 #include "movies.h"
+#include "stop_signals.h"
 #include "umbra/base/bridge/ffmpeg/movie.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/build.h"
@@ -243,22 +232,40 @@ std::expected<NamedEncode, int> NameEncode(const EncodeRequest& request) {
   };
 }
 
+// Says that a stop signal stopped the encode before it encoded a movie, and
+// returns kExitStopped. Nothing is written.
+int StoppedInPlan() {
+  UMBRA_LOG_WARNING(kCore,
+                    "encode: stopped before any movie was encoded; nothing is "
+                    "written, and the same command encodes them");
+  return kExitStopped;
+}
+
 // The plan of `request`. PlanEncode names and checks the movies (NameEncode).
 // It finds the run directories, and each product's frames in them. Frames that
 // are not finished take part with their images so far, and a warning counts
 // them. It checks all of them before anything is encoded. On failure,
 // PlanEncode reports the error and returns the exit status. Refused runs or
-// frames are usage errors, and a file that cannot be read is a failure.
-std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
+// frames are usage errors, and a file that cannot be read is a failure. Once
+// `stop` is requested, PlanEncode ends after its step in progress, says so, and
+// returns kExitStopped.
+std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request,
+                                          const std::stop_token& stop) {
   const auto named = NameEncode(request);
   if (!named.has_value()) {
     return std::unexpected(named.error());
+  }
+  if (stop.stop_requested()) {
+    return std::unexpected(StoppedInPlan());
   }
   const auto runs = coordinator::directory::RunsOfFrames(
       named->settings, request.root,
       SceneCommand("render", request.scene, request.settings, request.root));
   if (!runs.has_value()) {
     return std::unexpected(Refused(runs.error()));
+  }
+  if (stop.stop_requested()) {
+    return std::unexpected(StoppedInPlan());
   }
   auto movies = FindMovieFrames(named->movies, named->settings, *runs);
   if (!movies.has_value()) {
@@ -267,6 +274,9 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   auto sequences = ReadSequences(*movies, request.layer);
   if (!sequences.has_value()) {
     return std::unexpected(Refused(sequences.error()));
+  }
+  if (stop.stop_requested()) {
+    return std::unexpected(StoppedInPlan());
   }
   WarnOfUnfinished(UnfinishedIn(*runs));
   return EncodePlan{
@@ -291,7 +301,7 @@ base::bridge::json::Value DryRunLine(const EncodeRequest& request,
                                      const NamedEncode& named) {
   base::bridge::json::Array movies;
   for (const NamedMovie& movie : named.movies) {
-    movies.emplace_back(AbsoluteText(movie.movie.file));
+    movies.emplace_back(AbsoluteText(movie.file));
   }
   std::string scene = std::filesystem::path(request.scene).stem().string();
   base::core::Build build = base::core::ThisBuild();
@@ -320,49 +330,6 @@ int DryRun(const EncodeRequest& request) {
   }
   std::print(stdout, "{}\n", *line);
   return kExitSuccess;
-}
-
-// Whether SIGTERM asks the encode to stop. The handler sets it, and the
-// watcher of WatchStop reads it. A signal handler reaches nothing but a global.
-// A lock-free atomic is both async-signal-safe and safe across threads.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
-std::atomic<bool> stop_requested{false};
-static_assert(std::atomic<bool>::is_always_lock_free);
-
-// The handler of SIGTERM, which asks the encode to stop.
-void RequestStop(int /*signal*/) { stop_requested.store(true); }
-
-// How often the watcher looks for a stop request.
-constexpr std::chrono::milliseconds kStopPoll{10};
-
-// Has SIGTERM stop the encode, once. The handler resets as it runs, so a
-// second SIGTERM ends umbra at once, as the default action does. SA_RESTART
-// resumes the system calls that the signal interrupts. Fails with kUnavailable
-// when the system refuses the handler.
-std::expected<void, Error> HandleStopSignal() {
-  struct sigaction action{};
-  action.sa_handler = RequestStop;
-  sigemptyset(&action.sa_mask);
-  action.sa_flags = static_cast<int>(SA_RESETHAND | SA_RESTART);
-  if (sigaction(SIGTERM, &action, nullptr) != 0) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot handle SIGTERM: {}",
-                          std::system_category().message(errno))));
-  }
-  return {};
-}
-
-// Requests the stop of `stop` once SIGTERM sets stop_requested. It looks every
-// kStopPoll, until `watching` asks it to end.
-void WatchStop(const std::stop_token& watching, std::stop_source stop) {
-  while (!watching.stop_requested()) {
-    if (stop_requested.load()) {
-      stop.request_stop();
-      return;
-    }
-    std::this_thread::sleep_for(kStopPoll);
-  }
 }
 
 // Creates the directory of the movie `file`, if it is missing. A movie lies in
@@ -394,56 +361,53 @@ struct EncodedMovies {
 };
 
 // Encodes every movie of `plan`, in order, and keeps the figures of each as it
-// completes. Ends at the first movie that fails or that SIGTERM stops, with the
-// movies before it.
-EncodedMovies EncodeMovies(const EncodePlan& plan) {
-  const std::stop_source stop;
-  const std::jthread watcher(
-      [stop](const std::stop_token& watching) { WatchStop(watching, stop); });
+// completes. Ends at the first movie that fails, or that `stop` stops, with
+// the movies before it.
+EncodedMovies EncodeMovies(const EncodePlan& plan,
+                           const std::stop_token& stop) {
   EncodedMovies movies;
   for (const auto& [movie, sequence] :
        std::views::zip(plan.movies, plan.sequences)) {
     const auto encoded = CreateMovieDirectory(movie.file).and_then([&] {
-      return umbra::movie::Encode(sequence, movie.file.string(),
-                                  stop.get_token());
+      return umbra::movie::Encode(sequence, movie.file.string(), stop);
     });
     if (!encoded.has_value()) {
       movies.failure = encoded.error();
       return movies;
     }
-    if (!encoded->has_value()) {
+    if (std::holds_alternative<umbra::movie::Stopped>(*encoded)) {
       movies.stopped = movie.file;
       return movies;
     }
-    LogEncoded(movie.file, sequence, **encoded);
+    const auto& written = std::get<umbra::movie::Encoded>(*encoded);
+    LogEncoded(movie.file, sequence, written);
     movies.written.push_back(
-        umbra::movie::EncodedMovieOf(movie, sequence, **encoded, plan.settings,
+        umbra::movie::EncodedMovieOf(movie, sequence, written, plan.settings,
                                      std::chrono::system_clock::now()));
   }
   return movies;
 }
 
 // The exit status of `movies`, whose figures `recorded` wrote. A failure
-// returns 1, and a stop 75, each after it reports why. A file of figures that
-// cannot be written is a failure too.
+// returns 1, and a stop kExitStopped, each after it reports why. A file of
+// figures that cannot be written is a failure too.
 int EndOf(const EncodePlan& plan, const EncodedMovies& movies,
           const std::expected<void, Error>& recorded) {
-  if (movies.failure.has_value() || movies.stopped.has_value()) {
-    if (!recorded.has_value()) {
-      UMBRA_LOG_ERROR(kCore, "encode: {}", recorded.error().message());
-    }
+  if ((movies.failure.has_value() || movies.stopped.has_value()) &&
+      !recorded.has_value()) {
+    UMBRA_LOG_ERROR(kCore, "encode: {}", recorded.error().message());
   }
   if (movies.failure.has_value()) {
     return Failure(*movies.failure);
   }
   if (movies.stopped.has_value()) {
     UMBRA_LOG_WARNING(kCore,
-                      "encode: SIGTERM stopped it before '{}' was complete; "
-                      "{} of {} movies are written, and the same command "
-                      "with --overwrite encodes them all again",
+                      "encode: stopped before '{}' was complete; {} of {} "
+                      "movies are written, and the same command with "
+                      "--overwrite encodes them all again",
                       movies.stopped->string(), movies.written.size(),
                       plan.movies.size());
-    return kExitSuspended;
+    return kExitStopped;
   }
   if (!recorded.has_value()) {
     return Failure(
@@ -460,25 +424,32 @@ int Encode(const cli::ParsedCommand& encode) {
   if (!request.has_value()) {
     return UsageError(request.error());
   }
-  const bool is_dry_run = encode.Count("dry-run") > 0;
-  if (!is_dry_run) {
-    if (auto handled = HandleStopSignal(); !handled.has_value()) {
-      return Failure(handled.error());
+  if (encode.Count("dry-run") > 0) {
+    if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+      return Failure(initialized.error());
     }
+    return DryRun(*request);
   }
+  if (auto handled = HandleStopSignals(RepeatedStop::kSaysAlreadyStopping);
+      !handled.has_value()) {
+    return Failure(handled.error());
+  }
+  const StopWatch watch;
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
-  if (is_dry_run) {
-    return DryRun(*request);
-  }
-  const auto plan = PlanEncode(*request);
+  const auto plan = PlanEncode(*request, watch.stop());
   if (!plan.has_value()) {
     return plan.error();
   }
-  const EncodedMovies movies = EncodeMovies(*plan);
+  const EncodedMovies movies = EncodeMovies(*plan, watch.stop());
+  // A stop before the first movie is complete writes nothing, as a refusal.
+  const bool is_stopped_before_any =
+      movies.stopped.has_value() && movies.written.empty();
   return EndOf(*plan, movies,
-               umbra::movie::WriteEncodeStats(plan->settings, movies.written));
+               is_stopped_before_any ? std::expected<void, Error>()
+                                     : umbra::movie::WriteEncodeStats(
+                                           plan->settings, movies.written));
 }
 
 }  // namespace umbra::commands

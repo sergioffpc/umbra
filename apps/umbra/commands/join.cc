@@ -5,18 +5,11 @@
 // the child of the fork of `umbra render`. apps/umbra/commands/join.h gives the
 // steps.
 //
-// How a signal stops the render node. A signal interrupts a thread anywhere, so
-// the function that handles it may touch nothing but a lock-free atomic or a
-// volatile flag. But a run stops through a stop request, which may wake other
-// threads. So there are two parts:
-//
-// 1. The handler of SIGINT and SIGTERM sets a flag, once each.
-// 2. The search reads the flag, and ends. During a run, a thread that watches
-//    the flag makes the stop request, and the render node leaves the run
-//    cleanly.
-//
-// The handler resets as it runs. So a second signal, while the render node
-// leaves, has its default action, and ends the process at once.
+// How a signal stops the render node (apps/umbra/stop_signals.h). The handler
+// of SIGINT and SIGTERM sets a flag. The search reads the flag, and ends.
+// During a run, a StopWatch makes the stop request, and the render node leaves
+// the run cleanly. A second signal, while the render node leaves, has its
+// default action, and ends the process at once.
 //
 // The signals of the child. A terminal sends SIGINT and SIGTSTP to the child as
 // well as to its coordinator node, and a scheduler may send SIGTERM to both.
@@ -49,7 +42,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -62,7 +54,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -74,6 +65,7 @@
 #include "node_stage.h"
 #include "progress_output.h"
 #include "stderr_output.h"
+#include "stop_signals.h"
 #include "thread_stacks.h"
 #include "umbra/base/bridge/mdns/socket.h"
 #include "umbra/base/core/build_info.h"
@@ -103,22 +95,6 @@ namespace {
 using base::core::Error;
 using base::core::ErrorCode;
 
-// Whether SIGINT or SIGTERM asks the render node to stop. The handler sets
-// it. The search and the run's watcher read it, and the run is then left
-// cleanly. A signal handler reaches nothing but a global. The watcher is
-// another thread, and a volatile sig_atomic_t does not order it with the
-// handler. A lock-free atomic is both async-signal-safe and safe across
-// threads.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
-std::atomic<bool> stop_requested{false};
-static_assert(std::atomic<bool>::is_always_lock_free);
-
-// The handler of SIGINT and SIGTERM, which asks the render node to stop.
-void RequestStop(int /*signal*/) { stop_requested.store(true); }
-
-// How often the watcher of a run looks for a stop request.
-constexpr std::chrono::milliseconds kStopPoll{50};
-
 // How long the render node of the fork waits for its parent's welcome. In
 // effect, it waits as long as the parent lives. The parent greets the
 // child only once the parent starts accepting, after it reads the stage's
@@ -126,26 +102,6 @@ constexpr std::chrono::milliseconds kStopPoll{50};
 // that fails or ends first closes its listening socket. That resets the
 // waiting connection, and ends the wait at once.
 constexpr std::chrono::milliseconds kForkedWelcomeWait = std::chrono::hours(24);
-
-// Has SIGINT and SIGTERM stop the render node, once each. A second
-// signal, while the render node leaves a run, ends it at once, as the
-// default action does. Without SA_RESTART, a signal interrupts the
-// search's wait, which then sees the request. Fails with kUnavailable when
-// the system refuses a handler.
-std::expected<void, Error> HandleStopSignals() {
-  struct sigaction action{};
-  action.sa_handler = RequestStop;
-  sigemptyset(&action.sa_mask);
-  action.sa_flags = static_cast<int>(SA_RESETHAND);
-  if (sigaction(SIGINT, &action, nullptr) != 0 ||
-      sigaction(SIGTERM, &action, nullptr) != 0) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot handle SIGINT and SIGTERM: {}",
-                          std::system_category().message(errno))));
-  }
-  return {};
-}
 
 // Has the child of the fork ignore SIGINT, SIGTSTP and SIGTERM. A
 // terminal sends SIGINT and SIGTSTP to every process of its foreground
@@ -299,37 +255,6 @@ std::expected<network::service::RunEnd, Error> ServeOneRun(
       network::protocol::SteadyClock(), std::move(leave));
 }
 
-// Turns SIGINT and SIGTERM into a request to leave the run. It watches
-// from a thread of its own, while it lives.
-class StopWatch {
- public:
-  StopWatch()
-      : watching_([this](const std::stop_token& stop) {
-          base::thread::ConfigureThread("stop watch");
-          while (!stop.stop_requested()) {
-            if (stop_requested.load()) {
-              leave_.request_stop();
-              return;
-            }
-            std::this_thread::sleep_for(kStopPoll);
-          }
-        }) {}
-  StopWatch(const StopWatch&) = delete;
-  StopWatch& operator=(const StopWatch&) = delete;
-  StopWatch(StopWatch&&) = delete;
-  StopWatch& operator=(StopWatch&&) = delete;
-  ~StopWatch() = default;
-
-  // The token that asks the run to leave.
-  [[nodiscard]] std::stop_token leave() const { return leave_.get_token(); }
-
- private:
-  std::stop_source leave_;
-  // The watching thread. It is declared last, so it stops before the
-  // members it uses are destroyed.
-  std::jthread watching_;
-};
-
 // Where a render node connects to `coordinator_node`. When the coordinator
 // node's address is one of this machine's, the endpoint is the loopback, at the
 // coordinator node's port. So a render node beside its coordinator node reaches
@@ -396,7 +321,7 @@ std::expected<void, Error> ServeCoordinatorNode(
   }
   const StopWatch watch;
   const auto ended = ServeOneRun(
-      *link, node, network::protocol::NodeOrigin::kJoined, watch.leave());
+      *link, node, network::protocol::NodeOrigin::kJoined, watch.stop());
   if (!ended.has_value()) {
     return std::unexpected(ended.error());
   }
@@ -437,8 +362,8 @@ std::expected<void, Error> ServeCoordinatorNodes(
     network::discovery::Finder& finder, const NodeDevices& node,
     const base::identity::HostName& host,
     const std::optional<network::transport::ClusterToken>& token) {
-  while (!stop_requested.load()) {
-    const auto found = finder.Next([] { return stop_requested.load(); });
+  while (!IsStopRequested()) {
+    const auto found = finder.Next([] { return IsStopRequested(); });
     if (!found.has_value()) {
       return std::unexpected(found.error());
     }
@@ -468,7 +393,8 @@ std::expected<network::discovery::Finder, Error> OpenFinder(
   if (!finder.has_value()) {
     return std::unexpected(finder.error());
   }
-  if (auto handled = HandleStopSignals(); !handled.has_value()) {
+  if (auto handled = HandleStopSignals(RepeatedStop::kEndsAtOnce);
+      !handled.has_value()) {
     return std::unexpected(handled.error());
   }
   return finder;
