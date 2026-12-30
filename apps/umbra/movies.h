@@ -8,8 +8,9 @@
 //   layers holds (include/umbra/render/frontend/session/session.h);
 // - include/umbra/coordinator/directory/product_frames.h finds the frames of
 //   each product in the run directories;
-// - include/umbra/movie/movie_plan.h names each movie, chooses the layer that
-//   it shows, and refuses a movie that exists already.
+// - include/umbra/movie/movie_plan.h names each movie, finds its color layer,
+//   and refuses a movie that exists already. It also chooses, once the frames
+//   are found, the layer that the movie shows.
 //
 // The movies are planned in two steps. NameMovies needs no frame, so
 // `umbra encode --dry-run` runs it alone. FindMovieFrames then finds the frames
@@ -55,15 +56,15 @@ struct NamedMovie {
   coordinator::directory::FramedProduct product;
   // The movie's file; see PlannedMovie::file.
   std::filesystem::path file;
-  // The layer the movie shows by default; see PlannedMovie::layer.
+  // The product's color layer; see PlannedMovie::layer.
   std::string layer;
 };
 
 // Names the movies of `scene`, whose render plan is `plan`, in the settings'
 // directory `settings`. It reads no run directory and no frame. Each product
-// with a frame token gets its movie's file and its layer. A product without a
-// frame token is left out with a warning, since one frame makes no movie. The
-// file of every product lies in the run directory
+// with a frame token gets its movie's file and its color layer. A product
+// without a frame token is left out with a warning, since one frame makes no
+// movie. The file of every product lies in the run directory
 // (coordinator::directory::CheckProductFiles). Fails with kInvalidArgument
 // when:
 // - no product has a frame token;

@@ -95,10 +95,15 @@ What the later issues decide:
   refused, since umbra keeps such names for the layers that it adds. A run warns
   of a product that has the color and lacks the albedo or the normal. The
   denoiser moves into the module `denoise`.
-- **`umbra encode` chooses the layer for a whole product (#1569).** It shows
-  `umbraDenoise` when every frame has it, the color with a warning when none
-  has, and refuses a product that has it in some frames only, unless `--layer`
-  decides.
+- **`umbra encode` chooses the layer for a whole product (#1569, built).**
+  Before it encodes anything, it reads the header of every frame of a product.
+  It shows `umbraDenoise` when every frame has it, and the color with one
+  warning, that the movie has its noise, when none has. It refuses a product
+  that has it in some frames only, with exit status 2: the error lists the
+  frames without it, and says to run `umbra denoise` or to give
+  `--layer=color`. `--layer`, when given, decides alone, and the frames are not
+  read for the choice. A layer named `denoised` is not `umbraDenoise`, and no
+  movie shows it unless `--layer` names it.
 - **`stats.encode.json` (#1570)**, and its section in `umbra stats`.
 - **penumbra (#1571)** gains a denoise step in a job.
 - **A farm (#1572).** `umbra denoise` gains `--dry-run`, and the exit statuses

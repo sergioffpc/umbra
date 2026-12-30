@@ -44,8 +44,10 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep
 #include "umbra/base/quantity/rational.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/denoise/denoise_plan.h"
 #include "umbra/movie/encode.h"
 #include "umbra/movie/encode_stats.h"
+#include "umbra/movie/movie_plan.h"
 #include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
@@ -131,23 +133,42 @@ std::string QuotedList(std::span<const std::filesystem::path> directories) {
   return list;
 }
 
-// The sequences of `movies`, each checked by movie::ReadSequence. Each
-// sequence shows `layer`, or the movie's own default layer when `layer`
-// is empty. Fails with the name of a product whose frames are refused, or
-// that has no default layer.
-std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
-    std::span<const PlannedMovie> movies, std::string_view layer) {
+// A movie that shows the color with its noise, since no frame of its product
+// has the umbraDenoise layer.
+struct NoisyMovie {
+  // The product, as messages name it.
+  std::string product;
+  // The color layer that the movie shows.
+  std::string layer;
+};
+
+// The sequences of the movies that `umbra encode` plans, and the movies that
+// show the color with its noise.
+struct ReadMovies {
+  // The sequence of each movie's frames, in the order of the movies.
   std::vector<umbra::movie::Sequence> sequences;
+  // The movies that show the color with its noise.
+  std::vector<NoisyMovie> noisy;
+};
+
+// The sequences of `movies`, each checked by movie::ReadSequence. Each
+// sequence shows the layer that movie::ChooseLayer chooses for its product,
+// from `layer`, the layer of --layer, and the umbraDenoise layer. Fails with
+// the name of a product whose frames are refused, or that has no layer to
+// show.
+std::expected<ReadMovies, Error> ReadSequences(
+    std::span<const PlannedMovie> movies, std::string_view layer) {
+  ReadMovies read;
   for (const PlannedMovie& movie : movies) {
-    const std::string_view shown = layer.empty() ? movie.layer : layer;
-    if (shown.empty()) {
-      return std::unexpected(
-          Error(ErrorCode::kInvalidArgument,
-                std::format("encode: {} has neither a denoised nor a color "
-                            "var; choose its layer with --layer",
-                            movie.product)));
+    const auto shown =
+        umbra::movie::ChooseLayer(movie, layer, denoise::kDenoiseLayer);
+    if (!shown.has_value()) {
+      return std::unexpected(shown.error());
     }
-    auto sequence = umbra::movie::ReadSequence(movie.frames, shown);
+    if (shown->choice == umbra::movie::LayerChoice::kNoisy) {
+      read.noisy.push_back({.product = movie.product, .layer = shown->name});
+    }
+    auto sequence = umbra::movie::ReadSequence(movie.frames, shown->name);
     if (!sequence.has_value()) {
       return std::unexpected(
           Error(sequence.error().code(),
@@ -155,9 +176,20 @@ std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
                             movie.product, QuotedList(movie.directories),
                             sequence.error().message())));
     }
-    sequences.push_back(std::move(*sequence));
+    read.sequences.push_back(std::move(*sequence));
   }
-  return sequences;
+  return read;
+}
+
+// Warns once for each movie of `noisy` that it shows the color with its noise.
+void WarnOfNoise(std::span<const NoisyMovie> noisy) {
+  for (const auto& [product, layer] : noisy) {
+    UMBRA_LOG_WARNING(kCore,
+                      "encode: no frame of {} has the layer '{}', so its movie "
+                      "shows '{}' with its noise; run umbra denoise to take it "
+                      "out",
+                      product, denoise::kDenoiseLayer, layer);
+  }
 }
 
 // The movies that `umbra encode` makes, all checked: each product's movie,
@@ -271,18 +303,19 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request,
   if (!movies.has_value()) {
     return std::unexpected(Refused(movies.error()));
   }
-  auto sequences = ReadSequences(*movies, request.layer);
-  if (!sequences.has_value()) {
-    return std::unexpected(Refused(sequences.error()));
+  auto read = ReadSequences(*movies, request.layer);
+  if (!read.has_value()) {
+    return std::unexpected(Refused(read.error()));
   }
   if (stop.stop_requested()) {
     return std::unexpected(StoppedInPlan());
   }
   WarnOfUnfinished(UnfinishedIn(*runs));
+  WarnOfNoise(read->noisy);
   return EncodePlan{
       .settings = named->settings,
       .movies = std::move(*movies),
-      .sequences = std::move(*sequences),
+      .sequences = std::move(read->sequences),
   };
 }
 
