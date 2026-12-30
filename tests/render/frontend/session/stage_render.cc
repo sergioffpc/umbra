@@ -291,6 +291,12 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 
 std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
     std::string_view usda, std::span<device::pipeline::Device* const> devices) {
+  return Open(usda, devices, std::nullopt);
+}
+
+std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
+    std::string_view usda, std::span<device::pipeline::Device* const> devices,
+    const std::optional<contract::product::Crop>& crop) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
@@ -312,10 +318,13 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
   if (!devices.empty()) {
     render->devices_.assign(devices.begin(), devices.end());
   }
-  auto session =
-      OpenSession(render->scene_.string(),
-                  LoadOptions{.settings = {}, .passes = render->passes_.get()},
-                  render->devices_);
+  auto session = OpenSession(render->scene_.string(),
+                             LoadOptions{
+                                 .settings = {},
+                                 .passes = render->passes_.get(),
+                                 .crop = crop,
+                             },
+                             render->devices_);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }

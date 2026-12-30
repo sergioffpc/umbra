@@ -5,6 +5,7 @@ umbra_add_test(
   umbra_contract_product_tests
   SOURCES
   buffer_layout_test.cc
+  crop_test.cc
   image_test.cc
   image_tiles_test.cc
   outputs_test.cc

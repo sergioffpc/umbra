@@ -58,10 +58,11 @@ using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 namespace openpgl = ::umbra::base::bridge::openpgl;
 
-// The pixels of `product`'s data window.
+// The pixels of `product`'s data window that the scene gives, which the
+// learning phase traces whatever the crop.
 std::int64_t PixelsOf(const contract::product::RenderProduct& product) {
-  return static_cast<std::int64_t>(product.window.width()) *
-         product.window.height();
+  return static_cast<std::int64_t>(product.scene_window.width()) *
+         product.scene_window.height();
 }
 
 // `sample`, as the bridge takes it. Its direction has unit length within

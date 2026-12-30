@@ -76,6 +76,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/render_product.h"
+#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/cluster_map.h"
@@ -103,10 +104,7 @@ LearningCameras CamerasToLearn(
     const contract::product::RenderProduct& product =
         product_frames.at(index.Position())->product;
     windows.push_back(
-        contract::pass::LearningImage({
-                                          .resolution = product.resolution,
-                                          .window = product.window,
-                                      })
+        contract::pass::LearningImage(contract::product::ImageOf(product))
             .window);
   }
   return {

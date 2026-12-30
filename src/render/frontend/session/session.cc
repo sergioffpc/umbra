@@ -690,6 +690,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
       .time_code = std::nullopt,
       .number = {},
       .image_tile_order = options.image_tile_order,
+      .crop = options.crop,
   };
   return std::make_unique<Session>(std::move(state));
 }

@@ -7,6 +7,7 @@
 //                 | --devices=<name>[,<name>...]]
 //                [--render-settings=<name>] [--frames=<start>..<end>]
 //                [--step=<step>] [--to-pass=<pass>]
+//                [--crop=<width>x<height>+<x>+<y>]
 //                [--display=tev[://host[:port]]]
 //                [--root=<dir>]
 //                [--cluster=<name> [--interface=<name>] [--port=<port>]
@@ -111,6 +112,22 @@
 // done. The option is no part of what the run is, so a run may go on with
 // another number, or without it. When a frame has passes left at the end, umbra
 // says so and exits with 3.
+//
+// A crop. A look at one part of a frame need not wait for the whole frame.
+// With --crop=256x256+812+440, every product renders only the rectangle of 256
+// × 256 pixels whose top left pixel is (812, 440). The pixels count in the
+// resolution of the render settings, from the top left of the image, as
+// oiiotool writes them, and an offset may be negative
+// (include/umbra/contract/product/crop.h). Each product renders the part of
+// its own data window that the crop covers too. A product that the crop leaves
+// without a pixel does not render, and a warning says so. A crop that leaves
+// every product without a pixel is refused before the stage opens in Hydra.
+// The run writes into a run directory of its own, whose name ends in
+// .crop-256x256+812+440, so a crop never resumes or overwrites the whole
+// frames (include/umbra/coordinator/directory/run_directory.h). Each pixel of
+// a crop gets the values that the whole frame gives it, within float rounding,
+// as long as the frame is not guided: path guiding learns from the whole data
+// window anyway, so its field differs from run to run as any guided render's.
 //
 // Signals. A signal is a message that the operating system sends to a process,
 // for a key such as Ctrl-C or for the command kill. A user has to be able to
@@ -239,9 +256,9 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
     "to 65535 (default: one the system chooses)");
 
 // The options of `umbra render`. The functions that read the values also
-// check them (ParseDevices, ParseFrames, ParseStep, ParseDisplay,
+// check them (ParseDevices, ParseFrames, ParseStep, ParseCrop, ParseDisplay,
 // ClassifyRunDirectory, ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 13> kRenderOptions = {
+inline constexpr std::array<cli::OptionSpec, 14> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, of one kind: "
                      "all,cpu, all,gpu, names, or none,cpu or none,gpu for "
@@ -256,6 +273,10 @@ inline constexpr std::array<cli::OptionSpec, 13> kRenderOptions = {
                      "stop each frame after this many passes, with its images "
                      "so far, for the same command to finish later (default: "
                      "render every pass)"),
+    cli::ValueOption('\0', "crop", "WxH+X+Y", {},
+                     "render only this rectangle of the image: its width and "
+                     "height, then its left and top pixel, in pixels of the "
+                     "render settings' resolution (default: the whole image)"),
     cli::ValueOption('\0', "step", "step", {},
                      "the time codes between two frames (default: 1)"),
     cli::ValueOption('\0', "display", "tev[://host[:port]]", {},

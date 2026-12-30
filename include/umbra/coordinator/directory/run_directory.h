@@ -72,6 +72,14 @@
 // gives it its own name. So if umbra is killed while it writes, a `.tmp` file
 // may stay behind.
 //
+// A crop. A run of `umbra render --crop` renders one rectangle of the image
+// (include/umbra/contract/product/crop.h). Its pixels are not those of the
+// whole frames, so it writes into a directory of its own: the frames' name,
+// then `.crop-` and the crop, such as `1-24.crop-256x256+812+440`. A crop
+// thus never resumes or overwrites the run of the whole frames, and resumes
+// its own checkpoints. Its name is no frames' name (ParseFramesName), so the
+// movies of `umbra encode` and the runs that `umbra stats` reads leave it out.
+//
 // Movies. `umbra encode` makes a movie of each product, such as
 // `shot010-beauty.mp4`. The movie lies in the settings' directory, beside the
 // run directories, because it joins the frames of all of them.
@@ -180,6 +188,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -259,12 +268,15 @@ struct RunFrames {
     std::string_view root, std::string_view scene, std::string_view settings);
 
 // The run directory of a run of `frames`: the directory that FramesName names,
-// in the settings' directory of `root`, `scene` and `settings`. For example,
-// "output", "shots/shot010.usda", "final" and frames 1 to 24 give
-// "output/shot010/final/1-24".
+// in the settings' directory of `root`, `scene` and `settings`. A run with
+// `crop` adds .crop- and the crop as --crop writes it. For example, "output",
+// "shots/shot010.usda", "final" and frames 1 to 24 give
+// "output/shot010/final/1-24", and with the crop 256x256+812+440,
+// "output/shot010/final/1-24.crop-256x256+812+440".
 [[nodiscard]] std::filesystem::path RunDirectory(
     std::string_view root, std::string_view scene, std::string_view settings,
-    const std::optional<RunFrames>& frames);
+    const std::optional<RunFrames>& frames,
+    const std::optional<contract::product::Crop>& crop);
 
 // Checks that every file of `products` lies in the run directory. umbra finds
 // the images of a run there alone. An image elsewhere may be left from another

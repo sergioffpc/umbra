@@ -5,6 +5,7 @@ umbra_add_module(
   contract/product
   SOURCES
   buffer_layout.cc
+  crop.cc
   image.cc
   image_tiles.cc
   outputs.cc

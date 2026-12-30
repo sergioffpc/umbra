@@ -48,6 +48,8 @@ Public headers (`include/umbra/contract/product/`):
   - `image.h`: which pixels a product covers, and how the camera's aperture
     conforms to an image of another shape. It explains pixel coordinates and
     NDC.
+  - `crop.h`: the crop of `umbra render --crop`, a rectangle of the image that
+    one run renders. `ProductsOf` narrows each product's data window to it.
   - `image_tiles.h`: the image tiles of a product, their size, and the image
     tile order, the path along which `NumberImageTiles` numbers them. A
     stage chooses the order with `umbra:imageTileOrder`, which

@@ -49,6 +49,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
@@ -90,6 +91,13 @@ class StageRender {
                                      base::core::Error>
   Open(std::string_view usda,
        std::span<device::pipeline::Device* const> devices);
+  // Opens a session as Open does, on `devices`, for a run with `crop`
+  // (include/umbra/contract/product/crop.h).
+  [[nodiscard]] static std::expected<std::unique_ptr<StageRender>,
+                                     base::core::Error>
+  Open(std::string_view usda,
+       std::span<device::pipeline::Device* const> devices,
+       const std::optional<contract::product::Crop>& crop);
 
   // Initializes the libraries a render needs, once per process, as Open
   // does. A CPU device made before this holds no Embree device, and fails

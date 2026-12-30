@@ -1449,7 +1449,7 @@ _Owner:_ `include/umbra/contract/product/image.h`
 A crop is a rectangle of pixels that one run renders, chosen on the command
 line. Each product renders the part that its data window and the crop both
 cover.
-_Owner:_ `include/umbra/contract/product/image.h`
+_Owner:_ `include/umbra/contract/product/crop.h`
 _Avoid:_ render region, border
 
 **Aspect ratio conform**:

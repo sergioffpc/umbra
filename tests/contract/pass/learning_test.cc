@@ -42,6 +42,7 @@ TEST(LearningImageTest, TakesOnePixelInSixteen) {
   image.resolution = {3840, 2160};
   image.window = {.first = Point2i<Raster>(-2, 0),
                   .end = Point2i<Raster>(3835, 2160)};
+  image.scene_window = image.window;
   image.pixel_aspect_ratio = 2.0F;
   const product::Image small = LearningImage(image);
   EXPECT_EQ(small.resolution, (std::array<std::int32_t, 2>{960, 540}));
@@ -55,10 +56,27 @@ TEST(LearningImageTest, KeepsAPixelOfATinyImage) {
   product::Image image;
   image.resolution = {3, 1};
   image.window = {.first = Point2i<Raster>(0, 0), .end = Point2i<Raster>(3, 1)};
+  image.scene_window = image.window;
   const product::Image small = LearningImage(image);
   EXPECT_EQ(small.resolution, (std::array<std::int32_t, 2>{1, 1}));
   EXPECT_EQ(small.window.width(), 1);
   EXPECT_EQ(small.window.height(), 1);
+}
+
+// The small image of a cropped image is that of the data window that the
+// scene gives, so a crop learns the field of the full render. The crop of
+// 16 × 16 pixels alone would give one small pixel.
+TEST(LearningImageTest, TracesTheScenesWindowAndNotTheCrop) {
+  product::Image image;
+  image.resolution = {256, 128};
+  image.window = {.first = Point2i<Raster>(32, 16),
+                  .end = Point2i<Raster>(48, 32)};
+  image.scene_window = {.first = Point2i<Raster>(0, 0),
+                        .end = Point2i<Raster>(256, 128)};
+  const product::Image small = LearningImage(image);
+  EXPECT_EQ(small.window.first, Point2i<Raster>(0, 0));
+  EXPECT_EQ(small.window.end, Point2i<Raster>(64, 32));
+  EXPECT_EQ(small.scene_window, small.window);
 }
 
 // The passes of round 0 are 2^24 to 2^24 + 3, and those of round 1 follow.

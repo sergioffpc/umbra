@@ -88,12 +88,14 @@
 #include <string_view>
 #include <vector>
 
+#include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -122,6 +124,10 @@ struct LoadOptions {
   // RenderSettings prim.
   contract::product::ImageTileOrder image_tile_order =
       contract::product::ImageTileOrder::kHilbert;
+  // The rectangle of the image that the run renders, if it has one
+  // (include/umbra/contract/product/crop.h). The render node gets it from the
+  // coordinator node with the run, beside the image tile order.
+  std::optional<contract::product::Crop> crop = std::nullopt;
 };
 
 // The time codes a stage's animation spans, both included.
@@ -450,6 +456,20 @@ FindRenderSettings(std::string_view path, std::string_view name);
 // renderSettingsPrimPath names no prim.
 [[nodiscard]] std::expected<RenderPlan, base::core::Error> ReadRenderPlan(
     std::string_view path, std::string_view settings_path);
+
+// The RenderSettings prim at `settings_path` of the USD file at `path`, read
+// at each of `time_codes` in order, as the coordinator node reads it
+// (include/umbra/base/bridge/usd/render_settings.h). As ReadRenderPlan does,
+// it loads only the payloads that hold the settings, their products and their
+// vars. So `umbra render --dry-run` checks a crop before anything slow.
+//
+// Fails as ReadRenderPlan does, and as base::bridge::usd::ReadRenderSettings
+// does.
+[[nodiscard]] std::expected<std::vector<base::bridge::usd::SettingsPrim>,
+                            base::core::Error>
+ReadPlannedSettings(
+    std::string_view path, std::string_view settings_path,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes);
 
 // Opens a session on the USD file at `path`. Opening is the render's first
 // phase, "Loading stage". The phase counts the layers, and its line ends

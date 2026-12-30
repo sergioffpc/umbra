@@ -74,6 +74,10 @@
 // A pixel keeps its coordinates whatever the window. Memory holds the pixels of
 // the data window alone (include/umbra/contract/film/film_layout.h).
 //
+// A run may also narrow the data window for itself alone, with `umbra render
+// --crop`. Each product then renders the part of its data window that the crop
+// covers too (include/umbra/contract/product/crop.h).
+//
 // Conforming the aperture. The aperture is the size of the camera's film, such
 // as 36 × 24 mm (include/umbra/render/backend/camera/camera_model.h). The scene
 // gives it on the camera, and the resolution on the render settings, so the two
@@ -266,6 +270,10 @@ struct Image {
   // The pixels the product renders: its data window, which may overscan
   // the resolution.
   PixelWindow window;
+  // The pixels of the data window that the scene gives, before the crop of
+  // the run (include/umbra/contract/product/crop.h). It is `window` when the
+  // run has no crop. The learning phase of path guiding traces it.
+  PixelWindow scene_window{};
   // r, the width of a pixel over its height, before the aperture is
   // conformed. It is 1 for square pixels. It is 2 for anamorphic footage
   // squeezed by 2: the lens halved the width of the picture on the film, so

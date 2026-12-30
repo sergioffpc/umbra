@@ -42,7 +42,8 @@ denoise`.
 Public headers (`include/umbra/coordinator/directory/`):
 
 - `run_directory.h` owns the run directory.
-  - `RunDirectory` gives the run directory's path. `SettingsDirectory` gives
+  - `RunDirectory` gives the run directory's path, with the suffix of a crop
+    (`1-24.crop-256x256+812+440`) when the run has one. `SettingsDirectory` gives
     its parent, which holds every run of one scene and settings, and their
     movies.
   - `FramesName` names the frames (`1-24`, `1-24x2`), and `ParseFramesName`

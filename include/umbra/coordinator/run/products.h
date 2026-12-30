@@ -36,8 +36,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
+#include "umbra/contract/product/settings_products.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -53,20 +55,34 @@ struct ProductPlace {
   // The frame's time code, which expands the frame tokens in the file names.
   // None means the default time.
   std::optional<base::quantity::TimeCode> time_code;
+  // The rectangle of the image that the run renders, if it has one
+  // (include/umbra/contract/product/crop.h).
+  std::optional<contract::product::Crop> crop = std::nullopt;
 };
 
 // The products of `settings`, at the frame and in the directory that `place`
-// gives. Each file name is taken from that directory. Each file is prepared for
-// writing, so that a file that cannot be written is found before anything
-// renders.
+// gives, with the windows that its crop leaves them. Each file name is taken
+// from that directory. Each file is prepared for writing, so that a file that
+// cannot be written is found before anything renders. A product that the crop
+// leaves without a pixel is named in outside_crop, and its file is not
+// prepared.
 //
 // Fails as contract::product::ProductsOf does. Fails with kInvalidArgument when
 // a file leads out of the directory (contract::product::CheckInRunDirectory) or
 // is not .exr, and with kUnavailable when a file cannot be written.
-[[nodiscard]] std::expected<std::vector<contract::product::RenderProduct>,
+[[nodiscard]] std::expected<contract::product::SettingsProducts,
                             base::core::Error>
 ProductsOf(const base::bridge::usd::SettingsPrim& settings,
            const ProductPlace& place);
+
+// Checks that `crop` leaves a pixel to some product of `settings`, read at
+// `time_code`, as a run with that crop needs. `scene` is the scene's file,
+// which names the implicit product. It prepares no file, so that `umbra render
+// --dry-run` can check a crop. Fails as contract::product::ProductsOf does.
+[[nodiscard]] std::expected<void, base::core::Error> CheckCrop(
+    const base::bridge::usd::SettingsPrim& settings, std::string_view scene,
+    std::optional<base::quantity::TimeCode> time_code,
+    const contract::product::Crop& crop);
 
 // Whether the frame of `settings` is guided, as their umbra:pathGuiding says.
 // Fails as contract::product::PathGuidingOf does.

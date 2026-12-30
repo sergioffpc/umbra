@@ -37,6 +37,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
@@ -126,20 +127,46 @@ TEST(FramesNameTest, TakesOnlyTheNameItWouldGive) {
 TEST(RunDirectoryTest, IsTheRootTheSceneTheSettingsAndTheFrames) {
   EXPECT_EQ(SettingsDirectory("output", "shots/shot010.usda", "final"),
             std::filesystem::path("output/shot010/final"));
+  EXPECT_EQ(RunDirectory("output", "shots/shot010.usda", "final",
+                         RunFrames{.first = base::quantity::TimeCode(1),
+                                   .last = base::quantity::TimeCode(24),
+                                   .step = base::quantity::TimeCodeInterval(1)},
+                         std::nullopt),
+            std::filesystem::path("output/shot010/final/1-24"));
+  EXPECT_EQ(RunDirectory("/mnt/renders", "/shots/shot010.usdz", "default",
+                         RunFrames{.first = base::quantity::TimeCode(1),
+                                   .last = base::quantity::TimeCode(240),
+                                   .step = base::quantity::TimeCodeInterval(2)},
+                         std::nullopt),
+            std::filesystem::path("/mnt/renders/shot010/default/1-240x2"));
   EXPECT_EQ(
-      RunDirectory("output", "shots/shot010.usda", "final",
-                   RunFrames{.first = base::quantity::TimeCode(1),
-                             .last = base::quantity::TimeCode(24),
-                             .step = base::quantity::TimeCodeInterval(1)}),
-      std::filesystem::path("output/shot010/final/1-24"));
+      RunDirectory("output", "still.usda", "final", std::nullopt, std::nullopt),
+      std::filesystem::path("output/still/final/default"));
+}
+
+// A run with a crop has a directory of its own: the frames' name, then .crop-
+// and the crop as --crop gives it. A negative offset keeps its sign.
+TEST(RunDirectoryTest, ACropEndsTheNameOfItsOwnDirectory) {
   EXPECT_EQ(
-      RunDirectory("/mnt/renders", "/shots/shot010.usdz", "default",
-                   RunFrames{.first = base::quantity::TimeCode(1),
-                             .last = base::quantity::TimeCode(240),
-                             .step = base::quantity::TimeCodeInterval(2)}),
-      std::filesystem::path("/mnt/renders/shot010/default/1-240x2"));
-  EXPECT_EQ(RunDirectory("output", "still.usda", "final", std::nullopt),
-            std::filesystem::path("output/still/final/default"));
+      RunDirectory(
+          "output", "shots/shot010.usda", "final",
+          RunFrames{.first = base::quantity::TimeCode(1),
+                    .last = base::quantity::TimeCode(24),
+                    .step = base::quantity::TimeCodeInterval(1)},
+          contract::product::Crop{.size = {256, 256}, .offset = {812, 440}}),
+      std::filesystem::path("output/shot010/final/1-24.crop-256x256+812+440"));
+  EXPECT_EQ(
+      RunDirectory(
+          "output", "still.usda", "final", std::nullopt,
+          contract::product::Crop{.size = {37, 21}, .offset = {-13, 7}}),
+      std::filesystem::path("output/still/final/default.crop-37x21-13+7"));
+}
+
+// The directory of a crop is no run of frames, so the runs of a settings'
+// directory, which umbra encode and umbra stats read, leave it out.
+TEST(RunDirectoryTest, TheRunsOfASettingsDirectoryLeaveOutACrop) {
+  EXPECT_EQ(ParseFramesName("1-24.crop-256x256+812+440"), std::nullopt);
+  EXPECT_EQ(ParseFramesName("default.crop-37x21-13+7"), std::nullopt);
 }
 
 // A missing or an empty directory renders from the start, and classifying

@@ -104,6 +104,13 @@ class ProductConverter {
   [[nodiscard]] std::expected<void, base::core::Error> SeeThrough(
       delegate::RenderProduct& product, const pxr::SdfPath& camera_path,
       std::string_view owner);
+  // Gives each of `products`, those of `settings` that the crop leaves, its
+  // camera as SeeThrough does. A crop may leave out some products, so each
+  // finds its prim by its path. The products keep the prims' order. Fails as
+  // SeeThrough does.
+  [[nodiscard]] std::expected<void, base::core::Error> SeeThroughEach(
+      std::vector<delegate::RenderProduct>& products,
+      const delegate::RenderSettingsPrim& settings);
 
   // The settings' path, the scene's file and the frame, for file names and
   // messages.

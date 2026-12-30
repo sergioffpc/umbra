@@ -69,6 +69,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
@@ -94,6 +95,9 @@ struct CommitInputs {
   // (include/umbra/contract/product/image_tiles.h).
   contract::product::ImageTileOrder image_tile_order =
       contract::product::ImageTileOrder::kHilbert;
+  // The rectangle of the image that the run renders, if it has one
+  // (include/umbra/contract/product/crop.h).
+  std::optional<contract::product::Crop> crop = std::nullopt;
 };
 
 // Builds the change set of what changed in the synced prims since the

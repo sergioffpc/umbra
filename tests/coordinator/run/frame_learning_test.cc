@@ -752,6 +752,7 @@ std::unique_ptr<ProductFrameState> ProductOf(std::string camera,
   auto state = std::make_unique<ProductFrameState>();
   state->product.camera_prim = std::move(camera);
   state->product.window = {.first = {0, 0}, .end = {width, height}};
+  state->product.scene_window = state->product.window;
   return state;
 }
 
