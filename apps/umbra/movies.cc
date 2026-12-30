@@ -3,13 +3,16 @@
 //
 // How the movies of a scene's runs are planned. See apps/umbra/movies.h.
 //
+// NameMovies:
 // 1. Read the products with a frame token from the render plan, and what each
 //    of their layers holds.
-// 2. Find the frames of each product in the run directories.
-// 3. Name the movie after the scene and the product's file. Two products with
+// 2. Name the movie after the scene and the product's file. Two products with
 //    the same movie are refused.
-// 4. Once every movie is planned, check that none exists. The error names all
-//    that do, so that the user deletes them at once.
+// 3. Once every movie is named, check that none exists, unless --overwrite is
+//    given. The error names all that do.
+//
+// FindMovieFrames then finds the frames of each product in the run
+// directories.
 
 #include "movies.h"
 
@@ -39,7 +42,7 @@ using ::umbra::base::core::ErrorCode;
 using ::umbra::coordinator::directory::FoundRun;
 using ::umbra::coordinator::directory::FramedProduct;
 
-// A product with a frame token, as PlanMovies sees it.
+// A product with a frame token, as NameMovies sees it.
 struct Product {
   // The product, as its frames are searched for.
   FramedProduct framed;
@@ -112,38 +115,34 @@ std::optional<std::string> StemOf(const FramedProduct& product,
       coordinator::directory::WithoutFrameTokens(file_name), product.name);
 }
 
-// Plans the movie of `product` in `settings`, beside the directories of `runs`
-// that hold its frames. `naming` gives its name. Fails as
-// coordinator::directory::FindProductFrames does.
-std::expected<PlannedMovie, Error> PlanMovie(
-    const Product& product, const std::filesystem::path& settings,
-    std::span<const FoundRun> runs, const movie::MovieNaming& naming) {
-  auto frames =
-      coordinator::directory::FindProductFrames(product.framed, settings, runs);
-  if (!frames.has_value()) {
-    return std::unexpected(frames.error());
-  }
-  // With the settings' directory in a run's place, the directory of the
-  // product's frames is where its movie goes.
+// Names the movie of `product` of the scene named `scene`, in `settings`. With
+// the settings' directory in a run's place, the directory of the product's
+// frames is where its movie goes.
+NamedMovie NameMovie(const Product& product, std::string_view scene,
+                     const std::filesystem::path& settings) {
   const coordinator::directory::FrameFiles beside =
       coordinator::directory::FrameFilesOf(product.framed.pattern, settings);
-  return PlannedMovie{
-      .product = product.framed.name,
-      .file = beside.directory /
-              movie::MovieName(naming, StemOf(product.framed, beside.pattern)),
-      .frames = std::move(frames->frames),
-      .directories = std::move(frames->directories),
-      .layer = product.layer,
-      .unfinished = frames->unfinished,
+  return NamedMovie{
+      .product = product.framed,
+      .movie =
+          {
+              .product = product.framed.name,
+              .file = beside.directory /
+                      movie::MovieName(scene,
+                                       StemOf(product.framed, beside.pattern)),
+              .frames = {},
+              .directories = {},
+              .layer = product.layer,
+              .unfinished = {},
+          },
   };
 }
 
 }  // namespace
 
-std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
+std::expected<std::vector<NamedMovie>, Error> NameMovies(
     const render::frontend::session::RenderPlan& plan, std::string_view scene,
-    const std::filesystem::path& settings, std::span<const FoundRun> runs,
-    std::string_view timestamp) {
+    const std::filesystem::path& settings, ExistingMovies existing) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);
   if (products.empty()) {
     return std::unexpected(
@@ -152,24 +151,43 @@ std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
                           "token, so there is no movie to make",
                           plan.settings)));
   }
-  const movie::MovieNaming naming{
-      .scene = std::filesystem::path(scene).stem().string(),
-      .timestamp = std::string(timestamp),
-  };
+  const std::string name = std::filesystem::path(scene).stem().string();
+  std::vector<NamedMovie> named;
   std::vector<PlannedMovie> movies;
   for (const Product& product : products) {
-    auto movie = PlanMovie(product, settings, runs, naming);
-    if (!movie.has_value()) {
-      return std::unexpected(movie.error());
-    }
-    if (auto checked = movie::CheckMovieFile(*movie, movies);
+    NamedMovie movie = NameMovie(product, name, settings);
+    if (auto checked = movie::CheckMovieFile(movie.movie, movies);
         !checked.has_value()) {
       return std::unexpected(checked.error());
     }
-    movies.push_back(std::move(*movie));
+    movies.push_back(movie.movie);
+    named.push_back(std::move(movie));
   }
-  if (auto checked = movie::CheckNoMovieExists(movies); !checked.has_value()) {
-    return std::unexpected(checked.error());
+  if (existing == ExistingMovies::kRefused) {
+    if (auto checked = movie::CheckNoMovieExists(movies);
+        !checked.has_value()) {
+      return std::unexpected(checked.error());
+    }
+  }
+  return named;
+}
+
+std::expected<std::vector<PlannedMovie>, Error> FindMovieFrames(
+    std::span<const NamedMovie> named, const std::filesystem::path& settings,
+    std::span<const FoundRun> runs) {
+  std::vector<PlannedMovie> movies;
+  movies.reserve(named.size());
+  for (const NamedMovie& movie : named) {
+    auto frames = coordinator::directory::FindProductFrames(movie.product,
+                                                            settings, runs);
+    if (!frames.has_value()) {
+      return std::unexpected(frames.error());
+    }
+    PlannedMovie planned = movie.movie;
+    planned.frames = std::move(frames->frames);
+    planned.directories = std::move(frames->directories);
+    planned.unfinished = frames->unfinished;
+    movies.push_back(std::move(planned));
   }
   return movies;
 }

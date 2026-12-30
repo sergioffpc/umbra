@@ -128,7 +128,9 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -221,7 +223,12 @@ struct Encoded {
 //
 // Encode writes the movie under its name with .tmp appended. Once the movie is
 // complete, Encode renames it to `file`, in place of any file there. So `file`
-// is never half a movie. When Encode fails, it removes the temporary file.
+// is never half a movie, and a movie that `file` names stays until the new one
+// is complete. When Encode fails, it removes the temporary file.
+//
+// Encode looks at `stop` before each frame of either pass. Once a stop is
+// requested, it reads no more frames, removes the temporary file, leaves any
+// file that `file` names as it is, and gives none.
 //
 // Fails with:
 // - kNotFound when the OpenColorIO config lacks kDisplay or kView, or when a
@@ -229,8 +236,9 @@ struct Encoded {
 // - kInvalidArgument when the layer lacks one of the channels R, G and B, or
 //   when OpenColorIO cannot convert the frames;
 // - kUnavailable when a frame cannot be read or the movie cannot be written.
-[[nodiscard]] std::expected<Encoded, base::core::Error> Encode(
-    const Sequence& sequence, std::string_view file);
+[[nodiscard]] std::expected<std::optional<Encoded>, base::core::Error> Encode(
+    const Sequence& sequence, std::string_view file,
+    const std::stop_token& stop = {});
 
 }  // namespace umbra::movie
 

@@ -673,9 +673,9 @@ the right colors without being told.
 
 ```sh
 umbra render shot010.usda --frames=1..240 --to-pass=64    # every frame, up to pass 64
-umbra encode shot010.usda                                 # shot010-beauty-20261227154210.mp4
+umbra encode shot010.usda                                 # shot010-beauty.mp4, with noise
 umbra render shot010.usda --frames=1..240                 # the rest of every frame
-umbra encode shot010.usda                                 # shot010-beauty.mp4
+umbra encode shot010.usda --overwrite                     # shot010-beauty.mp4, final
 ```
 
 umbra renders a frame in passes. A pass takes one sample of every pixel, and a
@@ -804,22 +804,36 @@ beside the run directories. A product without a frame token holds one image,
 which makes no movie. umbra leaves it out with a warning.
 
 The movie has the name of the scene, and then the product's file name without
-its frame token and extension. When a frame is not finished, the date and time
-of the encode follow, as year, month, day, hour, minute and second:
+its frame token and extension. The name is the same whether the frames are
+finished or not:
 
-| | Every frame is finished | A frame is not finished |
-| --- | --- | --- |
-| `beauty.$F4.exr` of `shot010.usda` | `shot010-beauty.mp4` | `shot010-beauty-20261227154210.mp4` |
-| settings of `shot010.usda` without products | `shot010.mp4` | `shot010-20261227154210.mp4` |
+| Product | Movie |
+| --- | --- |
+| `beauty.$F4.exr` of `shot010.usda` | `shot010-beauty.mp4` |
+| settings of `shot010.usda` without products | `shot010.mp4` |
 
 A frame is not finished when its run directory holds its checkpoint. Its image
 may be there all the same, with more noise than the final one: `--to-pass` and
 a suspend write it (see
 [Reviewing a sequence before it is
 finished](#reviewing-a-sequence-before-it-is-finished)). `umbra encode` then
-makes the movie, and warns of how many frames are not finished. The time in the
-name keeps the movies of several reviews side by side, and none takes the name
-of the final one.
+makes the movie, and warns of how many frames are not finished:
+
+```text
+warning: encode: 240 frames are not finished, and the movie shows the noise they still have
+```
+
+**A movie that exists.** `umbra encode` replaces nothing without
+`--overwrite`. A movie that exists is a usage error, found before anything is
+encoded, and the error names each movie there:
+
+```text
+error: encode: 'output/shot010/final/shot010-beauty.mp4' exists already; give --overwrite to replace it
+```
+
+With `--overwrite`, the new movie replaces the old one once it is complete.
+Until then the old movie stays, so a failed or stopped encode leaves it as it
+was.
 
 `umbra encode` fails with a usage error (exit status 2) before it encodes
 anything, when:
@@ -847,8 +861,8 @@ anything, when:
 - the frames lack the layer to show (see below), or the product has neither
   a denoised nor a color var and there is no `--layer`;
 - the layer to show lacks one of the channels R, G and B, as `depth` does;
-- a movie it would write exists. umbra never replaces one. The error names
-  each movie there and says to remove it to encode it again.
+- a movie it would write exists, without `--overwrite`. The error names each
+  movie there and says to give `--overwrite`.
 
 The name of a run directory gives its frames. The directory `1-24/` has the
 frames 1 to 24, and `1-24x2/` has 1, 3, 5 and so on, up to 23. A run that
@@ -926,10 +940,62 @@ figures](#reading-a-runs-figures)).
 Each `umbra encode` writes the whole file, with the movies it wrote, and nothing
 of the file before it. So after an encode of one movie, the file holds that
 movie alone. When a movie fails, the file holds the movies before it, and the
-command ends with the movie's error (exit status 1). A command refused before
-it encodes anything, with exit status 2, leaves the file as it was. The file is
+command ends with the movie's error (exit status 1). When SIGTERM stops a
+movie, the file holds the movies before it too (exit status 75, see [Stopping
+an encode](#stopping-an-encode)). A command refused before it encodes
+anything, with exit status 2, and a dry run, leave the file as it was. The file is
 written under another name first, and renamed when it is whole, so it is
 never half a file. Of two encodes at once, the file of the last to end stays.
+
+### Checking an encode without encoding
+
+```sh
+umbra encode shot010.usda --dry-run    # one line of JSON, and exit status 0 or 2
+```
+
+A render farm wants to know that an encode can run before it queues it,
+perhaps before the frames are rendered. `umbra encode --dry-run` makes every
+check that needs no frame. It opens the stage and its render settings without
+their payloads, and checks the products, their frame tokens, the names of
+their movies, and that no movie exists, unless `--overwrite` is given. It reads
+no run directory and no frame, and writes nothing.
+
+It exits with 0 when the checks pass, and prints one line of JSON on stdout, as
+`umbra render --dry-run` does. Here it is broken to fit:
+
+```json
+{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807",
+ "scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final",
+ "movies":["/mnt/renders/shot010/final/shot010-beauty.mp4"]}
+```
+
+- `version` and `commit` are umbra's build, with the commit in full.
+- `scene` is the scene file's name without its extension, and `settings` the
+  name of the RenderSettings prim.
+- `directory` is the settings' directory, and `movies` holds the file of each
+  movie, both as absolute paths.
+
+It exits with 2, and the message of the command, when a check fails, also when
+the scene cannot be read. It exits with 1 when its libraries fail to
+initialize.
+
+### Stopping an encode
+
+An encode takes long, and a render farm may stop it with SIGTERM:
+
+| Exit status | When |
+| --- | --- |
+| 0 | every movie was written |
+| 75 | it received SIGTERM |
+| 1 | a failure midway |
+| 2 | a usage error, found before anything is encoded |
+
+On SIGTERM, `umbra encode` stops the movie that it is encoding before its next
+frame, and removes its temporary file. The movies that are complete stay, and
+it exits with 75. `stats.encode.json` holds the figures of the movies that are
+complete, as after a failure midway. The same command with `--overwrite`
+encodes every movie again. A second SIGTERM, or SIGINT, ends umbra at once. Its temporary file may
+then be left, but no movie is ever half written.
 
 ### Reading a movie
 
@@ -1649,6 +1715,10 @@ long a job may run, and ends it with SIGTERM.
 
 - **Each frame's figures** are in `stats.<frame>.json` in the run
   directory (see [Reporting a render's figures](diagnostics.md#reporting-a-renders-figures)).
+- **`umbra encode` runs as a job too.** Its name for each movie never
+  changes, `--dry-run` checks it before it is queued, and SIGTERM stops it
+  with 75. A job that goes on gives `--overwrite`, and encodes every movie
+  again (see [Stopping an encode](#stopping-an-encode)).
 
 penumbra, umbra's own render farm manager, runs umbra this way (see
 [its manual](../penumbra/README.md)). Without a scheduler, the command
@@ -2073,7 +2143,7 @@ of the earlier frames say.
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: umbra cannot do what the command asks, and trying again fails the same way. The list below gives the cases. |
 | 3 | A run with `--to-pass` whose frames all reached the pass, and some have passes left. The same command without `--to-pass` renders the rest (see [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)). |
-| 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. |
+| 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. Or an encode stopped by SIGTERM, whose complete movies stay (see [Stopping an encode](#stopping-an-encode)). |
 | 130 | A run cancelled by SIGINT, confirmed by a second SIGINT within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](diagnostics.md#when-umbra-crashes)). As 131, umbra was ended by SIGQUIT (Ctrl-\\), after it wrote what its threads were doing (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). |
 
@@ -2096,4 +2166,5 @@ These are usage errors:
 - `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see
   [The environment umbra needs](#the-environment-umbra-needs));
 - anything that `--dry-run` finds wrong (see
-  [Checking a render without rendering it](#checking-a-render-without-rendering-it)).
+  [Checking a render without rendering it](#checking-a-render-without-rendering-it)
+  and [Checking an encode without encoding](#checking-an-encode-without-encoding)).

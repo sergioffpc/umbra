@@ -6,12 +6,12 @@
 // right when:
 // - a movie is named after its scene and its product's file, without the
 //   separators that the frame token leaves at the ends;
-// - the implicit product's movie has the scene's name alone, and a timestamp
-//   ends any name that has one;
+// - the implicit product's movie has the scene's name alone, and no name holds
+//   the time of the encode;
 // - a movie shows the denoised color before the color, whatever the order and
 //   the names of the layers;
 // - two products that would make the same movie are refused, and so is a
-//   movie that exists already. umbra replaces no movie.
+//   movie that exists already. The refusal says to give --overwrite.
 
 #include "umbra/movie/movie_plan.h"
 
@@ -83,16 +83,11 @@ TEST(MoviePlanTest, AProductStemFallsBackToTheProductsPath) {
   EXPECT_EQ(ProductStem("._", "/Render/Products/depth"), "depth");
 }
 
-// The name is the scene, the product and the timestamp, joined by `-`. The
-// implicit product has no part of its own, and finished frames no timestamp.
+// The name is the scene and the product, joined by `-`. The implicit product
+// has no part of its own.
 TEST(MoviePlanTest, NamesAMovieAfterItsSceneAndItsProduct) {
-  const MovieNaming final_movie{.scene = "shot010", .timestamp = {}};
-  const MovieNaming review{.scene = "shot010", .timestamp = "20261227154210"};
-
-  EXPECT_EQ(MovieName(final_movie, "beauty"), "shot010-beauty.mp4");
-  EXPECT_EQ(MovieName(final_movie, std::nullopt), "shot010.mp4");
-  EXPECT_EQ(MovieName(review, "beauty"), "shot010-beauty-20261227154210.mp4");
-  EXPECT_EQ(MovieName(review, std::nullopt), "shot010-20261227154210.mp4");
+  EXPECT_EQ(MovieName("shot010", "beauty"), "shot010-beauty.mp4");
+  EXPECT_EQ(MovieName("shot010", std::nullopt), "shot010.mp4");
 }
 
 // What a layer holds decides, and not its name or its place: the denoised
@@ -149,20 +144,21 @@ TEST(MoviePlanTest, RefusesTwoProductsWithOneMovie) {
 }
 
 // The advice names one movie as "it", and several as "them".
-TEST(MoviePlanTest, SaysToRemoveTheMoviesToEncodeAgain) {
+TEST(MoviePlanTest, SaysToGiveOverwriteToEncodeAgain) {
   const std::array<std::filesystem::path, 1> one = {"final/beauty.mp4"};
   const std::array<std::filesystem::path, 2> two = {"final/beauty.mp4",
                                                     "final/albedo.mp4"};
 
-  EXPECT_EQ(RemoveToEncodeAgain(one),
-            "remove 'final/beauty.mp4' to encode it again");
-  EXPECT_EQ(RemoveToEncodeAgain(two),
-            "remove 'final/beauty.mp4', 'final/albedo.mp4' to encode them "
-            "again");
+  EXPECT_EQ(OverwriteToEncodeAgain(one),
+            "'final/beauty.mp4' exists already; give --overwrite to replace "
+            "it");
+  EXPECT_EQ(OverwriteToEncodeAgain(two),
+            "'final/beauty.mp4', 'final/albedo.mp4' exist already; give "
+            "--overwrite to replace them");
 }
 
-// Of three movies, two exist. The error names both, so that the user removes
-// them at once, and leaves out the third. Nothing is deleted.
+// Of three movies, two exist. The error names both, and leaves out the third.
+// Nothing is deleted.
 TEST(MoviePlanTest, RefusesEveryMovieThatExists) {
   const std::filesystem::path directory = EmptyDirectory("umbra_movie_plan");
   const std::vector<PlannedMovie> movies = {
@@ -182,9 +178,9 @@ TEST(MoviePlanTest, RefusesEveryMovieThatExists) {
   ASSERT_FALSE(checked.has_value());
   EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_EQ(checked.error().message(),
-            "encode: umbra never replaces a movie; remove '" +
-                movies.at(0).file.string() + "', '" +
-                movies.at(2).file.string() + "' to encode them again");
+            "encode: '" + movies.at(0).file.string() + "', '" +
+                movies.at(2).file.string() +
+                "' exist already; give --overwrite to replace them");
   EXPECT_TRUE(std::filesystem::exists(movies.at(0).file));
   std::filesystem::remove_all(directory);
 }

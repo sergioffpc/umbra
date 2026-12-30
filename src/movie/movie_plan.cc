@@ -49,14 +49,11 @@ std::string ProductStem(std::string_view file_name, std::string_view product) {
   return stem;
 }
 
-std::string MovieName(const MovieNaming& naming,
+std::string MovieName(std::string_view scene,
                       const std::optional<std::string>& product) {
-  std::string name = naming.scene;
+  std::string name(scene);
   if (product.has_value()) {
     name += "-" + *product;
-  }
-  if (!naming.timestamp.empty()) {
-    name += "-" + naming.timestamp;
   }
   return name + ".mp4";
 }
@@ -85,13 +82,15 @@ std::expected<void, Error> CheckMovieFile(
   return {};
 }
 
-std::string RemoveToEncodeAgain(std::span<const std::filesystem::path> movies) {
+std::string OverwriteToEncodeAgain(
+    std::span<const std::filesystem::path> movies) {
   std::string named;
   for (const std::filesystem::path& movie : movies) {
     named += std::format("{}'{}'", named.empty() ? "" : ", ", movie.string());
   }
-  return std::format("remove {} to encode {} again", named,
-                     movies.size() == 1 ? "it" : "them");
+  const bool is_one = movies.size() == 1;
+  return std::format("{} {} already; give --overwrite to replace {}", named,
+                     is_one ? "exists" : "exist", is_one ? "it" : "them");
 }
 
 std::expected<void, Error> CheckNoMovieExists(
@@ -115,8 +114,7 @@ std::expected<void, Error> CheckNoMovieExists(
   }
   return std::unexpected(
       Error(ErrorCode::kInvalidArgument,
-            std::format("encode: umbra never replaces a movie; {}",
-                        RemoveToEncodeAgain(existing))));
+            std::format("encode: {}", OverwriteToEncodeAgain(existing))));
 }
 
 }  // namespace umbra::movie

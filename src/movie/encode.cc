@@ -30,6 +30,10 @@
 // 3. Encode. Open the movie with the levels of step 2. Read, place and convert
 //    each frame again. Turn it into Y′CbCr 4:2:0, and append it to the movie.
 // 4. Finish the movie, which gives it its name in place of the temporary one.
+//
+// Before each frame of either pass, Encode looks at its stop token. Once a stop
+// is requested, it reads no more frames. In the second pass, it destroys the
+// movie unfinished, which removes the temporary file.
 
 #include "umbra/movie/encode.h"
 
@@ -46,6 +50,7 @@
 #include <numeric>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -584,17 +589,31 @@ std::size_t PixelCount(const Sequence& sequence) {
          static_cast<std::size_t>(sequence.size.at(1));
 }
 
-// The first pass: measures how bright the pictures of `sequence` are. `pixels`
-// has the size of one picture, and holds each in turn. The progress shows the
-// phase "Measuring <file>". Measure adds the time it took to `time`.
-std::expected<base::bridge::ffmpeg::ContentLightLevel, Error> Measure(
-    const Sequence& sequence, std::string_view file, Pixels& pixels,
-    std::chrono::duration<double>& time) {
+// What the two passes of Encode share.
+struct Passes {
+  // One picture, which holds each frame in turn.
+  Pixels pixels;
+  // The time that the passes took so far.
+  std::chrono::duration<double> time{};
+  // The token that asks the passes to stop.
+  std::stop_token stop;
+};
+
+// The first pass: measures how bright the pictures of `sequence` are. The
+// progress shows the phase "Measuring <file>". Measure adds the time it took to
+// the time of `passes`. It gives none once the stop token of `passes` asks it
+// to stop.
+std::expected<std::optional<base::bridge::ffmpeg::ContentLightLevel>, Error>
+Measure(const Sequence& sequence, std::string_view file, Passes& passes) {
+  Pixels& pixels = passes.pixels;
   base::diagnostic::ProgressPhase phase(std::format("Measuring {}", file),
                                         "frames", sequence.files.size(),
                                         base::diagnostic::ProgressRate::kShown);
   LightLevels levels;
   for (const std::string& frame : sequence.files) {
+    if (passes.stop.stop_requested()) {
+      return std::nullopt;
+    }
     if (auto loaded = LoadPicture(sequence, frame, pixels);
         !loaded.has_value()) {
       return std::unexpected(loaded.error());
@@ -602,7 +621,7 @@ std::expected<base::bridge::ffmpeg::ContentLightLevel, Error> Measure(
     levels.Add(pixels);
     phase.Add(1);
   }
-  time += phase.Finish();
+  passes.time += phase.Finish();
   return levels.Measured();
 }
 
@@ -636,14 +655,16 @@ base::bridge::ffmpeg::MovieSpec MovieSpecOf(
 }
 
 // The second pass: encodes the pictures of `sequence` into the movie `file`,
-// which carries the light levels `light_level`. `pixels` has the size of one
-// picture, and holds each in turn. The progress shows the phase "Encoding
-// <file>". EncodePictures adds the time it took to `time`. When it fails, the
-// movie is destroyed unfinished, which removes its temporary file.
-std::expected<base::bridge::ffmpeg::MovieWritten, Error> EncodePictures(
-    const Sequence& sequence, std::string_view file,
-    base::bridge::ffmpeg::ContentLightLevel light_level, Pixels& pixels,
-    std::chrono::duration<double>& time) {
+// which carries the light levels `light_level`. The progress shows the phase
+// "Encoding <file>". EncodePictures adds the time it took to the time of
+// `passes`. When it fails, or gives none once the stop token of `passes` asks
+// it to stop, the movie is destroyed unfinished, which removes its temporary
+// file.
+std::expected<std::optional<base::bridge::ffmpeg::MovieWritten>, Error>
+EncodePictures(const Sequence& sequence, std::string_view file,
+               base::bridge::ffmpeg::ContentLightLevel light_level,
+               Passes& passes) {
+  Pixels& pixels = passes.pixels;
   auto movie = base::bridge::ffmpeg::Movie::Open(
       MovieSpecOf(sequence, file, light_level));
   if (!movie.has_value()) {
@@ -654,6 +675,9 @@ std::expected<base::bridge::ffmpeg::MovieWritten, Error> EncodePictures(
                                         base::diagnostic::ProgressRate::kShown);
   YCbCrPicture planes;
   for (const std::string& frame : sequence.files) {
+    if (passes.stop.stop_requested()) {
+      return std::nullopt;
+    }
     if (auto loaded = LoadPicture(sequence, frame, pixels);
         !loaded.has_value()) {
       return std::unexpected(loaded.error());
@@ -668,8 +692,8 @@ std::expected<base::bridge::ffmpeg::MovieWritten, Error> EncodePictures(
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
-  time += phase.Finish({{.value = written->bytes, .noun = ""}});
-  return written;
+  passes.time += phase.Finish({{.value = written->bytes, .noun = ""}});
+  return *written;
 }
 
 // The sequence of `frames`, sorted by time code, that shows `layer`. Fails when
@@ -728,25 +752,36 @@ std::expected<Sequence, Error> ReadSequence(std::span<const std::string> files,
   return SequenceOf(std::move(*frames), std::string(layer));
 }
 
-std::expected<Encoded, Error> Encode(const Sequence& sequence,
-                                     std::string_view file) {
+std::expected<std::optional<Encoded>, Error> Encode(
+    const Sequence& sequence, std::string_view file,
+    const std::stop_token& stop) {
   if (auto checked = base::bridge::ocio::ConvertToDisplay(kDisplay, kView, {});
       !checked.has_value()) {
     return std::unexpected(checked.error());
   }
-  Pixels pixels(PixelCount(sequence));
+  Passes passes{
+      .pixels = Pixels(PixelCount(sequence)),
+      .time = {},
+      .stop = stop,
+  };
   Encoded encoded;
-  auto light_level = Measure(sequence, file, pixels, encoded.time);
+  auto light_level = Measure(sequence, file, passes);
   if (!light_level.has_value()) {
     return std::unexpected(light_level.error());
   }
-  encoded.light_level = *light_level;
-  auto written =
-      EncodePictures(sequence, file, *light_level, pixels, encoded.time);
+  if (!light_level->has_value()) {
+    return std::nullopt;
+  }
+  encoded.light_level = **light_level;
+  auto written = EncodePictures(sequence, file, **light_level, passes);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
-  encoded.written = *written;
+  if (!written->has_value()) {
+    return std::nullopt;
+  }
+  encoded.written = **written;
+  encoded.time = passes.time;
   return encoded;
 }
 
