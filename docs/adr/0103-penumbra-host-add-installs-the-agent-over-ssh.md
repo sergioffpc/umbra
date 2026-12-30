@@ -50,7 +50,7 @@ host left behind took no work, and said so only in its log.
   7. a Quadlet unit, `~/.config/containers/systemd/penumbra-agent.container`,
      runs that tag with the options that `podman run` had. It gives the GPUs'
      CDI device only where `/etc/cdi/nvidia.yaml` exists. Its service starts
-     again after any exit, and at boot;
+     again 10 s after any exit, with no limit on the starts, and at boot;
   8. systemd reloads its units and starts the agent. The command waits until
      the engine lists the host, online and of its version, or fails after
      120 s with the agent's log.
@@ -73,9 +73,11 @@ host left behind took no work, and said so only in its log.
 - **The engine is the one source of the farm's version.** An agent moves to
   whatever version the engine is of, so it moves to an older version only when
   the engine is of it. An agent that cannot reach the engine stays as it is,
-  and fences itself as before. An agent whose pull or tag fails tries again a
-  minute later, and takes no task meanwhile. An agent without `--follow` ends
-  with exit status 1, as before.
+  and fences itself as before. The pull goes on beside the agent's steps, so
+  SIGTERM still ends the agent. An agent whose pull or tag fails tries again a
+  minute later, and takes no task meanwhile. An agent without `--follow`, or
+  one refused for another reason than its version, stops its task, says
+  goodbye, and ends with exit status 1.
 - **An upgraded engine refuses the hosts of the engine before it.** The
   engine records each host's version as it introduces itself. After an
   upgrade, it refuses the heartbeats and the requests for a task of a host

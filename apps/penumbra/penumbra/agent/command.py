@@ -140,6 +140,9 @@ def run(arguments: argparse.Namespace) -> int:
             agent.step()
             stopping.wait(agent.period)
     except agent_module.AgentError as error:
+        # The invocation may run, as when an upgrade of the engine refuses an
+        # agent that has a task.
+        agent.shutdown()
         print(f"penumbra: {error}", file=sys.stderr)
         return 1
     except agent_module.Upgraded as upgraded:

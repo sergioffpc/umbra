@@ -186,10 +186,14 @@ its image, and then:
 
 The engine is the one source of the farm's version, so the agent moves to an
 older version only when the engine is of it. If the engine cannot be reached,
-the agent stays as it is, and fences itself as an agent does. If the pull or
-the tag fails, the agent logs why, and tries again after RECHECK seconds. It
-takes no task meanwhile, since the engine has not welcomed it. An agent
-without ``--follow`` ends with AgentError instead, and someone upgrades it.
+the agent stays as it is, and fences itself as an agent does. The download
+goes on beside the steps, so that SIGTERM ends the agent meanwhile. If the
+pull or the tag fails, the agent logs why, and tries again after RECHECK
+seconds. It asks the engine for its version at most once in RECHECK seconds,
+and takes no task meanwhile, since the engine has not welcomed it. An agent
+without ``--follow`` shuts down and ends with AgentError instead, and someone
+upgrades it. So does any agent that the engine refuses for another reason, as
+for a wrong farm token.
 
 The end. On SIGTERM, the agent shuts down (shutdown): it stops its
 invocation, reports it, and says goodbye. The engine then queues the task
@@ -281,6 +285,14 @@ class Pulling:
     pull: podman_module.Background[None]
 
 
+@dataclasses.dataclass(frozen=True)
+class Upgrading:
+    """The download of the penumbra image that the agent moves to."""
+
+    needs: models.HostNeeds
+    pull: podman_module.Background[None]
+
+
 class Agent:
     """An agent. Its caller runs each step."""
 
@@ -314,6 +326,8 @@ class Agent:
         # When the agent may try again to move to the engine's version, by
         # its clock.
         self._upgrade_from = clock()
+        # The download of the engine's image, while the agent moves to it.
+        self._upgrading: Upgrading | None = None
         # The farm's times and mounts. None while the engine does not know
         # the host: before the introduction, and after the engine answers
         # that it has no such host.
@@ -371,6 +385,11 @@ class Agent:
                 follows no tag.
             Upgraded: The agent moved its tag to the engine's version.
         """
+        if self._upgrading is not None:
+            # The agent has shut down. It reports what it could not before.
+            self._report_exited()
+            self._finish_upgrade()
+            return
         if self._welcome is None:
             self._introduce()
         # First, since every heartbeat carries it, and the reports send some.
@@ -439,7 +458,9 @@ class Agent:
             log.warning("cannot reach the engine: %s", error)
             return
         except engine_module.Refused as error:
-            if self._follow is None:
+            # 409 refuses the agent's version. An engine of another version
+            # may also not understand the introduction, and answer 422.
+            if self._follow is None or error.status not in (409, 422):
                 raise AgentError(error.message) from error
             log.warning("the engine refused the agent: %s", error.message)
             self._follow_engine()
@@ -456,6 +477,7 @@ class Agent:
         """
         if self._clock() < self._upgrade_from:
             return
+        self._upgrade_from = self._clock() + RECHECK
         try:
             needs = self._engine.host_needs()
         except (engine_module.Unreachable, engine_module.Refused) as error:
@@ -471,14 +493,29 @@ class Agent:
         )
         self._grace = needs.grace
         self.shutdown()
+        self._upgrading = Upgrading(needs, self._podman.pull(needs.image))
+        self._finish_upgrade()
+
+    def _finish_upgrade(self) -> None:
+        """Moves the tag once the engine's image has arrived.
+
+        The download goes on beside the steps, as that of a job's image does,
+        so that SIGTERM ends the agent meanwhile.
+
+        Raises:
+            Upgraded: The agent moved its tag to the engine's version.
+        """
+        upgrading = self._upgrading
         try:
-            self._podman.pull(needs.image).wait(None)
-            self._podman.tag(needs.image, self._follow)
+            if not upgrading.pull.wait(PULL_WAIT):
+                return
+            self._podman.tag(upgrading.needs.image, self._follow)
         except podman_module.PodmanError as error:
+            self._upgrading = None
             self._upgrade_from = self._clock() + RECHECK
-            log.warning("cannot move to %s: %s", needs.image, error)
+            log.warning("cannot move to %s: %s", upgrading.needs.image, error)
             return
-        raise Upgraded(needs.version)
+        raise Upgraded(upgrading.needs.version)
 
     def _forget_if_unknown(self, error: engine_module.Refused) -> None:
         """Forgets the welcome if the engine no longer takes the host's calls.

@@ -528,6 +528,15 @@ class HostNeedsTest(fixtures.FarmTestCase):
         self.assertEqual(needs.mounts, ["/mnt/renders", "/mnt/shots"])
         self.assertEqual(needs.grace, 30)
 
+    def test_what_a_host_needs_takes_fields_of_a_later_engine(self):
+        """The answer of an engine of a later version, with a field more, is
+        read, since agents of other versions read it.
+        """
+        answer = self.farm.host_needs().model_dump() | {"later": 1}
+        self.assertEqual(
+            models.HostNeeds.model_validate(answer), self.farm.host_needs()
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

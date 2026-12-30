@@ -943,6 +943,19 @@ class UpgradeTest(AgentTestCase):
         with self.assertRaises(agent_module.Upgraded):
             self.agent.step()
 
+    def test_a_refusal_for_another_reason_ends_the_agent(self):
+        """A refusal that is not of the version ends the agent, as without a
+        tag.
+
+        A wrong farm token, 401, pulls and tags nothing.
+        """
+        self.engine.introduce = unittest.mock.Mock(
+            side_effect=engine_module.Refused(401, "the farm token is wrong")
+        )
+        with self.assertRaises(agent_module.AgentError):
+            self.new_agent(follow=self.TAG).step()
+        self.assertEqual(self.podman.tagged, [])
+
     def test_an_agent_that_follows_no_tag_ends(self):
         """An agent without a tag to follow ends with AgentError.
 

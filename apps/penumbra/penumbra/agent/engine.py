@@ -100,7 +100,10 @@ class Engine:
             response = self._http.get(HOST_NEEDS)
         except httpx.HTTPError as error:
             raise Unreachable(str(error)) from error
-        return models.HostNeeds.model_validate(answer_of(response))
+        try:
+            return models.HostNeeds.model_validate(answer_of(response))
+        except pydantic.ValidationError as error:
+            raise Refused(response.status_code, str(error)) from error
 
     def _call(self, name: str, body: pydantic.BaseModel) -> object:
         """Calls the engine, and returns the JSON of its answer.

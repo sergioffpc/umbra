@@ -89,6 +89,10 @@ SOCKET = "unix:///run/podman/podman.sock"
 # container to end, in seconds.
 STOP_MARGIN = 60
 SYSTEMD_MARGIN = 30
+# How long systemd waits before it starts the agent again, in seconds. With
+# no limit on the starts, an agent that ends at once, as before the network is
+# up, comes back every RESTART seconds.
+RESTART = 10
 # How long the command waits for the engine to list the host, and how often
 # it asks, in seconds.
 WAIT = 120.0
@@ -323,7 +327,7 @@ def check_podman(host: Host) -> Facts:
         f"""command -v podman >/dev/null || {{ echo missing; exit 0; }}
 podman info --format '{{{{.Host.Security.Rootless}}}} {{{{.Version.Version}}}}'
 id -un
-hostname
+uname -n
 if [ -e {CDI_FILE} ]; then echo gpus; else echo cpus; fi
 """,
     )
@@ -527,9 +531,9 @@ def unit(
     - the GPUs' CDI device, on a host with GPUs;
     - the farm token, from the secret.
 
-    systemd starts the agent again after it ends, whatever its exit status,
-    and at boot. A stop gives the agent the grace period, and a margin to
-    report its invocation.
+    systemd starts the agent again RESTART seconds after it ends, whatever
+    its exit status, as often as it ends, and at boot. A stop gives the agent
+    the grace period, and a margin to report its invocation.
 
     Args:
         url: The engine's URL.
@@ -543,6 +547,7 @@ def unit(
         "# penumbra's agent, written by penumbra host add.",
         "[Unit]",
         "Description=penumbra's agent",
+        "StartLimitIntervalSec=0",
         "Wants=network-online.target podman.socket",
         "After=network-online.target podman.socket",
         "",
@@ -564,6 +569,7 @@ def unit(
         "",
         "[Service]",
         "Restart=always",
+        f"RestartSec={RESTART}",
         f"TimeoutStopSec={stop + SYSTEMD_MARGIN}",
         "",
         "[Install]",

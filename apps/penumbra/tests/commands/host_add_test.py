@@ -355,6 +355,7 @@ class UnitTest(HostAddTestCase):
             """# penumbra's agent, written by penumbra host add.
 [Unit]
 Description=penumbra's agent
+StartLimitIntervalSec=0
 Wants=network-online.target podman.socket
 After=network-online.target podman.socket
 
@@ -378,6 +379,7 @@ Exec=agent --engine=http://engine.example:8740\
 
 [Service]
 Restart=always
+RestartSec=10
 TimeoutStopSec=120
 
 [Install]

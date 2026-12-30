@@ -188,8 +188,11 @@ class HostNeeds(Model):
     """What a host needs to join the farm, as ``penumbra host add`` reads it.
 
     An agent whose version the engine refuses reads it too, to run the
-    engine's version.
+    engine's version. So agents of other versions read it, and it takes
+    fields that it does not know, as an engine of a later version may send.
     """
+
+    model_config = pydantic.ConfigDict(extra="ignore")
 
     version: str = pydantic.Field(
         description="The engine's version, which every agent has to have."
