@@ -67,7 +67,7 @@
 //    devices, the time the stage took to open, the time its devices took to
 //    compile when they compiled, and the stage identity, which tells whether
 //    two processes opened the same scene
-//    (include/umbra/contract/provenance/stage_identity.h).
+//    (include/umbra/contract/stage_identity/stage_identity.h).
 // 6. The coordinator node compares that identity with its own. It accepts the
 //    render node when they are equal (kAccepted). Otherwise it refuses the
 //    render node and says what differs (kRefused), and the render node logs a
@@ -255,7 +255,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
@@ -282,10 +282,10 @@ class NodeStage {
   virtual ~NodeStage() = default;
 
   // The stage identity: a digest of each layer the stage used, and of the
-  // color configuration (include/umbra/contract/provenance/stage_identity.h).
-  // The coordinator node compares it with its own. Fails when a layer cannot be
-  // read.
-  [[nodiscard]] virtual std::expected<contract::provenance::StageIdentity,
+  // color configuration
+  // (include/umbra/contract/stage_identity/stage_identity.h). The coordinator
+  // node compares it with its own. Fails when a layer cannot be read.
+  [[nodiscard]] virtual std::expected<contract::stage_identity::StageIdentity,
                                       base::core::Error>
   Identity() const = 0;
 

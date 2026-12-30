@@ -72,7 +72,7 @@
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -276,9 +276,9 @@ class FakeStage final : public NodeStage {
         devices_(devices),
         watch_(&watch) {}
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::provenance::StageIdentity{};
+    return contract::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -1367,11 +1367,11 @@ protocol::RunMessage OneFrameRun() {
 // `finished` says.
 class IdentifiedStage final : public NodeStage {
  public:
-  explicit IdentifiedStage(contract::provenance::StageIdentity identity,
+  explicit IdentifiedStage(contract::stage_identity::StageIdentity identity,
                            std::expected<void, base::core::Error> finished = {})
       : identity_(std::move(identity)), finished_(std::move(finished)) {}
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
     return identity_;
   }
@@ -1389,7 +1389,7 @@ class IdentifiedStage final : public NodeStage {
   }
 
  private:
-  contract::provenance::StageIdentity identity_;
+  contract::stage_identity::StageIdentity identity_;
   std::expected<void, base::core::Error> finished_;
 };
 
@@ -1405,7 +1405,7 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
       .host = base::identity::HostName("render-02"),
       .control = std::move(pair.render_node),
   };
-  const contract::provenance::StageIdentity identity{
+  const contract::stage_identity::StageIdentity identity{
       .layers = {{.identifier = "/scene.usda", .sha1 = "aaaa"}},
       .color_config = {.source = "ocio://cg-config-latest", .sha1 = "bbbb"},
   };
@@ -1448,7 +1448,7 @@ TEST(RenderNodeTest, JoinsSayingHowItCameToTheRun) {
         [](const protocol::RunMessage&, contract::pass::ProductPasses&)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<IdentifiedStage>(
-              contract::provenance::StageIdentity{});
+              contract::stage_identity::StageIdentity{});
         },
         {}, protocol::SteadyClock(), origin);
     ASSERT_TRUE(
@@ -1485,7 +1485,7 @@ TEST(RenderNodeTest, ARunThatEndsBeforeTheRenderNodeJoinsHasEnded) {
         [](const protocol::RunMessage&, contract::pass::ProductPasses&)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<IdentifiedStage>(
-              contract::provenance::StageIdentity{});
+              contract::stage_identity::StageIdentity{});
         });
     if (run_sent) {
       ASSERT_TRUE(
@@ -1543,7 +1543,7 @@ std::expected<std::unique_ptr<NodeStage>, base::core::Error> OpenAtOnce(
     const protocol::RunMessage& /*run*/,
     contract::pass::ProductPasses& /*passes*/) {
   return std::make_unique<IdentifiedStage>(
-      contract::provenance::StageIdentity{});
+      contract::stage_identity::StageIdentity{});
 }
 
 // Expects `message` to be the leave of a render node that was asked to stop
@@ -1758,7 +1758,7 @@ TEST(RenderNodeTest, LeavesForAProblemWhenItsDeviceFails) {
       [](const protocol::RunMessage&, contract::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::make_unique<IdentifiedStage>(
-            contract::provenance::StageIdentity{},
+            contract::stage_identity::StageIdentity{},
             std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                               "cpu0: out of luck")));
       });

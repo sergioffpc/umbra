@@ -32,11 +32,11 @@ namespace umbra::base::bridge::usd {
 // One layer that a stage used, or that it names through value clips
 // (UsedLayersOf, include/umbra/base/bridge/usd/stage.h). The stage identity
 // takes a digest of its content
-// (include/umbra/contract/provenance/stage_identity.h). The content comes from
-// the file that holds the layer. When no regular file holds it, the content is
-// its text. That is so for an anonymous layer, which exists only in memory, and
-// for a layer inside a package, a file that holds other files. A clip whose
-// path does not resolve has neither file nor text.
+// (include/umbra/contract/stage_identity/stage_identity.h). The content comes
+// from the file that holds the layer. When no regular file holds it, the
+// content is its text. That is so for an anonymous layer, which exists only in
+// memory, and for a layer inside a package, a file that holds other files. A
+// clip whose path does not resolve has neither file nor text.
 struct UsedLayer {
   // The layer's path, or an anonymous layer's tag. For a clip, the resolved
   // path, or the asset path as authored when it does not resolve.

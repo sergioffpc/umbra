@@ -28,7 +28,7 @@ there.
   (`include/umbra/network/service/outbox.h`);
 - `checkpoint` and `image`, of `coordinator`, for the checkpoint's file, the
   images and the display;
-- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`, for
+- `film`, `pass`, `product`, `metric` and `stage_identity`, of `contract`, for
   what the coordinator node and the render nodes agree on. `ProductFilm` adds
   the results up (`include/umbra/contract/film/product_film.h`);
 - `stage_digest`, of `contract`, which computes the stage identity of the

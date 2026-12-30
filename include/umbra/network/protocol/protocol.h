@@ -125,7 +125,7 @@
 #include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -204,8 +204,8 @@ struct NodeReady {
   std::vector<NodeDevice> devices;
   // The digests of the files the render node read for the stage, which must
   // equal the coordinator node's
-  // (include/umbra/contract/provenance/stage_identity.h).
-  contract::provenance::StageIdentity identity;
+  // (include/umbra/contract/stage_identity/stage_identity.h).
+  contract::stage_identity::StageIdentity identity;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
   // How long its devices compiled their programs, after the stage opened, or

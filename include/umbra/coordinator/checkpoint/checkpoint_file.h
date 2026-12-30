@@ -131,7 +131,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -159,12 +159,12 @@ struct CheckpointIdentity {
   std::optional<contract::metric::DeviceKind> kind;
   // A digest of every layer of the stage. A layer is one of the files that make
   // up the scene, and a digest is a short text that changes with the file's
-  // contents (include/umbra/contract/provenance/stage_identity.h).
-  std::vector<contract::provenance::LayerDigest> layers;
+  // contents (include/umbra/contract/stage_identity/stage_identity.h).
+  std::vector<contract::stage_identity::LayerDigest> layers;
   // The OpenColorIO config that the scene's colors are converted with: its
   // digest, and where it was read from
-  // (include/umbra/contract/provenance/stage_identity.h).
-  contract::provenance::ColorConfig color_config;
+  // (include/umbra/contract/stage_identity/stage_identity.h).
+  contract::stage_identity::ColorConfig color_config;
 };
 
 // Returns the one path that stands for the scene at `path`, however the command

@@ -88,7 +88,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::contract::provenance {
+namespace umbra::contract::stage_identity {
 
 // A layer of the stage, and where its content is: what the digest of a layer
 // is computed from (include/umbra/contract/stage_digest/stage_digest.h).
@@ -161,6 +161,6 @@ struct StageIdentity {
 [[nodiscard]] std::optional<std::string> IdentityDifference(
     const StageIdentity& expected, const StageIdentity& other);
 
-}  // namespace umbra::contract::provenance
+}  // namespace umbra::contract::stage_identity
 
 UMBRA_ASSUME_NONNULL_END

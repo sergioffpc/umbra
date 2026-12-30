@@ -19,5 +19,5 @@ umbra_add_module(
   contract::metric
   contract::pass
   contract::product
-  contract::provenance
+  contract::stage_identity
   network::transport)

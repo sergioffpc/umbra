@@ -67,7 +67,7 @@
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/device/pipeline/device.h"
@@ -699,7 +699,8 @@ TEST(CheckpointFileTest, ReadsACheckpointWithoutAColorConfiguration) {
 
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   EXPECT_EQ(stored->identity.build.version, "1.4.0");
-  EXPECT_EQ(stored->identity.color_config, contract::provenance::ColorConfig());
+  EXPECT_EQ(stored->identity.color_config,
+            contract::stage_identity::ColorConfig());
 }
 
 // The text of a color configuration must give the digest before the source. A

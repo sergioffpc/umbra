@@ -51,7 +51,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
@@ -340,7 +340,8 @@ std::expected<void, Error> Send(transport::Connection& connection,
     PutBytes(out, device.memory_bytes);
   }
   out.Put<std::uint64_t>(ready.identity.layers.size());
-  for (const contract::provenance::LayerDigest& layer : ready.identity.layers) {
+  for (const contract::stage_identity::LayerDigest& layer :
+       ready.identity.layers) {
     out.PutString(layer.identifier);
     out.PutString(layer.sha1);
   }
@@ -502,7 +503,7 @@ std::expected<NodeReady, Error> ReadReady(std::span<const std::byte> payload) {
   }
   const std::uint64_t layers = wire.GetCount(kLayerBytes);
   for (std::uint64_t index = 0; index < layers && !wire.HasFailed(); ++index) {
-    contract::provenance::LayerDigest& layer =
+    contract::stage_identity::LayerDigest& layer =
         ready.identity.layers.emplace_back();
     layer.identifier = wire.GetString();
     layer.sha1 = wire.GetString();

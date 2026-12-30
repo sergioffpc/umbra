@@ -771,7 +771,7 @@ rules.
   - `umbra-unit-identity` fails on a raw integer named for a frame, a pass,
     a product, the samples per pixel, an index, an ordinal, a session, a
     render node or a NUMA node. It does so in the `contract` modules but
-    `provenance` and `stage_digest`, the `coordinator` modules, the devices,
+    `stage_identity` and `stage_digest`, the `coordinator` modules, the devices,
     and the `network` modules but `discovery`.
 
   An exception is a `NOLINT` with its reason.

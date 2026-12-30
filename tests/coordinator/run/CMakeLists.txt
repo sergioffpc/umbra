@@ -50,8 +50,8 @@ umbra_add_test(
   contract::pass
   contract::prim
   contract::product
-  contract::provenance
   contract::stage_digest
+  contract::stage_identity
   coordinator::checkpoint
   coordinator::image
   coordinator::run

@@ -17,8 +17,8 @@ umbra_add_test(
   DEPENDS
   base::bridge::usd
   base::core
-  contract::provenance
-  contract::stage_digest)
+  contract::stage_digest
+  contract::stage_identity)
 target_link_libraries(umbra_base_bridge_usd_tests PRIVATE sdf usd usdGeom work)
 # The directory of the files the tests open.
 target_compile_definitions(

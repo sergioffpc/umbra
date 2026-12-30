@@ -134,7 +134,7 @@
 #include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
@@ -320,7 +320,7 @@ struct OpenedStage {
   // The stage the caller opened, which renders the run's frames.
   std::unique_ptr<NodeStage> stage;
   // The digest of each layer the stage used, which kReady carries.
-  contract::provenance::StageIdentity identity;
+  contract::stage_identity::StageIdentity identity;
   // How long the stage took to open, by the run's clock.
   std::chrono::nanoseconds load_time{};
   // How long its devices took to compile their programs, when one did.

@@ -28,8 +28,8 @@ umbra_add_test(
   contract::pass
   contract::prim
   contract::product
-  contract::provenance
   contract::stage_digest
+  contract::stage_identity
   coordinator::run
   device::cpu
   device::pipeline
@@ -73,8 +73,8 @@ if(UMBRA_GPU_ENABLED)
     contract::film
     contract::pass
     contract::product
-    contract::provenance
     contract::stage_digest
+    contract::stage_identity
     device::cpu
     device::gpu
     device::pipeline

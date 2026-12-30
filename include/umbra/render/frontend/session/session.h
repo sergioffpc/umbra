@@ -97,7 +97,7 @@
 #include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 
@@ -161,10 +161,10 @@ struct RenderPlan {
   std::optional<TimeCodes> time_codes;
 };
 
-// A layer of the stage, as a digest of its contents reads it. `provenance` owns
-// the type; it is named here as the session gives it
-// (include/umbra/contract/provenance/stage_identity.h).
-using contract::provenance::LayerSource;
+// A layer of the stage, as a digest of its contents reads it. `stage_identity`
+// owns the type; it is named here as the session gives it
+// (include/umbra/contract/stage_identity/stage_identity.h).
+using contract::stage_identity::LayerSource;
 
 // A stage, open for rendering, and what umbra made of it. Its prims stay
 // synced from frame to frame. It holds two frames in progress at most: the one

@@ -45,7 +45,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/service/render_node.h"
@@ -125,9 +125,9 @@ class LoggedStage final : public NodeStage {
         finish_(finish),
         sits_out_(sits_out) {}
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::provenance::StageIdentity{};
+    return contract::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(

@@ -3,21 +3,21 @@
 //
 // Tests of the comparison of two stage identities, by which a coordinator node
 // tells whether a render node opened the same scene
-// (include/umbra/contract/provenance/stage_identity.h). The comparison finds
-// each kind of difference, and names it. It finds none when only the order of
-// the layers or the path of the config differs.
+// (include/umbra/contract/stage_identity/stage_identity.h). The comparison
+// finds each kind of difference, and names it. It finds none when only the
+// order of the layers or the path of the config differs.
 //
 // The tests write both identities by hand, with short made-up digests. The two
 // differ in one thing only, so the text returned can come only from that.
 
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 
 #include <gtest/gtest.h>
 
 #include <optional>
 #include <utility>
 
-namespace umbra::contract::provenance {
+namespace umbra::contract::stage_identity {
 namespace {
 
 // The identity that the tests of the comparison start from: a shot of two
@@ -92,4 +92,4 @@ TEST(StageIdentityTest, AConfigurationOfTheSameTextFromAnotherPathIsTheSame) {
 }
 
 }  // namespace
-}  // namespace umbra::contract::provenance
+}  // namespace umbra::contract::stage_identity

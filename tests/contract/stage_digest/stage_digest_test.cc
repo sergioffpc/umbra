@@ -21,12 +21,12 @@
 #include <system_error>
 
 #include "umbra/base/core/error.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 
 namespace umbra::contract::stage_digest {
 namespace {
 
-using ::umbra::contract::provenance::LayerSource;
+using ::umbra::contract::stage_identity::LayerSource;
 
 // A directory of the test's own. Its destructor removes it with everything
 // in it.

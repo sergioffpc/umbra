@@ -21,7 +21,7 @@ umbra_add_benchmark(
   contract::metric
   contract::pass
   contract::product
-  contract::provenance
+  contract::stage_identity
   coordinator::run
   network::protocol
   network::service

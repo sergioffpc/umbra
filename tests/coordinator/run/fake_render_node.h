@@ -76,7 +76,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -904,7 +904,7 @@ class FakeRenderNode {
   network::protocol::FrameGuiding guiding_ =
       network::protocol::FrameGuiding::kUnguided;
   // The stage identity the render node joins with.
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
       identity_;
   // The kind of its devices: the run's.
   contract::metric::DeviceKind kind_;
@@ -1009,7 +1009,7 @@ class CoordinatorNodeRun {
   }
   // The stage identity that a render node computes for the run's stage. The
   // render nodes the test plays join with it.
-  [[nodiscard]] const std::expected<contract::provenance::StageIdentity,
+  [[nodiscard]] const std::expected<contract::stage_identity::StageIdentity,
                                     base::core::Error>&
   identity() const {
     return identity_;
@@ -1067,7 +1067,7 @@ class CoordinatorNodeRun {
   // The stage the run renders.
   std::shared_ptr<StageRender> stage_;
   // See identity(). It holds an error until the run starts.
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
       identity_ = std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no run"));
   // See network().

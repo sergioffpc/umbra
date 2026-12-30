@@ -233,7 +233,7 @@ APART: dict[str, tuple[str, ...]] = {
     "umbra_contract_pass": BRIDGES,
     "umbra_contract_prim": BRIDGES,
     "umbra_contract_product": BRIDGES,
-    "umbra_contract_provenance": BRIDGES,
+    "umbra_contract_stage_identity": BRIDGES,
     "umbra_device_memory": BRIDGES,
     "umbra_device_validation": BRIDGES,
 }

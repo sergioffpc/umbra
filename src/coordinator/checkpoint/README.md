@@ -38,8 +38,8 @@ goes unnoticed (`resume.h`).
 
 The module writes and reads the file through the OpenImageIO bridge,
 `bridge::oiio`. It also depends on `core` and `quantity`, of `base`, and on
-`film`, `product` and `provenance`, of `contract`. It links neither OpenUSD nor
-Hydra, so the coordinator node, which links no Hydra, can use it.
+`film`, `product` and `stage_identity`, of `contract`. It links neither OpenUSD
+nor Hydra, so the coordinator node, which links no Hydra, can use it.
 
 In the run directory, which `directory` owns, the module deletes only the
 checkpoint that it is told to, and its temporary file.
@@ -56,8 +56,8 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
   - `WriteCheckpoint` writes the file, and `RemoveCheckpoint` removes it.
   - `CheckpointIdentity` is what the file says of its run, its kind of device
     included (`include/umbra/contract/metric/device_kind.h`). The digests of the
-    layers and of the color configuration come from `provenance`
-    (`include/umbra/contract/provenance/stage_identity.h`).
+    layers and of the color configuration come from `stage_identity`
+    (`include/umbra/contract/stage_identity/stage_identity.h`).
   - `CanonicalScenePath` gives every spelling of a scene's path the same path.
 - `resume.h` owns how a run goes on.
   - `ReadCheckpoint` reads the file, and `ReadCheckpointHeader` all of it but

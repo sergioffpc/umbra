@@ -109,7 +109,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
@@ -289,9 +289,9 @@ class FilmStage final : public NodeStage {
   explicit FilmStage(contract::pass::ProductPasses& passes)
       : passes_(&passes) {}
 
-  std::expected<contract::provenance::StageIdentity, Error> Identity()
+  std::expected<contract::stage_identity::StageIdentity, Error> Identity()
       const override {
-    return contract::provenance::StageIdentity{};
+    return contract::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, Error> SyncFrame(

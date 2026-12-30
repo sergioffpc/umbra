@@ -25,7 +25,7 @@ umbra_add_test(
   contract::metric
   contract::pass
   contract::product
-  contract::provenance
+  contract::stage_identity
   network::protocol
   network::service
   network::transport)

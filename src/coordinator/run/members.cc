@@ -82,7 +82,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
@@ -538,8 +538,8 @@ MemberEvent Members::Join(std::size_t position,
   member.figures.load_time = ready.load_time;
   member.origin = ready.origin;
   EndCompile(member, ready.compile_time);
-  if (auto differs =
-          contract::provenance::IdentityDifference(identity_, ready.identity)) {
+  if (auto differs = contract::stage_identity::IdentityDifference(
+          identity_, ready.identity)) {
     Refuse(position, *std::move(differs));
     return {};
   }

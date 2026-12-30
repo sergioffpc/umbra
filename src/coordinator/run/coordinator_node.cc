@@ -56,8 +56,8 @@
 #include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/contract/stage_digest/stage_digest.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/products.h"
@@ -226,11 +226,11 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
 }
 
 // The stage identity of `stage`, which that of each render node must equal
-// (include/umbra/contract/provenance/stage_identity.h). The layers are read as
-// a render node reads them (base::bridge::usd::UsedLayersOf).
-std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
+// (include/umbra/contract/stage_identity/stage_identity.h). The layers are read
+// as a render node reads them (base::bridge::usd::UsedLayersOf).
+std::expected<contract::stage_identity::StageIdentity, Error> IdentityOfStage(
     const base::bridge::usd::Scene& stage) {
-  std::vector<contract::provenance::LayerSource> sources;
+  std::vector<contract::stage_identity::LayerSource> sources;
   for (base::bridge::usd::UsedLayer& layer : stage.UsedLayers()) {
     sources.push_back({
         .identifier = std::move(layer.identifier),

@@ -2,8 +2,8 @@
 # Copyright The Umbra Authors
 
 umbra_add_test(
-  umbra_contract_provenance_tests
+  umbra_contract_stage_identity_tests
   SOURCES
   stage_identity_test.cc
   DEPENDS
-  contract::provenance)
+  contract::stage_identity)

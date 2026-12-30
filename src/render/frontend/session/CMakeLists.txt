@@ -27,7 +27,7 @@ umbra_add_module(
   contract::pass
   contract::prim
   contract::product
-  contract::provenance
+  contract::stage_identity
   device::pipeline
   render::backend::guiding
   render::frontend::commit

@@ -67,8 +67,8 @@
 //   another machine holds the name. It withdraws the name when the run ends.
 // - It accepts a render node only when the stage that the render node opened
 //   has the coordinator node's stage identity
-//   (include/umbra/contract/provenance/stage_identity.h). Otherwise one image
-//   could mix two versions of a scene.
+//   (include/umbra/contract/stage_identity/stage_identity.h). Otherwise one
+//   image could mix two versions of a scene.
 // - --interface=<name> limits the announcement and the listening socket to one
 //   network interface. --port=<port> chooses the port to listen on, and
 //   otherwise the system does. The coordinator node always listens on the

@@ -50,7 +50,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/crop.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
@@ -142,7 +142,7 @@ class StageRender {
   // digests the session's layers
   // (include/umbra/contract/stage_digest/stage_digest.h). Fails as
   // Session::Layers and contract::stage_digest::IdentityOf fail.
-  [[nodiscard]] std::expected<contract::provenance::StageIdentity,
+  [[nodiscard]] std::expected<contract::stage_identity::StageIdentity,
                               base::core::Error>
   Identity() const;
 

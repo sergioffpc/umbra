@@ -33,7 +33,7 @@
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/hints.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -59,7 +59,7 @@ struct StageRead {
   // The stage's timeCodesPerSecond, which each frame's files record.
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.
-  contract::provenance::StageIdentity identity;
+  contract::stage_identity::StageIdentity identity;
   // The path along which the devices number the image tiles of every product,
   // from the settings' umbra:imageTileOrder at the run's first frame.
   contract::product::ImageTileOrder image_tile_order =

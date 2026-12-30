@@ -67,7 +67,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/film_value.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -165,9 +165,9 @@ std::optional<contract::film::ZonePasses> ZonePassesOf(std::string_view text) {
 
 // The layers of `text`, one per line: "<sha1>  <identifier>". Returns none
 // when `text` does not read as such.
-std::optional<std::vector<contract::provenance::LayerDigest>> LayersOf(
+std::optional<std::vector<contract::stage_identity::LayerDigest>> LayersOf(
     std::string_view text) {
-  std::vector<contract::provenance::LayerDigest> layers;
+  std::vector<contract::stage_identity::LayerDigest> layers;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t gap = line.find("  ");
     if (gap == std::string_view::npos) {
@@ -183,13 +183,13 @@ std::optional<std::vector<contract::provenance::LayerDigest>> LayersOf(
 
 // The color configuration of `text`: "<sha1>  <source>". Returns none when
 // `text` does not read as such.
-std::optional<contract::provenance::ColorConfig> ColorConfigOf(
+std::optional<contract::stage_identity::ColorConfig> ColorConfigOf(
     std::string_view text) {
   const std::size_t gap = text.find("  ");
   if (gap == std::string_view::npos) {
     return std::nullopt;
   }
-  return contract::provenance::ColorConfig{
+  return contract::stage_identity::ColorConfig{
       .source = std::string(text.substr(gap + 2)),
       .sha1 = std::string(text.substr(0, gap)),
   };
@@ -457,10 +457,10 @@ Error Changed(std::string_view what, std::string_view was,
 // digest. Fails as CheckSameRun does, naming the layer.
 std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                                        const CheckpointIdentity& now) {
-  for (const contract::provenance::LayerDigest& layer : stored.layers) {
+  for (const contract::stage_identity::LayerDigest& layer : stored.layers) {
     const auto found =
         std::ranges::find(now.layers, layer.identifier,
-                          &contract::provenance::LayerDigest::identifier);
+                          &contract::stage_identity::LayerDigest::identifier);
     if (found == now.layers.end()) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
@@ -474,10 +474,10 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                   std::format("SHA-1 {}", found->sha1)));
     }
   }
-  for (const contract::provenance::LayerDigest& layer : now.layers) {
+  for (const contract::stage_identity::LayerDigest& layer : now.layers) {
     if (!std::ranges::contains(
             stored.layers, layer.identifier,
-            &contract::provenance::LayerDigest::identifier)) {
+            &contract::stage_identity::LayerDigest::identifier)) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
                 std::format("the stage has a layer it did not have: {}",
@@ -490,7 +490,7 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
 // `config` as a refusal names it: where it was read from, and its digest. The
 // digest tells two versions of one file apart. Without a configuration, the
 // text is empty, so that Changed says "none".
-std::string NamedConfig(const contract::provenance::ColorConfig& config) {
+std::string NamedConfig(const contract::stage_identity::ColorConfig& config) {
   return config.sha1.empty()
              ? std::string()
              : std::format("{} (SHA-1 {})", config.source, config.sha1);
