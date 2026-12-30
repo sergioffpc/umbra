@@ -318,15 +318,17 @@ std::string FrameFileName(const FramedProduct& product,
              : contract::product::ExpandFrame(pattern, time_code);
 }
 
-// The files of `product` in `run` that `pieces` match, in `frames`. The run of
-// the default time also holds the file of the frame at the default time, which
-// for the implicit product has no number for the pattern to match. Fails as
-// FindFrames does.
+// The files of `product` in `run` that `pieces` match, in `frames`. For a
+// denoise, the run of the default time also holds the file of the frame at the
+// default time, which for the implicit product has no number for the pattern to
+// match. A movie leaves it out, since it has no place among the numbered
+// frames. Fails as FindFrames does.
 std::expected<std::vector<std::string>, Error> FilesOfRun(
     const FramedProduct& product, const FoundRun& run, const FrameFiles& frames,
     const std::vector<Piece>& pieces, Search search) {
   auto files = FindFrames(frames, pieces, CommandOf(search));
-  if (!files.has_value() || run.frames.has_value()) {
+  if (!files.has_value() || run.frames.has_value() ||
+      search == Search::kMovie) {
     return files;
   }
   const std::filesystem::path still =

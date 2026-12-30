@@ -19,7 +19,8 @@
 //   directories hold, and a run directory that lacks a frame that its name
 //   gives. Each error names what the user has to look at;
 // - the frames to denoise are found with or without a frame token, in the
-//   run of the default time too. A frame that a run lacks is counted by its
+//   run of the default time too, and a movie leaves out the file of the
+//   default time. A frame that a run lacks is counted by its
 //   time code, and a frame that two run directories hold is refused.
 
 #include "umbra/coordinator/directory/product_frames.h"
@@ -233,6 +234,28 @@ TEST(ProductFramesTest, FindsTheFramesOfTheImplicitProduct) {
   };
 
   const auto found = FindProductFrames(implicit, scratch.path(), runs);
+
+  ASSERT_TRUE(found.has_value()) << found.error().message();
+  EXPECT_EQ(Below(scratch.path(), found->frames),
+            (std::vector<std::string>{"1-2/shot010.0001.exr",
+                                      "1-2/shot010.0002.exr"}));
+}
+
+// A movie takes the numbered frames alone. The file of the default time,
+// "shot010.exr" in the run of the default time, which a denoise finds, is no
+// frame of the movie.
+TEST(ProductFramesTest, AMovieLeavesOutTheFileOfTheDefaultTime) {
+  const checkpoint::ScratchDirectory scratch;
+  const std::vector<FoundRun> runs = {{.frames = std::nullopt,
+                                       .directory = scratch.path() / "default",
+                                       .checkpoints = {}},
+                                      RunOf(scratch.path(), 1.0, 2.0)};
+  Touch(scratch.path() / "default/shot010.exr");
+  Touch(scratch.path() / "1-2/shot010.0001.exr");
+  Touch(scratch.path() / "1-2/shot010.0002.exr");
+
+  const auto found = FindProductFrames(
+      ImplicitFramedProduct("scenes/shot010.usda"), scratch.path(), runs);
 
   ASSERT_TRUE(found.has_value()) << found.error().message();
   EXPECT_EQ(Below(scratch.path(), found->frames),
