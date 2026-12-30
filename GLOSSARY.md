@@ -928,6 +928,7 @@ The denoised color is the render var `denoised`: a render product's color,
 denoised. Open Image Denoise computes it from the color, albedo and normal. It
 denoises the whole image, once the devices have rendered it. The denoised
 color keeps the color's alpha (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+`umbra denoise` computes it from the frame's file, into the umbraDenoise layer.
 _Owner:_ `include/umbra/coordinator/image/denoiser.h`
 
 **Variance**:
@@ -1112,6 +1113,22 @@ line of its coordinator node's machine counts it
 (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 _Owner:_ `include/umbra/base/machine/wait_sampler.h`
 _Avoid:_ profiler, tracer
+
+**umbraDenoise layer**:
+The umbraDenoise layer is the denoised color that `umbra denoise` adds to a
+frame's own file, beside the layers that the run wrote. Its attribute
+`umbra:denoiseDevice` names the kind of device that denoised it. A layer named
+`denoised`, of the run's denoised var, is another layer
+(docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
+_Owner:_ `include/umbra/denoise/denoise_plan.h`
+
+**Denoise (the command)**:
+`umbra denoise` denoises the frames that a scene's runs have rendered, on
+disk, each into its own file, as the umbraDenoise layer. It finds the frames
+as `umbra encode` does, and checks that a file is still the one that it read
+before it replaces it
+(docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
+_Owner:_ `include/umbra/denoise/denoise.h`
 
 **Movie**:
 A movie is one HDR10 AV1 file in MP4, for people to play. `umbra encode`

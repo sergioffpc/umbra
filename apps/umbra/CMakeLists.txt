@@ -52,7 +52,7 @@ umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
                              command_line.cc
                              commands/command.cc commands/completion.cc
-                             commands/encode.cc
+                             commands/denoise.cc commands/encode.cc
                              commands/help.cc commands/join.cc
                              commands/list_devices.cc commands/render.cc
                              commands/render_request.cc commands/run_plan.cc
@@ -73,7 +73,8 @@ umbra_add_executable(umbra
                              contract::pass
                              contract::product contract::provenance
                              coordinator::checkpoint coordinator::directory
-                             coordinator::image coordinator::run device::cpu
+                             coordinator::image coordinator::run denoise
+                             device::cpu
                              device::gpu device::pipeline movie
                              network::discovery network::protocol
                              network::service network::transport

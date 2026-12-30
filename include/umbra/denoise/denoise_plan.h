@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The plan of `umbra denoise`: which frames of a scene's runs it denoises, and
+// what it refuses before it writes anything
+// (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
+// include/umbra/denoise/denoise.h denoises the frames of the plan, and
+// include/umbra/coordinator/image/denoiser.h explains what a denoise is.
+//
+// The problem. The runs of a scene leave their frames in run directories, one
+// OpenEXR file per frame and product. A denoise reads three layers of a frame's
+// file: the color, the albedo and the normal. A product may lack the two last,
+// a frame may already be denoised, and a long animation is denoised in parts.
+// The command has to know all of that before it starts, since a denoise of
+// thousands of frames takes hours, and a mistake found at the last frame wastes
+// them.
+//
+// The solution. The plan reads the header of every frame's file within
+// --frames, a few kilobytes each, and decides about every frame first:
+//
+//   every product of the settings
+//   ├── left out by --exclude-product              named in the summary
+//   ├── without a color var                        named in the summary
+//   └── with a color var: each frame in the run directories
+//       ├── outside --frames                       not looked at
+//       ├── not on disk                            counted as not found
+//       ├── without the color, the albedo or the
+//       │   normal                                 refused, before any write
+//       ├── with the umbraDenoise layer            skipped and counted, unless
+//       │                                          --overwrite
+//       └── the rest                               denoised
+//
+// So the check of the color, the albedo and the normal covers the frames
+// within --frames alone. A frame outside it that lacks one is not read, and
+// refuses nothing.
+//
+// The frames of a product are found as `umbra encode` finds them
+// (include/umbra/coordinator/directory/product_frames.h), with or without a
+// frame token, and in the run of the default time too. A frame that two run
+// directories hold is refused, since either could be the right one.
+//
+// The umbraDenoise layer. The denoised color goes into a layer of the frame's
+// own file, named kDenoiseLayer. Its name starts with `umbra` and an uppercase
+// letter, which no var of a scene uses, so it never takes the place of a
+// layer that a run writes. The layer `denoised`, of a run's denoised var, is
+// another layer: a frame that holds it is not yet denoised by this command.
+//
+// Frames that are not finished. A run leaves the images of a frame before all
+// its passes are rendered, after --to-pass or a suspend
+// (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md). Its run
+// directory then holds the frame's checkpoint
+// (include/umbra/coordinator/directory/run_directory.h). Such a frame is
+// denoised too, and counted apart, since its image still changes when its run
+// goes on.
+
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/product/render_product.h"
+#include "umbra/coordinator/directory/frames.h"
+#include "umbra/coordinator/directory/run_directory.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::denoise {
+
+// The name of the layer that holds the denoised color in a frame's file.
+inline constexpr std::string_view kDenoiseLayer = "umbraDenoise";
+
+// Whether frames that already have the umbraDenoise layer are denoised again.
+enum class Overwrite : std::uint8_t {
+  // They are skipped and counted.
+  kSkip,
+  // They are denoised again, and the layer is replaced (--overwrite).
+  kDenoiseAgain,
+};
+
+// What `umbra denoise` is asked to denoise.
+struct DenoiseRequest {
+  // The products of the settings. Empty for settings without a product,
+  // whose one product is the implicit one, which holds the color alone.
+  std::span<const contract::product::PlannedProduct> products;
+  // The path of the scene's file, which names the implicit product's files.
+  std::string_view scene;
+  // The settings' directory, which holds the run directories.
+  std::filesystem::path settings;
+  // The runs in it, the run of the default time included
+  // (coordinator::directory::RunsIn).
+  std::span<const coordinator::directory::FoundRun> runs;
+  // The time codes of --frames, both included. None for every frame.
+  std::optional<coordinator::directory::FrameRange> frames;
+  // The productNames of --exclude-product.
+  std::span<const std::string_view> excluded;
+  // What --overwrite says.
+  Overwrite overwrite = Overwrite::kSkip;
+};
+
+// The layers of a frame's file that its denoise reads.
+struct DenoiseLayers {
+  // The layer of the color, with its channels R, G, B and, when it has one,
+  // A.
+  std::string color;
+  // The layer of the albedo, with its channels R, G and B.
+  std::string albedo;
+  // The layer of the normal, with its channels X, Y and Z.
+  std::string normal;
+};
+
+// Whether the run of a frame has rendered all its passes.
+enum class FrameState : std::uint8_t {
+  // The run has no checkpoint of the frame: its image is final.
+  kFinished,
+  // The run has a checkpoint of the frame: it has more passes to render.
+  kUnfinished,
+};
+
+// A frame to denoise.
+struct PlannedFrame {
+  // Its product as messages name it: its prim's path, or "the implicit
+  // product".
+  std::string product;
+  // The path of its file.
+  std::filesystem::path file;
+  // The layers that its denoise reads.
+  DenoiseLayers layers;
+  // The format of its color's channels, which the umbraDenoise layer takes.
+  base::bridge::oiio::ChannelFormat format =
+      base::bridge::oiio::ChannelFormat::kHalf;
+  // Whether its run has finished it.
+  FrameState state = FrameState::kFinished;
+};
+
+// Why a product is left out of the denoise.
+enum class LeftOutReason : std::uint8_t {
+  // --exclude-product names it.
+  kExcluded,
+  // It has no color var, so there is nothing to denoise.
+  kWithoutColor,
+};
+
+// A product that the denoise leaves out.
+struct LeftOutProduct {
+  // The product as messages name it.
+  std::string product;
+  // Why.
+  LeftOutReason reason = LeftOutReason::kExcluded;
+};
+
+// The frames that `umbra denoise` denoises, and what it counts before it
+// starts.
+struct DenoisePlan {
+  // The frames to denoise, product after product, each product's in the order
+  // of their paths.
+  std::vector<PlannedFrame> frames;
+  // The frames skipped because they have the umbraDenoise layer.
+  base::quantity::FrameCount skipped;
+  // The frames that the names of the run directories give, within --frames,
+  // and that are not on disk.
+  base::quantity::FrameCount not_found;
+  // The products left out, in the settings' order.
+  std::vector<LeftOutProduct> left_out;
+};
+
+// The name by which --exclude-product leaves out the implicit product of the
+// scene `scene`, which has no productName: the name of its files,
+// "<scene-stem>.$FF.exr".
+[[nodiscard]] std::string ImplicitProductName(std::string_view scene);
+
+// Plans the denoise of `request`. It reads the header of every frame's file of
+// the products that have a color var. Fails with kInvalidArgument, a usage
+// error, when:
+// - a name of --exclude-product names no product, naming it and the
+//   products;
+// - two run directories hold one frame of a product, naming the frames and
+//   the directories;
+// - a frame within --frames of a product with a color var lacks the color, the
+//   albedo or the normal, naming each such product, what it lacks, and
+//   --exclude-product.
+// Fails with kUnavailable when a directory or a file's header cannot be read.
+[[nodiscard]] std::expected<DenoisePlan, base::core::Error> PlanDenoise(
+    const DenoiseRequest& request);
+
+}  // namespace umbra::denoise
+
+UMBRA_ASSUME_NONNULL_END

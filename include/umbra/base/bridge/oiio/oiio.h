@@ -8,6 +8,8 @@
 // What umbra uses it for:
 // - writing the images of a render, its render products, as OpenEXR files;
 // - reading those files back, to encode a movie of them;
+// - adding a layer to such a file, the denoised color of `umbra denoise`, with
+//   the rest of the file as it was;
 // - writing and reading a run's checkpoint, the file from which a stopped
 //   render goes on (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md);
 // - digests of files and bytes, with OpenImageIO's SHA-1. A digest is a short
@@ -95,6 +97,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -224,6 +227,9 @@ struct ExrHeaderLayer {
   // The names of its channels, without the layer ("R"), in the order that
   // OpenImageIO gives them.
   std::vector<std::string> channels;
+  // The format that the file stores its channels in: kFloat when any of them
+  // is stored in more than 16 bits, and kHalf otherwise.
+  ChannelFormat format = ChannelFormat::kHalf;
 };
 
 // What ReadExrHeader reads of an OpenEXR file: its windows, its layers, and
@@ -261,6 +267,53 @@ struct ExrHeader {
 // when the file does not exist or cannot be read.
 [[nodiscard]] std::expected<std::vector<float>, core::Error> ReadExrRgb(
     std::string_view file, std::string_view layer);
+
+// Reads the channels `channels` of `layer` in the first part of the OpenEXR
+// file `file`, as floats. Each pixel of the data window gives one float per
+// channel, in the order of `channels`. The pixels run row by row from the top
+// left. ReadExrRgb is this function with the channels R, G and B. Fails as
+// ReadExrRgb does, and with kInvalidArgument when the layer lacks one of the
+// channels.
+[[nodiscard]] std::expected<std::vector<float>, core::Error> ReadExrLayer(
+    std::string_view file, std::string_view layer,
+    std::span<const std::string_view> channels);
+
+// Checks that the file to replace is still the one that was read, before a
+// write puts its own in its place. It returns an error to keep the file that is
+// there.
+using ReplaceCheck = std::function<std::expected<void, core::Error>()>;
+
+// One layer and some attributes to add to an OpenEXR file that exists, as
+// AddExrLayer adds them.
+struct ExrAddition {
+  // The path of the file. It has one part.
+  std::string_view file;
+  // The layer, over the file's data window. A layer of the same name in the
+  // file is replaced.
+  ExrLayer layer;
+  // The attributes to set. An attribute of the same name in the file takes the
+  // new value.
+  std::span<const ExrAttribute> attributes;
+  // Called once the new file is whole, and before it replaces the old one.
+  // Empty checks nothing.
+  ReplaceCheck check;
+};
+
+// Adds `addition`'s layer and attributes to its file. Every other channel and
+// attribute of the file keeps its name, its format and its value: a half stays
+// the same half, and a float the same float. The file is replaced as WriteExr
+// replaces one, through a temporary file, which `addition.check` is called on
+// before the rename. Gives the size of the new file and the number of its
+// channels.
+//
+// Fails with kNotFound when the file does not exist, and with kInvalidArgument
+// when it has more than one part. Fails with kInternal when the layer does not
+// hold a value per channel per pixel of the data window. Fails with the error
+// of the check, and leaves the file as it is, when the check fails. Fails with
+// kUnavailable when it cannot read or write, and then the file stays as it was,
+// with the one exception that WriteExr has.
+[[nodiscard]] std::expected<ExrWritten, core::Error> AddExrLayer(
+    const ExrAddition& addition);
 
 // One part of a multipart OpenEXR file, as WriteMultipartExr writes it. Its
 // channels are float32, over its data window.

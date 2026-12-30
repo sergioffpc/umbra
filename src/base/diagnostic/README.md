@@ -2,7 +2,8 @@
 
 The `diagnostic` module is how umbra's libraries say what they do. They log
 messages, and they report the progress of each phase of their work. The
-module also writes the numbers and the plurals that those reports show.
+module also writes the numbers, the plurals and the lists of words that those
+reports show.
 
 The module shows nothing itself. It hands each report to a sink, an object
 that the program installs as it starts. `apps/umbra` installs the sinks that
@@ -33,6 +34,8 @@ Public headers (`include/umbra/base/diagnostic/`):
     (`include/umbra/base/quantity/quantity_format.h`).
   - `plural.h`: the word that follows a count in a message: "1 mesh",
     "3 meshes".
+  - `word_list.h`: a list of words in a message: "color, albedo and
+    normal".
 
 The tests are in `tests/base/diagnostic/`. `diagnostics_capture.h`, beside
 them, holds the sinks that a test installs to see what a library reports.

@@ -27,6 +27,7 @@ first.
 - [Rendering a range of frames](#rendering-a-range-of-frames)
 - [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
+- [Denoising the frames](#denoising-the-frames)
 - [Making a movie](#making-a-movie)
 - [Reading a run's figures](#reading-a-runs-figures)
 - [Watching a render](#watching-a-render)
@@ -774,6 +775,76 @@ stdout, `--dry-run` prints one line of JSON with what it resolved:
   The kind is `null` when no checkpoint there says it, as when they are
   damaged. A run resumes only on that kind. `checkpoints` is `{}` when there is
   no checkpoint.
+
+## Denoising the frames
+
+```sh
+umbra render shot010.usda --frames=1..120      # output/shot010/<settings>/1-120/beauty.0001.exr, ...
+umbra denoise shot010.usda                     # adds the layer umbraDenoise to each frame's file
+umbra encode shot010.usda
+```
+
+`umbra denoise` takes the noise out of the frames that a scene's runs have
+rendered. It reads the color, the albedo and the normal from each frame's file,
+denoises them with Open Image Denoise on the CPU, and adds the result to the
+same file, as the layer `umbraDenoise`. Every other layer and attribute of the
+file keeps its value. The attribute `umbra:denoiseDevice` says where the frame
+was denoised: `cpu`. The denoise renders nothing again, so it can be run again
+at any time.
+
+`umbra denoise` takes the scene and the options of the runs, as `umbra encode`
+does: `--render-settings=<name>` and `--root=<dir>`. It denoises every frame of
+every product in every run directory of `<root>/<scene>/<settings>/`, of
+animations and of single images alike.
+
+| Option | What it does |
+| --- | --- |
+| `--frames=<start>..<end>` | denoises the frames whose time codes lie in the range, both included, with the syntax of `umbra render`. Frames that are not on disk are counted, and are no error |
+| `--exclude-product=<productName>` | leaves out the product of this `productName`. It may be given more than once. Settings without products have one product, the implicit one, which this option names by the name of its files: `shot010.$FF.exr` for `shot010.usda` |
+| `--overwrite` | denoises again the frames that already have the layer `umbraDenoise`. Without it, they are skipped and counted |
+
+A layer named `denoised`, which a run writes for a `denoised` var, is not the
+layer `umbraDenoise`: a frame that has it is denoised like any other.
+
+A frame that is not finished, after `--to-pass` or a suspend, is denoised too,
+and counted apart. Its run directory holds its checkpoint, and its image changes
+when the run goes on.
+
+A render that writes a frame again while `umbra denoise` denoises it keeps its
+file. Before `umbra denoise` replaces a frame's file, it checks that the file is
+still the one that it read. When it is not, the command drops its result, and
+counts the frame as changed. Running the command again denoises it. A file that
+is gone when its denoise starts counts as not found.
+
+`umbra denoise` fails with a usage error (exit status 2) before it writes
+anything, when:
+
+- no RenderSettings prim has the name of `--render-settings`, or several
+  have it;
+- there is no run directory;
+- a name of `--exclude-product` is no product's `productName`;
+- a product with a color var lacks the color, the albedo or the normal in any
+  of its frames within `--frames`, which the command reads from the header of
+  each of those frames' files. A frame outside `--frames` is not read. The
+  error names the product, what it lacks, and the `--exclude-product` that
+  leaves it out;
+- two run directories hold the same frame of a product. The error names the
+  frames and the directories.
+
+A product without a color var has nothing to denoise. It is left out without an
+error, and the summary names it.
+
+While it runs, `umbra denoise` shows the progress of each frame, with its place
+among the frames to denoise, such as `Denoising <file> (3 of 24)`. It ends with
+one line:
+
+```text
+Denoised 240 frames in 4 min 10 s, 2 of them not finished; skipped 0 with the layer umbraDenoise, 0 changed during their denoise, 0 not found; left out /Render/depth (no color var)
+```
+
+A failure midway, such as a file that cannot be read or written, or a denoiser
+that fails, ends the command with exit status 1. The frames already denoised
+keep their layer.
 
 ## Making a movie
 
@@ -2172,6 +2243,8 @@ These are usage errors:
   [Where a render writes](#where-a-render-writes));
 - a checkpoint of a run that changed, or that cannot be read (see
   [Resuming a render](#resuming-a-render));
+- products or frames that `umbra denoise` refuses (see
+  [Denoising the frames](#denoising-the-frames));
 - runs, frames or a movie that `umbra encode` refuses (see
   [Making a movie](#making-a-movie)), or that `umbra stats` cannot show (see
   [Reading a run's figures](#reading-a-runs-figures));

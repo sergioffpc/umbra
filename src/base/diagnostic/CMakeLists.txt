@@ -7,6 +7,7 @@ umbra_add_module(
   log.cc
   number_format.cc
   progress.cc
+  word_list.cc
   DEPENDS
   base::core
   base::quantity)

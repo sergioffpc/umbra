@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The denoise of the frames on disk, one frame at a time, into each frame's own
+// file (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
+// include/umbra/denoise/denoise_plan.h chooses the frames, and
+// include/umbra/coordinator/image/denoiser.h explains what a denoise is.
+//
+// The problem. A frame's file holds hours of rendering. Writing into it must
+// never spoil it, and must keep every layer and every attribute that it holds:
+// a compositor and `umbra encode` read them later. And the file is not the
+// command's alone. A render that goes on from a checkpoint writes the frame
+// again, and may do so while the command denoises the old one.
+//
+// The solution. Each frame goes through these steps:
+//
+//   read the file's color, albedo and normal ──▶ denoise ──▶ add the layer
+//          │                                                    │
+//          └─ note which file it is                 check that it is the
+//                                                   same file, then replace
+//
+// - The new file holds every channel and attribute of the old one, with the
+//   same values, and the umbraDenoise layer. A layer of that name from an
+//   earlier denoise is replaced. The attribute kDenoiseDeviceAttribute says
+//   where the frame was denoised: on the CPU.
+// - The new file is written beside the old one and renamed over it, as umbra
+//   writes all its files (include/umbra/base/bridge/oiio/oiio.h). A crash
+//   leaves one of the two whole.
+// - Before the rename, the command checks that the file is still the one that
+//   it read: the same file on the same disk, of the same size, last changed at
+//   the same time. A render that wrote the frame again in the meantime made a
+//   new file. The command then drops its result, keeps the new file, and counts
+//   the frame as changed. A later command denoises it. A file that is gone
+//   when its denoise starts is counted as not found.
+//
+// The check is not atomic: a write in the instant between the check and the
+// rename is lost. A run replaces its files by a rename too, so such a frame is
+// written again whole by the run's next image of it.
+//
+// A failure. A file that cannot be read or written, or a denoiser that fails,
+// ends the denoise. The frames that are denoised by then keep their layer, and
+// those after it are left as they were.
+
+#pragma once
+
+#include <chrono>
+#include <expected>
+#include <functional>
+#include <span>
+#include <string_view>
+
+#include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
+#include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/coordinator/image/denoiser.h"
+#include "umbra/denoise/denoise_plan.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::denoise {
+
+// The attribute of a frame's file that names the kind of device that denoised
+// it: "cpu" (contract::metric::DeviceKindName).
+inline constexpr std::string_view kDenoiseDeviceAttribute =
+    "umbra:denoiseDevice";
+
+// Denoises the images of one frame into their output, counting the pixels into
+// the phase, as coordinator::image::Denoiser::Denoise does. It is the seam
+// between the frames' files and Open Image Denoise: the command passes a
+// Denoiser's Denoise, and the tests pass a stand-in that runs without Open
+// Image Denoise, so that they check the files alone.
+using DenoiseFunction = std::function<std::expected<void, base::core::Error>(
+    const coordinator::image::DenoiseImages& images,
+    base::diagnostic::ProgressPhase& phase)>;
+
+// What the denoise of a plan's frames did.
+struct DenoiseSummary {
+  // The frames denoised, those not finished among them.
+  base::quantity::FrameCount denoised;
+  // The frames denoised that are not finished.
+  base::quantity::FrameCount unfinished;
+  // The frames whose file changed during their denoise, whose result was
+  // dropped.
+  base::quantity::FrameCount changed;
+  // The frames whose file was gone when their denoise started.
+  base::quantity::FrameCount not_found;
+  // The time from the first frame to the last.
+  std::chrono::duration<double> time{};
+};
+
+// Denoises `frames`, in order, with `denoise`, on the CPU. Each frame is a
+// phase of its own, "Denoising <file> (3 of 24)", which names its place among
+// `frames` and is counted in pixels. Fails at the first frame whose file cannot
+// be read or written, or whose denoise fails, with the error, the file named:
+// kUnavailable when the system or OpenImageIO fails, and the denoiser's code
+// when it fails. The frames before it stay denoised.
+[[nodiscard]] std::expected<DenoiseSummary, base::core::Error> DenoiseFrames(
+    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise);
+
+}  // namespace umbra::denoise
+
+UMBRA_ASSUME_NONNULL_END

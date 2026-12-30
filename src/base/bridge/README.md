@@ -187,7 +187,10 @@ It writes and reads OpenEXR files of two kinds:
 
 - A render product, as a single-part file of layers. The file holds the
   camera, the chromaticities and the frame's attributes. The bridge reads
-  back its header and the RGB of a layer.
+  back its header and the channels of a layer. It also adds one layer and
+  some attributes to such a file, and keeps every other channel and attribute
+  as it was; a check of the caller's runs before the new file replaces the
+  old one.
 - A run's checkpoint, as a multipart file, part by part. The bridge also reads
   the header of its first part alone.
 
@@ -201,7 +204,8 @@ one whole (`whole_file.h`, inside the bridge). It also digests bytes and files
 with OpenImageIO's SHA-1 (`oiio.h`). `umbra::coordinator::image` writes the
 render products with the bridge. `umbra::coordinator::checkpoint`
 (`src/coordinator/checkpoint/`) writes the checkpoint. `umbra::movie` reads
-the frames it encodes.
+the frames it encodes. `umbra::denoise` (`src/denoise/`) adds the denoised
+color to the frames on disk.
 
 The Open Image Denoise bridge, `umbra::base::bridge::oidn`, logs OIDN's
 version (`oidn.h`). It owns OIDN's devices, buffers and filters, and makes the

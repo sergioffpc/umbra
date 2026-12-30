@@ -115,7 +115,9 @@
 // Where it runs. OIDN can run on a GPU or on the CPU, and a Denoiser is made
 // for either. The coordinator node has no render devices
 // (docs/adr/0035-only-the-render-node-renders.md), and makes its Denoiser on
-// the CPU (src/coordinator/run/frame_write.h). There OIDN works on the threads
+// the CPU (src/coordinator/run/frame_write.h). `umbra denoise`, which denoises
+// the frames on disk, makes one on the CPU too
+// (include/umbra/denoise/denoise.h). There OIDN works on the threads
 // of oneTBB, the pool that all of umbra shares
 // (docs/adr/0001-onetbb-thread-pool.md).
 //

@@ -14,6 +14,7 @@
 //   devices              lists the devices to render on         list_devices.h
 //   render               renders a scene                        render.h
 //   stats                shows the figures of a scene's runs    stats.h
+//   denoise              denoises the frames of a scene         denoise.h
 //   encode               makes movies of a scene's frames       encode.h
 //   join                 renders for a cluster                  join.h
 //   version, --version   shows the version                      version.h
@@ -88,6 +89,7 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "commands/completion.h"
+#include "commands/denoise.h"
 #include "commands/encode.h"
 #include "commands/help.h"
 #include "commands/join.h"
@@ -293,6 +295,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   umbra::base::thread::ConfigureThreadPoolWorkers();
   if (command.name() == "join") {
     return umbra::commands::Join(global, command);
+  }
+  if (command.name() == "denoise") {
+    return umbra::commands::Denoise(command);
   }
   if (command.name() == "encode") {
     return umbra::commands::Encode(command);
