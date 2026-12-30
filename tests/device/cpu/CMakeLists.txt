@@ -41,6 +41,10 @@ target_link_libraries(umbra_device_cpu_tests PRIVATE
                       umbra_device_pipeline_test_support
                       umbra_render_backend_guiding_test_support
                       umbra_render_backend_integrator_test_support)
+# The tests refuse Embree's allocations through the device's memory monitor
+# (src/device/cpu/embree_memory.h), to run a device out of memory.
+target_include_directories(umbra_device_cpu_tests PRIVATE
+                           "${PROJECT_SOURCE_DIR}/src/device/cpu")
 
 # The tests that include oneTBB keep the default visibility in Release (see
 # umbra_keep_default_visibility in cmake/UmbraModules.cmake).

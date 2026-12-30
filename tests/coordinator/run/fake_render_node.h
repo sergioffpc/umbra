@@ -363,6 +363,7 @@ class FakeRenderNode {
         .frame = base::quantity::FrameIndex(frame),
         .devices = {},
         .views = {},
+        .host_copies = {},
     };
     for (std::uint32_t index = 0; index < devices_; ++index) {
       committed.devices.push_back({
@@ -370,6 +371,7 @@ class FakeRenderNode {
                      ? network::protocol::DeviceFit::kFits
                      : network::protocol::DeviceFit::kSatOut,
           .held_bytes = base::quantity::Bytes(),
+          .held_by_kind = {},
       });
     }
     EXPECT_TRUE(network::protocol::Send(*control(), committed).has_value());

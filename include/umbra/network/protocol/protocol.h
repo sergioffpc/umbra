@@ -120,11 +120,13 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 
@@ -258,25 +260,11 @@ enum class DeviceFit : std::uint8_t {
 struct DeviceCommit {
   // See DeviceFit.
   DeviceFit fit = DeviceFit::kFits;
-  // The bytes the device holds after the commit; 0 when unknown.
+  // The bytes the device holds after the commit; 0 when unknown. For a
+  // device that sat out, those it held as it ran out of memory.
   base::quantity::Bytes held_bytes{0};
-};
-
-// How a product's camera saw the frame. The product's file records it, so that
-// a program that edits the image later finds where a point of the scene lies in
-// it (include/umbra/coordinator/image/product_file.h). The coordinator node
-// writes that file, but holds no scene and no camera. So a render node gives it
-// the view that its sync evaluated.
-struct ProductView {
-  // From the scene's world space to the camera's space
-  // (include/umbra/base/math/spaces.h). The file's worldToCamera.
-  base::math::Transformd<base::math::World, base::math::Camera> world_to_camera;
-  // From world space to a position in the image, in NDC, for row vectors
-  // (CameraToNdc, include/umbra/render/backend/camera/camera_rays.h).
-  base::math::Projectiond<base::math::World> world_to_ndc;
-  // The pixel aspect ratio of the file, with the camera's aperture
-  // conformed to the image.
-  float file_pixel_aspect_ratio = 1.0F;
+  // held_bytes by kind (include/umbra/contract/metric/commit_figures.h).
+  contract::metric::HeldByKind held_by_kind;
 };
 
 // kCommitted: the render node's devices have committed the frame.
@@ -288,6 +276,10 @@ struct CommittedFrame {
   // Each product's view of the frame, in the RenderSettings' order. Empty
   // for a render node whose stage gives none.
   std::vector<ProductView> views;
+  // The bytes of the frame's changes, the host copies of its sync, under the
+  // kinds of the same names (contract::metric::KindsOf). When no device has
+  // room for the frame, the coordinator node's error names them.
+  contract::metric::HeldByKind host_copies;
 };
 
 // kZoneRequest: the render node asks for passes of the current frame.

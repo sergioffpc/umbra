@@ -47,11 +47,13 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/render/frontend/session/session.h"
@@ -119,9 +121,14 @@ class SessionStage final : public network::service::NodeStage {
                      ? network::protocol::DeviceFit::kFits
                      : network::protocol::DeviceFit::kSatOut,
           .held_bytes = device.figures.held_bytes,
+          .held_by_kind = device.figures.held_by_kind,
       });
     }
     return devices;
+  }
+
+  [[nodiscard]] contract::metric::HeldByKind HostCopies() const override {
+    return contract::metric::KindsOf(session_->synced_host_copies());
   }
 
   std::expected<void, base::core::Error> FinishFrame() override {

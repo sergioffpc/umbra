@@ -251,6 +251,7 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -306,6 +307,15 @@ class NodeStage {
   // node records them in the products' files. A stage that evaluates no camera
   // gives none, as this default does.
   [[nodiscard]] virtual std::vector<protocol::ProductView> Views() const {
+    return {};
+  }
+
+  // The bytes of the host copies of the frame synced last, the frame's
+  // changes, by kind (contract::metric::KindsOf). The render node gives them
+  // with its commit of the frame (kCommitted), so that the coordinator node
+  // can name them when no device has room for the frame. Zeros by default, for
+  // a stage that counts none.
+  [[nodiscard]] virtual contract::metric::HeldByKind HostCopies() const {
     return {};
   }
 

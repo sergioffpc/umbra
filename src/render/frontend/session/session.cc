@@ -573,6 +573,13 @@ const delegate::RenderSettings& Session::synced() const {
   return newest != nullptr ? newest->settings() : state_->no_settings;
 }
 
+contract::metric::HostCopyStatistics Session::synced_host_copies() const {
+  const FrameInProgress* const UMBRA_NULLABLE newest =
+      state_->in_progress.Newest();
+  return newest != nullptr ? newest->statistics().sync.host_copies
+                           : contract::metric::HostCopyStatistics();
+}
+
 namespace {
 
 // Syncs the stage at `time_code`, the time of the frame `state` began last.

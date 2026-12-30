@@ -107,6 +107,27 @@ The render products add two messages, as the run starts:
   that umbra keeps for the layers that it adds, those that start with umbra
   and an uppercase letter; rename it`.
 
+A device that runs out of memory as it commits a frame sits out that frame and
+the rest of the run, and the other devices render on. Its render node warns
+with what filled the memory: the bytes the device held as it failed, of all its
+memory when the device knows it, and the three largest kinds of them, largest
+first. The kinds are those of `held_by_kind` (see [The fields of the
+file](#the-fields-of-the-file)). A kind that holds nothing is left out:
+
+```text
+warning: gpu0 ran out of memory: out of memory; it held 14.1 GiB of its 16 GiB: textures 9.2 GiB, structures 3 GiB, points 1.1 GiB; it sits out the rest of the run
+```
+
+When a frame fits no device of any render node, the run ends with an error
+that names the frame, what each device held as it ran out, and the bytes of the
+frame's changes, the host copies of its sync, with their largest kinds. The
+largest kinds say what to cut: textures, the triangles of a mesh that dices
+finely, or the instances.
+
+```text
+error: frame 12 fits no device of any render node in the run: every device sat it out, its memory too small for the frame's render data; gpu0 of render-01 held 14.1 GiB: textures 9.2 GiB, structures 3 GiB, points 1.1 GiB; the frame's changes hold 2.3 GiB: points 1.4 GiB, indices 700 MiB, primvars 200 MiB
+```
+
 A phase that does not finish ends its line with what it had done, and why
 it ended: `failed.` on an error, `cancelled.` when the run is cancelled,
 and `suspended.` when it is suspended
@@ -529,7 +550,8 @@ more, and the phase took 1 s or more:
 | `memory stalled` and `throttled` of a render node's `system` line | The render node's time on the frame. `throttled` adds up the CPUs that the limit stopped, so it may reach 25% with each CPU stopped for less. |
 
 **Something went wrong.** These are marked whenever they show: a lost render
-node, a device that sat out, the passes returned, and a device's `throttled`,
+node, a device that sat out and the bytes it held as it ran out of memory, the
+passes returned, and a device's `throttled`,
 the time that heat or a power cap slowed it down. A `device-throttled` hint
 names that last one, which is marked already.
 
@@ -766,7 +788,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices[].throttled_seconds` | The time over the frame during which the device ran slower than it could, because of heat or power. It is null when the device cannot tell. |
 | `render_nodes[].devices[].throttle_reason` | What slowed the device longest, `thermal` or `power`. It is null when nothing did. |
 | `render_nodes[].devices[].commit` | The device's commit: its `name` and the `seconds` it took, then the parts of that time below. |
-| `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its render data and its image. They include what Embree or CUDA allocate for the device. |
+| `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its render data and its image. They include what Embree or CUDA allocate for the device. For a device that sat out, they are the bytes it held as it ran out of memory, before it dropped them, and `umbra stats` marks them. |
 | `render_nodes[].devices[].commit.held_by_kind` | Those bytes by kind, which sum to `held_bytes`. The first seven are the kinds of `sync.host_copies`, as the device holds them: `points_bytes`, `indices_bytes`, `primvars_bytes`, `instances_bytes`, `materials_bytes`, `lights_bytes` and `cameras_bytes`. Then come `textures_bytes` and `structures_bytes`, the acceleration structures and their scratch memory. `films_bytes` holds the film's planes, the sampler's cache and the spectral tables. `paths_bytes` holds the paths in flight, their queues and what launches them. `guiding_bytes` holds the frame's guiding field, from its arrival until the next commit. A device allocates its film and paths at its first render, so they count from the second frame's commit on. |
 | `render_nodes[].devices[].commit.copied_bytes` | The bytes the commit copied or uploaded into the device's memory. They are almost none for a scene that did not change. |
 | `render_nodes[].devices[].commit.copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |

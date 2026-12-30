@@ -57,9 +57,10 @@ Sources (`src/device/cpu/`):
 
 - `cpu_device.cc`: the device. It runs its commits and its renders on its
   arena. When Embree runs out of memory in a commit
-  (`RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`), the device drops all it
-  holds. After each commit, it counts the bytes it holds by kind: its copies,
-  its film, its paths, and Embree's bytes as its structures. It copies the
+  (`RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`), the device counts what it
+  holds, by kind, and then drops it all. So its last commit's figures say what
+  filled its memory. After each commit, it counts the bytes it holds by kind:
+  its copies, its film, its paths, and Embree's bytes as its structures. It copies the
   frame's guiding field on its arena too, and counts it under its own kind,
   `kGuiding`. A learning phase's bounce records, each thread's list of the
   places of light samples that it fills, and the array that the light samples
@@ -67,7 +68,9 @@ Sources (`src/device/cpu/`):
 - `arena.h`: the device's threads. They work in a oneTBB arena bound to the
   node, and bind their memory to the node as they enter it.
 - `embree_memory.h`: the bytes that Embree holds for the device. Embree's
-  memory monitor charges them to the device whose arena allocates them.
+  memory monitor charges them to the device whose arena allocates them. The
+  tests have the monitor refuse Embree's allocations, to run a device out of
+  memory.
 - `held.h`: what the device holds from one commit to the next, by id: its
   copies, its BVHs, its TLAS and the table of the lights that it samples.
 - `commit.h`: the device's commit. It applies the ids of the change set, makes

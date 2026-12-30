@@ -328,7 +328,8 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                               network::protocol::CommittedFrame{
                                   .frame = base::quantity::FrameIndex(0),
                                   .devices = {{}},
-                                  .views = {}})
+                                  .views = {},
+                                  .host_copies = {}})
           .has_value());
 
   // The render node takes the beauty's 4 passes and the aux's 2. The beauty
@@ -459,7 +460,8 @@ TEST_F(CoordinatorNodeDisplayTest, AGuidedFrameShowsItsSmallImageFirst) {
                               network::protocol::CommittedFrame{
                                   .frame = base::quantity::FrameIndex(0),
                                   .devices = {{}},
-                                  .views = {}})
+                                  .views = {},
+                                  .host_copies = {}})
           .has_value());
 
   const auto round = network::protocol::ReadLearn(

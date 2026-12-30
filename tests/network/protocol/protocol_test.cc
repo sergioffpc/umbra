@@ -630,12 +630,15 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
   const CommittedFrame sent{
       .frame = FrameIndex(2),
       .devices = {{.fit = DeviceFit::kFits,
-                   .held_bytes = base::quantity::Bytes(4096)},
+                   .held_bytes = base::quantity::Bytes(4096),
+                   .held_by_kind = {}},
                   {.fit = DeviceFit::kSatOut,
-                   .held_bytes = base::quantity::Bytes()}},
+                   .held_bytes = base::quantity::Bytes(),
+                   .held_by_kind = {}}},
       .views = {{.world_to_camera = world_to_camera,
                  .world_to_ndc = world_to_ndc,
                  .file_pixel_aspect_ratio = 1.25F}},
+      .host_copies = {},
   };
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
 
@@ -650,6 +653,41 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
   EXPECT_EQ(committed->views.at(0).world_to_camera, world_to_camera);
   EXPECT_EQ(committed->views.at(0).world_to_ndc, world_to_ndc);
   EXPECT_EQ(committed->views.at(0).file_pixel_aspect_ratio, 1.25F);
+}
+
+// A commit carries what a device that sat out held as it ran out of memory,
+// by kind, and the bytes of the frame's changes by kind, so that the
+// coordinator node can say what filled the memory. gpu1 held 3 MiB of textures
+// and 1 MiB of points. The frame's host copies held 2 MiB of points and 512
+// bytes of cameras.
+TEST(ProtocolTest, ACommitCarriesWhatASatOutDeviceHeldAndTheFramesChanges) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  constexpr base::quantity::Bytes kMiB(std::uint64_t{1} << 20U);
+  using enum contract::metric::MemoryKind;
+  contract::metric::HeldByKind held;
+  held.at(kTextures) = kMiB * 3U;
+  held.at(kPoints) = kMiB;
+  contract::metric::HeldByKind changes;
+  changes.at(kPoints) = kMiB * 2U;
+  changes.at(kCameras) = base::quantity::Bytes(512);
+  const CommittedFrame sent{
+      .frame = FrameIndex(4),
+      .devices = {{.fit = DeviceFit::kSatOut,
+                   .held_bytes = held.total(),
+                   .held_by_kind = held}},
+      .views = {},
+      .host_copies = changes,
+  };
+  ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
+
+  const auto committed =
+      ReadCommitted(Next(*pair.coordinator_node, MessageKind::kCommitted));
+  ASSERT_TRUE(committed.has_value()) << committed.error().message();
+  ASSERT_EQ(committed->devices.size(), 1U);
+  EXPECT_EQ(committed->devices.at(0).fit, DeviceFit::kSatOut);
+  EXPECT_EQ(committed->devices.at(0).held_bytes, kMiB * 4U);
+  EXPECT_EQ(committed->devices.at(0).held_by_kind.bytes, held.bytes);
+  EXPECT_EQ(committed->host_copies.bytes, changes.bytes);
 }
 
 // A heartbeat carries the passes finished of each product of its frame.

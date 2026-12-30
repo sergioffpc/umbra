@@ -141,7 +141,8 @@ class ModuleDevice {
   }
 
   // The figures of the last commit. A commit that failed has the figures
-  // of the work it did before it failed.
+  // of the work it did before it failed, and the bytes the GPU held as it
+  // failed: the device drops nothing when it runs out of memory.
   [[nodiscard]] const contract::metric::CommitFigures& last_commit() const
       UMBRA_LIFETIMEBOUND {
     return last_commit_;

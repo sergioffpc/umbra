@@ -4,6 +4,7 @@
 umbra_add_module(
   contract/metric
   SOURCES
+  commit_figures.cc
   device_hints.cc
   hints.cc
   peak_rss.cc

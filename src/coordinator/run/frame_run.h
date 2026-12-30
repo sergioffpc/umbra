@@ -242,9 +242,11 @@ class FrameRun {
 
   // Fails with kResourceExhausted, naming the frame, when no device can render
   // it: every render node in the run has committed it, and none has a device
-  // with room for it. No render node would then ask for passes. It does not
-  // fail while a render node is joining, since that one may have room, nor
-  // while the run stops.
+  // with room for it. The error names what filled each device's memory, and
+  // the bytes of the frame's changes, each with its largest kinds
+  // (contract::metric::HeldText). No render node would then ask for passes. It
+  // does not fail while a render node is joining, since that one may have room,
+  // nor while the run stops.
   [[nodiscard]] std::expected<void, base::core::Error> CheckSomeDeviceFits()
       const;
 

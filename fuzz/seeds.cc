@@ -459,10 +459,13 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                   network::protocol::CommittedFrame{
                       .frame = FrameIndex(2),
                       .devices = {{.fit = network::protocol::DeviceFit::kFits,
-                                   .held_bytes = base::quantity::Bytes(64)},
+                                   .held_bytes = base::quantity::Bytes(64),
+                                   .held_by_kind = {}},
                                   {.fit = network::protocol::DeviceFit::kSatOut,
-                                   .held_bytes = base::quantity::Bytes(0)}},
-                      .views = {{}}});
+                                   .held_bytes = base::quantity::Bytes(0),
+                                   .held_by_kind = {}}},
+                      .views = {{}},
+                      .host_copies = {}});
   WriteRemoteSeed(dir, "request", MessageKind::kZoneRequest,
                   network::protocol::ZoneRequest{.frame = FrameIndex(2)});
   WriteRemoteSeed(dir, "zone", MessageKind::kZone,

@@ -265,6 +265,20 @@ struct HostCopyStatistics {
   base::quantity::Bytes cameras{0};
 };
 
+// The bytes of `copies` under the MemoryKind of the same name. The kinds that
+// no host copy holds, such as the textures, are 0.
+[[nodiscard]] inline HeldByKind KindsOf(const HostCopyStatistics& copies) {
+  HeldByKind kinds;
+  kinds.at(MemoryKind::kPoints) = copies.points;
+  kinds.at(MemoryKind::kIndices) = copies.indices;
+  kinds.at(MemoryKind::kPrimvars) = copies.primvars;
+  kinds.at(MemoryKind::kInstances) = copies.instances;
+  kinds.at(MemoryKind::kMaterials) = copies.materials;
+  kinds.at(MemoryKind::kLights) = copies.lights;
+  kinds.at(MemoryKind::kCameras) = copies.cameras;
+  return kinds;
+}
+
 // The sync of a frame: Hydra's prims converting what changed into host
 // copies (include/umbra/render/frontend/delegate/hydra.h).
 struct SyncStatistics {

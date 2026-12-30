@@ -54,6 +54,7 @@
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/named_figures.h"
+#include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/service/outbox.h"
@@ -508,6 +509,7 @@ protocol::DeviceFigures FrameService::DeviceFiguresOf(
                      ? contract::metric::CommitFit::kFits
                      : contract::metric::CommitFit::kSatOut;
     device.commit.held_bytes = committed.held_bytes;
+    device.commit.held_by_kind = committed.held_by_kind;
   }
   const auto commit =
       std::ranges::find(stage.commit.by_device, device.name,
@@ -556,6 +558,7 @@ std::expected<void, base::core::Error> FrameService::Render(
   // The frame committed is still the one synced last. The next frame
   // syncs once the commit is said.
   std::vector<protocol::ProductView> views = stage_->Views();
+  const contract::metric::HeldByKind host_copies = stage_->HostCopies();
   const auto fit = static_cast<std::uint32_t>(std::ranges::count(
       *committed, protocol::DeviceFit::kFits, &protocol::DeviceCommit::fit));
   // A commit that cannot be said is the connection's failure. The calling
@@ -566,6 +569,7 @@ std::expected<void, base::core::Error> FrameService::Render(
                      .frame = number,
                      .devices = *committed,
                      .views = std::move(views),
+                     .host_copies = host_copies,
                  }](transport::Connection& connection) {
     return protocol::Send(connection, message);
   });

@@ -49,7 +49,8 @@ Public headers (`include/umbra/network/protocol/`):
   - The messages of joining: the run (`kRun`), the render node that is ready,
     with its devices, its stage identity and the time its GPUs took to compile
     their programs (`kReady`), and the acceptance or the refusal.
-  - The messages of a frame: the frame's announcement, each device's commit, the
+  - The messages of a frame: the frame's announcement, each device's commit
+    with the bytes it holds by kind and the bytes of the frame's changes, the
     requests and the zones that answer them (`kZoneRequest`, `kZone`), and
     the partial films with their grants. A zone goes as its first and end image
     tile and its count of passes, and an empty zone says that the product frame
@@ -65,6 +66,8 @@ Public headers (`include/umbra/network/protocol/`):
     node was asked to leave, has a problem and cannot go on, or is not of the
     run's kind of device. The coordinator node warns of every leave for a
     problem.
+- `product_view.h`: `ProductView`, how a product's camera saw a frame, which a
+  render node's commit carries so that the product's file records it.
 - `film_sender.h`: `FilmSender`, which sends a partial film a message at a
   time, a header and then chunks, so that other messages go in between. The
   chunks carry the pixels of the image tiles of the film's zones, and no other
@@ -115,7 +118,7 @@ Private headers (`src/network/protocol/`):
 - `wire.h`: `WireWriter` and `WireReader`. This file owns the wire format, which
   says how numbers, strings, arrays, optionals and durations become bytes.
 - `figures_wire.h`: writes and reads the figures of a frame, for the two
-  messages that carry them.
+  messages that carry them, and the bytes by kind that a commit carries.
 - `message_wire.h`: what the readers of every message share: reading a payload
   whole, and writing a product frame and zone passes.
 

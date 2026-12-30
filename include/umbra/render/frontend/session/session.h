@@ -396,6 +396,10 @@ class Session {
   [[nodiscard]] const delegate::RenderSettings& synced() const
       UMBRA_LIFETIMEBOUND;
 
+  // The bytes of the host copies of the frame started last, by kind, once
+  // synced: the frame's changes. Zeros before.
+  [[nodiscard]] contract::metric::HostCopyStatistics synced_host_copies() const;
+
   // The layers of the stage, the files it is made of. The render node digests
   // them into its stage identity, by which the coordinator node checks that
   // every render node renders the same scene. Fails with kInternal when
