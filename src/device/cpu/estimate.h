@@ -13,7 +13,9 @@
 // - The tables by id, such as the base color of each material, which have one
 //   entry per id.
 // - The film and the tables it is sampled with, from the largest product's
-//   film layout, and the buffers of paths, one per thread of the arena.
+//   film layout, and the buffers of paths, one per thread of the arena. A
+//   buffer of paths has the same size whatever it holds (paths.h), so the
+//   paths are known to the byte.
 //
 // Two parts are known only within a range:
 //

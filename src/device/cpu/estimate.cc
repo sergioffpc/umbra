@@ -18,10 +18,11 @@
 //
 // Embree's BVHs. Embree lays out the boxes and the triangles of a BVH in blocks
 // of its own choosing. Their bytes, as umbra counts them
-// (src/device/cpu/embree_memory.h), were measured on scenes from 1 triangle to
-// a million, laid out on a surface or at random, and from 1 instance to
-// 100,000, still or moving. The ranges hold every measure, with room to spare
-// for another processor or another version of Embree:
+// (src/device/cpu/embree_memory.h), measure as the table says on scenes from
+// 1 triangle to a million, laid out on a surface or at random, and from 1
+// instance to 100,000, still or moving, on an x86-64 processor with AVX2. The
+// ranges hold every measure, with room to spare for another processor or
+// another version of Embree:
 //
 //   what                     measured                      range
 //   a BVH of triangles       33 to 64 bytes a triangle,    16 to 256 bytes a

@@ -24,7 +24,8 @@
 // Three tests use it: those of the list of prims
 // (tests/device/pipeline/memory_estimate_test.cc), of the CPU device
 // (tests/device/cpu/cpu_estimate_test.cc) and of the GPU device
-// (tests/device/gpu/module_test.cc).
+// (tests/device/gpu/estimate_test.cc). It is the test support of
+// device/pipeline, umbra_device_pipeline_test_support.
 
 #pragma once
 
@@ -311,18 +312,8 @@ class EstimatedScene {
 
 // Checks that each kind of `held` lies within the same kind's range of
 // `estimate`. Where the range is one number, the kind holds that number.
-inline void ExpectHeldWithin(const MemoryEstimate& estimate,
-                             const contract::metric::HeldByKind& held) {
-  const contract::metric::RangeByKind ranges = estimate.ByKind();
-  for (std::size_t kind = 0; kind < contract::metric::kMemoryKinds; ++kind) {
-    const contract::metric::ByteRange range = ranges.ranges.at(kind);
-    const base::quantity::Bytes bytes = held.bytes.at(kind);
-    EXPECT_TRUE(range.Contains(bytes))
-        << contract::metric::kMemoryKindNames.at(kind) << ": " << bytes.Value()
-        << " bytes held, estimated " << range.minimum.Value() << " to "
-        << range.maximum.Value();
-  }
-}
+void ExpectHeldWithin(const MemoryEstimate& estimate,
+                      const contract::metric::HeldByKind& held);
 
 }  // namespace umbra::device::pipeline::testing
 

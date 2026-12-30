@@ -3369,8 +3369,8 @@ of its memory, without a commit (`Device::EstimateMemory`,
 `include/umbra/device/pipeline/memory_estimate.h`). It takes a whole change
 set and the frame's render products, and gives a range of bytes for each prim
 and kind, the bytes of no prim, and the device's capacity. A prim that others
-share is one entry, which names its users. The estimate allocates nothing,
-and changes nothing that the device holds
+share is one entry, which names its users. The estimate allocates no memory
+of the device, and changes nothing that it holds
 (docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md):
 
 - a CPU device measures its copies as a commit would lay them out, so they

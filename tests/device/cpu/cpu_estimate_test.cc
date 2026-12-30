@@ -21,7 +21,7 @@
 #include <cstddef>
 #include <variant>
 
-#include "../pipeline/estimated_scene.h"
+#include "estimated_scene.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"

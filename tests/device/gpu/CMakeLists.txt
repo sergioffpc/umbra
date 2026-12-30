@@ -74,6 +74,7 @@ if(UMBRA_GPU_ENABLED)
     LABELS
     gpu)
   target_link_libraries(umbra_device_gpu_module_tests PRIVATE
+                        umbra_device_pipeline_test_support
                         umbra_render_backend_integrator_test_support)
   target_compile_definitions(
     umbra_device_gpu_module_tests PRIVATE

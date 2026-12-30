@@ -38,6 +38,7 @@ umbra_add_test(
   render::backend::material
   render::backend::spectrum)
 target_link_libraries(umbra_device_cpu_tests PRIVATE
+                      umbra_device_pipeline_test_support
                       umbra_render_backend_guiding_test_support
                       umbra_render_backend_integrator_test_support)
 

@@ -18,7 +18,7 @@
 #include <memory>
 #include <utility>
 
-#include "../pipeline/estimated_scene.h"
+#include "estimated_scene.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/metric/byte_range.h"

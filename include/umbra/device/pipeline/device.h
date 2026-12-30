@@ -226,9 +226,9 @@ class Device {
   // frame's whole change set, as ListPrims takes it, and the products are the
   // frame's render products. A learning phase and its guiding field are left
   // out (include/umbra/contract/pass/learning.h). It changes nothing that the
-  // device holds, and allocates no device memory beyond what the estimate
-  // itself needs. It is called on the device's thread, never while the device
-  // commits or renders, and before or after any commit. Fails with
+  // device holds, and allocates no device memory, only the host memory that
+  // its own work needs. It is called on the device's thread, never while the
+  // device commits or renders, and before or after any commit. Fails with
   // kInvalidArgument as ListPrims does, and with kFailedPrecondition by
   // default, for a device that estimates nothing.
   [[nodiscard]] virtual std::expected<MemoryEstimate, base::core::Error>
