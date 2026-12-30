@@ -40,6 +40,24 @@ namespace {
 constexpr base::quantity::ImageTileIndex kPastEvery(
     std::numeric_limits<std::uint32_t>::max());
 
+// The most passes of one image tile that their count holds.
+constexpr base::quantity::PassCount kMostPasses(
+    std::numeric_limits<base::quantity::PassCount::Rep>::max());
+
+// Whether the passes of `added` fit with those that `set` holds in the same
+// image tiles: no image tile's sum is more than kMostPasses.
+//
+// The passes of an image tile add where a zone of `set` shares it with
+// `added`. Each zone holds as many passes in all its image tiles, so each
+// zone of `set` that overlaps `added` is one sum to ask about. The question
+// subtracts, and adds nothing, so nothing wraps.
+bool CanAdd(const ZonePasses& set, const ZoneCount& added) {
+  return std::ranges::none_of(set.zones(), [&added](const ZoneCount& held) {
+    return product::IsOverlapping(held.zone, added.zone) &&
+           added.passes > kMostPasses - held.passes;
+  });
+}
+
 // Where an overlay stands in the zones of one set: the zone it has not yet
 // gone past, if any.
 class Cursor {
@@ -167,6 +185,18 @@ base::quantity::PassCount ZonePasses::In(product::Zone zone) const {
   }
   return covered < zone.end ? base::quantity::PassCount()
                             : least.value_or(base::quantity::PassCount());
+}
+
+std::optional<ZonePasses> Sum(const ZonePasses& one, const ZonePasses& other) {
+  for (const ZoneCount& added : other.zones()) {
+    if (!CanAdd(one, added)) {
+      return std::nullopt;
+    }
+  }
+  // Every image tile's passes fit, so Add wraps nothing.
+  ZonePasses sum = one;
+  sum.Add(other);
+  return sum;
 }
 
 ZonePasses Without(const ZonePasses& from, const ZonePasses& removed) {

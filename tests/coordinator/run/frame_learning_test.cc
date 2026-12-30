@@ -14,6 +14,8 @@
 // - Samples with no light render the frame unguided, and a later round
 //   with no light keeps the field of the rounds before. A training that
 //   fails for any other cause, in any round, fails the run.
+// - A round that sends more light samples than its passes make is refused,
+//   and loses the own render node.
 // - Losing the own render node while it learns fails the run; a suspend or a
 //   cancel does not.
 // - An own render node with no device that has room for the frame fails the
@@ -38,6 +40,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -81,20 +84,32 @@ using ::umbra::network::protocol::FrameGuiding;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
 
-// The samples of each round that the own render node sends.
-constexpr std::size_t kSamples = 4096;
+// The samples of each round that the own render node sends: the most that a
+// round's passes make. The stage's image of 2 × 2 pixels has a small image of
+// 1 pixel. A round traces 4 passes of it, with one path per pass, and a path
+// keeps at most 8 samples: 1 × 4 × 8 = 32. The coordinator node refuses a
+// round that sends more.
+constexpr std::size_t kSamples = 32;
 
-// The samples of points of a floor, 2 m across, each lit by a point light
-// 2 m above its middle with `light`. Each direction points at the light, drawn
-// over the half of the directions above the floor.
+// The samples of points of a floor, each lit by a point light 2 m above its
+// middle with `light`. Each direction points at the light, drawn over the
+// half of the directions above the floor.
+//
+// The points are a grid of 8 across by 4 deep, kSamples in all. The grid
+// spans the floor from -1 m to 0.97 m across and deep, so a sample lies at
+// each of its four corners.
 std::vector<LightSample> FloorSamples(float light, float height = 0.0F) {
   std::vector<LightSample> samples;
-  constexpr std::size_t kSide = 64;
+  constexpr std::size_t kAcross = 8;
+  constexpr std::size_t kDeep = 4;
+  static_assert(kAcross * kDeep == kSamples);
+  // From the first point of the grid to its last, across and deep.
+  constexpr float kSpan = 1.97F;
   for (std::size_t index = 0; index < kSamples; ++index) {
     const float across =
-        -1.0F + (2.0F * static_cast<float>(index % kSide) / kSide);
+        -1.0F + (kSpan * static_cast<float>(index % kAcross) / (kAcross - 1));
     const float deep =
-        -1.0F + (2.0F * static_cast<float>(index / kSide) / kSide);
+        -1.0F + (kSpan * static_cast<float>(index / kAcross) / (kDeep - 1));
     const float length =
         std::sqrt((across * across) + (deep * deep) + (2.0F * 2.0F));
     samples.push_back({
@@ -254,7 +269,7 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   EXPECT_EQ(events.back().kind, ProgressEvent::Kind::kFinished);
   EXPECT_EQ(events.back().done, 16U);
   ASSERT_EQ(events.back().sizes.size(), 3U);
-  EXPECT_EQ(events.back().sizes.front(), "16384 samples");
+  EXPECT_EQ(events.back().sizes.front(), "128 samples");
   // The product's line begins after the learning phase's ends, so that its
   // time leaves the phase out.
   const std::vector<ProgressEvent> all = shown.Events();
@@ -753,6 +768,48 @@ TEST(FrameCamerasTest, EachCameraPrimIsTracedOnceAtItsLargest) {
   EXPECT_EQ(CamerasOf(products),
             (std::vector{base::quantity::ProductIndex(1),
                          base::quantity::ProductIndex(2)}));
+}
+
+// A round's passes make only so many light samples, and the coordinator node
+// keeps no more of a round. For the stage here that is kSamples, 32 samples.
+//
+// The own render node sends 32 samples in a chunk that says more follow. The
+// coordinator node takes them. The own render node sends 1 more. No round
+// makes it, so the coordinator node refuses the chunk and loses the render
+// node, without waiting for the round's last chunk. The own render node is
+// the one that learns, so the learning phase fails, and the run with it.
+TEST_F(FrameLearningTest, ARoundOfMoreSamplesThanItsPassesMakeIsRefused) {
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
+  FakeRenderNode own(run, 1);
+  own.BeOwn();
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_TRUE(own.AwaitLearn().has_value());
+  const std::vector<LightSample> samples = FloorSamples(1.0F);
+  ASSERT_EQ(samples.size(), kSamples);
+  static_assert(kSamples == 32, "the fault below names 32, and one more");
+
+  own.SendSomeSamples(0, 0, samples);
+  EXPECT_TRUE(own.StaysQuiet());
+  EXPECT_TRUE(own.TryBeat(0));
+  own.SendSomeSamples(0, 0, std::span(samples).first(1));
+
+  // The coordinator node closes the connection of a render node that it
+  // loses.
+  EXPECT_EQ(own.Next().kind, MessageKind::kNone);
+  // A coordinator node that wrongly took the sample would now wait for the
+  // round's last chunk. Closing the connection makes the test fail then,
+  // rather than hang.
+  own.Vanish();
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_TRUE(IsLearningFailure(figures)) << figures.error().message();
+  EXPECT_NE(figures.error().message().find(
+                "33 light samples of round 0, more than the 32 that its "
+                "passes make"),
+            std::string::npos)
+      << figures.error().message();
 }
 
 }  // namespace

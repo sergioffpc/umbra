@@ -528,7 +528,7 @@ void Run::KeepFigures(Member& member,
                       const network::transport::Received& received) {
   if (received.kind == MessageKind::kFigures) {
     if (auto figures = network::protocol::ReadFigures(received.payload)) {
-      book_.Keep(*std::move(figures), member.figures.number);
+      book_.Keep(*std::move(figures), member);
     }
   } else if (received.kind == MessageKind::kBye) {
     auto left = network::protocol::ReadBye(received.payload);
@@ -536,7 +536,7 @@ void Run::KeepFigures(Member& member,
       LogLeave(member, *left);
     }
     if (left.has_value() && left->figures.has_value()) {
-      book_.Keep(*std::move(left->figures), member.figures.number);
+      book_.Keep(*std::move(left->figures), member);
     }
     members_->Remove(member);
   }
@@ -774,8 +774,8 @@ network::protocol::FrameAnnouncement Run::AnnouncementOf(
   return announced;
 }
 
-void Run::Announce(
-    const network::protocol::FrameAnnouncement& announced) const {
+void Run::Announce(const network::protocol::FrameAnnouncement& announced) {
+  book_.Announce(announced.frame);
   for (Member* const member : members_->accepted()) {
     if (member->IsLive()) {
       member->fit.reset();

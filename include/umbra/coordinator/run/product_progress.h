@@ -56,6 +56,12 @@
 //
 // The progress is for the user alone. The sizes of the zones come from the
 // films. A heartbeat says that a pass is finished, and not that it arrived.
+//
+// A heartbeat and a kPassesLost are messages, and their counts may be any
+// number. The product's two sums that take one, the passes of a render node
+// not yet folded and its passes dropped, stop at the most that their count
+// holds (base::quantity::ImageTilePassTotal). A render node that says a wrong
+// number shows a wrong progress, and changes nothing else.
 
 #pragma once
 

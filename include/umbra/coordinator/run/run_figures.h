@@ -56,7 +56,8 @@ struct RenderNodeRun {
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
   // The render node's commit of each frame, in frame order: which devices had
-  // room for the frame, and the memory that each held.
+  // room for the frame, and the memory that each held. One for each frame at
+  // most, the first that the render node sent of it.
   std::vector<network::protocol::CommittedFrame> commits;
   // Why the render node took no part in the rest of the run, when it was
   // lost or left before the end. Empty when it stayed to the end.

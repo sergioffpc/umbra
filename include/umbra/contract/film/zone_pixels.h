@@ -116,6 +116,10 @@ struct ZoneWalk {
   base::math::Vector2i<base::math::Raster> within{0, 0};
 };
 
+// The pixels of `window`: its width times its height, and 0 when it is empty.
+[[nodiscard]] base::quantity::PixelCount PixelsIn(
+    const product::PixelWindow& window);
+
 // The image tiles of one product's data window, as the coordinator node
 // numbers them, and the runs of a film of zones over them. It is made once
 // per product frame.

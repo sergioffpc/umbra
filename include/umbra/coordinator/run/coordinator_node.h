@@ -156,7 +156,10 @@
 // - nothing came from it for more than 5 s, or nothing that goes to it moved
 //   for as long (include/umbra/network/protocol/liveness.h);
 // - it sends something that makes no sense: a message that does not decode, a
-//   film that does not fit its product, or a pass that is not its own;
+//   film that does not fit its product, a pass that is not its own, lost
+//   passes that are more than their count holds once added to those of its
+//   film arriving, or more light samples than the passes of a learning round
+//   make;
 // - it was asked to stop, and sent no part of its films for more than 15 s
 //   (see Suspend below).
 //

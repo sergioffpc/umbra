@@ -40,7 +40,8 @@
 // 7. A render node may lose one device and stay in the run. It returns the
 //    passes the device lost, and they answer the next request. A render node
 //    that says it lost passes of the partial film it is sending is at fault,
-//    and is lost.
+//    and is lost. A render node is lost too when its lost passes, added to
+//    those of its film, are more than their count holds.
 // 8. A render node that stops reading is lost once a send to it makes no
 //    progress for 5 s. Meanwhile, the other render nodes still get their
 //    messages, and a heartbeat every second. The heartbeats start with the run,
@@ -60,6 +61,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1182,6 +1184,48 @@ TEST_F(LossesTest, AJoiningRenderNodeThatReadsNothingHoldsUpNoOther) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 2);
   EXPECT_EQ(figures->render_nodes.size(), 1U);
+}
+
+// A render node that says it lost more passes than a count holds, together
+// with those of the partial film it is sending, is lost. A count of passes has
+// 32 bits, so it holds at most 4294967295. The first of two render nodes holds
+// the 2 passes of the image. It sends the header of a partial film of pass 0,
+// then says that a device lost 4294967295 passes. With the film's pass that is
+// 4294967296, which a count that wraps would hold as 0: fewer than the render
+// node holds. The coordinator node would then take both passes back and still
+// fold the film, so pass 0 would count twice. The coordinator node loses the
+// render node instead and discards the partial film. Both passes answer the
+// second render node's request, and each folds once.
+TEST_F(LossesTest, ALossThatWrapsWithTheArrivingFilmLosesItsRenderNode) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode loser(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(loser.Join().has_value());
+  ASSERT_EQ(loser.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(loser.Ask(0), (Passes{0, 2}));
+  loser.SendFilmHead(0, 0, 1);
+  loser.Lose(0, PassCount(std::numeric_limits<std::uint32_t>::max()), 0);
+  // The coordinator node closes the connection of a render node that it
+  // loses, so the render node reads its end, and its next send fails.
+  EXPECT_EQ(loser.Next().kind, MessageKind::kNone);
+  EXPECT_FALSE(loser.TryBeat(0));
+  const std::vector<Passes> zones = RenderTheRest(other, 2, 0);
+  EXPECT_EQ(zones, (std::vector<Passes>{{0, 2}}));
+  // A coordinator node that wrongly kept the partial film would now wait for
+  // its last chunk. Closing the connection makes the test fail then, rather
+  // than hang.
+  loser.Vanish();
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("arriving"))
+      << figures->render_nodes.at(0).gone;
+  EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
 }  // namespace

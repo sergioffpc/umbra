@@ -12,7 +12,7 @@
 // folded partial film holds yet. The same pass comes both ways, and must count
 // once.
 //
-// The tests check five properties:
+// The tests check six properties:
 //
 // 1. The progress advances with each heartbeat between two partial films.
 // 2. A pass counts once, whether its heartbeat or its partial film comes first.
@@ -20,6 +20,8 @@
 // 4. The finished passes that a failed device lost leave the count. The render
 //    node's other passes stay.
 // 5. The passes of a checkpoint count as folded, and are no render node's.
+// 6. A count from a message that is too large to add stops the product's sum
+//    at the most that its count holds.
 //
 // The file's static assertions check one more thing, as it compiles. A render
 // node's id and a count of passes are both small whole numbers, and easy to
@@ -31,6 +33,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <type_traits>
 
 #include "umbra/base/diagnostic/progress.h"
@@ -205,6 +208,32 @@ TEST(ProductProgressTest, CountsACheckpointsPassesAsNoRenderNodes) {
   // heartbeat under it counts whole.
   progress.Heard(base::identity::kNoRenderNode, Passes(1));
   EXPECT_EQ(phase.Work(), 8U);
+  static_cast<void>(phase.Finish());
+}
+
+// A heartbeat and a loss are messages, so their counts may be any number.
+// The total of passes of image tiles (base::quantity::ImageTilePassTotal) has
+// 64 bits, and holds at most 18446744073709551615. A sum that needs more would
+// wrap to a small number, and the progress would fall. Each of the product's
+// sums stops at the most that the total holds instead.
+//
+// Render node 2 has 3 passes folded. Render node 1 then says that it finished
+// the most that the total holds. With the 3 folded that is more, and the
+// progress stops there. A device of render node 1 then loses as many, which
+// takes them all off. It loses 2 more, which is more again: the passes
+// dropped stay at the most, and the progress stays at the 3 folded.
+TEST(ProductProgressTest, StopsAtTheMostThatACountHolds) {
+  constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
+  base::diagnostic::ProgressPhase phase("Rendering beauty.exr", "spp");
+  ProductProgress progress(kOneImageTile, &phase);
+  progress.Folded(kNode2, Passes(3));
+  EXPECT_EQ(phase.Work(), 3U);
+  progress.Heard(kNode1, Passes(kMost));
+  EXPECT_EQ(phase.Work(), kMost);
+  progress.Dropped(kNode1, Passes(kMost));
+  EXPECT_EQ(phase.Work(), 3U);
+  progress.Dropped(kNode1, Passes(2));
+  EXPECT_EQ(phase.Work(), 3U);
   static_cast<void>(phase.Finish());
 }
 

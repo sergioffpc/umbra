@@ -348,7 +348,8 @@ class Run {
 
   // Sends `announced` to every render node in the run. Until a render node
   // commits the frame, nobody knows which of its devices have room for it.
-  void Announce(const network::protocol::FrameAnnouncement& announced) const;
+  // The book keeps the figures of the frame from now on (FrameBook).
+  void Announce(const network::protocol::FrameAnnouncement& announced);
 
   const RunRequest* request_;
   // What the run read of its stage. The stage is closed.

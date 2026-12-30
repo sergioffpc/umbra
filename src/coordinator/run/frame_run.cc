@@ -60,6 +60,7 @@
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 
@@ -76,7 +77,73 @@ Error Lost(std::string_view message) {
   return {ErrorCode::kUnavailable, std::string(message)};
 }
 
+// What the log says of `committed`, the commit of a render node whose join
+// gave `devices`: each device's name, with whether it fit the frame and the
+// bytes it holds, as "cpu0 fit, 1.2 GB held, gpu0 sat out". A device beyond
+// those of the join is named "?".
+std::string DevicesLineOf(
+    const network::protocol::CommittedFrame& committed,
+    const std::vector<network::protocol::NodeDevice>& devices) {
+  std::string line;
+  for (std::size_t index = 0; index < committed.devices.size(); ++index) {
+    const network::protocol::DeviceCommit& device = committed.devices.at(index);
+    const std::string_view name = index < devices.size()
+                                      ? std::string_view(devices.at(index).name)
+                                      : std::string_view("?");
+    line += std::format("{}{} {}", line.empty() ? "" : ", ", name,
+                        device.fit == network::protocol::DeviceFit::kFits
+                            ? std::format("fit, {} held", device.held_bytes)
+                            : std::string("sat out"));
+  }
+  return line;
+}
+
+// Whether `commits`, the commits kept of a render node, hold one of frame
+// `frame`.
+bool HasCommitted(std::span<const network::protocol::CommittedFrame> commits,
+                  base::quantity::FrameIndex frame) {
+  return std::ranges::any_of(
+      commits, [frame](const network::protocol::CommittedFrame& kept) {
+        return kept.frame == frame;
+      });
+}
+
+// Why the coordinator node keeps no commit of frame `frame` of a render node
+// while frame `current` renders, as the log says it. `commits` are the commits
+// kept of the render node. None when it keeps the commit.
+//
+// There are two reasons. The run has not announced the frame: it announces
+// its frames in order, so those announced are `current` and the ones before
+// it. Or the render node has committed the frame. A render node commits a
+// frame once, when the frame is announced to it. So the commits kept of a
+// render node are at most one for each frame that the run has reached,
+// however many kCommitted it sends.
+std::optional<std::string_view> WhyDropped(
+    std::span<const network::protocol::CommittedFrame> commits,
+    base::quantity::FrameIndex frame, base::quantity::FrameIndex current) {
+  if (frame > current) {
+    return "the run has not announced the frame";
+  }
+  if (HasCommitted(commits, frame)) {
+    return "the render node has committed the frame";
+  }
+  return std::nullopt;
+}
+
 }  // namespace
+
+void FrameBook::Keep(network::protocol::RenderNodeFigures figures,
+                     const Member& member) {
+  const base::quantity::FrameIndex frame = figures.frame;
+  if (!HasAnnounced(frame)) {
+    UMBRA_LOG_DEBUG(kCluster,
+                    "figures: {}, frame {} dropped: the run has not announced "
+                    "the frame",
+                    member.Name(), frame);
+    return;
+  }
+  figures_.insert_or_assign({frame, member.figures.number}, std::move(figures));
+}
 
 std::expected<FrameEnd, Error> FrameRun::Run() {
   measures_.StartTakingLive();
@@ -367,22 +434,15 @@ std::expected<void, Fault> FrameRun::Committed(
   if (!committed.has_value()) {
     return std::unexpected(Fault(committed.error().message()));
   }
-  const std::vector<network::protocol::NodeDevice>& devices =
-      member.figures.devices;
-  std::string line;
-  for (std::size_t index = 0; index < committed->devices.size(); ++index) {
-    const network::protocol::DeviceCommit& device =
-        committed->devices.at(index);
-    const std::string_view name = index < devices.size()
-                                      ? std::string_view(devices.at(index).name)
-                                      : std::string_view("?");
-    line += std::format("{}{} {}", line.empty() ? "" : ", ", name,
-                        device.fit == network::protocol::DeviceFit::kFits
-                            ? std::format("fit, {} held", device.held_bytes)
-                            : std::string("sat out"));
-  }
   UMBRA_LOG_DEBUG(kCluster, "commit: {}, frame {}: {}", member.Name(),
-                  committed->frame, line);
+                  committed->frame,
+                  DevicesLineOf(*committed, member.figures.devices));
+  if (const std::optional<std::string_view> why =
+          WhyDropped(member.figures.commits, committed->frame, frame_)) {
+    UMBRA_LOG_DEBUG(kCluster, "commit: {}, frame {} dropped: {}", member.Name(),
+                    committed->frame, *why);
+    return {};
+  }
   if (committed->frame == frame_) {
     if (!first_committed_.has_value()) {
       first_committed_ = std::chrono::steady_clock::now();
@@ -420,7 +480,7 @@ std::expected<void, Fault> FrameRun::Figures(
   }
   UMBRA_LOG_DEBUG(kCluster, "figures: {}, frame {}", member.Name(),
                   figures->frame);
-  book_->Keep(*std::move(figures), member.figures.number);
+  book_->Keep(*std::move(figures), member);
   return {};
 }
 
@@ -431,7 +491,7 @@ std::expected<void, Fault> FrameRun::Left(Member& member,
     return std::unexpected(Fault(left.error().message()));
   }
   if (left->figures.has_value()) {
-    book_->Keep(*std::move(left->figures), member.figures.number);
+    book_->Keep(*std::move(left->figures), member);
   }
   Gone(member, "left: " + LogLeave(member, *left), Loss::kLeft);
   return {};
