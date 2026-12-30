@@ -1943,8 +1943,14 @@ TEST_F(EndToEndTest, AnEncodeDryRunChecksTheMoviesWithoutAFrame) {
 // with 75, and says so. The first movie stays, and the second one and its
 // temporary file are not there. stats.encode.json holds the first movie
 // alone.
+//
+// The test has to see plate's temporary file before the encode ends, so the
+// movies need enough frames and pixels that plate's encode lasts many times
+// kPoll, the poll of AwaitFile. The render of those frames costs far more than
+// their encode, so the stage is as small as that allows: the render then ends
+// well within kPatience under the sanitizers.
 TEST_F(EndToEndTest, SigtermStopsAnEncodeAndKeepsTheMoviesThatAreComplete) {
-  const auto scene = WriteScene(TwoProducts(StageOf(24, 320, 180, 1)));
+  const auto scene = WriteScene(TwoProducts(StageOf(16, 160, 90, 1)));
   const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(rendered.status, 0) << rendered.errors;
   const std::filesystem::path beauty = SettingsOf("run") / "scene-beauty.mp4";
