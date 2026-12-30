@@ -34,13 +34,14 @@ The questions are in the order of their weight. A fast render of a wrong image
 is worth nothing, so question 1 comes first. Order the findings of equal
 severity the same way.
 
-Every section of a reference file has the same six parts:
+Every section of a reference file has the same seven parts:
 
 - **Question**: what the property asks of the code.
-- **Applies to**: the modules where the question has a meaning.
+- **Applies to**: the modules where the question usually has a meaning.
 - **umbra's standard**: the documents that say what "good" is here.
 - **Tools already check**: what a compiler, an analyzer or a validator
   enforces, which is no finding.
+- **Take stock of**: what to list before judging anything.
 - **Look for**: the mistakes that no tool sees.
 - **Proof**: the command or the test that shows a finding true.
 
@@ -54,11 +55,24 @@ whole group or all of umbra in one go: sixteen passes over many modules read
 every file thinly, and find little. Offer to review a group module by module
 instead, one report each.
 
+The target says where the review looks, not where it stops. Follow a value to
+the line that sets it and to the line that uses it, in whatever module that
+line is: the order of a table is set by the code that fills it, and a contract
+is kept or broken by its callers. A finding belongs to this review when its
+cause or its effect lies in the target. Cite the lines outside the target as
+well, and name in the report's header the code read outside it. Something
+wrong that has neither its cause nor its effect in the target is a lead.
+
 **The properties** are those that the request names. The name of a question
 stands for its four properties. When the request names none, review every
 property whose **Applies to** covers the target. A property that does not
 apply still gets its row in the report, with the reason: physical correctness
 has no meaning for `network/transport`.
+
+A property that the request names is reviewed even when its **Applies to**
+leaves the target out. That list says where the question usually has a
+meaning, and the request outranks it. Say so in the property's row of the
+map.
 
 ## What to read first
 
@@ -85,6 +99,14 @@ a data race follows the threads and the locks. A reader who looks for an
 unclear name follows the words. One read that looks for everything follows
 neither, and returns what any code review returns.
 
+**Take stock first.** A pass starts with a list, before any judgement. Each
+property's **Take stock of** says what to list: for concurrency, every value
+that two threads share, with who writes it, who reads it and what protects
+it. Write the list as a table, one row each. In a large target, group the
+rows by file or by kind. Then give each row a verdict. A finding is a row
+whose verdict is bad, so the list also shows what the pass looked at, and
+what it did not. The table goes into the report, under **What holds**.
+
 **Subagents.** With four properties or more, and subagents in the session,
 give each question of the map to one reviewer of its own, four at most. Hand
 it the target, the path of its reference file, the properties to review, the
@@ -98,21 +120,34 @@ property, as above. A finding that rests on a subagent's account is
   them. The compiler, clang-tidy, the validators of `checks/` and the
   sanitizers fail the build on those mistakes, so the code under review has
   none of them. Look for what they cannot see.
-- A decision that an ADR settles. Report where the code fails to keep the
-  decision. When the decision itself seems to hurt the property, say so under
-  **Open questions**, with the ADR's number.
+- A decision that umbra's documents settle. That is what the decision of an
+  ADR states, and what a document sets out as not provided, such as *What
+  umbra does not provide* of `docs/security.md`. Report where the code fails
+  to keep the decision. When the decision itself seems to hurt the property,
+  say so under **Open questions**, with the ADR's number. What a document
+  only describes as built today, with a plan to replace it, is an open
+  question too.
 - A matter of taste. A finding names a failure: an input or a state, and the
   wrong result that follows. "This could be cleaner" names none.
 
-**A finding needs a failure scenario.** Write the steps: this scene, this
-message, this order of two threads, and then what goes wrong. A scenario that
-you cannot write down is a sign that the finding is false, or that you do not
-understand the code yet. Read more, or drop it.
+**A finding needs a failure scenario that the code can reach today.** Write
+the steps: this scene, this message, this order of two threads, and then what
+goes wrong. A scenario that you cannot write down is a sign that the finding
+is false, or that you do not understand the code yet. Read more.
+
+**What is true and no finding is a lead.** A pass sees more than it can
+prove: a risk that a later change may turn into a defect, code that cannot
+run, a comment that says other than the code, a doubt about a line outside
+the target. None has a failure that the code reaches today, so none is a
+finding. Do not drop them: the next reader of the module wants them. Each
+goes under **Leads**, in a line or two, with its `file:line` and its
+property.
 
 **Prove what can be proven.** Each finding carries one of three marks:
 
-- *measured*: a command ran, and its output shows the finding. The report
-  quotes the command and the lines of output that matter.
+- *measured*: a command ran on umbra's own build, and its output shows the
+  finding. The report quotes the command and the lines of output that
+  matter.
 - *verified*: you read the code that shows it, and the failure scenario
   follows from those lines step by step.
 - *suspected*: it is inferred from a pattern, from a document, or from a
@@ -126,6 +161,11 @@ report for the reader to run. Performance, scalability and sampling efficiency
 are measured, never read: reading finds candidates, and a candidate without a
 number stays *suspected*.
 
+A calculation of your own is not umbra's code running. The same arithmetic
+in a script, or a question put to the kernel, models the code. It can make a
+finding *verified*, and never *measured*. The report quotes it, and says
+what it models.
+
 A proof never changes the checkout under review. A proof that needs a change
 to the code, such as breaking a line to see whether a test notices, runs in a
 git worktree of its own, which you remove afterwards. Where a build of that
@@ -134,9 +174,11 @@ worktree costs too much, describe the change and the expected result instead.
 **Try to refute each finding.** Once every pass is done, take each finding and
 look for what makes it false: the caller that checks the value first, the
 contract that excludes the input, the test that covers the path, the ADR that
-decides it. Open the cited lines again. Drop a finding that falls. A false
-finding costs more than a missed one: the reader stops trusting the rest of
-the report.
+decides it. Open the cited lines again. Look for the test in every module
+that reaches the target, not only in the target's own tests. A finding that
+falls and leaves something true behind becomes a lead. Drop the others. A
+false finding costs more than a missed one: the reader stops trusting the
+rest of the report.
 
 **Proposed changes keep umbra's rules.** `CONTRIBUTING.md` owns them. Three
 are easy to break in a review:
@@ -149,15 +191,16 @@ are easy to break in a review:
 
 ## What to report
 
-Write the report to `docs/reviews/property-review-<target>.md`, in English.
+Write the report to `docs/reviews/property-review-<target>.md`, in English,
+as umbra's other documents are, whatever the language of the request.
 `<target>` is the target's path with dashes, such as `device-cpu` for
 `src/device/cpu/`. It replaces the review of the same target before it, which
 git keeps. It opens with the commit and date reviewed, the target, the
-properties asked for, the documents read and the commands run. Use this
-structure:
+properties asked for, the documents read, the code read outside the target
+and the commands run. Use this structure:
 
-1. **Summary.** At most ten lines: the state of the target, and the three most
-   important findings.
+1. **Summary.** At most ten lines: the state of the target, and its most
+   important findings, three at most.
 2. **The map.** One table with a row for each of the sixteen properties, in
    the map's order:
 
@@ -180,10 +223,17 @@ structure:
    - the failure scenario, step by step;
    - the proof: the command run and its output, or the command to run;
    - the proposed change, and what it costs.
-4. **What holds.** For each property reviewed, a line or two on what the
-   target does right. It says what a fix of the findings must not break. A
-   property with no finding has its entry here, with what you checked.
-5. **Open questions.** What the code and the documents alone do not settle.
+4. **What holds.** For each property reviewed:
+   - what the tools already check of it in this target, and so what this
+     review leaves to them;
+   - the table of the pass, with a verdict for each row;
+   - a line or two on what the target does right, which a fix of the
+     findings must not break.
+
+   A property with no finding has its entry here too.
+5. **Leads.** What is true of the code and reaches no failure today, a line
+   or two each, with its `file:line` and its property.
+6. **Open questions.** What the code and the documents alone do not settle.
 
 Once your own findings are written, read the review you are replacing, if git
 has one (`git show HEAD:docs/reviews/property-review-<target>.md`). For each
@@ -194,8 +244,9 @@ The report is done when:
 
 - every `file:line` it cites is opened again and shows what the finding says;
 - every *measured* finding quotes its command and its output;
-- every property asked for has its row in the map, and a finding, an entry
-  under **What holds** or an open question;
+- every property asked for has its row in the map, its table under **What
+  holds**, and a finding, a lead or an open question where it has one;
 - the summary is ten lines or fewer.
 
-Then reply with the summary, the map and the path to the report.
+Then reply with the summary, the map and the path to the report, in the
+language of the request.

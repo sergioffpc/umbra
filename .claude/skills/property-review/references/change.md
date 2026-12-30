@@ -36,6 +36,9 @@ it, on the first read?
   unit (clang-tidy's `custom-umbra-*` checks).
 - The format of the code.
 
+**Take stock of.** Every concept that the target introduces or relies on: the file
+that explains it, and the places that use it.
+
 **Look for.** What no tool can judge:
 
 - a comment that says the name or the code again, and not the reason;
@@ -79,6 +82,9 @@ looks at umbra as a whole.
 graph has no cycle, a file includes only its module and the modules it
 depends on directly, and the groups kept apart stay apart.
 
+**Take stock of.** Every public header of the target: who includes it, and what each
+of them uses.
+
 **Look for.**
 
 - Code that the README's one responsibility does not cover: a second reason
@@ -95,9 +101,8 @@ depends on directly, and the groups kept apart stay apart.
 
 **Proof.**
 
-- For each public header, list who includes it and what each one uses of it.
-  An interface whose callers all use the same small part, or all reach past
-  it, shows the finding.
+- The pass's own table shows it: an interface whose callers all use the same
+  small part, or all reach past it.
 - Reading makes such a finding *verified*.
 
 ## Testability
@@ -124,6 +129,9 @@ before this pass, since several of its rules run against habit:
 target other than a test or a benchmark reaches a test-support library.
 `python3 -m forge coverage` reports the lines that no test reaches, for
 information.
+
+**Take stock of.** Every public function with rules of its own: the test that checks
+it, or none.
 
 **Look for.**
 
@@ -174,6 +182,11 @@ machines: `network/protocol` and `coordinator/checkpoint`.
 - `python3 -m forge audit` checks what a build tree's files require of the
   machine.
 - `tests/cpu_check/` checks umbra's CPU check on the features of other CPUs.
+
+**Take stock of.** Every place where the machine shows: each condition on the
+architecture, each intrinsic, each constant of a size or an alignment, each
+atomic with a relaxed order, and each piece of code with a twin for the
+other device.
 
 **Look for.**
 

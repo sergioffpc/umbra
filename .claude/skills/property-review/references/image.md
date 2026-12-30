@@ -36,6 +36,10 @@ stage's values: `delegate`, `ies` and `subdivision`.
 - A density in the wrong measure does not compile: a density per solid angle
   never stands where one per area belongs (ADR 0068).
 
+**Take stock of.** Every estimator and every sampling routine of the target: what it
+samples, its density, the measure of that density, and the test that checks
+it.
+
 **Look for.**
 
 - An estimator that divides by a density other than the one that drew the
@@ -100,6 +104,10 @@ that a stage can give?
 - The `asan` preset runs the tests under UBSan.
 - A Debug build checks the contracts as the tests run.
 
+**Take stock of.** Every division, square root, inverse trigonometric function and
+normalization on a value that an input reaches: the operand, the range it
+can take, and what guards it.
+
 **Look for.**
 
 - A division whose divisor is 0 for a legal input: a triangle of no area, a
@@ -136,9 +144,9 @@ that a stage can give?
 **Question.** Does a frame's image depend on the stage, the frame and the
 frame's number in the run, and on nothing else?
 
-**Applies to.** `render/backend/sampler`, `integrator` and `guiding`,
-`device/*`, `render/frontend/session` and `subdivision`, `network/service`,
-`coordinator/run` and `coordinator/checkpoint`.
+**Applies to.** `render/backend/sampler`, `integrator`, `guiding` and
+`light`, `device/*`, `render/frontend/session`, `commit` and `subdivision`,
+`network/service`, `coordinator/run` and `coordinator/checkpoint`.
 
 **umbra's standard.**
 
@@ -152,12 +160,17 @@ frame's number in the run, and on nothing else?
 **Tools already check.** Nothing at compile time. The tests below check some
 cases.
 
+**Take stock of.** Every source of chance or of order: each random draw and its seed,
+each container walked, each id compared, each sum that several threads make.
+
 **Look for.**
 
 - A random draw seeded by anything else: the time, a thread, a device's
   index, an address, a counter that several threads share.
 - A result that depends on the order in which a container without an order is
   walked, or on the value or the order of an id.
+- A table that a sample picks from, such as the table of the lights, whose
+  order follows ids that the session's history decides.
 - A result that depends on how the work is cut: the number of devices, of
   threads, of render nodes, the size or the order of the zones and image
   tiles.
@@ -197,6 +210,9 @@ of `device/*`.
 
 **Tools already check.** The chi-square test shows that samples follow their
 density. It does not show that the density is a good one.
+
+**Take stock of.** Every sampling strategy: what it draws, its density, and the
+strategy it is mixed with, if any.
 
 **Look for.**
 
