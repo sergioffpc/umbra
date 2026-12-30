@@ -92,7 +92,7 @@ const std::vector<std::pair<ImageTileOrder, std::string>>& Orders() {
           {ImageTileOrder::kHilbert, "hilbert"},
           {ImageTileOrder::kScanline, "scanline"},
           {ImageTileOrder::kSpiral, "spiral"},
-      };
+  };
   return *kOrders;
 }
 

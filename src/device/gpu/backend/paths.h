@@ -338,7 +338,7 @@ struct PathArrays {
   PendingLight* UMBRA_NULLABLE pending = nullptr;
   // The two queues of the paths going on: the first for an even number of
   // bounces made, the second for an odd one.
-  std::array<std::uint32_t * UMBRA_NULLABLE, 2> going{};
+  std::array<std::uint32_t* UMBRA_NULLABLE, 2> going{};
   // The queue of the paths whose ray met something.
   std::uint32_t* UMBRA_NULLABLE hit_queue = nullptr;
   // The queue of the paths that wait for a shadow ray.

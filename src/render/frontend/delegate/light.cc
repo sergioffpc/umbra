@@ -232,7 +232,7 @@ scene::DomeTextureFormat DomeFormat(const pxr::TfToken& format) {
               {pxr::TfToken("angular"), kAngular},
               {pxr::TfToken("cubeMapVerticalCross"), kCubeMapVerticalCross},
           },
-      };
+  };
   for (const auto& [token, value] : kFormats) {
     if (token == format) {
       return value;

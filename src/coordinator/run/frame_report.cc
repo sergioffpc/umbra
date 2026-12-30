@@ -356,7 +356,7 @@ Value DeviceOf(const network::protocol::DeviceFigures& device,
 // null when they cannot be read.
 Value PeriodsOf(
     const base::machine::SystemFigures& system,
-    base::machine::QuotaPeriodCount base::machine::QuotaPeriods::*count) {
+    base::machine::QuotaPeriodCount base::machine::QuotaPeriods::* count) {
   return system.quota_periods.has_value()
              ? Value((*system.quota_periods).*count)
              : Value();

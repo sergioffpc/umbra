@@ -43,7 +43,7 @@ struct BytesField {
   // The figure's label on the line of its phase.
   std::string_view line_label;
   // The figure's member of PhaseIo.
-  std::optional<base::quantity::Bytes> PhaseIo::*member;
+  std::optional<base::quantity::Bytes> PhaseIo::* member;
 };
 
 // The byte figures of a phase, in the order they show.

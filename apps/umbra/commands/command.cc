@@ -183,7 +183,7 @@ class FileDescriptor {
 // file is not a regular file, or its group or others have some permission
 // on it. The result is none when only the file's owner may access it.
 std::optional<std::string> WhyNotOwnersAlone(int descriptor) {
-  struct stat status {};
+  struct stat status{};
   if (fstat(descriptor, &status) != 0) {
     return std::system_category().message(errno);
   }

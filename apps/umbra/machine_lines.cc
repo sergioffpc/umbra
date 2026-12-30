@@ -388,7 +388,7 @@ std::vector<base::machine::LiveFigures> MachineGpus(
 // in whole hundredths, or none when no GPU holds it.
 std::optional<Fraction> MeanShare(
     std::span<const base::machine::LiveFigures> gpus,
-    std::optional<Fraction> base::machine::LiveFigures::*figure) {
+    std::optional<Fraction> base::machine::LiveFigures::* figure) {
   double sum = 0.0;
   std::size_t count = 0;
   for (const base::machine::LiveFigures& gpu : gpus) {

@@ -376,7 +376,7 @@ void RequestRunStop(int signal) {
 // them. Fails with kUnavailable when the system refuses a handler.
 std::expected<void, Error> HandleRunSignals() {
   stderr_is_terminal = isatty(STDERR_FILENO) == 1;
-  struct sigaction action {};
+  struct sigaction action{};
   action.sa_handler = RequestRunStop;
   sigemptyset(&action.sa_mask);
   action.sa_flags = SA_RESTART;

@@ -155,7 +155,7 @@ scene::Camera CameraPrim::AtFrame() const {
       base::math::Transformd<base::math::Camera, base::math::World>, 1>
       at_frame{
           CameraToWorld(),
-      };
+  };
   return Converted(at_frame);
 }
 

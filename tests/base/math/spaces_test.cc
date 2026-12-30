@@ -53,7 +53,7 @@ concept Appliable = requires(const Applied& transform, const Value& value) {
 // Whether `first * second` compiles.
 template <typename First, typename Second>
 concept Composable =
-    requires(const First& first, const Second& second) { first* second; };
+    requires(const First& first, const Second& second) { first * second; };
 
 using WorldPoint = Pointf<World>;
 using WorldVector = Vectorf<World>;

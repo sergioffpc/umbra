@@ -72,7 +72,7 @@ CheckpointIdentity RunIdentity() {
 // The size and modification time of the file at `path`, as a checkpoint
 // stamps a file.
 FileStamp StampOf(const std::filesystem::path& path) {
-  struct stat status {};
+  struct stat status{};
   EXPECT_EQ(stat(path.c_str(), &status), 0) << path;
   return {
       .path = path.string(),

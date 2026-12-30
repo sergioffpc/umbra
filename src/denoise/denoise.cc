@@ -95,7 +95,7 @@ std::chrono::nanoseconds SinceEpoch(const timespec& time) {
 // The stamp of the file at `file`. Fails with kNotFound when it does not
 // exist, and with kUnavailable when stat fails otherwise.
 std::expected<FileStamp, Error> StampOf(const std::filesystem::path& file) {
-  struct stat status {};
+  struct stat status{};
   if (stat(file.c_str(), &status) != 0) {
     const int error = errno;
     return std::unexpected(

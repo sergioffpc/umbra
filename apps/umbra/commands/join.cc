@@ -109,7 +109,7 @@ constexpr std::chrono::milliseconds kForkedWelcomeWait = std::chrono::hours(24);
 // coordinator node acts on them. Fails with kUnavailable when the system
 // refuses.
 std::expected<void, Error> IgnoreTerminalSignals() {
-  struct sigaction action {};
+  struct sigaction action{};
   action.sa_handler = SIG_IGN;
   sigemptyset(&action.sa_mask);
   for (const int signal : {SIGINT, SIGTERM, SIGTSTP}) {
@@ -137,7 +137,7 @@ std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
   const int terminal =
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl is variadic.
       fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, kLowestTerminalCopy);
-  struct sigaction ignored {};
+  struct sigaction ignored{};
   ignored.sa_handler = SIG_IGN;
   sigemptyset(&ignored.sa_mask);
   if (terminal < 0 || sigaction(SIGPIPE, &ignored, nullptr) != 0 ||

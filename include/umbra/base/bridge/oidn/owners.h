@@ -94,7 +94,7 @@ class UMBRA_OWNER Device {
   explicit Device(void* device) : handle_(device) {}
 
   // OIDN's device, whose type only the bridge's sources see.
-  core::HandleOwner<void * UMBRA_NULLABLE, &Device::Release> handle_;
+  core::HandleOwner<void* UMBRA_NULLABLE, &Device::Release> handle_;
 };
 
 // Bytes in the memory of an OIDN device, released when it is destroyed. Its
@@ -133,7 +133,7 @@ class UMBRA_OWNER Buffer {
   explicit Buffer(void* buffer) : handle_(buffer) {}
 
   // OIDN's buffer, whose type only the bridge's sources see.
-  core::HandleOwner<void * UMBRA_NULLABLE, &Buffer::Release> handle_;
+  core::HandleOwner<void* UMBRA_NULLABLE, &Buffer::Release> handle_;
 };
 
 // The format of a pixel of a filter's image.
@@ -223,7 +223,7 @@ class UMBRA_OWNER Filter {
   explicit Filter(void* filter) : handle_(filter) {}
 
   // OIDN's filter, whose type only the bridge's sources see.
-  core::HandleOwner<void * UMBRA_NULLABLE, &Filter::Release> handle_;
+  core::HandleOwner<void* UMBRA_NULLABLE, &Filter::Release> handle_;
 };
 
 }  // namespace umbra::base::bridge::oidn

@@ -75,7 +75,7 @@ class UMBRA_OWNER Distribution {
   // Open PGL's field, which the Field that made this distribution owns.
   void* field_;
   // Open PGL's distribution, whose type only the bridge's sources see.
-  core::HandleOwner<void * UMBRA_NULLABLE, &Distribution::Release> handle_;
+  core::HandleOwner<void* UMBRA_NULLABLE, &Distribution::Release> handle_;
 };
 
 }  // namespace umbra::base::bridge::openpgl

@@ -44,7 +44,7 @@ concept Orderable =
 // Whether `left * right` compiles.
 template <typename Left, typename Right>
 concept Multipliable =
-    requires(const Left& left, const Right& right) { left* right; };
+    requires(const Left& left, const Right& right) { left * right; };
 
 // Whether `left / right` compiles.
 template <typename Left, typename Right>

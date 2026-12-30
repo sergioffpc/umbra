@@ -119,7 +119,9 @@ TEST(TakersTest, ADeviceIsAloneOnceTheOthersLeave) {
 TEST(TakersTest, ASeatFreedServesTheNextDevice) {
   Takers takers;
   const Taker one(takers, milliseconds(1));
-  { const Taker left(takers, milliseconds(10)); }
+  {
+    const Taker left(takers, milliseconds(10));
+  }
   EXPECT_EQ(one.Others().count, TakerCount(0));
   EXPECT_EQ(one.Others().rated, TakerCount(0));
   const Taker next(takers, milliseconds(5));

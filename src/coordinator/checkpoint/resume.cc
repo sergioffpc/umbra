@@ -428,7 +428,7 @@ std::expected<StoredCheckpoint, std::string> RunOf(
 // The size and modification time of the file at `path` now, as the
 // checkpoint stamps a file. Both are 0 when the system cannot reach the file.
 FileStamp StampOf(const std::string& path) {
-  struct stat status {};
+  struct stat status{};
   if (stat(path.c_str(), &status) != 0) {
     return {.path = path, .bytes = {}, .modified = {}};
   }

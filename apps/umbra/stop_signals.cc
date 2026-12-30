@@ -115,7 +115,7 @@ void Watch(const std::stop_token& watching, std::stop_source stop) {
 std::expected<void, Error> HandleStopSignals(RepeatedStop repeated) {
   repeated_stop = repeated;
   stderr_is_terminal = isatty(STDERR_FILENO) == 1;
-  struct sigaction action {};
+  struct sigaction action{};
   action.sa_handler = RequestStop;
   sigemptyset(&action.sa_mask);
   action.sa_flags = static_cast<int>(

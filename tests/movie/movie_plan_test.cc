@@ -337,8 +337,12 @@ TEST(MoviePlanTest, RefusesEveryMovieThatExists) {
       MovieOf("/Render/depth", directory / "a-depth.mp4"),
       MovieOf("/Render/albedo", directory / "a-albedo.mp4"),
   };
-  { const std::ofstream beauty(movies.at(0).file); }
-  { const std::ofstream albedo(movies.at(2).file); }
+  {
+    const std::ofstream beauty(movies.at(0).file);
+  }
+  {
+    const std::ofstream albedo(movies.at(2).file);
+  }
 
   const auto checked = CheckNoMovieExists(movies);
 

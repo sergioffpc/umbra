@@ -604,7 +604,7 @@ std::uintptr_t ProgramCounter(const ucontext_t& context) {
 }
 
 void RaiseDefault(int signal) {
-  struct sigaction action {};
+  struct sigaction action{};
   action.sa_handler = SIG_DFL;
   sigemptyset(&action.sa_mask);
   sigaction(signal, &action, nullptr);
