@@ -57,8 +57,9 @@ same reasons.
 - **A frame that is not finished is denoised too**, and counted apart: its run
   directory holds its checkpoint, after `--to-pass` or a suspend.
 - **What it refuses, before it writes anything**, with exit status 2: a product
-  that has a color var and lacks the color, the albedo or the normal in any of
-  its frames within `--frames`, which it learns from the header of each of
+  that has a color var and no var of the albedo or of the normal, before it
+  reads a frame; a product that has a color var and lacks the color, the albedo
+  or the normal in any of its frames within `--frames`, which it learns from the header of each of
   those frames' files, and a frame outside `--frames` is not read; a name of
   `--exclude-product` that names no product; a frame that two run directories
   hold.
@@ -109,9 +110,32 @@ What the later issues decide:
   movie shows it unless `--layer` names it.
 - **`stats.encode.json` (#1570)**, and its section in `umbra stats`.
 - **penumbra (#1571)** gains a denoise step in a job.
-- **A farm (#1572).** `umbra denoise` gains `--dry-run`, and the exit statuses
-  and the SIGTERM rule of `umbra render`: 75 on SIGTERM, after it finishes the
-  frames that it denoises. Going on is running the command again.
+- **A farm (#1572), built.** `umbra denoise` gains `--dry-run`, and the exit
+  statuses of a job:
+
+  | Exit status | When |
+  | --- | --- |
+  | 0 | every frame was handled |
+  | 75 | SIGTERM or SIGINT stopped it |
+  | 1 | a failure midway |
+  | 2 | a usage error, found before anything is written |
+
+  The dry run makes every check that needs no frame: it opens the stage and its
+  render settings without payloads, and checks the products and their vars, as
+  the command does before it reads the frames. It reads no run directory and no
+  frame, writes nothing, and prints one line of JSON, as `umbra render
+  --dry-run` does: the build, the scene, the settings and their directory. It
+  exits with 0 when the checks pass, and with 2 and the message of the command
+  when one fails.
+
+  On SIGTERM or SIGINT, the command finishes the frames that it is denoising,
+  writes them, starts no other, and exits with 75. A warning after its summary
+  says how many frames it left. Going on is running the command again, which
+  skips the frames that have the layer. There is no checkpoint. A second signal
+  changes nothing but a line, as for `umbra encode`
+  (docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md): only
+  Ctrl-\ (SIGQUIT) ends umbra at once, and a frame's file is replaced only
+  once its result is whole, so every file stays whole.
 
 ## Consequences
 

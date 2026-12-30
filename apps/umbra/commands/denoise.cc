@@ -3,6 +3,13 @@
 //
 // How `umbra denoise` plans and denoises its frames. See
 // apps/umbra/commands/denoise.h for the steps.
+//
+// How a stop signal stops the denoise. SIGINT and SIGTERM request a stop
+// (apps/umbra/stop_signals.h). A StopWatch, started before the plan, turns the
+// request into the stop of a token. The command looks at the token once the
+// plan is made, and the denoise before each frame. A signal after the first
+// changes nothing but a line on stderr. Only Ctrl-\ (SIGQUIT) ends umbra at
+// once.
 
 #include "commands/denoise.h"
 
@@ -14,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +30,7 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "devices.h"
+#include "stop_signals.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -38,6 +47,7 @@
 #include "umbra/denoise/denoise.h"
 #include "umbra/denoise/denoise_plan.h"
 #include "umbra/denoise/denoise_stats.h"
+#include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
 namespace {
@@ -132,12 +142,21 @@ std::expected<DenoiseRequest, Error> ParseDenoise(
   return request;
 }
 
-// The plan of `request`. It reads the scene's render settings, finds the run
-// directories, and plans the denoise of their frames. On failure, it reports
-// the error and returns the exit status: a usage error for what the plan
-// refuses, and a failure for a scene or a file that cannot be read.
-std::expected<denoise::DenoisePlan, int> PlanOf(const DenoiseRequest& request) {
-  const auto plan = ReadScenePlan(request.scene, request.settings);
+// The render settings of `request`, read from the scene's layers, with the
+// settings' directory.
+struct SceneSettings {
+  // The render plan of the settings.
+  render::frontend::session::RenderPlan plan;
+  // The settings' directory, the parent of the run directories.
+  std::filesystem::path directory;
+};
+
+// Reads the render settings of `request`, and checks their products' files.
+// On failure, it reports the error and returns the exit status, as
+// ReadScenePlan does. A product whose file leads out of the run directory is a
+// usage error.
+std::expected<SceneSettings, int> ReadSettings(const DenoiseRequest& request) {
+  auto plan = ReadScenePlan(request.scene, request.settings);
   if (!plan.has_value()) {
     return std::unexpected(plan.error());
   }
@@ -145,9 +164,60 @@ std::expected<denoise::DenoisePlan, int> PlanOf(const DenoiseRequest& request) {
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
-  const std::filesystem::path settings =
-      coordinator::directory::SettingsDirectory(request.root, request.scene,
-                                                plan->settings);
+  std::filesystem::path directory = coordinator::directory::SettingsDirectory(
+      request.root, request.scene, plan->settings);
+  return SceneSettings{
+      .plan = *std::move(plan),
+      .directory = std::move(directory),
+  };
+}
+
+// The request of the plan of `request`, over `runs` of the settings `scene`.
+denoise::DenoiseRequest PlanRequestOf(
+    const DenoiseRequest& request, const SceneSettings& scene,
+    std::span<const coordinator::directory::FoundRun> runs) {
+  return {
+      .products = scene.plan.products,
+      .scene = request.scene,
+      .settings = scene.directory,
+      .runs = runs,
+      .frames = request.frames,
+      .excluded = request.excluded,
+      .overwrite = request.overwrite,
+      .device = request.devices.kind,
+  };
+}
+
+// Runs `umbra denoise --dry-run` for `request`. It reads the render settings
+// and checks the products as the denoise does before it reads a frame
+// (denoise::CheckDenoiseProducts), and prints one line of JSON on stdout: the
+// members of DryRunHead. It reads no run directory and no frame, and writes
+// nothing. Returns 0 when the checks pass, 2 with the error reported when they
+// do not, and 1 when the line fails to serialize.
+int DryRun(const DenoiseRequest& request) {
+  const auto scene = ReadSettings(request);
+  if (!scene.has_value()) {
+    return kExitUsage;
+  }
+  if (auto checked =
+          denoise::CheckDenoiseProducts(PlanRequestOf(request, *scene, {}));
+      !checked.has_value()) {
+    return UsageError(checked.error());
+  }
+  return PrintDryRunLine(
+      DryRunHead(request.scene, scene->plan.settings, scene->directory));
+}
+
+// The plan of `request`. It reads the scene's render settings, finds the run
+// directories, and plans the denoise of their frames. On failure, it reports
+// the error and returns the exit status: a usage error for what the plan
+// refuses, and a failure for a scene or a file that cannot be read.
+std::expected<denoise::DenoisePlan, int> PlanOf(const DenoiseRequest& request) {
+  const auto scene = ReadSettings(request);
+  if (!scene.has_value()) {
+    return std::unexpected(scene.error());
+  }
+  const std::filesystem::path& settings = scene->directory;
   const auto runs = coordinator::directory::RunsIn(settings);
   if (!runs.has_value()) {
     return std::unexpected(Failure(runs.error()));
@@ -161,16 +231,7 @@ std::expected<denoise::DenoisePlan, int> PlanOf(const DenoiseRequest& request) {
                                      request.root),
                         request.root)))));
   }
-  auto planned = denoise::PlanDenoise({
-      .products = plan->products,
-      .scene = request.scene,
-      .settings = settings,
-      .runs = *runs,
-      .frames = request.frames,
-      .excluded = request.excluded,
-      .overwrite = request.overwrite,
-      .device = request.devices.kind,
-  });
+  auto planned = denoise::PlanDenoise(PlanRequestOf(request, *scene, *runs));
   if (!planned.has_value()) {
     return std::unexpected(Refused(planned.error()));
   }
@@ -236,6 +297,16 @@ int Recorded(const denoise::DenoisePlan& plan,
                                      updated.error().message())));
   }
   return kExitSuccess;
+}
+
+// Says that a stop request left `left` frames, and returns kExitStopped. The
+// frames denoised before it keep their layer.
+int StoppedWith(FrameCount left) {
+  UMBRA_LOG_WARNING(kCore,
+                    "denoise: stopped, with {} left; the same command "
+                    "denoises them",
+                    Frames(left));
+  return kExitStopped;
 }
 
 // The devices that --devices chooses on this machine, all of one kind. On
@@ -355,9 +426,11 @@ MakeDenoisers(const DenoiseRequest& request,
 }
 
 // Denoises the frames of `plan` with a denoiser on each device of `chosen`,
-// made for them. Returns the exit status, and reports a failure.
+// made for them, until `stop` is requested. Returns the exit status, and
+// reports a failure or a stop.
 int DenoiseOn(const DenoiseRequest& request, const denoise::DenoisePlan& plan,
-              std::span<const devices::RenderDevice> chosen) {
+              std::span<const devices::RenderDevice> chosen,
+              const std::stop_token& stop) {
   auto denoisers = MakeDenoisers(request, chosen);
   if (!denoisers.has_value()) {
     return Failure(denoisers.error());
@@ -371,12 +444,19 @@ int DenoiseOn(const DenoiseRequest& request, const denoise::DenoisePlan& plan,
         });
   }
   const auto summary = denoise::DenoiseFrames(
-      plan.frames, {.kind = request.devices.kind, .functions = functions});
+      plan.frames, {.kind = request.devices.kind, .functions = functions},
+      stop);
   if (!summary.has_value()) {
     return Failure(summary.error());
   }
   LogDenoised(plan, *summary);
-  return Recorded(plan, *summary);
+  if (const int recorded = Recorded(plan, *summary); recorded != kExitSuccess) {
+    return recorded;
+  }
+  if (summary->left > FrameCount()) {
+    return StoppedWith(summary->left);
+  }
+  return kExitSuccess;
 }
 
 }  // namespace
@@ -386,6 +466,17 @@ int Denoise(const cli::ParsedCommand& denoise) {
   if (!request.has_value()) {
     return UsageError(request.error());
   }
+  if (denoise.Count("dry-run") > 0) {
+    if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+      return Failure(initialized.error());
+    }
+    return DryRun(*request);
+  }
+  if (auto handled = HandleStopSignals(RepeatedStop::kSaysAlreadyStopping);
+      !handled.has_value()) {
+    return Failure(handled.error());
+  }
+  const StopWatch watch;
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
@@ -397,7 +488,11 @@ int Denoise(const cli::ParsedCommand& denoise) {
   if (!plan.has_value()) {
     return plan.error();
   }
-  return DenoiseOn(*request, *plan, *chosen);
+  if (watch.stop().stop_requested()) {
+    return StoppedWith(
+        FrameCount(static_cast<FrameCount::Rep>(plan->frames.size())));
+  }
+  return DenoiseOn(*request, *plan, *chosen, watch.stop());
 }
 
 }  // namespace umbra::commands

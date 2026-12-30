@@ -232,6 +232,29 @@ std::string TwoProducts(std::string stage) {
   return stage;
 }
 
+// `stage`, a stage of StageOf, whose product `beauty` has an albedo and a
+// normal var too, which `umbra denoise` reads beside the color.
+std::string Denoisable(std::string stage) {
+  const auto replace = [&stage](std::string_view text, std::string_view with) {
+    stage.replace(stage.find(text), text.size(), with);
+  };
+  replace("rel orderedVars = [</Render/color>, </Render/depth>]",
+          "rel orderedVars = [</Render/color>, </Render/albedo>, "
+          "</Render/normal>, </Render/depth>]");
+  replace(R"(    def RenderVar "depth")", R"(    def RenderVar "albedo"
+    {
+        uniform string sourceName = "albedo"
+    }
+
+    def RenderVar "normal"
+    {
+        uniform string sourceName = "normal"
+    }
+
+    def RenderVar "depth")");
+  return stage;
+}
+
 // How a process of umbra ended, and what it wrote on stderr.
 struct Ended {
   // The exit status, or 128 plus the signal that ended the process.
@@ -641,25 +664,49 @@ class EndToEndTest : public testing::Test {
     return {std::move(ended), Contents(output)};
   }
 
-  // Runs `umbra encode --dry-run <options> <scene>` on the runs under `root`.
-  // Returns how it ended, and its stdout.
-  std::pair<Ended, std::string> EncodeDryRun(
-      std::string_view root, const std::filesystem::path& scene,
+  // Runs `umbra <command> --dry-run <options> <scene>` on the runs under
+  // `root`, for `umbra encode` and `umbra denoise`. Returns how it ended, and
+  // its stdout.
+  std::pair<Ended, std::string> DryRunOf(
+      const std::string& command, std::string_view root,
+      const std::filesystem::path& scene,
       std::vector<std::string> options = {}) {
     std::vector<std::string> arguments{
-        "encode",
+        command,
         "--dry-run",
         std::format("--root={}", (directory_ / root).string()),
     };
     std::ranges::move(options, std::back_inserter(arguments));
     arguments.push_back(scene.string());
     const std::filesystem::path output =
-        directory_ / std::format("encode-dry-run-{}.json", renders_);
-    Umbra umbra(std::move(arguments),
-                directory_ / std::format("encode-dry-run-{}.log", renders_++),
-                output);
+        directory_ / std::format("{}-dry-run-{}.json", command, renders_);
+    Umbra umbra(
+        std::move(arguments),
+        directory_ / std::format("{}-dry-run-{}.log", command, renders_++),
+        output);
     Ended ended = umbra.Wait();
     return {std::move(ended), Contents(output)};
+  }
+
+  // Runs `umbra encode --dry-run <options> <scene>` on the runs under `root`.
+  // Returns how it ended, and its stdout.
+  std::pair<Ended, std::string> EncodeDryRun(
+      std::string_view root, const std::filesystem::path& scene,
+      std::vector<std::string> options = {}) {
+    return DryRunOf("encode", root, scene, std::move(options));
+  }
+
+  // Starts `umbra denoise <scene>` on the runs under `root`. Its stderr goes
+  // to a file named after `root`.
+  std::unique_ptr<Umbra> Denoise(std::string_view root,
+                                 const std::filesystem::path& scene) {
+    return std::make_unique<Umbra>(
+        std::vector<std::string>{
+            "denoise",
+            std::format("--root={}", (directory_ / root).string()),
+            scene.string(),
+        },
+        directory_ / std::format("{}-denoise-{}.log", root, renders_++));
   }
 
   // Runs `umbra stats <arguments>`. Returns how it ended, and its stdout.
@@ -1918,6 +1965,95 @@ TEST_F(EndToEndTest, SigtermStopsAnEncodeAndKeepsTheMoviesThatAreComplete) {
   const std::string figures = Contents(SettingsOf("run") / "stats.encode.json");
   EXPECT_TRUE(figures.contains("\"scene-beauty.mp4\"")) << figures;
   EXPECT_FALSE(figures.contains("scene-plate.mp4")) << figures;
+}
+
+// Whether the file of a frame at `file` has the layer umbraDenoise.
+bool IsDenoised(const std::filesystem::path& file) {
+  const auto header = base::bridge::oiio::ReadExrHeader(file.string());
+  EXPECT_TRUE(header.has_value())
+      << file << ": " << (header ? "" : header.error().message());
+  return header.has_value() &&
+         std::ranges::contains(header->layers, "umbraDenoise",
+                               &base::bridge::oiio::ExrHeaderLayer::name);
+}
+
+// Waits at most kPatience until the file of a frame at `file` has the layer
+// umbraDenoise. The file is replaced by a rename, so each read sees a whole
+// file. Returns whether it has the layer.
+bool AwaitDenoised(const std::filesystem::path& file) {
+  const auto deadline = std::chrono::steady_clock::now() + kPatience;
+  while (!IsDenoised(file)) {
+    if (std::chrono::steady_clock::now() > deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(kPoll);
+  }
+  return true;
+}
+
+// `umbra denoise --dry-run` checks the products without a frame: here nothing
+// is rendered yet. A product without the albedo and the normal vars is refused
+// with the message of the command, and prints nothing. A product with them
+// passes, and the line holds the build, the scene, the settings and their
+// directory. Neither creates anything.
+TEST_F(EndToEndTest, ADenoiseDryRunChecksTheProductsWithoutAFrame) {
+  const auto lacking = WriteScene(StageOf(2, 24, 16, 8));
+  const auto [refused, refused_output] = DryRunOf("denoise", "run", lacking);
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(refused.errors.contains(
+      "/Render/beauty has no var of the albedo and normal: render it with the "
+      "missing vars, or leave it out with --exclude-product='beauty.$F4.exr'"))
+      << refused.errors;
+  EXPECT_EQ(refused_output, "");
+
+  const auto scene = WriteScene(Denoisable(StageOf(2, 24, 16, 8)));
+  const auto [ended, output] = DryRunOf("denoise", "run", scene);
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  const base::core::Build build = base::core::ThisBuild();
+  EXPECT_EQ(output, std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
+                                "\"scene\":\"scene\",\"settings\":\"final\","
+                                "\"directory\":\"{}\"}}\n",
+                                build.version, build.commit,
+                                SettingsOf("run").string()));
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+}
+
+// SIGTERM stops a denoise. The case has 6 frames, denoised in their order.
+// Once the first frame has its layer, SIGTERM stops the denoise, and a SIGINT
+// after it changes nothing but a line. The denoise finishes the frame in
+// progress, exits with 75, and says how many frames it left. Every frame's file
+// reads whole. The same command then denoises the frames left, skips those
+// denoised, and exits with 0.
+TEST_F(EndToEndTest, SigtermStopsADenoiseAndTheSameCommandGoesOn) {
+  const auto scene = WriteScene(Denoisable(StageOf(6, 160, 90, 1)));
+  const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(rendered.status, 0) << rendered.errors;
+  const std::filesystem::path first = FrameOf("run", "1-6", 1);
+  const std::filesystem::path last = FrameOf("run", "1-6", 6);
+
+  auto denoise = Denoise("run", scene);
+  ASSERT_TRUE(AwaitDenoised(first));
+  denoise->Signal(SIGTERM);
+  denoise->Signal(SIGINT);
+  const Ended stopped = denoise->Wait();
+
+  EXPECT_EQ(stopped.status, 75) << stopped.errors;
+  EXPECT_TRUE(stopped.errors.contains("denoise: stopped, with "))
+      << stopped.errors;
+  EXPECT_TRUE(stopped.errors.contains("already stopping; Ctrl-\\ ends at once"))
+      << stopped.errors;
+  EXPECT_TRUE(IsDenoised(first));
+  EXPECT_FALSE(IsDenoised(last));
+  for (int frame = 1; frame <= 6; ++frame) {
+    EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-6", frame).string() +
+                                         ".tmp"));
+  }
+
+  const Ended resumed = Denoise("run", scene)->Wait();
+  EXPECT_EQ(resumed.status, 0) << resumed.errors;
+  for (int frame = 1; frame <= 6; ++frame) {
+    EXPECT_TRUE(IsDenoised(FrameOf("run", "1-6", frame))) << frame;
+  }
 }
 
 // --devices=none,<kind> without --cluster is a usage error. With it, umbra

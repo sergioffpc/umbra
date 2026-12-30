@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How SIGINT and SIGTERM ask `umbra join` and `umbra encode` to stop.
+// How SIGINT and SIGTERM ask `umbra join`, `umbra encode` and `umbra denoise`
+// to stop.
 //
 // The problem. A signal interrupts a thread anywhere, so the function that
 // handles it may touch nothing but a lock-free atomic, and make only
@@ -18,9 +19,9 @@
 // requested (RepeatedStop):
 //
 // - `umbra join` ends at once, as the signal's default action does.
-// - `umbra encode` goes on stopping. The handler says so with the line
-//   "already stopping; Ctrl-\ ends at once", since only Ctrl-\ (SIGQUIT) ends
-//   umbra at once
+// - `umbra encode` and `umbra denoise` go on stopping. The handler says so
+//   with the line "already stopping; Ctrl-\ ends at once", since only Ctrl-\
+//   (SIGQUIT) ends umbra at once
 //   (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md,
 //   apps/umbra/thread_stacks.h). On a terminal, the line first clears the
 //   progress line.

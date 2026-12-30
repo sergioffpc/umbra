@@ -888,6 +888,9 @@ anything, when:
   have it;
 - there is no run directory;
 - a name of `--exclude-product` is no product's `productName`;
+- a product with a color var has no var of the albedo or of the normal. The
+  error names the product, what it lacks, and the `--exclude-product` that
+  leaves it out;
 - a product with a color var lacks the color, the albedo or the normal in any
   of its frames within `--frames`, which the command reads from the header of
   each of those frames' files. A frame outside `--frames` is not checked for
@@ -936,6 +939,75 @@ loses its entry. `umbra stats` shows the figures after the frames
 describes the file). A file of figures that cannot be written ends the command
 with exit status 1, after the frames are denoised. A failure midway, and a
 refusal, leave the file as it was.
+
+### Checking a denoise without denoising
+
+```sh
+umbra denoise shot010.usda --dry-run   # one line of JSON, and exit status 0 or 2
+```
+
+A render farm wants to know that a denoise can run before it queues it,
+perhaps before the frames are rendered. `umbra denoise --dry-run` makes every
+check that needs no frame. It opens the stage and its render settings without
+their payloads, and checks the products and their vars, as `umbra denoise`
+does before it reads the frames: a product with a color var and without a var
+of the albedo or of the normal is refused, and so is a name of
+`--exclude-product` that names no product. It reads no run directory and no
+frame, and writes nothing.
+
+It exits with 0 when the checks pass, and prints one line of JSON on stdout, as
+`umbra render --dry-run` does. Here it is broken to fit:
+
+```json
+{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807",
+ "scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final"}
+```
+
+- `version` and `commit` are umbra's build, with the commit in full.
+- `scene` is the scene file's name without its extension, and `settings` the
+  name of the RenderSettings prim.
+- `directory` is the settings' directory, as an absolute path.
+
+It exits with 2, and the message of the command, when a check fails, also when
+the scene cannot be read. It exits with 1 when its libraries fail to
+initialize.
+
+### Stopping a denoise
+
+A denoise of many frames takes long, and a render farm may stop it with
+SIGTERM, or a user with Ctrl-C (SIGINT):
+
+| Exit status | When |
+| --- | --- |
+| 0 | every frame was handled |
+| 75 | it received SIGTERM or SIGINT |
+| 1 | a failure midway, or a file of figures that cannot be written |
+| 2 | a usage error, found before anything is written |
+
+On either signal, `umbra denoise` finishes the frame that it is denoising,
+writes it, and starts no other. It ends with its summary line, writes the
+figures of the frames it denoised into `stats.denoise.json`, then prints a
+warning that says how many frames it left, and exits with 75:
+
+```text
+denoise: stopped, with 12 frames left; the same command denoises them
+```
+
+Going on is running the same command again. It skips the frames that have the
+layer `umbraDenoise`, and denoises the rest. There is no checkpoint. A signal
+that comes during the checks stops the command once they end, with nothing
+written.
+
+A second signal changes nothing, and says so:
+
+```text
+already stopping; Ctrl-\ ends at once
+```
+
+Only Ctrl-\ (SIGQUIT) ends umbra at once (see
+[Where umbra is working](diagnostics.md#where-umbra-is-working)). A frame's file
+is replaced only once its result is whole, so every file stays whole, and the
+next command denoises the frame that was in progress.
 
 ## Making a movie
 
@@ -1927,6 +1999,10 @@ long a job may run, and ends it with SIGTERM.
   changes, `--dry-run` checks it before it is queued, and SIGTERM stops it
   with 75. A job that goes on gives `--overwrite`, and encodes every movie
   again (see [Stopping an encode](#stopping-an-encode)).
+- **`umbra denoise` runs as a job too.** `--dry-run` checks it before it is
+  queued, and SIGTERM stops it with 75, once the frame in progress is
+  written. A job that goes on runs the same command, which skips the frames
+  already denoised (see [Stopping a denoise](#stopping-a-denoise)).
 
 penumbra, umbra's own render farm manager, runs umbra this way (see
 [its manual](../penumbra/README.md)). Without a scheduler, the command
@@ -2351,7 +2427,7 @@ of the earlier frames say.
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: umbra cannot do what the command asks, and trying again fails the same way. The list below gives the cases. |
 | 3 | A run with `--to-pass` whose frames all reached the pass, and some have passes left. The same command without `--to-pass` renders the rest (see [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)). |
-| 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. Or an encode stopped by SIGTERM or SIGINT, whose complete movies stay (see [Stopping an encode](#stopping-an-encode)). |
+| 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. Or an encode stopped by SIGTERM or SIGINT, whose complete movies stay (see [Stopping an encode](#stopping-an-encode)), or a denoise, whose finished frames keep their layer (see [Stopping a denoise](#stopping-a-denoise)). |
 | 130 | A run cancelled by SIGINT, confirmed by a second SIGINT within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](diagnostics.md#when-umbra-crashes)). As 131, umbra was ended by SIGQUIT (Ctrl-\\), after it wrote what its threads were doing (see [Where umbra is working](diagnostics.md#where-umbra-is-working)). |
 
@@ -2377,4 +2453,5 @@ These are usage errors:
   [The environment umbra needs](#the-environment-umbra-needs));
 - anything that `--dry-run` finds wrong (see
   [Checking a render without rendering it](#checking-a-render-without-rendering-it)
-  and [Checking an encode without encoding](#checking-an-encode-without-encoding)).
+  [Checking an encode without encoding](#checking-an-encode-without-encoding)
+  and [Checking a denoise without denoising](#checking-a-denoise-without-denoising)).
