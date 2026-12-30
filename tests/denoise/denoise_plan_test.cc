@@ -18,7 +18,11 @@
 // - it refuses a product whose frames lack the color, the albedo or the
 //   normal, naming the product, what it lacks and --exclude-product. It
 //   reads the headers of the frames within --frames alone;
-// - it refuses a frame that two run directories hold.
+// - it refuses a frame that two run directories hold;
+// - it refuses a product when it denoises some of its frames on one kind of
+//   device, and keeps others with the layer of the other kind, outside
+//   --frames or skipped. It plans the product on the kind of its frames, and
+//   with --overwrite over all its frames.
 
 #include "umbra/denoise/denoise_plan.h"
 
@@ -38,6 +42,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -76,6 +81,7 @@ class DenoisePlanTest : public ::testing::Test {
         .frames = std::nullopt,
         .excluded = {},
         .overwrite = Overwrite::kSkip,
+        .device = contract::metric::DeviceKind::kCpu,
     };
   }
 
@@ -390,6 +396,77 @@ TEST_F(DenoisePlanTest, RefusesAFrameThatTwoRunDirectoriesHold) {
                        "directories"))
       << message;
   EXPECT_TRUE(message.contains("'beauty.0002.exr'")) << message;
+}
+
+// Frame 1 was denoised on the GPU. A denoise on the CPU of frame 2 alone
+// would leave the product with frames of both kinds: it is refused, and the
+// error names the product, the GPU and both ways out. On the GPU, the plan
+// holds frame 2.
+TEST_F(DenoisePlanTest, RefusesFramesOfAnotherKindBesideAFrameOutsideFrames) {
+  const std::vector<FoundRun> runs = {RunOf(settings(), 1.0, 2.0)};
+  WriteFrame(settings() / "1-2/beauty.0001.exr", 1.0, {.other = kDenoiseLayer},
+             "gpu");
+  WriteFrame(settings() / "1-2/beauty.0002.exr", 2.0);
+  const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
+  DenoiseRequest request = RequestOf(products, runs);
+  request.frames = {.start = TimeCode(2.0), .end = TimeCode(2.0)};
+
+  const auto on_cpu = PlanDenoise(request);
+  request.device = contract::metric::DeviceKind::kGpu;
+  const auto on_gpu = PlanDenoise(request);
+
+  ASSERT_FALSE(on_cpu.has_value());
+  EXPECT_EQ(on_cpu.error().code(), ErrorCode::kInvalidArgument);
+  const std::string message(on_cpu.error().message());
+  EXPECT_TRUE(
+      message.contains("/Render/beauty has 1 frame denoised on the GPU"))
+      << message;
+  EXPECT_TRUE(message.contains("--devices=all,gpu")) << message;
+  EXPECT_TRUE(message.contains("--overwrite")) << message;
+  ASSERT_TRUE(on_gpu.has_value()) << on_gpu.error().message();
+  EXPECT_EQ(FilesOf(*on_gpu, settings()),
+            (std::vector<std::string>{"1-2/beauty.0002.exr"}));
+}
+
+// Frame 1 was denoised on the CPU, and is skipped for its layer. A denoise of
+// frame 2 on the GPU is refused. With --overwrite, both frames are denoised on
+// the GPU, and the product holds one kind again.
+TEST_F(DenoisePlanTest, AcceptsAnotherKindWithOverwriteOverAllTheFrames) {
+  const std::vector<FoundRun> runs = {RunOf(settings(), 1.0, 2.0)};
+  WriteFrame(settings() / "1-2/beauty.0001.exr", 1.0, {.other = kDenoiseLayer},
+             "cpu");
+  WriteFrame(settings() / "1-2/beauty.0002.exr", 2.0);
+  const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
+  DenoiseRequest request = RequestOf(products, runs);
+  request.device = contract::metric::DeviceKind::kGpu;
+
+  const auto skipping = PlanDenoise(request);
+  request.overwrite = Overwrite::kDenoiseAgain;
+  const auto overwriting = PlanDenoise(request);
+  request.frames = {.start = TimeCode(2.0), .end = TimeCode(2.0)};
+  const auto overwriting_some = PlanDenoise(request);
+
+  ASSERT_FALSE(skipping.has_value());
+  EXPECT_EQ(skipping.error().code(), ErrorCode::kInvalidArgument);
+  ASSERT_TRUE(overwriting.has_value()) << overwriting.error().message();
+  EXPECT_EQ(overwriting->frames.size(), 2U);
+  ASSERT_FALSE(overwriting_some.has_value());
+  EXPECT_EQ(overwriting_some.error().code(), ErrorCode::kInvalidArgument);
+}
+
+// Every frame was denoised on the GPU, and none is planned again. A denoise on
+// the CPU then writes nothing, and mixes nothing: it is no error.
+TEST_F(DenoisePlanTest, AProductWithNothingToDenoiseMixesNothing) {
+  const std::vector<FoundRun> runs = {RunOf(settings(), 1.0, 1.0)};
+  WriteFrame(settings() / "1-1/beauty.0001.exr", 1.0, {.other = kDenoiseLayer},
+             "gpu");
+  const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
+
+  const auto plan = PlanDenoise(RequestOf(products, runs));
+
+  ASSERT_TRUE(plan.has_value()) << plan.error().message();
+  EXPECT_TRUE(plan->frames.empty());
+  EXPECT_EQ(plan->skipped, FrameCount(1));
 }
 
 }  // namespace

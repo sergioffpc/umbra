@@ -4,6 +4,7 @@
 umbra_add_test(
   umbra_base_machine_tests
   SOURCES
+  cpu_affinity_test.cc
   cpu_topology_test.cc
   file_system_test.cc
   io_wait_test.cc

@@ -17,6 +17,7 @@ umbra_add_module(
   base::core
   base::diagnostic
   base::identity
+  base::machine
   base::math
   base::quantity
   contract::product)

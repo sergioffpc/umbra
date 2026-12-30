@@ -29,6 +29,10 @@ Public headers (`include/umbra/base/machine/`):
     that a page lies on. It binds a thread to a node, and puts the old
     policy back. A CPU device binds the threads of its arena to its node
     (`docs/adr/0013-devices-render-from-their-own-memory.md`).
+  - `cpu_affinity.h`: the CPUs that a thread may run on, its affinity. It
+    keeps every thread of the process, and those that it starts later, on
+    some CPUs. `umbra denoise --devices=cpu0` keeps its denoiser on the cores
+    of node 0 so, since the denoiser's arena is not umbra's to bind.
 - What a phase and a frame measure of the system:
   - `io_wait.h`: how long a phase waited for files, and how much was read
     and written meanwhile. The meter is read as the phase starts and ends.

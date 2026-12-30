@@ -24,17 +24,21 @@ umbra encode     the movie
    (`include/umbra/coordinator/directory/product_frames.h`), and reads the
    header of each within `--frames`. Before it writes anything, it refuses a
    product whose frames within `--frames` lack the color, the albedo or the
-   normal, which the denoise reads, and a frame that two run directories hold. It leaves out a product without a color
-   var, and one that `--exclude-product` names. It skips a frame that already
-   has the layer `umbraDenoise`, unless `--overwrite`.
+   normal, which the denoise reads, and a frame that two run directories
+   hold. It leaves out a product without a color var, and one that
+   `--exclude-product` names. It skips a frame that already
+   has the layer `umbraDenoise`, unless `--overwrite`. It refuses a product
+   whose frames would hold the layer of both kinds of device, the CPU and the
+   GPU, which need not give the same result.
 2. **Denoise.** For each frame, it reads the color, the albedo and the normal
-   from the frame's file, and denoises them on the CPU with the denoiser of
-   `coordinator/image`, as a run does. Each frame is a phase of the progress,
+   from the frame's file, and denoises them with the denoiser of
+   `coordinator/image`, as a run does: one on the CPU, or one on each GPU,
+   each taking the next frame. Each frame is a phase of the progress,
    `Denoising <file> (3 of 24)`. A frame whose file is gone by then counts as
    not found.
 3. **Write.** It adds the denoised color to the same file, as the layer
-   `umbraDenoise`, with the attribute `umbra:denoiseDevice`, which is `cpu`. Every other layer
-   and attribute keeps its value. The new file replaces the old one through a
+   `umbraDenoise`, with the attribute `umbra:denoiseDevice`, which is `cpu` or
+   `gpu`. Every other layer and attribute keeps its value. The new file replaces the old one through a
    temporary file, and only when the old one is still the file that the module
    read.
 4. **Record.** When every frame is done, it joins the figures of each frame
@@ -47,13 +51,13 @@ umbra encode     the movie
 
 It depends on these modules:
 
-- `core`, `diagnostic`, `math` and `quantity` of `base`;
+- `core`, `diagnostic`, `math`, `quantity` and `thread` of `base`;
 - `umbra::base::bridge::json`, the bridge to nlohmann/json, which writes and
   reads the file of figures;
 - `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which reads the
   frames and adds the layer;
-- `metric` and `product` of `contract`: the names of the kinds of device, the
-  JSON of a time code, and the render products;
+- `metric` and `product` of `contract`: the kinds of device and their names,
+  the JSON of a time code, and the render products;
 - `directory` of `coordinator`, which finds the frames;
 - `image` of `coordinator`, whose denoiser denoises them.
 
@@ -72,6 +76,7 @@ Public headers (`include/umbra/denoise/`):
   commands at once share it without a lock.
 
 `umbra denoise` (`apps/umbra/commands/denoise.h`) reads the scene's render
-settings, finds the run directories, makes the denoiser and calls the module.
+settings, finds the run directories and the devices of `--devices`, makes the
+denoisers and calls the module.
 
 The tests are in `tests/denoise/`.

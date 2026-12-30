@@ -45,6 +45,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -571,6 +572,26 @@ std::expected<std::vector<CpuNode>, core::Error> ReadCpuNodes(
     result.push_back(ReadNode(root, node, cpus, models));
   }
   return result;
+}
+
+std::expected<std::vector<int>, core::Error> CpusOfNodes(
+    std::span<const identity::NumaNode> nodes,
+    const std::filesystem::path& root) {
+  const auto read = NodeCpus(root);
+  if (!read.has_value()) {
+    return std::unexpected(read.error());
+  }
+  std::set<int> cpus;
+  for (const identity::NumaNode node : nodes) {
+    const auto found = read->find(node);
+    if (found == read->end()) {
+      return std::unexpected(core::Error(
+          core::ErrorCode::kInvalidArgument,
+          std::format("the machine has no NUMA node {} with CPUs", node)));
+    }
+    cpus.insert(found->second.begin(), found->second.end());
+  }
+  return std::vector<int>(cpus.begin(), cpus.end());
 }
 
 #ifdef __x86_64__

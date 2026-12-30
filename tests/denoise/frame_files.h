@@ -95,10 +95,12 @@ inline std::vector<float> PixelsOf(std::size_t layer, std::size_t channels,
 }
 
 // Writes a frame's file at `file`, at `time_code`, with `layers`. The file has
-// the passes attribute kPasses.
+// the passes attribute kPasses, and the attribute umbra:denoiseDevice of value
+// `denoise_device` unless it is empty.
 inline void WriteFrame(const std::filesystem::path& file,
                        std::optional<double> time_code,
-                       const FrameLayers& layers = {}) {
+                       const FrameLayers& layers = {},
+                       std::string_view denoise_device = {}) {
   static constexpr std::array<std::string_view, 4> kRgba{"R", "G", "B", "A"};
   static constexpr std::array<std::string_view, 3> kXyz{"X", "Y", "Z"};
   static constexpr std::array<std::string_view, 1> kZ{"Z"};
@@ -120,8 +122,12 @@ inline void WriteFrame(const std::filesystem::path& file,
                          .pixels = pixels.at(index)});
     }
   }
-  const std::array attributes{base::bridge::oiio::ExrAttribute{
-      .name = "umbra:passes", .value = kPasses}};
+  std::vector<base::bridge::oiio::ExrAttribute> attributes{
+      {.name = "umbra:passes", .value = kPasses}};
+  if (!denoise_device.empty()) {
+    attributes.push_back(
+        {.name = "umbra:denoiseDevice", .value = denoise_device});
+  }
   const auto result = base::bridge::oiio::WriteExr({
       .file = file.string(),
       .resolution = kFrameSize,

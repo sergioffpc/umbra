@@ -18,7 +18,11 @@
 // - a file that is gone when its denoise starts counts as not found;
 // - each frame's phase names its file and its place among the frames;
 // - a denoiser that fails ends the denoise, names the file, and leaves the
-//   frames before it denoised.
+//   frames before it denoised;
+// - several denoisers share the frames, each frame denoised once, and the file
+//   records the kind of their device;
+// - a denoiser that fails among several ends the denoise: the others finish
+//   the frame that each holds, and take no other.
 
 #include "umbra/denoise/denoise.h"
 
@@ -33,10 +37,13 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <latch>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -386,6 +393,133 @@ TEST_F(DenoiseTest, AFileThatCannotBeReadIsAFailure) {
 
   ASSERT_FALSE(summary.has_value());
   EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);
+}
+
+// The files of the frames at `files`, each with the layers that WriteFrame
+// writes, at the time codes 1, 2 and so on.
+std::vector<PlannedFrame> FramesAt(
+    std::span<const std::filesystem::path> files) {
+  std::vector<PlannedFrame> frames;
+  double time_code = 1.0;
+  for (const std::filesystem::path& file : files) {
+    WriteFrame(file, time_code);
+    frames.push_back(FrameAt(file));
+    time_code += 1.0;
+  }
+  return frames;
+}
+
+// Two denoisers on GPUs share six frames. The first holds its first frame
+// until the second has denoised one, so both take frames. Each frame is
+// denoised once, and its file says gpu.
+TEST_F(DenoiseTest, SeveralDenoisersShareTheFrames) {
+  std::vector<std::filesystem::path> files;
+  for (int frame = 1; frame <= 6; ++frame) {
+    files.push_back(PathOf(std::format("beauty.000{}.exr", frame)));
+  }
+  const std::vector<PlannedFrame> frames = FramesAt(files);
+  std::mutex mutex;
+  std::vector<float> seen;
+  std::latch second_done(1);
+  const auto record = [&](const coordinator::image::DenoiseImages& images,
+                          base::diagnostic::ProgressPhase& phase) {
+    {
+      const std::scoped_lock lock(mutex);
+      seen.push_back(images.color.front());
+    }
+    return Halve(images, phase);
+  };
+  bool first_waits = true;
+  bool second_counts = true;
+  const std::array<DenoiseFunction, 2> functions{
+      [&](const coordinator::image::DenoiseImages& images,
+          base::diagnostic::ProgressPhase& phase) {
+        if (std::exchange(first_waits, false)) {
+          second_done.wait();
+        }
+        return record(images, phase);
+      },
+      [&](const coordinator::image::DenoiseImages& images,
+          base::diagnostic::ProgressPhase& phase) {
+        auto denoised = record(images, phase);
+        if (std::exchange(second_counts, false)) {
+          second_done.count_down();
+        }
+        return denoised;
+      },
+  };
+
+  const auto summary = DenoiseFrames(
+      frames,
+      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions});
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  EXPECT_EQ(summary->denoised, FrameCount(6));
+  std::ranges::sort(seen);
+  std::vector<float> expected;
+  for (int frame = 1; frame <= 6; ++frame) {
+    expected.push_back(PixelsOf(0, 4, frame).front());
+  }
+  EXPECT_EQ(seen, expected);
+  for (const std::filesystem::path& file : files) {
+    const auto device = AttributeOf(file, kDenoiseDeviceAttribute);
+    ASSERT_TRUE(device.has_value());
+    EXPECT_EQ(device->value, (decltype(device->value)(std::string("gpu"))));
+  }
+}
+
+// The second of two denoisers fails at its first frame, while the first holds
+// a frame of its own. The denoise fails, the first finishes its frame, which
+// keeps its layer, and the frame that failed is left as it was.
+TEST_F(DenoiseTest, AFailureAmongSeveralDenoisersEndsTheDenoise) {
+  std::vector<std::filesystem::path> files;
+  for (int frame = 1; frame <= 4; ++frame) {
+    files.push_back(PathOf(std::format("beauty.000{}.exr", frame)));
+  }
+  const std::vector<PlannedFrame> frames = FramesAt(files);
+  std::latch failing(1);
+  std::latch holding(1);
+  float held = 0.0F;
+  float lost = 0.0F;
+  const std::array<DenoiseFunction, 2> functions{
+      [&](const coordinator::image::DenoiseImages& images,
+          base::diagnostic::ProgressPhase& phase) {
+        if (held == 0.0F) {
+          held = images.color.front();
+          holding.count_down();
+          failing.wait();
+        }
+        return Halve(images, phase);
+      },
+      [&](const coordinator::image::DenoiseImages& images,
+          base::diagnostic::ProgressPhase&) -> std::expected<void, Error> {
+        holding.wait();
+        lost = images.color.front();
+        failing.count_down();
+        return std::unexpected(Error(ErrorCode::kUnavailable, "GPU lost"));
+      },
+  };
+
+  const auto summary = DenoiseFrames(
+      frames,
+      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions});
+
+  ASSERT_FALSE(summary.has_value());
+  EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);
+  for (const std::filesystem::path& file : files) {
+    const auto header = base::bridge::oiio::ReadExrHeader(file.string());
+    ASSERT_TRUE(header.has_value());
+    const float color = Read(file, "color", std::span(kRgba).first(1)).front();
+    const bool has_layer =
+        std::ranges::contains(header->layers, kDenoiseLayer,
+                              &base::bridge::oiio::ExrHeaderLayer::name);
+    if (color == held) {
+      EXPECT_TRUE(has_layer) << file;
+    }
+    if (color == lost) {
+      EXPECT_FALSE(has_layer) << file;
+    }
+  }
 }
 
 }  // namespace

@@ -22,7 +22,7 @@
 // - The new file holds every channel and attribute of the old one, with the
 //   same values, and the umbraDenoise layer. A layer of that name from an
 //   earlier denoise is replaced. The attribute kDenoiseDeviceAttribute says
-//   where the frame was denoised: on the CPU.
+//   where the frame was denoised: on the CPU or on a GPU.
 // - The new file is written beside the old one and renamed over it, as umbra
 //   writes all its files (include/umbra/base/bridge/oiio/oiio.h). A crash
 //   leaves one of the two whole.
@@ -37,9 +37,22 @@
 // rename is lost. A run replaces its files by a rename too, so such a frame is
 // written again whole by the run's next image of it.
 //
+// Several denoisers. A machine with several GPUs denoises on all of them at
+// once, one denoiser on each. The frames wait in one list, and each denoiser
+// takes the next frame of the list as soon as it is done with its own. So a
+// faster GPU denoises more frames, and none waits while frames are left:
+//
+//   frames      1   2   3   4   5   6   7 ...
+//   gpu0        1 ──────▶ 3 ──────▶ 5 ──▶ ...
+//   gpu1        2 ──────────▶ 4 ──────────▶ ...
+//
+// The CPU has one denoiser, which already shares each frame out among all its
+// threads.
+//
 // A failure. A file that cannot be read or written, or a denoiser that fails,
-// ends the denoise. The frames that are denoised by then keep their layer, and
-// those after it are left as they were.
+// ends the denoise. The frames that are denoised by then keep their layer.
+// The other denoisers finish the frame that each holds, and take no other.
+// The frames left are left as they were.
 
 #pragma once
 
@@ -67,7 +80,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::denoise {
 
 // The attribute of a frame's file that names the kind of device that denoised
-// it: "cpu" (contract::metric::DeviceKindName).
+// it: "cpu" or "gpu" (contract::metric::DeviceKindName).
 inline constexpr std::string_view kDenoiseDeviceAttribute =
     "umbra:denoiseDevice";
 
@@ -124,12 +137,28 @@ struct DenoiseSummary {
   std::vector<FrameResult> results;
 };
 
-// Denoises `frames`, in order, with `denoise`, on the CPU. Each frame is a
-// phase of its own, "Denoising <file> (3 of 24)", which names its place among
-// `frames` and is counted in pixels. Fails at the first frame whose file cannot
-// be read or written, or whose denoise fails, with the error, the file named:
-// kUnavailable when the system or OpenImageIO fails, and the denoiser's code
-// when it fails. The frames before it stay denoised.
+// The denoisers of a denoise, all on one kind of device.
+struct Denoisers {
+  // The kind of their device, which each frame's file records.
+  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  // One function for each denoiser, at least one. Each denoises one frame at
+  // a time, on a thread of its own when there are several.
+  std::span<const DenoiseFunction> functions;
+};
+
+// Denoises `frames` with `denoisers`, each denoiser taking the next frame of
+// `frames` in their order. Each frame is a phase of its own, "Denoising <file>
+// (3 of 24)", which names its place among `frames` and is counted in pixels.
+// Fails at the first frame whose file cannot be read or written, or whose
+// denoise fails, with the error, the file named: kUnavailable when the system
+// or OpenImageIO fails, and the denoiser's code when it fails. The frames
+// denoised by then stay denoised.
+[[nodiscard]] std::expected<DenoiseSummary, base::core::Error> DenoiseFrames(
+    std::span<const PlannedFrame> frames, const Denoisers& denoisers);
+
+// Denoises `frames` in order with `denoise`, one denoiser on the CPU, as the
+// overload above does. It serves a caller with a single denoiser, such as a
+// test's stand-in.
 [[nodiscard]] std::expected<DenoiseSummary, base::core::Error> DenoiseFrames(
     std::span<const PlannedFrame> frames, const DenoiseFunction& denoise);
 

@@ -117,8 +117,9 @@
 // (docs/adr/0035-only-the-render-node-renders.md), and makes its Denoiser on
 // the CPU (src/coordinator/run/frame_write.h). `umbra denoise`, which denoises
 // the frames on disk, makes one on the CPU too
-// (include/umbra/denoise/denoise.h). There OIDN works on the threads
-// of oneTBB, the pool that all of umbra shares
+// (include/umbra/denoise/denoise.h), or one on each GPU that its
+// --devices names. On the CPU, OIDN works on the threads of oneTBB, the pool
+// that all of umbra shares
 // (docs/adr/0001-onetbb-thread-pool.md).
 //
 // Sources:
@@ -146,6 +147,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 
@@ -167,6 +169,9 @@ struct DenoiseDevice {
   std::optional<base::identity::CudaOrdinal> cuda_ordinal;
   // umbra's name for the GPU ("gpu0"); empty for the CPU.
   std::string name;
+  // On the CPU, how many threads OIDN runs: one per logical CPU that the
+  // process runs on. None for as many as oneTBB has.
+  std::optional<base::machine::CpuCount> threads;
 };
 
 // Chooses where a denoiser runs: on the GPU of `gpus` with the lowest CUDA

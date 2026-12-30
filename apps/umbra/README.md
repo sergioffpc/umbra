@@ -850,11 +850,11 @@ umbra encode shot010.usda
 
 `umbra denoise` takes the noise out of the frames that a scene's runs have
 rendered. It reads the color, the albedo and the normal from each frame's file,
-denoises them with Open Image Denoise on the CPU, and adds the result to the
-same file, as the layer `umbraDenoise`. Every other layer and attribute of the
-file keeps its value. The attribute `umbra:denoiseDevice` says where the frame
-was denoised: `cpu`. The denoise renders nothing again, so it can be run again
-at any time.
+denoises them with Open Image Denoise, on the CPU or on GPUs, and adds the
+result to the same file, as the layer `umbraDenoise`. Every other layer and
+attribute of the file keeps its value. The attribute `umbra:denoiseDevice` says
+where the frame was denoised: `cpu` or `gpu`. The denoise renders nothing
+again, so it can be run again at any time.
 
 `umbra denoise` takes the scene and the options of the runs, as `umbra encode`
 does: `--render-settings=<name>` and `--root=<dir>`. It denoises every frame of
@@ -863,6 +863,7 @@ animations and of single images alike.
 
 | Option | What it does |
 | --- | --- |
+| `--devices=<list>` | the devices to denoise on, of one kind, with the syntax of `umbra render`: `all,cpu`, `all,gpu`, or names such as `cpu0` or `gpu0,gpu1`. The default is `all,cpu`: one denoiser on every thread of the machine. Named CPU nodes keep the denoiser on their cores. With GPUs, one denoiser runs on each, and each takes the next frame to denoise |
 | `--frames=<start>..<end>` | denoises the frames whose time codes lie in the range, both included, with the syntax of `umbra render`. Frames that are not on disk are counted, and are no error |
 | `--exclude-product=<productName>` | leaves out the product of this `productName`. It may be given more than once. Settings without products have one product, the implicit one, which this option names by the name of its files: `shot010.$FF.exr` for `shot010.usda` |
 | `--overwrite` | denoises again the frames that already have the layer `umbraDenoise`. Without it, they are skipped and counted |
@@ -889,11 +890,23 @@ anything, when:
 - a name of `--exclude-product` is no product's `productName`;
 - a product with a color var lacks the color, the albedo or the normal in any
   of its frames within `--frames`, which the command reads from the header of
-  each of those frames' files. A frame outside `--frames` is not read. The
-  error names the product, what it lacks, and the `--exclude-product` that
-  leaves it out;
+  each of those frames' files. A frame outside `--frames` is not checked for
+  them. The error names the product, what it lacks, and the
+  `--exclude-product` that leaves it out;
 - two run directories hold the same frame of a product. The error names the
-  frames and the directories.
+  frames and the directories;
+- `--devices` is `none,cpu` or `none,gpu`: `umbra denoise` has no render nodes,
+  and denoises on the devices of its own machine alone;
+- the machine lacks the devices of `--devices`, such as `all,gpu` on a machine
+  without a usable GPU. The error says why. The command never denoises on the
+  other kind in their place;
+- the command would denoise frames of a product on one kind of device, while
+  other frames of that product keep the layer `umbraDenoise` of the other
+  kind: frames outside `--frames`, or skipped for their layer. The CPU and the
+  GPU need not give the same result, so a product's frames are denoised on one
+  kind, and an animation does not change where nothing moves. The error names
+  the product and the two ways out: the same kind, or `--overwrite` over all
+  the product's frames.
 
 A product without a color var has nothing to denoise. It is left out without an
 error, and the summary names it.
@@ -907,8 +920,9 @@ Denoised 240 frames in 4 min 10 s, 2 of them not finished; skipped 0 with the la
 ```
 
 A failure midway, such as a file that cannot be read or written, or a denoiser
-that fails, ends the command with exit status 1. The frames already denoised
-keep their layer.
+that fails, ends the command with exit status 1. A GPU that fails is such a
+failure: the other GPUs finish the frame that each denoises, and take no other.
+The frames already denoised keep their layer.
 
 When it ends, `umbra denoise` writes the figures of the frames it denoised into
 `stats.denoise.json`, in the settings' directory, beside the run directories:

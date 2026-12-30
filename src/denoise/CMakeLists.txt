@@ -14,6 +14,7 @@ umbra_add_module(
   base::diagnostic
   base::math
   base::quantity
+  base::thread
   contract::metric
   contract::product
   coordinator::directory

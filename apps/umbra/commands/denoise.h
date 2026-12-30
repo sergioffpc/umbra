@@ -4,7 +4,8 @@
 // `umbra denoise` denoises the frames that a scene's runs have rendered, each
 // into its own file:
 //
-//   umbra denoise [--render-settings=<name>] [--root=<dir>]
+//   umbra denoise [--devices=all,<cpu|gpu> | --devices=<name>[,<name>...]]
+//                 [--render-settings=<name>] [--root=<dir>]
 //                 [--frames=<start>..<end>] [--exclude-product=<name>]...
 //                 [--overwrite] <scene>
 //
@@ -16,17 +17,27 @@
 //
 // The solution. The command takes the scene, the settings' name and the root as
 // `umbra render` does, so it finds the run directories that the runs wrote,
-// as `umbra encode` does. It denoises every frame of every product there, on
-// the CPU, and adds the result to the frame's file as the layer umbraDenoise
+// as `umbra encode` does. It denoises every frame of every product there, and
+// adds the result to the frame's file as the layer umbraDenoise
 // (include/umbra/denoise/denoise.h).
 //
+// Devices. --devices chooses the devices as `umbra render` does, with the same
+// code (apps/umbra/devices.h), and of one kind. The CPU is the default: one
+// denoiser on every thread. Named CPU nodes, as cpu0, keep it on their cores.
+// With GPUs, one denoiser runs on each, and each takes the next frame. A
+// machine without the devices asked for is a usage error, and the command
+// never takes the other kind in their place. none,<kind> is a usage error
+// too, since the command has no render nodes.
+//
 // 1. Check the options, then initialize the libraries.
-// 2. Read the render settings from the scene's layers, and find the run
+// 2. Find the devices of --devices on this machine.
+// 3. Read the render settings from the scene's layers, and find the run
 //    directories. Then plan the denoise (include/umbra/denoise/denoise_plan.h),
 //    which reads the header of every frame and refuses what it cannot denoise,
-//    before anything is written.
-// 3. Make the denoiser, and denoise each frame of the plan.
-// 4. End with one summary line, and join the figures of each frame into the
+//    before anything is written: a product whose frames would hold the
+//    denoise of both kinds of device among them.
+// 4. Make the denoisers, and denoise the frames of the plan.
+// 5. End with one summary line, and join the figures of each frame into the
 //    settings' directory's stats.denoise.json
 //    (include/umbra/denoise/denoise_stats.h).
 
@@ -43,7 +54,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::commands {
 
 // The options of `umbra denoise`.
-inline constexpr std::array<cli::OptionSpec, 6> kDenoiseOptions = {
+inline constexpr std::array<cli::OptionSpec, 7> kDenoiseOptions = {
+    cli::ValueOption('\0', "devices", "list", {},
+                     "the devices to denoise on, of one kind: all,cpu, "
+                     "all,gpu, or names, one denoiser on each GPU "
+                     "(default: all,cpu)"),
     cli::ValueOption('\0', "render-settings", "name", {},
                      "the name of the RenderSettings prim the run rendered "
                      "with, final for /Render/final (default: the stage's)"),

@@ -159,7 +159,7 @@ std::expected<base::bridge::oidn::Device, Error> NewDevice(
   if (device.cuda_ordinal.has_value()) {
     return base::bridge::oidn::Device::CreateCuda(*device.cuda_ordinal);
   }
-  return base::bridge::oidn::Device::CreateCpu();
+  return base::bridge::oidn::Device::CreateCpu(device.threads);
 }
 
 // The pixels of `images`, width × height. It is 0 when either is not above
@@ -194,7 +194,11 @@ DenoiseDevice DenoiseDeviceOf(std::span<const Gpu> gpus) {
   for (const Gpu& gpu : gpus) {
     if (!denoise_device.cuda_ordinal.has_value() ||
         gpu.cuda_ordinal < *denoise_device.cuda_ordinal) {
-      denoise_device = {.cuda_ordinal = gpu.cuda_ordinal, .name = gpu.name};
+      denoise_device = {
+          .cuda_ordinal = gpu.cuda_ordinal,
+          .name = gpu.name,
+          .threads = {},
+      };
     }
   }
   return denoise_device;

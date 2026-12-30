@@ -30,8 +30,8 @@ module `denoise` (`src/denoise/`) calls its denoiser for `umbra denoise`.
 
 It depends on these modules:
 
-- `core`, `quantity`, `identity`, `diagnostic`, `math` and `colorimetry`, of
-  `base`;
+- `core`, `quantity`, `identity`, `diagnostic`, `machine`, `math` and
+  `colorimetry`, of `base`;
 - `product`, of `contract`;
 - `umbra::base::bridge::oidn`, the bridge to Open Image Denoise;
 - `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which writes the
@@ -45,7 +45,8 @@ Public headers (`include/umbra/coordinator/image/`):
   file owns when that happens, and why so late.
 - `denoiser.h`: `Denoiser`. This file owns what denoising is, and how the albedo
   and the normal help it. A `Denoiser` can also run on a GPU. The coordinator
-  node has no GPU to give it.
+  node has no GPU to give it, and `umbra denoise` gives it one when
+  `--devices` names GPUs.
 - `product_file.h`: `WriteProduct`, which writes a render product's file. This
   file says what is in it, and what happens when the write fails.
 - `channels.h`: `ChannelNames`, the names of a render var's channels, the same

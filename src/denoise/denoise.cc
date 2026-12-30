@@ -14,6 +14,11 @@
 // 4. Add the umbraDenoise layer and the device attribute to the file. Its
 //    temporary file is checked against the stamp before the rename. A stamp
 //    that differs, or a file that has gone, counts the frame as changed.
+//
+// Several denoisers share the frames through an atomic counter, the index of
+// the next frame to take. Each runs on a thread of its own, and adds its
+// frames to the summary under a lock, once per frame. A failure raises a flag
+// that the others read before they take a frame.
 
 #include "umbra/denoise/denoise.h"
 
@@ -22,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
@@ -30,10 +36,13 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -44,6 +53,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise_plan.h"
 
@@ -259,16 +269,15 @@ std::expected<void, Error> DenoiseImages(const PlannedFrame& frame,
 }
 
 // Writes the denoised `images` of `frame` into its file, with the device
-// attribute of the CPU, unless the file no longer has `stamp`.
-std::expected<FrameOutcome, Error> WriteLayer(const PlannedFrame& frame,
-                                              const FrameImages& images,
-                                              const FileStamp& stamp) {
+// attribute of `kind`, unless the file no longer has `stamp`.
+std::expected<FrameOutcome, Error> WriteLayer(
+    const PlannedFrame& frame, const FrameImages& images,
+    const FileStamp& stamp, contract::metric::DeviceKind kind) {
   const std::vector<float> pixels = LayerPixels(images);
   const std::array attributes{
       base::bridge::oiio::ExrAttribute{
           .name = kDenoiseDeviceAttribute,
-          .value = contract::metric::DeviceKindName(
-              contract::metric::DeviceKind::kCpu),
+          .value = contract::metric::DeviceKindName(kind),
       },
   };
   const auto written = base::bridge::oiio::AddExrLayer({
@@ -293,10 +302,10 @@ std::expected<FrameOutcome, Error> WriteLayer(const PlannedFrame& frame,
   return std::unexpected(written.error());
 }
 
-// Denoises `frame` into its file. See DenoiseFrames.
+// Denoises `frame` into its file, on a device of `kind`. See DenoiseFrames.
 std::expected<FrameOutcome, Error> DenoiseFrame(
     const PlannedFrame& frame, const FramePosition& position,
-    const DenoiseFunction& denoise) {
+    const DenoiseFunction& denoise, contract::metric::DeviceKind kind) {
   const auto stamp = StampOf(frame.file);
   if (!stamp.has_value()) {
     if (stamp.error().code() == ErrorCode::kNotFound) {
@@ -318,7 +327,7 @@ std::expected<FrameOutcome, Error> DenoiseFrame(
       !denoised.has_value()) {
     return std::unexpected(denoised.error());
   }
-  return WriteLayer(frame, *images, *stamp);
+  return WriteLayer(frame, *images, *stamp, kind);
 }
 
 // Counts the `outcome` of a frame in the state `state` into `summary`.
@@ -339,47 +348,131 @@ void Count(FrameOutcome outcome, FrameState state, DenoiseSummary& summary) {
   }
 }
 
-// The result of `frame`, which ended as `outcome` after `time`, on the CPU.
+// The result of `frame`, which ended as `outcome` after `time`, on a device of
+// `kind`.
 FrameResult ResultOf(const PlannedFrame& frame, FrameOutcome outcome,
+                     contract::metric::DeviceKind kind,
                      std::chrono::duration<double> time) {
   return {
       .product = frame.product,
       .time_code = frame.time_code,
       .state = frame.state,
       .outcome = outcome,
-      .device = contract::metric::DeviceKind::kCpu,
+      .device = kind,
       .time = time,
   };
+}
+
+// What the denoisers of one denoise share.
+struct SharedFrames {
+  // The frames.
+  std::span<const PlannedFrame> frames;
+  // The kind of the denoisers' device.
+  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  // The index of the next frame to take.
+  std::atomic<std::size_t> next{0};
+  // Whether a denoiser failed, so that the others take no frame.
+  std::atomic<bool> failed{false};
+  // Guards `summary`, `results` and `error`.
+  std::mutex mutex;
+  // What the frames denoised so far did.
+  DenoiseSummary summary;
+  // The result of each frame taken, at the frame's index in `frames`, so that
+  // the summary lists them in the order of the plan whatever denoiser took
+  // them.
+  std::vector<std::optional<FrameResult>> results;
+  // The first failure, if any.
+  std::optional<Error> error;
+};
+
+// Notes in `shared`, whose mutex the caller holds, that a denoiser failed with
+// `error`. The first failure is the one that the denoise returns.
+void Fail(SharedFrames& shared, const Error& error) {
+  if (!shared.error.has_value()) {
+    shared.error =
+        Error(error.code(), std::format("denoise: {}", error.message()));
+  }
+  shared.failed.store(true);
+}
+
+// Denoises the frames of `shared` with `denoise`, one after another, until
+// none is left or a denoiser fails.
+void TakeFrames(SharedFrames& shared, const DenoiseFunction& denoise) {
+  const FrameCount count(static_cast<FrameCount::Rep>(shared.frames.size()));
+  while (!shared.failed.load()) {
+    const std::size_t index = shared.next.fetch_add(1);
+    if (index >= shared.frames.size()) {
+      return;
+    }
+    const PlannedFrame& frame = shared.frames.subspan(index, 1).front();
+    // A plan holds fewer frames than a FrameCount counts: a run's frames are
+    // FrameCounts too.
+    const FramePosition position{
+        .index = base::quantity::FrameIndex(
+            static_cast<base::quantity::FrameIndex::Rep>(index)),
+        .count = count,
+    };
+    const auto frame_start = std::chrono::steady_clock::now();
+    const auto outcome = DenoiseFrame(frame, position, denoise, shared.kind);
+    const auto time = std::chrono::steady_clock::now() - frame_start;
+    const std::scoped_lock lock(shared.mutex);
+    if (!outcome.has_value()) {
+      Fail(shared, outcome.error());
+      return;
+    }
+    Count(*outcome, frame.state, shared.summary);
+    shared.results.at(index) = ResultOf(frame, *outcome, shared.kind, time);
+  }
+}
+
+// Runs a thread for each of `functions`, which takes the frames of `shared`,
+// and waits for them all.
+void TakeFramesOnThreads(SharedFrames& shared,
+                         std::span<const DenoiseFunction> functions) {
+  std::vector<std::jthread> threads;
+  threads.reserve(functions.size());
+  for (const DenoiseFunction& denoise : functions) {
+    threads.emplace_back([&shared, &denoise] {
+      base::thread::ConfigureThread("denoise");
+      TakeFrames(shared, denoise);
+    });
+  }
 }
 
 }  // namespace
 
 std::expected<DenoiseSummary, Error> DenoiseFrames(
-    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise) {
+    std::span<const PlannedFrame> frames, const Denoisers& denoisers) {
   const auto start = std::chrono::steady_clock::now();
-  DenoiseSummary summary;
-  // A plan holds fewer frames than a FrameCount counts: a run's frames are
-  // FrameCounts too.
-  FramePosition position{
-      .index = {},
-      .count = FrameCount(static_cast<FrameCount::Rep>(frames.size())),
-  };
-  summary.results.reserve(frames.size());
-  for (const PlannedFrame& frame : frames) {
-    const auto frame_start = std::chrono::steady_clock::now();
-    const auto outcome = DenoiseFrame(frame, position, denoise);
-    ++position.index;
-    if (!outcome.has_value()) {
-      return std::unexpected(
-          Error(outcome.error().code(),
-                std::format("denoise: {}", outcome.error().message())));
-    }
-    Count(*outcome, frame.state, summary);
-    summary.results.push_back(ResultOf(
-        frame, *outcome, std::chrono::steady_clock::now() - frame_start));
+  SharedFrames shared;
+  shared.frames = frames;
+  shared.kind = denoisers.kind;
+  shared.results.resize(frames.size());
+  if (denoisers.functions.size() == 1) {
+    TakeFrames(shared, denoisers.functions.front());
+  } else {
+    TakeFramesOnThreads(shared, denoisers.functions);
   }
-  summary.time = std::chrono::steady_clock::now() - start;
-  return summary;
+  if (shared.error.has_value()) {
+    return std::unexpected(*std::move(shared.error));
+  }
+  shared.summary.time = std::chrono::steady_clock::now() - start;
+  shared.summary.results.reserve(frames.size());
+  for (std::optional<FrameResult>& result : shared.results) {
+    if (result.has_value()) {
+      shared.summary.results.push_back(*std::move(result));
+    }
+  }
+  return std::move(shared.summary);
+}
+
+std::expected<DenoiseSummary, Error> DenoiseFrames(
+    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise) {
+  const std::array functions{denoise};
+  return DenoiseFrames(frames, {
+                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .functions = functions,
+                               });
 }
 
 }  // namespace umbra::denoise

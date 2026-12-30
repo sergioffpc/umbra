@@ -301,6 +301,9 @@ std::vector<ExrHeaderLayer> HeaderLayersOf(const OIIO::ImageSpec& spec) {
   return layers;
 }
 
+// The attributes of `spec`, defined below with the reading of parts.
+std::vector<ExrReadAttribute> ReadAttributesOf(const OIIO::ImageSpec& spec);
+
 // The header of `spec`, an OpenEXR file's first part.
 ExrHeader HeaderOf(const OIIO::ImageSpec& spec) {
   return {
@@ -314,6 +317,7 @@ ExrHeader HeaderOf(const OIIO::ImageSpec& spec) {
         return quantity::TimeCode(frame);
       }),
       .frames_per_second = RateAttribute(spec),
+      .attributes = ReadAttributesOf(spec),
   };
 }
 

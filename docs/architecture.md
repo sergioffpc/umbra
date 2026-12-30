@@ -572,7 +572,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | `umbra render` | It finds the run directory with `directory`, and has `run` direct the render. It forks the render node of its machine. With `--cluster`, it announces its cluster through `discovery`. It turns the stop signals into a suspend or a cancel, and the end of the run into an exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). |
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
 | `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that lacks the image of a frame, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
-| `umbra denoise` | It reads the render settings, finds every run directory of a scene and settings with `directory`, and has `denoise` plan and denoise the frames on the CPU, with the denoiser of `image` ([Denoising the frames](#denoising-the-frames)). |
+| `umbra denoise` | It reads the render settings, finds every run directory of a scene and settings with `directory`, and has `denoise` plan and denoise the frames on the devices of `--devices`, the CPU or GPUs, with the denoiser of `image` ([Denoising the frames](#denoising-the-frames)). |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
 | `umbra devices`, `version`, `help`, `completion` | They list the devices, as text or as JSON for the agents of a render farm, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
@@ -2541,8 +2541,12 @@ umbra denoise scene.usda
      --overwrite; note whether its run holds its
      checkpoint
    refuse the products whose frames lack a layer         denoise
- make the denoiser on the CPU                            coordinator/image
- for each frame
+   refuse the products whose frames would hold the       denoise
+     layer of both kinds of device
+ find the devices of --devices: the CPU, or GPUs         apps/umbra
+ for named CPU nodes, keep every thread on their CPUs    base/machine
+ make a denoiser on the CPU, or one on each GPU          coordinator/image
+ for each frame, each denoiser taking the next one
    note which file it is: its inode, size and times;     denoise
      count it as not found if it is gone
    read the color, the albedo and the normal             bridge::oiio
@@ -2562,8 +2566,9 @@ umbra denoise scene.usda
    else read and join again
 ```
 
-What the plan refuses is a usage error, and nothing is written. A failure
-midway is a failure: the frames denoised by then keep their layer.
+What the plan refuses is a usage error, and nothing is written, as is a
+`--devices` that the machine lacks. A failure midway is a failure: the frames
+denoised by then keep their layer.
 
 - **The file is the frame's own.** Every channel and attribute of the old file
   keeps its value and its format. A half is read as a float with the same
@@ -2576,9 +2581,9 @@ midway is a failure: the frames denoised by then keep their layer.
   command denoised it. There is no lock file, which a command that died would
   leave behind on a network disk. Two commands that end in the same instant
   may lose the figures of one, never an image.
-- **One frame at a time.** Each frame is denoised alone, with the denoiser that
-  a run uses (`include/umbra/coordinator/image/denoiser.h`), on the threads of
-  oneTBB.
+- **One frame at a time.** Each denoiser denoises one frame at a time, with
+  the denoiser that a run uses (`include/umbra/coordinator/image/denoiser.h`):
+  on the CPU, on the threads of oneTBB, or on a GPU of its own.
 
 The bracketed step is a phase of the progress, `Denoising <file> (3 of 24)`,
 which names the frame's place among the frames to denoise.

@@ -88,6 +88,7 @@
 #include <expected>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -207,6 +208,14 @@ struct CpuNode {
 // when no CPU is described. It fails too when sysfs's node directory exists
 // but cannot be read.
 [[nodiscard]] std::expected<std::vector<CpuNode>, core::Error> ReadCpuNodes(
+    const std::filesystem::path& root = "/");
+
+// The logical CPUs of the nodes `nodes`, in order, each once. It reads sysfs
+// under `root`, as ReadCpuNodes does: a machine without NUMA in sysfs is one
+// node, 0, with every online CPU. Fails with kInvalidArgument when sysfs has no
+// node of a number in `nodes`, and with kUnavailable as ReadCpuNodes does.
+[[nodiscard]] std::expected<std::vector<int>, core::Error> CpusOfNodes(
+    std::span<const identity::NumaNode> nodes,
     const std::filesystem::path& root = "/");
 
 // Returns the widest vector ISA the running CPU supports. The ISA tells how
