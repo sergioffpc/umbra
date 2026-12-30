@@ -47,8 +47,6 @@
 #include "stages.h"
 
 #include <algorithm>
-#include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -347,33 +345,29 @@ void KeepBounce(PathBuffer& paths, std::uint32_t path, std::uint32_t bounces)
 }
 
 // Stage 5 of a learning render: turns the records of each path of `wave`
-// into light samples, and puts them into the render's output, with one atomic
-// add for the wave. Does nothing in the render of an image.
-void KeepSamples(const RenderState& state, const Wave& wave, PathBuffer& paths)
-    [[clang::nonblocking]] {
+// into light samples, and puts them into the thread's own places of the
+// render's output, from the first free one on (BounceRecords::free). Does
+// nothing in the render of an image.
+void KeepSamples(const Wave& wave, PathBuffer& paths) [[clang::nonblocking]] {
   BounceRecords* const UMBRA_NULLABLE records = paths.records;
   if (records == nullptr) {
     return;
   }
-  std::size_t kept = 0;
   for (std::uint32_t path = 0; path < wave.paths(); ++path) {
     const auto bounces =
         std::span<const render::backend::integrator::BounceRecord>(
             At(records->bounces, path))
             .first(At(records->recorded, path));
-    kept += render::backend::integrator::KeepLightSamples(
+    UMBRA_DEBUG_ASSERT(
+        records->free.size() >= contract::pass::kMostSampledBounces,
+        "a thread's places have the room of LightSampleRoom for the paths of "
+        "its image tiles, and a path keeps at most kMostSampledBounces "
+        "samples");
+    const std::uint32_t kept = render::backend::integrator::KeepLightSamples(
         bounces, At(paths.light, path),
-        std::span(records->samples)
-            .subspan(kept)
-            .first<contract::pass::kMostSampledBounces>());
+        records->free.first<contract::pass::kMostSampledBounces>());
+    records->free = records->free.subspan(kept);
   }
-  LearningOutput& output = *state.inputs.learning;
-  const std::size_t first = output.taken.fetch_add(kept);
-  UMBRA_ASSERT(first + kept <= output.samples.size(),
-               "a learning render has the room of LightSampleRoom for its "
-               "paths, and a path keeps at most kMostSampledBounces samples");
-  std::ranges::copy(std::span(records->samples).first(kept),
-                    output.samples.subspan(first, kept).begin());
 }
 
 // Stage 2, at no bounce: traces the camera ray of each of the wave's paths,
@@ -615,7 +609,7 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
       TraceShadowRays(state, paths);
     }
     GatherSamples(state, wave, paths);
-    KeepSamples(state, wave, paths);
+    KeepSamples(wave, paths);
   }
   AccumulateBlock(state, paths, block, film);
 }

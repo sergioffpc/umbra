@@ -61,8 +61,9 @@ Sources (`src/device/cpu/`):
   holds. After each commit, it counts the bytes it holds by kind: its copies,
   its film, its paths, and Embree's bytes as its structures. It copies the
   frame's guiding field on its arena too, and counts it under its own kind,
-  `kGuiding`. A learning phase's bounce records, and the array that its light
-  samples are traced into, count with the paths.
+  `kGuiding`. A learning phase's bounce records, each thread's list of the
+  places of light samples that it fills, and the array that the light samples
+  are traced into, count with the paths.
 - `arena.h`: the device's threads. They work in a oneTBB arena bound to the
   node, and bind their memory to the node as they enter it.
 - `embree_memory.h`: the bytes that Embree holds for the device. Embree's
@@ -90,6 +91,9 @@ Sources (`src/device/cpu/`):
   size of a thread's buffer.
 - `stages.h`: the render of one image tile through the wavefront stages, on the
   hot path.
+- `learning.h`: what a learning render keeps. Each thread keeps the records of
+  its paths' bounces, and puts their light samples in places of the render's
+  output that no other thread writes.
 - `render.h`: the device's render state, and the render of the learning
   phase. The render state is everything that a render reads, made on the
   arena: the copies and BVHs, the film, the sampler's cache, the spectral

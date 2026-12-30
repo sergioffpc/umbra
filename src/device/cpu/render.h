@@ -154,9 +154,6 @@ struct BatchInputs {
   // field's main direction at each first surface, and none otherwise. Fixed
   // while the product renders.
   std::optional<render::backend::guiding::GuidingField> shown_field;
-  // Where a learning render puts its light samples, or null for a render of
-  // an image (TraceToLearn).
-  LearningOutput* UMBRA_NULLABLE learning = nullptr;
 };
 
 // Everything that a CPU device's renders read. The state, and all that it
@@ -180,11 +177,13 @@ struct RenderState {
   std::vector<std::unique_ptr<PathBuffer>> paths;
   // One buffer of bounce records per thread of the arena, by the thread's
   // index, for a learning render. They are made as the first learning render
-  // starts.
+  // starts. Each also holds where its thread's samples lie in `learned`.
   std::vector<std::unique_ptr<BounceRecords>> records;
   // The light samples of a learning render, with room for every sample that
   // it may keep (render::backend::integrator::LightSampleRoom). It is made as
-  // the first learning render starts, and again only for a larger one.
+  // the first learning render starts, and again only for a larger one. Each
+  // thread fills places of it that no other thread writes
+  // (src/device/cpu/learning.h).
   std::vector<contract::pass::LightSample> learned;
   // The size of the device's zones (src/device/cpu/zone_render.h). Its time
   // lasts the run. MakeRenderState sets its first zone and its image tiles.
@@ -252,7 +251,11 @@ struct BatchSource {
 // the bounce records of each thread at the first call, and the state's array
 // of light samples when it has less room than the render may keep
 // (RenderState::learned). So the units of a learning phase reuse one array.
-// It returns a copy of the samples that the render kept.
+// It gives each image tile places of its own in the array, and makes room in
+// each thread's list of the places that it fills for one entry per image
+// tile. So the render allocates nothing. It returns a copy of the samples
+// that the render kept: what each thread put in its places, one thread after
+// another.
 [[nodiscard]] std::vector<contract::pass::LightSample> TraceToLearn(
     RenderState& state, const contract::film::PassBatch& passes,
     std::string_view name);

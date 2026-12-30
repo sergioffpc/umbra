@@ -37,7 +37,7 @@ struct ImageTileStep {
 // film. `paths` is the calling thread's own path buffer. What it held before
 // does not matter. In a learning render, the buffer points at the thread's own
 // bounce records (PathBuffer::records), and each path's light samples go to
-// the render's output (src/device/cpu/learning.h).
+// the thread's own places of the render's output (src/device/cpu/learning.h).
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
                      const ImageTileStep& step, std::span<float> film)
     [[clang::nonblocking]];

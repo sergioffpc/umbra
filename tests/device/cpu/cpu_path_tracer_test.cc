@@ -44,6 +44,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <oneapi/tbb/global_control.h>
 
 #include <algorithm>
 #include <array>
@@ -54,7 +55,9 @@
 #include <format>
 #include <numbers>
 #include <random>
+#include <set>
 #include <span>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -258,11 +261,12 @@ class Stage {
 
   // The light samples of `passes` passes of a learning phase, through a
   // square image of `side` pixels seen from `view`. The device's image tiles
-  // are `image_tile_size` pixels a side.
+  // are `image_tile_size` pixels a side. The passes are those from `skipped`
+  // on, counted from the first pass of a learning phase.
   [[nodiscard]] std::vector<contract::pass::LightSample> Learn(
       const View& view, std::int32_t side, std::uint32_t passes,
-      std::int32_t image_tile_size =
-          contract::product::kImageTileSize.x()) const {
+      std::int32_t image_tile_size = contract::product::kImageTileSize.x(),
+      std::uint32_t skipped = 0) const {
     CpuDevice device(base::identity::NumaNode{0},
                      {image_tile_size, image_tile_size});
     const auto committed = device.Commit(ChangesOf(view));
@@ -276,11 +280,11 @@ class Stage {
         .samples_per_pixel = base::quantity::SampleCount(passes),
         .vars = {},
     };
-    auto samples = device.Learn(frame,
-                                {.first = contract::pass::kLearningFirstPass,
-                                 .end = contract::pass::kLearningFirstPass +
-                                        base::quantity::PassCount(passes)},
-                                {});
+    const base::quantity::PassIndex first =
+        contract::pass::kLearningFirstPass + base::quantity::PassCount(skipped);
+    auto samples = device.Learn(
+        frame,
+        {.first = first, .end = first + base::quantity::PassCount(passes)}, {});
     EXPECT_TRUE(samples.has_value()) << samples.error().message();
     return samples.value_or(std::vector<contract::pass::LightSample>());
   }
@@ -1194,14 +1198,10 @@ TEST_F(CpuPathTracerTest, KeepsTheLightOfEachBounceAndWhereItCameFrom) {
   EXPECT_GT(escaped, 0U);
 }
 
-// A path keeps a light sample of each of its first kMostSampledBounces
-// bounces, and none of the later ones. So a learning render keeps at most
-// that many samples of each path: the room that every device makes for them
-// (render::backend::integrator::LightSampleRoom). The case is a closed box of
-// white walls, which send back all of the light, around a small disk light:
-// most paths bounce far more often than that before they meet the light.
-TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
-  Stage stage;
+// A closed box of white walls, which send back all of the light, around a
+// small disk light. Most paths bounce far more often than
+// kMostSampledBounces times before they meet the light.
+void AddClosedBoxAroundALight(Stage& stage) {
   for (const InWorld& turn : {
            InWorld(),
            Turn(kPi, 0.0),
@@ -1215,6 +1215,16 @@ TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
   }
   stage.AddLight(contract::prim::Light::Disk{.radius = Meters(0.05)},
                  InWorld::Translation(0.0, 0.0, -0.5));
+}
+
+// A path keeps a light sample of each of its first kMostSampledBounces
+// bounces, and none of the later ones. So a learning render keeps at most
+// that many samples of each path: the room that every device makes for them
+// (render::backend::integrator::LightSampleRoom). The case is the closed box
+// around the light, where most paths fill their records.
+TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
+  Stage stage;
+  AddClosedBoxAroundALight(stage);
   constexpr std::int32_t kSide = 16;
   constexpr std::uint32_t kPasses = 4;
   constexpr std::size_t kRoom = std::size_t{kSide} * kSide * kPasses *
@@ -1239,6 +1249,70 @@ TEST_F(CpuPathTracerTest, KeepsTheSameSamplesWhateverTheImageTileSize) {
       stage.Learn(UnderTheCeiling(), 24, 4, 16);
   ASSERT_FALSE(samples.empty());
   EXPECT_EQ(Sorted(stage.Learn(UnderTheCeiling(), 24, 4, 5)), Sorted(samples));
+}
+
+// A learning render keeps the same samples on any number of threads. Each
+// thread puts its samples in places of the output that no other thread writes,
+// so none is lost and none is kept twice, however many threads trace at once.
+// The case is the closed box around the light, in image tiles of 5 pixels, so
+// that every thread has image tiles to trace. There most paths keep every
+// sample that they have room for. So a sample that a thread put outside its
+// own places would land on another thread's sample, and replace it. One
+// thread traces the box, then 2, then 3, then every thread of the machine.
+TEST_F(CpuPathTracerTest, KeepsTheSameSamplesOnAnyNumberOfThreads) {
+  Stage stage;
+  AddClosedBoxAroundALight(stage);
+  constexpr std::int32_t kSide = 24;
+  constexpr std::uint32_t kPasses = 4;
+  constexpr std::size_t kRoom = std::size_t{kSide} * kSide * kPasses *
+                                contract::pass::kMostSampledBounces;
+  // The samples that the device keeps when oneTBB lets `threads` threads
+  // work at once, the calling one included.
+  const auto traced_by = [&stage](std::size_t threads) {
+    const tbb::global_control limit(
+        tbb::global_control::max_allowed_parallelism, threads);
+    return Sorted(stage.Learn(UnderTheCeiling(), kSide, kPasses, 5));
+  };
+  const std::vector<contract::pass::LightSample> alone = traced_by(1);
+  ASSERT_GT(alone.size(), kRoom * 3 / 4);
+  // Each number of threads once. The machine says 0 threads when it does not
+  // know how many it has.
+  const std::set<std::size_t> more{
+      2, 3, std::max<std::size_t>(2, std::thread::hardware_concurrency())};
+  for (const std::size_t threads : more) {
+    EXPECT_EQ(traced_by(threads), alone) << threads << " threads";
+  }
+}
+
+// A learning render keeps every sample of an output that is full, where the
+// places of each image tile touch those of the next. Russian roulette ends
+// some paths before they have kept all their samples, so an image of many
+// paths never fills its output. The case is the closed box around the light, in
+// an image of 2 × 2 pixels at one pass: four paths. The test takes the first
+// pass at which each of the four keeps kMostSampledBounces samples. It traces
+// that pass in one image tile, and then in four image tiles of one pixel, whose
+// places are full to their last one. A thread that wrote one place outside
+// its own would replace a sample there.
+TEST_F(CpuPathTracerTest, KeepsEverySampleOfAnOutputThatIsFull) {
+  Stage stage;
+  AddClosedBoxAroundALight(stage);
+  constexpr std::int32_t kSide = 2;
+  constexpr std::size_t kRoom =
+      std::size_t{kSide} * kSide * contract::pass::kMostSampledBounces;
+  constexpr std::uint32_t kPassesTried = 256;
+  std::vector<contract::pass::LightSample> together;
+  std::uint32_t pass = 0;
+  for (; pass < kPassesTried; ++pass) {
+    together = stage.Learn(UnderTheCeiling(), kSide, 1, kSide, pass);
+    if (together.size() == kRoom) {
+      break;
+    }
+  }
+  ASSERT_EQ(together.size(), kRoom)
+      << "no pass of the first " << kPassesTried << " fills the output";
+  const std::vector<contract::pass::LightSample> apart =
+      stage.Learn(UnderTheCeiling(), kSide, 1, 1, pass);
+  EXPECT_EQ(Sorted(apart), Sorted(together));
 }
 
 // A learning trace leaves its colors in the film it is given, as a render of
