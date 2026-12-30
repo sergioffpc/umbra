@@ -60,7 +60,9 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [Starting the engine](#starting-the-engine)
 - [Choosing the database](#choosing-the-database)
 - [Upgrading the farm](#upgrading-the-farm)
-- [Starting an agent on each host](#starting-an-agent-on-each-host)
+- [Adding a host](#adding-a-host)
+- [Starting an agent by hand](#starting-an-agent-by-hand)
+- [What an agent does on its host](#what-an-agent-does-on-its-host)
 - [Installing the command line](#installing-the-command-line)
 - [Rendering a job](#rendering-a-job)
 - [What happens to a task](#what-happens-to-a-task)
@@ -108,9 +110,10 @@ mkdir -p ~/.config/penumbra
 (umask 077 && openssl rand -hex 32 >~/.config/penumbra/token)
 ```
 
-`umask 077` makes a file that only you can read. Copy the file to every
-machine of the farm, and keep it so: penumbra refuses a token file that gives
-any access to others.
+`umask 077` makes a file that only you can read. Copy the file to the engine's
+machine and to every machine that submits jobs, and keep it so: penumbra
+refuses a token file that gives any access to others. `penumbra host add`
+gives it to the hosts (see [Adding a host](#adding-a-host)).
 
 The command line takes the token from the first of these that is there:
 
@@ -120,8 +123,8 @@ The command line takes the token from the first of these that is there:
    the variable is not set.
 
 The engine and the agents run as containers, which do not see that file. Give
-the token to podman as a secret, on the engine's machine and on each host.
-The commands below hand the secret to the container:
+the token to podman as a secret, on the engine's machine, and on a host whose
+agent you start by hand. The commands below hand the secret to the container:
 
 ```sh
 podman secret create penumbra-token ~/.config/penumbra/token
@@ -269,8 +272,18 @@ release:
   commit.
 
 So an upgrade changes them together: `image` in `engine.toml` and the image of
-the engine, the agent on each host, and the command line on each machine that
-submits jobs. As it starts, the engine brings its database up to date.
+the engine, and the command line on each machine that submits jobs. As it
+starts, the engine brings its database up to date.
+
+The agents follow the engine by themselves. An agent that `penumbra host add`
+installed finds that the engine refuses its version. It then stops its task, as
+`penumbra stop` does, downloads the penumbra image of the engine's version, and
+starts again from it. The task goes back into the queue with the umbra image of
+its job, and resumes on the next free host. So once the grace period has
+passed after the engine's restart, every host runs the engine's version. An
+agent never moves to another version than the engine's, an older one included.
+An agent that cannot reach the engine stays as it is. An agent that you started
+by hand ends, and you start it again with the engine's version.
 
 Jobs that are in the queue go on with the image that they were submitted
 with. The new `image` is for the jobs submitted after the restart. If you
@@ -279,13 +292,82 @@ image. umbra does not resume a checkpoint of another build: it refuses, and
 the task fails with exit status 2. So let the jobs that you want to resume
 finish before you upgrade.
 
-## Starting an agent on each host
+## Adding a host
 
-Log in on the host as the farm's user. The first command keeps the user's
-services running at boot and after a logout, which is called lingering. The
-second starts podman's service, through which the agent runs containers. The
-third makes podman start the user's containers again at boot. The last starts
-the agent:
+From your machine, with the command line installed (see [Installing the
+command line](#installing-the-command-line)), run:
+
+```sh
+penumbra host add farm@render07 --engine=http://engine.example:8740
+```
+
+`farm@render07` is what you would give `ssh`: the farm's user on the host,
+and the host. penumbra runs your `ssh`, so it uses your keys and your
+`~/.ssh/config`, and stores no key itself. The host's agent calls the engine
+at the address of `--engine`, so give the address by which the host reaches
+the engine. penumbra refuses `localhost`.
+
+The command asks the engine for its version and the farm's mounts, and then
+does these steps on the host, one line each:
+
+1. It checks that podman is rootless, and of version 4.6 or later.
+2. It checks that each mount of `engine.toml` is a directory on the host, and
+   names those that are missing.
+3. It makes the podman secret `penumbra-token` of the farm token. The token
+   goes over the SSH connection, and never on a command line or on the screen.
+4. It enables `podman.socket`, podman's service, through which the agent runs
+   containers.
+5. It enables lingering for the user, so that the agent starts at boot, before
+   anyone logs in, and goes on after a logout. If the user may not, the command
+   says so, with the command to run: `sudo loginctl enable-linger <user>`.
+6. It downloads the penumbra image of the engine's version, and names it
+   `localhost/penumbra-agent:current`.
+7. It writes the agent's unit, `~/.config/containers/systemd/penumbra-agent.container`.
+   systemd starts the agent from it, again after the agent ends, and at boot.
+   The unit gives the agent the host's GPUs only if `/etc/cdi/nvidia.yaml`
+   exists (see [What a farm needs](#what-a-farm-needs)).
+8. It starts the agent, and waits until the engine lists the host. If that
+   takes longer than two minutes, it fails, and prints the agent's last lines
+   of log.
+
+```text
+farm@render07: podman: 5.4.2, rootless, with GPUs
+farm@render07: mounts: /mnt/renders, /mnt/shots
+farm@render07: farm token: the secret penumbra-token made
+farm@render07: podman.socket: enabled
+farm@render07: lingering: enabled
+farm@render07: image: localhost/penumbra-agent:current is ghcr.io/sergioffpc/penumbra:X.Y.Z
+farm@render07: unit: ~/.config/containers/systemd/penumbra-agent.container written, with the GPUs
+farm@render07: agent: started
+farm@render07: engine: render07 is in the farm
+```
+
+Run the command again whenever you like: it changes only what differs, and
+the lines of the rest say `unchanged`. For example, after you add a GPU, or a
+mount to `engine.toml`, it writes the unit again and restarts the agent. After
+a new farm token, it makes the secret again.
+
+On the host, systemd runs the agent as the service `penumbra-agent` of the
+farm's user:
+
+```sh
+systemctl --user status penumbra-agent    # whether it runs
+journalctl --user -u penumbra-agent       # what it printed
+systemctl --user stop penumbra-agent      # stop it, with the grace period
+```
+
+## Starting an agent by hand
+
+Start the agent by hand on a host that your machine cannot reach over SSH, or
+whose podman is older than 4.6. Such an agent does not follow the engine's
+version: start it again with the engine's version after each upgrade.
+
+First make the secret of the farm token on the host (see [Making the farm
+token](#making-the-farm-token)). Then log in on the host as the farm's user.
+The first command keeps the user's services running at boot and after a
+logout, which is called lingering. The second starts podman's service, through
+which the agent runs containers. The third makes podman start the user's
+containers again at boot. The last starts the agent:
 
 ```sh
 loginctl enable-linger "$USER"
@@ -329,6 +411,14 @@ lingering to the farm's user, an administrator gives it with
 `loginctl show-user "$USER" --property=Linger`, which prints `Linger=yes`, and
 after the next reboot `penumbra host` shows the host again.
 
+To stop such an agent, give it the grace period:
+
+```sh
+podman stop -t 300 penumbra-agent
+```
+
+## What an agent does on its host
+
 **The GPUs.** umbra cannot use every GPU: one may be too old, or its driver may
 be. So an agent that sees a GPU asks umbra which ones it can use. It runs
 `umbra devices --json` in the farm's umbra image, in a container named
@@ -363,15 +453,12 @@ podman volume rm penumbra-optix-cache
 ```
 
 The agent also frees the host's disk: it removes the umbra images that no
-unfinished job uses. It keeps the farm's own.
+unfinished job uses. It keeps the farm's own. The penumbra images of the
+versions that the agent ran before stay; `podman image prune` removes them.
 
-To stop an agent, give it the grace period:
-
-```sh
-podman stop -t 300 penumbra-agent
-```
-
-The agent then stops its task, umbra writes what it has to a checkpoint, and
+**Stopping an agent.** An agent that stops, as with
+`systemctl --user stop penumbra-agent` or `podman stop -t 300 penumbra-agent`,
+stops its task, umbra writes what it has to a checkpoint, and
 the engine puts the task back into the queue for another host. An agent that
 is killed instead leaves its task's container running. If you start the agent
 again within L, it finds the container and goes on with it. After L, the
@@ -640,6 +727,8 @@ TOKEN=$(cat ~/.config/penumbra/token)
 api() { curl -sS -H "Authorization: Bearer ${TOKEN}" "$@"; }
 api "${PENUMBRA_ENGINE}/api/v1/farm"
 # {"version":"X.Y.Z","image":"ghcr.io/sergioffpc/umbra:X.Y.Z","mounts":["/mnt/renders","/mnt/shots"]}
+api "${PENUMBRA_ENGINE}/api/v1/farm/host"   # what a host needs to join
+# {"version":"X.Y.Z","image":"ghcr.io/sergioffpc/penumbra:X.Y.Z","mounts":[…],"grace":300.0}
 ```
 
 **What a script checks before it submits a job.** The engine does not check a

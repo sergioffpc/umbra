@@ -19,7 +19,8 @@ heartbeat period, 10 by default:
 
 1. **Introduce.** An agent that the engine does not know yet introduces its
    host: its name, CPUs, usable GPUs and memory, and the agent's own version.
-   The engine refuses an agent of another version, and the agent then ends.
+   The engine refuses an agent of another version. The agent then moves to
+   the engine's version, or ends (see "The engine's version" below).
    The answer holds what the agent needs: H, the times F and grace that are
    explained below, the mounts of the farm, and the farm's image of umbra. A
    mount is a directory of a shared disk, which every host sees at the same
@@ -162,6 +163,34 @@ What fencing does not cover:
 - A call that gets no answer takes time too, which the 370 s leave out
   (TIMEOUT in penumbra.agent.engine).
 
+The engine's version. The engine works only with agents of its own version
+(penumbra.engine.farm). An agent installed by ``penumbra host add`` runs from
+a local tag, ``localhost/penumbra-agent:current``, which its systemd unit
+names, and which the command gives the agent as ``--follow``. When the engine
+refuses the agent's version, the agent asks the engine for its version and
+its image, and then:
+
+1. shuts down, as on SIGTERM (see "The end" below): it stops its invocation
+   with the grace period, reports it, and says goodbye. umbra writes its
+   checkpoint, and the task goes back into the queue, with its job's image of
+   umbra;
+2. pulls the penumbra image of the engine's version;
+3. moves the local tag to that image;
+4. ends, with the exception Upgraded. systemd then starts the agent again,
+   from the image that the tag names now.
+
+    the engine is 0.7.0, the agent 0.6.1
+    ────────────────────────────────────
+    localhost/penumbra-agent:current ──▶ ghcr.io/sergioffpc/penumbra:0.6.1
+                         after step 3 ──▶ ghcr.io/sergioffpc/penumbra:0.7.0
+
+The engine is the one source of the farm's version, so the agent moves to an
+older version only when the engine is of it. If the engine cannot be reached,
+the agent stays as it is, and fences itself as an agent does. If the pull or
+the tag fails, the agent logs why, and tries again after RECHECK seconds. It
+takes no task meanwhile, since the engine has not welcomed it. An agent
+without ``--follow`` ends with AgentError instead, and someone upgrades it.
+
 The end. On SIGTERM, the agent shuts down (shutdown): it stops its
 invocation, reports it, and says goodbye. The engine then queues the task
 again without waiting for L. The agent does not wait for a pull to end. If
@@ -204,6 +233,15 @@ NO_EXIT_STATUS = (
 
 class AgentError(Exception):
     """The engine refused the agent's version, so the agent cannot go on."""
+
+
+class Upgraded(Exception):
+    """The agent moved its tag to the engine's version, and ends, so that
+    systemd starts it again on that version."""
+
+    def __init__(self, version: str):
+        super().__init__(f"moved to penumbra {version}: starting again")
+        self.version = version
 
 
 @dataclasses.dataclass(frozen=True)
@@ -253,6 +291,7 @@ class Agent:
         host: Host,
         clock: Callable[[], float],
         exists: Callable[[str], bool] = os.path.isdir,
+        follow: str | None = None,
     ):
         """Makes an agent.
 
@@ -262,16 +301,27 @@ class Agent:
             host: The host.
             clock: A clock that never goes back, in seconds.
             exists: Whether a mount is on the host.
+            follow: The local tag of the agent's own image, which the agent
+                moves to the engine's version. None for an agent that ends
+                when the engine refuses its version.
         """
         self._engine = engine
         self._podman = podman
         self._host = host
         self._clock = clock
         self._exists = exists
+        self._follow = follow
+        # When the agent may try again to move to the engine's version, by
+        # its clock.
+        self._upgrade_from = clock()
         # The farm's times and mounts. None while the engine does not know
         # the host: before the introduction, and after the engine answers
         # that it has no such host.
         self._welcome: models.Welcome | None = None
+        # The farm's grace period, as the engine last gave it. It outlives
+        # the welcome, since an agent that the engine no longer knows still
+        # stops its invocation with it.
+        self._grace = DEFAULT_GRACE
         # When the engine last answered. The agent's start counts as an
         # answer, so an agent that never reaches the engine fences too.
         self._contact = clock()
@@ -317,7 +367,9 @@ class Agent:
         """Runs one step, as the module describes it.
 
         Raises:
-            AgentError: The engine refused the agent's version.
+            AgentError: The engine refused the agent's version, and the agent
+                follows no tag.
+            Upgraded: The agent moved its tag to the engine's version.
         """
         if self._welcome is None:
             self._introduce()
@@ -369,7 +421,9 @@ class Agent:
         """Introduces the host, if the engine can be reached.
 
         Raises:
-            AgentError: The engine refused the agent's version.
+            AgentError: The engine refused the agent's version, and the agent
+                follows no tag.
+            Upgraded: The agent moved its tag to the engine's version.
         """
         try:
             self._welcome = self._engine.introduce(
@@ -385,9 +439,57 @@ class Agent:
             log.warning("cannot reach the engine: %s", error)
             return
         except engine_module.Refused as error:
-            raise AgentError(error.message) from error
+            if self._follow is None:
+                raise AgentError(error.message) from error
+            log.warning("the engine refused the agent: %s", error.message)
+            self._follow_engine()
+            return
+        self._grace = self._welcome.grace
         self._reached()
         log.info("introduced %s to the engine", self._host.name)
+
+    def _follow_engine(self) -> None:
+        """Moves the agent to the engine's version, as the module says.
+
+        Raises:
+            Upgraded: The agent moved its tag to the engine's version.
+        """
+        if self._clock() < self._upgrade_from:
+            return
+        try:
+            needs = self._engine.host_needs()
+        except (engine_module.Unreachable, engine_module.Refused) as error:
+            log.warning("cannot ask the engine for its version: %s", error)
+            return
+        if needs.version == penumbra.__version__:
+            return
+        log.info(
+            "the engine is penumbra %s, the agent %s: moving to %s",
+            needs.version,
+            penumbra.__version__,
+            needs.image,
+        )
+        self._grace = needs.grace
+        self.shutdown()
+        try:
+            self._podman.pull(needs.image).wait(None)
+            self._podman.tag(needs.image, self._follow)
+        except podman_module.PodmanError as error:
+            self._upgrade_from = self._clock() + RECHECK
+            log.warning("cannot move to %s: %s", needs.image, error)
+            return
+        raise Upgraded(needs.version)
+
+    def _forget_if_unknown(self, error: engine_module.Refused) -> None:
+        """Forgets the welcome if the engine no longer takes the host's calls.
+
+        The agent then introduces the host again. The engine answers 404 when
+        it does not know the host, 409 when the host introduced itself to an
+        engine of another version, and 422 when it does not understand the
+        call, as an engine of another version may not.
+        """
+        if error.status in (404, 409, 422):
+            self._welcome = None
 
     def _ask_for_gpus(self) -> None:
         """Asks umbra how many GPUs it can use, or looks for its answer.
@@ -621,8 +723,7 @@ class Agent:
         except engine_module.Unreachable:
             return
         except engine_module.Refused as error:
-            if error.status == 404:
-                self._welcome = None
+            self._forget_if_unknown(error)
             log.warning("the engine refused a heartbeat: %s", error.message)
             return
         self._reached()
@@ -711,7 +812,11 @@ class Agent:
             return
         try:
             assignment = self._engine.take(self._host.name)
-        except (engine_module.Unreachable, engine_module.Refused) as error:
+        except engine_module.Unreachable as error:
+            log.warning("cannot take a task: %s", error)
+            return
+        except engine_module.Refused as error:
+            self._forget_if_unknown(error)
             log.warning("cannot take a task: %s", error)
             return
         self._reached()
@@ -824,9 +929,8 @@ class Agent:
         podman sends SIGTERM, then SIGKILL after the grace period.
         """
         current = self._current
-        grace = self._welcome.grace if self._welcome else DEFAULT_GRACE
         try:
-            self._podman.stop(current.name, grace)
+            self._podman.stop(current.name, self._grace)
         except podman_module.PodmanError as error:
             log.warning("cannot stop %s: %s", current.name, error)
             return

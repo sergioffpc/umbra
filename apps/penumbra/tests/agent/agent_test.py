@@ -80,6 +80,11 @@ class FakePodman:
         # The exit status of a container on SIGTERM, where umbra suspends.
         self.on_stop = 75
         self.stops: list[str] = []
+        # The grace period of each stop, in seconds.
+        self.graces: list[float] = []
+        # Each image that the agent gave a name, and the name.
+        self.tagged: list[tuple[str, str]] = []
+        self.tag_error: str | None = None
 
     def pull(self, image):
         return FakePull(self, image)
@@ -111,9 +116,9 @@ class FakePodman:
         return list(self._container(name).output)
 
     def stop(self, name, grace):
-        del grace  # Unused by the fake.
         container = self._container(name)
         self.stops.append(name)
+        self.graces.append(grace)
         # umbra prints that it suspended as it exits.
         container.output.append("Suspended")
         self.exit(name, self.on_stop)
@@ -137,6 +142,11 @@ class FakePodman:
 
     def remove_image(self, image):
         self.images_present.discard(image)
+
+    def tag(self, image, target):
+        if self.tag_error:
+            raise podman_module.PodmanError(self.tag_error)
+        self.tagged.append((image, target))
 
     def exit(self, name, status):
         """Ends a container with an exit status.
@@ -193,10 +203,24 @@ class FakeEngine:
     def __init__(self, farm):
         self.farm = farm
         self.reachable = True
+        # The version of an engine that replaced the farm's, as in an
+        # upgrade, which refuses the agent. None for the farm's own.
+        self.version: str | None = None
+        # Whether the call of what a host needs reaches the engine.
+        self.needs_reachable = True
 
     def _reach(self, call, *arguments):
         if not self.reachable:
             raise engine_module.Unreachable("cut off")
+        if self.version is not None and call in (
+            self.farm.introduce,
+            self.farm.heartbeat,
+            self.farm.take,
+        ):
+            raise engine_module.Refused(
+                409,
+                f"the agent of h1 is of another version than {self.version}",
+            )
         try:
             return call(*arguments)
         except farm_module.FarmError as error:
@@ -217,6 +241,19 @@ class FakeEngine:
     def goodbye(self, host):
         return self._reach(self.farm.goodbye, host)
 
+    def host_needs(self):
+        if not self.reachable or not self.needs_reachable:
+            raise engine_module.Unreachable("cut off")
+        needs = self.farm.host_needs()
+        if self.version is None:
+            return needs
+        return needs.model_copy(
+            update={
+                "version": self.version,
+                "image": f"ghcr.io/sergioffpc/penumbra:{self.version}",
+            }
+        )
+
 
 class AgentTestCase(fixtures.FarmTestCase):
     """A test with an agent of host h1, over a fake podman and engine."""
@@ -228,11 +265,15 @@ class AgentTestCase(fixtures.FarmTestCase):
         self.mounts = set(self.configuration.mounts)
         self.agent = self.new_agent()
 
-    def new_agent(self, gpus: int = 1) -> agent_module.Agent:
+    def new_agent(
+        self, gpus: int = 1, follow: str | None = None
+    ) -> agent_module.Agent:
         """Returns a new agent of h1, as one that starts.
 
         Args:
             gpus: How many GPUs the host shows.
+            follow: The local tag that the agent moves to the engine's
+                version, if any.
         """
         return agent_module.Agent(
             self.engine,
@@ -240,6 +281,7 @@ class AgentTestCase(fixtures.FarmTestCase):
             agent_module.Host(name="h1", cpus=8, gpus=gpus, memory=1 << 30),
             self.clock,
             exists=lambda mount: mount in self.mounts,
+            follow=follow,
         )
 
     def container(self) -> FakeContainer:
@@ -834,6 +876,83 @@ class FencingTest(AgentTestCase):
         self.assertEqual(first.exit_status, 75)
         self.assertEqual((again.task, again.host), ("1-1", "h1"))
         self.assertEqual(self.farm.task(job, "1-1").attempts, 0)
+
+
+class UpgradeTest(AgentTestCase):
+    """An agent follows the engine's version."""
+
+    TAG = "localhost/penumbra-agent:current"
+    IMAGE = "ghcr.io/sergioffpc/penumbra:9.9.9"
+
+    def setUp(self):
+        super().setUp()
+        self.agent = self.new_agent(follow=self.TAG)
+        self.job = self.farm.submit(fixtures.job(frames=(1, 2))).id
+        self.agent.step()
+        self.container()
+
+    def test_a_refusal_of_its_version_moves_the_agent_to_the_engines(self):
+        """A refusal of its version stops the task, moves the tag, and ends.
+
+        The engine is upgraded under the agent, and refuses its heartbeat.
+        The agent introduces itself again, and is refused. It stops the
+        container with the grace period, and the task goes back into the
+        queue. It pulls the engine's image, moves its tag to it, and ends
+        with Upgraded.
+        """
+        self.engine.version = "9.9.9"
+        self.agent.step()
+        with self.assertRaises(agent_module.Upgraded) as upgraded:
+            self.agent.step()
+        self.assertEqual(upgraded.exception.version, "9.9.9")
+        self.assertEqual(self.podman.graces, [self.configuration.grace])
+        self.assertEqual(self.podman.containers_by_name, {})
+        self.assertEqual(self.state(self.job, "1-1"), models.TaskState.QUEUED)
+        self.assertIn(self.IMAGE, self.podman.images_present)
+        self.assertEqual(self.podman.tagged, [(self.IMAGE, self.TAG)])
+
+    def test_an_engine_it_cannot_reach_changes_nothing(self):
+        """An agent that cannot ask the engine for its version stays as it is.
+
+        Its container goes on, and it pulls and tags nothing.
+        """
+        self.engine.version = "9.9.9"
+        self.engine.needs_reachable = False
+        for _ in range(3):
+            self.agent.step()
+        self.assertEqual(self.podman.stops, [])
+        self.assertTrue(self.container().running)
+        self.assertEqual(self.podman.tagged, [])
+        self.assertNotIn(self.IMAGE, self.podman.images_present)
+
+    def test_a_tag_that_fails_is_tried_again_later(self):
+        """A tag that fails leaves the agent running, without a task.
+
+        The agent has stopped its task. It tries again after RECHECK, and then
+        ends with Upgraded.
+        """
+        self.engine.version = "9.9.9"
+        self.podman.tag_error = "no space left"
+        self.agent.step()
+        self.agent.step()
+        self.assertEqual(len(self.podman.stops), 1)
+        self.podman.tag_error = None
+        self.agent.step()
+        self.assertEqual(self.podman.tagged, [])
+        self.clock.advance(agent_module.RECHECK)
+        with self.assertRaises(agent_module.Upgraded):
+            self.agent.step()
+
+    def test_an_agent_that_follows_no_tag_ends(self):
+        """An agent without a tag to follow ends with AgentError.
+
+        It leaves its container, and pulls nothing.
+        """
+        agent = self.new_agent()
+        self.engine.version = "9.9.9"
+        with self.assertRaises(agent_module.AgentError):
+            agent.step()
+        self.assertEqual(self.podman.tagged, [])
 
 
 class RestartTest(AgentTestCase):

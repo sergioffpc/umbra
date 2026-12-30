@@ -184,6 +184,30 @@ class Farm(Model):
     )
 
 
+class HostNeeds(Model):
+    """What a host needs to join the farm, as ``penumbra host add`` reads it.
+
+    An agent whose version the engine refuses reads it too, to run the
+    engine's version.
+    """
+
+    version: str = pydantic.Field(
+        description="The engine's version, which every agent has to have."
+    )
+    image: str = pydantic.Field(
+        description="The penumbra image of that version, which the agents"
+        " run."
+    )
+    mounts: list[str] = pydantic.Field(
+        description="The farm's shared mounts, which every host has at the"
+        " same paths."
+    )
+    grace: float = pydantic.Field(
+        description="The seconds from SIGTERM to SIGKILL of a stopped task."
+        " An agent that stops waits as long for its task."
+    )
+
+
 class TaskSubmission(Model):
     """A task of a resolved job."""
 

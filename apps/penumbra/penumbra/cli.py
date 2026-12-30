@@ -55,7 +55,9 @@ def main(argv: Sequence[str] | None = None, **given: object) -> int:
             of the process.
         **given: Objects that the commands would make themselves, given
             instead, as tests give them. They are ``client``, the engine's
-            client, and ``podman``, the submitting machine's podman.
+            client, ``podman``, the submitting machine's podman, and for
+            ``host add``, ``shell``, the host's shell, and ``token``, the
+            farm token.
 
     Returns:
         The process exit status.

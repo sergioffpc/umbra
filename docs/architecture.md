@@ -619,7 +619,7 @@ builds none of umbra's C++, and CMake does not configure it.
 | --- | --- | --- |
 | `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. The database is SQLite, PostgreSQL or MariaDB ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
 | `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
-| `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). | `penumbra/commands/` |
+| `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)). | `penumbra/commands/` |
 
 The engine's API has a public part and one for the agents alone, which is
 internal to a release. The user's commands use the public part, through
@@ -2998,6 +2998,29 @@ sends those lines before the report. A container that does not run and has no
 exit status never started, or its host went down while it ran. The agent
 reports it as a fault of the host, never as a completed task.
 
+**The engine's version.** An engine works only with agents of its own
+version. After an upgrade of the engine, it refuses the heartbeats of the hosts
+that introduced themselves to the engine before it, and their agents introduce
+themselves again. An agent of another version is refused. An agent that
+`penumbra host add` installed then follows the engine
+([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)):
+
+```text
+ podman                     agent                      engine
+ ──────                     ─────                      ──────
+                            introduce          ────►   refuse another version
+                            ask what a host    ────►   its version and image
+                              needs
+ stop, with the grace ◄───  shut down: stop,
+                              report, goodbye  ────►   queue the task again
+ pull the image      ◄────  pull the engine's
+                              image
+ tag it              ◄────  move the local tag
+                            exit; systemd starts it again from the tag
+```
+
+An agent that cannot reach the engine stays as it is, and fences itself.
+
 **Fencing.** Suppose that a host loses the network. The engine has to give its
 task to another host. But the first host may still render, and two umbra would
 write into one run directory. The engine cannot reach the first one to stop
@@ -3223,6 +3246,10 @@ what a machine gives it.
   - One agent, `penumbra agent`, on every host. It runs in a container that
     gets the rootless podman socket of one of the host's users, the host's
     GPUs, to count them, and the farm's mounts, to check that they are there.
+    `penumbra host add` installs it over SSH, from the administrator's
+    machine, as a Quadlet unit of that user's systemd. The unit runs the local
+    tag `localhost/penumbra-agent:current`, which the agent moves to the
+    engine's version.
   - One container of the release image per invocation, pinned by digest, which
     the agent starts beside its own.
   - penumbra's command line, on the machines that submit jobs. The users

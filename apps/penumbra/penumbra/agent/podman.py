@@ -101,7 +101,7 @@ GPUS = "nvidia.com/gpu=all"
 OPTIX_CACHE_VOLUME = "penumbra-optix-cache"
 OPTIX_CACHE_PATH = "/var/cache/optix"
 # The podman socket that the agent's container is given
-# (apps/penumbra/README.md, "Starting an agent on each host").
+# (apps/penumbra/README.md, "Starting an agent by hand").
 DEFAULT_URL = "unix:///run/podman/podman.sock"
 # The version of the libpod API that the agent asks for: the oldest that
 # podman 5 serves.
@@ -156,6 +156,19 @@ def repository_of(image: str) -> str:
     head, _, last = image.rpartition("/")
     last = last.split(":", 1)[0]
     return f"{head}/{last}" if head else last
+
+
+def split_tag(name: str) -> tuple[str, str]:
+    """Returns the repository and the tag of an image's name.
+
+    The tag of ``registry:5000/penumbra-agent:current`` is ``current``. The
+    ``:`` of the registry's port is not the tag's, since a ``/`` follows it.
+    A name without a tag has ``latest``, as podman gives it.
+    """
+    head, colon, tag = name.rpartition(":")
+    if not colon or "/" in tag:
+        return name, "latest"
+    return head, tag
 
 
 def transport(url: str) -> tuple[httpx.HTTPTransport, str]:
@@ -592,6 +605,23 @@ class Podman:
         except NotFound:
             return None
         return found.get("Digest") or None
+
+    def tag(self, image: str, target: str) -> None:
+        """Gives an image a name, ``<repository>:<tag>``, which it then holds.
+
+        An image that held the name before loses it. So the name moves from
+        one image to the other.
+
+        Args:
+            image: The image, by any reference.
+            target: The name.
+        """
+        repository, tag = split_tag(target)
+        self._call(
+            "POST",
+            "/images/" + urllib.parse.quote(image, safe="/:@") + "/tag",
+            params={"repo": repository, "tag": tag},
+        )
 
     def remove_image(self, image: str) -> None:
         """Removes an image, given as <repository>@<digest>."""

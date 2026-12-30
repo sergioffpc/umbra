@@ -18,6 +18,13 @@ in one of three states, and only an enabled one takes tasks:
   its end;
 - quarantined, by the engine.
 
+A host's version. The engine works only with agents of its own version. It
+refuses the introduction of an agent of another one. It also refuses the
+heartbeats and the requests for a task of a host that introduced itself to an
+engine of another version, as one that ran before an upgrade of the engine.
+The host's agent then introduces itself again, and is refused, and moves to
+the engine's version (penumbra.agent.upgrade).
+
 Quarantine. Suppose that the disk of a host is full, so it cannot download an
 image. It fails each task at once, and is free again for the next. Such a host
 would run through the whole queue, and fail it all. So the engine tells two
@@ -155,6 +162,20 @@ class Conflict(FarmError):
     status = 409
 
 
+def refuse_other_version(host: str, version: str) -> None:
+    """Refuses the agent of a host if it is of another version than the
+    engine.
+
+    Raises:
+        Conflict: The versions differ. The message names both.
+    """
+    if version != penumbra.__version__:
+        raise Conflict(
+            f"the agent of {host} is penumbra {version}, the engine penumbra"
+            f" {penumbra.__version__}: run the engine's version"
+        )
+
+
 class Invalid(FarmError):
     """A request that contradicts itself, such as two tasks of one name."""
 
@@ -259,6 +280,15 @@ class Farm:
             version=penumbra.__version__,
             image=self._config.image,
             mounts=list(self._config.mounts),
+        )
+
+    def host_needs(self) -> models.HostNeeds:
+        """Returns what a host needs to join the farm."""
+        return models.HostNeeds(
+            version=penumbra.__version__,
+            image=penumbra.image(),
+            mounts=list(self._config.mounts),
+            grace=self._config.grace,
         )
 
     def submit(self, job: models.JobSubmission) -> models.JobView:
@@ -569,12 +599,7 @@ class Farm:
         Raises:
             Conflict: The agent is of another version than the engine.
         """
-        if introduction.version != penumbra.__version__:
-            raise Conflict(
-                f"the agent of {introduction.host} is penumbra"
-                f" {introduction.version}, the engine penumbra"
-                f" {penumbra.__version__}: run the engine's version"
-            )
+        refuse_other_version(introduction.host, introduction.version)
         with self._lock, self._db.begin() as c:
             host = c.execute(
                 schema.hosts.select().where(
@@ -631,9 +656,12 @@ class Farm:
 
         Raises:
             NotFound: The host has not introduced itself.
+            Conflict: The host's agent introduced itself to an engine of
+                another version, and has to introduce itself again.
         """
         with self._lock, self._db.begin() as c:
             host = self._host_row(c, beat.host)
+            refuse_other_version(host.name, host.version)
             c.execute(
                 schema.hosts.update()
                 .where(schema.hosts.c.id == host.id)
@@ -675,9 +703,12 @@ class Farm:
 
         Raises:
             NotFound: The host has not introduced itself.
+            Conflict: The host's agent introduced itself to an engine of
+                another version.
         """
         with self._lock, self._db.begin() as c:
             host = self._host_row(c, name)
+            refuse_other_version(host.name, host.version)
             if host.state != models.HostState.ENABLED or host.missing:
                 return None
             if self._running_on(c, host.id) is not None:

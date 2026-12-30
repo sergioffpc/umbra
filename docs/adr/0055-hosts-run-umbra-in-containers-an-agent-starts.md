@@ -16,6 +16,11 @@ Revised by docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md. Only the
 container of a GPU job's task gets the host's GPUs, and the agent asks umbra
 which GPUs it can use.
 
+Revised by docs/adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md.
+`penumbra host add` installs the agent over the administrator's SSH, and the
+engine still never reaches a host. The agent moves to the engine's version by
+itself.
+
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md. A
 release also carries the `penumbra` image and the wheel of penumbra's
 command line.

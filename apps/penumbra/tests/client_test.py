@@ -69,6 +69,8 @@ class PublicCallsTest(ClientTestCase):
         """
         farm = self.client.farm()
         self.assertEqual(farm.mounts, list(self.configuration.mounts))
+        needs = self.client.host_needs()
+        self.assertEqual(needs.mounts, list(self.configuration.mounts))
         job = self.client.submit(fixtures.job(frames=(1, 2, 3)))
         self.assertEqual(job.state, models.JobState.QUEUED)
         self.assertEqual([j.id for j in self.client.jobs()], [job.id])
@@ -185,6 +187,7 @@ class OpenApiTest(ClientTestCase):
         self.assertFalse([path for path in paths if "/agent" in path])
         public = {
             ("GET", "/farm"),
+            ("GET", "/farm/host"),
             ("POST", "/jobs"),
             ("GET", "/jobs"),
             ("GET", "/jobs/{job}"),
@@ -245,6 +248,7 @@ class OpenApiTest(ClientTestCase):
             methods,
             {
                 "farm",
+                "host_needs",
                 "submit",
                 "jobs",
                 "job",
