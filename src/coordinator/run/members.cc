@@ -30,10 +30,11 @@
 //    one of any connection. So Next asks each of them without waiting, and
 //    sleeps kIdle, 1 ms, when none has anything. That delays an answer by about
 //    1 ms, which is little beside a zone's T of 1 s or more.
-// 4. Silence. A render node is lost when its connection has nothing waiting,
-//    and it was last heard more than kSilence ago. That counts from the moment
-//    when the run is posted to it
-//    (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
+// 4. Silence. Each render node has a SilenceWatch
+//    (include/umbra/network/protocol/liveness.h). A render node is lost when
+//    its connection has nothing waiting, and its watch has heard nothing for
+//    more than kSilence. That counts from the moment when the run is posted to
+//    it (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 // 5. Slow stages. The same look warns of a joining render node that is not
 //    silent, when a line is due. It does so only when nothing is waiting to be
 //    read, since a kReady that waits says that the stage is open.
@@ -350,17 +351,16 @@ std::optional<MemberEvent> Members::Look(std::size_t position) {
       member.link.control->Receive(std::chrono::milliseconds(0));
   if (received.has_value() && received->status == ReceiveStatus::kTimedOut) {
     // Silence is judged only once nothing is waiting. See liveness.h.
-    const auto now = (*clock_)();
-    if (now - member.heard > network::protocol::kSilence) {
+    if (member.silence.IsLong()) {
       return Silent(position);
     }
-    WarnOfSlowStage(member, now);
+    WarnOfSlowStage(member, (*clock_)());
     return std::nullopt;
   }
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
     return Lost(position);
   }
-  member.heard = (*clock_)();
+  member.silence.Heard();
   return Received(position, *received);
 }
 
@@ -430,15 +430,14 @@ MemberEvent Members::Received(std::size_t position,
 }
 
 void Members::Admit(network::transport::Link link) {
-  auto member = std::make_unique<Member>();
+  // The render node beats from the run on, so its silence counts from now. So
+  // does the time that it is joining.
+  auto member = std::make_unique<Member>(*clock_);
   member->link = std::move(link);
   member->figures.number = member->link.render_node;
   member->figures.host = member->link.host;
   member->outbox.emplace(*member->link.control, *clock_, member->Name());
-  // The render node beats from the run on, so its silence counts from now. So
-  // does the time that it is joining.
-  member->heard = (*clock_)();
-  member->joining_since = member->heard;
+  member->joining_since = (*clock_)();
   // A send of the run that fails closes the connection. The next look at it
   // then forgets the render node, with the outbox's reason.
   Send(*member, run_);

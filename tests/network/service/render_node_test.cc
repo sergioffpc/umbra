@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "in_memory_transport.h"
+#include "manual_clock.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
@@ -83,6 +84,7 @@ namespace {
 
 using ::umbra::base::quantity::PassCount;
 
+using ::umbra::network::protocol::ManualClock;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::network::transport::ReceiveStatus;
 
@@ -118,27 +120,6 @@ contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
 constexpr std::chrono::seconds kPatience{20};
 // How long the test waits to see that no message comes.
 constexpr std::chrono::milliseconds kQuiet{300};
-
-// A clock that moves only when the test, or the device of its stage,
-// moves it.
-class ManualClock {
- public:
-  // Returns a Clock that reads this clock. This clock outlives the
-  // Clock.
-  [[nodiscard]] protocol::Clock AsClock() {
-    return [this] {
-      return std::chrono::steady_clock::time_point(
-          std::chrono::milliseconds(now_.load()));
-    };
-  }
-
-  // Moves the clock on by `step`.
-  void Advance(std::chrono::milliseconds step) { now_ += step.count(); }
-
- private:
-  // The milliseconds since the clock's epoch.
-  std::atomic<std::int64_t> now_{0};
-};
 
 // What the stage's device waits on before it takes a pass. The gate is
 // open at once, unless the test closes it.

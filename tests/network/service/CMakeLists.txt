@@ -29,6 +29,7 @@ umbra_add_test(
   network::service
   network::transport)
 target_link_libraries(umbra_network_service_tests PRIVATE
+                      umbra_network_protocol_test_support
                       umbra_network_transport_test_support)
 target_include_directories(umbra_network_service_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/network/service")

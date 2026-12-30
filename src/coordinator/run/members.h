@@ -119,6 +119,12 @@ inline constexpr std::chrono::seconds kCompileShown{1};
 
 // A render node of the run, from its connection on.
 struct Member {
+  // A render node that the coordinator node admits now. Its silence counts
+  // from now on, by `clock`, which outlives it.
+  explicit Member(
+      const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : silence(clock) {}
+
   // The render node's connections. The run uses the first, `control`.
   network::transport::Link link;
   // The render node as it joined. Its number and its host are set from the
@@ -141,9 +147,11 @@ struct Member {
   // (include/umbra/coordinator/run/film_interval.h).
   FilmCosts film_costs;
   FilmInterval film_interval;
-  // When the render node was last heard from. It starts as the moment when the
-  // coordinator node posted it the run.
-  std::chrono::steady_clock::time_point heard;
+  // How long the render node has sent nothing
+  // (include/umbra/network/protocol/liveness.h). The time counts from the
+  // moment when the coordinator node admits the render node, and posts it the
+  // run.
+  network::protocol::SilenceWatch silence;
   // When the coordinator node posted the render node the run. The render node
   // is joining from then on.
   std::chrono::steady_clock::time_point joining_since;

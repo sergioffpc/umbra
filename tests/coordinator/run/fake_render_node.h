@@ -38,7 +38,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +57,7 @@
 #include <vector>
 
 #include "in_memory_transport.h"
+#include "manual_clock.h"
 #include "send_film.h"
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
@@ -208,25 +208,9 @@ inline std::string GuidedStageOf(std::uint32_t samples) {
   return WithPathGuiding(StageOf(samples));
 }
 
-// A clock that moves only when the test moves it.
-class ManualClock {
- public:
-  // Returns this clock as a network::protocol::Clock. The ManualClock must
-  // outlive the network::protocol::Clock, which reads it.
-  [[nodiscard]] network::protocol::Clock AsClock() {
-    return [this] {
-      return std::chrono::steady_clock::time_point(
-          std::chrono::milliseconds(now_.load()));
-    };
-  }
-
-  // Moves the clock on by `step`.
-  void Advance(std::chrono::milliseconds step) { now_ += step.count(); }
-
- private:
-  // The clock's time, in milliseconds since its epoch.
-  std::atomic<std::int64_t> now_{0};
-};
+// The clock that a test moves by hand
+// (tests/network/protocol/manual_clock.h).
+using network::protocol::ManualClock;
 
 // A range of passes: its first pass, and the pass after its last. {0, 2} is
 // passes 0 and 1.
