@@ -26,7 +26,9 @@
 //    which reads the header of every frame and refuses what it cannot denoise,
 //    before anything is written.
 // 3. Make the denoiser, and denoise each frame of the plan.
-// 4. End with one summary line.
+// 4. End with one summary line, and join the figures of each frame into the
+//    settings' directory's stats.denoise.json
+//    (include/umbra/denoise/denoise_stats.h).
 
 #pragma once
 
@@ -71,9 +73,10 @@ inline constexpr cli::CommandSpec kDenoiseCommand = {
 };
 
 // Runs `denoise`, the command line of `umbra denoise`. It plans the denoise,
-// denoises each frame of the plan, and ends with a summary line. Returns
-// umbra's exit status: 0, 1 for a failure midway, or 2 for a usage error found
-// before anything is written.
+// denoises each frame of the plan, ends with a summary line, and writes the
+// figures of the frames. Returns umbra's exit status: 0, 1 for a failure
+// midway or a file of figures that cannot be written, or 2 for a usage error
+// found before anything is written.
 int Denoise(const cli::ParsedCommand& denoise);
 
 }  // namespace umbra::commands

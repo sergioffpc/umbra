@@ -16,15 +16,18 @@
 # - the spread of its frames' times (stats_spread.h);
 # - the text of its figures (stats_view.h), and of two runs compared
 #   (stats_compare.h);
-# - the section of the movies that `umbra encode` made (stats_movies.h).
+# - the section of the movies that `umbra encode` made (stats_movies.h), and
+#   of the frames that `umbra denoise` denoised (stats_denoise.h).
 
 umbra_add_test(umbra_app_tests SOURCES figure_marks_test.cc log_output_test.cc
                machine_lines_test.cc stderr_output_test.cc
                stderr_relay_test.cc progress_output_test.cc
                stats_files_test.cc stats_spread_test.cc stats_view_test.cc
-               stats_compare_test.cc stats_movies_test.cc
+               stats_compare_test.cc stats_denoise_test.cc
+               stats_movies_test.cc
                DEPENDS base::bridge::json base::core base::diagnostic
                        base::identity base::machine base::quantity
-                       coordinator::directory movie)
+                       coordinator::directory contract::metric
+                       denoise movie)
 target_link_libraries(umbra_app_tests PRIVATE umbra_app_diagnostics
                                               umbra_app_stats)
