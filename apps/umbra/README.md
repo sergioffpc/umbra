@@ -955,7 +955,8 @@ their payloads, and checks the products and their vars, as `umbra denoise`
 does before it reads the frames: a product with a color var and without a var
 of the albedo or of the normal is refused, and so is a name of
 `--exclude-product` that names no product. It reads no run directory and no
-frame, and writes nothing.
+frame, and writes nothing. It reads `--devices`, and refuses a malformed one,
+but looks for no device: the devices are those of the machine that denoises.
 
 It exits with 0 when the checks pass, and prints one line of JSON on stdout, as
 `umbra render --dry-run` does. Here it is broken to fit:
@@ -986,8 +987,8 @@ SIGTERM, or a user with Ctrl-C (SIGINT):
 | 1 | a failure midway, or a file of figures that cannot be written |
 | 2 | a usage error, found before anything is written |
 
-On either signal, `umbra denoise` finishes the frame that it is denoising,
-writes it, and starts no other. It ends with its summary line, writes the
+On either signal, each denoiser of `umbra denoise` finishes the frame that it
+is denoising, writes it, and takes no other. It ends with its summary line, writes the
 figures of the frames it denoised into `stats.denoise.json`, then prints a
 warning that says how many frames it left, and exits with 75:
 

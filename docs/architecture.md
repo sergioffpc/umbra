@@ -2526,6 +2526,10 @@ umbra denoise scene.usda
  plan
    read the render settings and the products' vars       render/frontend/
      from the stage's layers                               session
+   refuse a name of --exclude-product that names no      denoise
+     product, and a product with a color var and
+     without a var of the albedo or the normal; the
+     dry run prints its line here, and stops
    list every run directory of                           coordinator/
      <root>/<scene>/<settings>; refuse if there is         directory
      none
@@ -2546,7 +2550,8 @@ umbra denoise scene.usda
  find the devices of --devices: the CPU, or GPUs         apps/umbra
  for named CPU nodes, keep every thread on their CPUs    base/machine
  make a denoiser on the CPU, or one on each GPU          coordinator/image
- for each frame, each denoiser taking the next one
+ for each frame, each denoiser taking the next one,
+   until a stop is requested
    note which file it is: its inode, size and times;     denoise
      count it as not found if it is gone
    read the color, the albedo and the normal             bridge::oiio
@@ -2584,6 +2589,17 @@ denoised by then keep their layer.
 - **One frame at a time.** Each denoiser denoises one frame at a time, with
   the denoiser that a run uses (`include/umbra/coordinator/image/denoiser.h`):
   on the CPU, on the threads of oneTBB, or on a GPU of its own.
+- **A dry run.** `--dry-run` makes the checks that need no frame, up to the
+  refusal of the products' vars, and prints the build, the scene, the settings
+  and their directory as one line of JSON, for a render farm to check a job
+  before it queues it.
+- **SIGTERM and SIGINT.** As for an encode, a thread that watches the flag of
+  the handler stops the token of the denoise (`apps/umbra/stop_signals.h`). The
+  denoisers finish the frames in progress, write them and take no other; the
+  command joins the figures of the frames denoised into `stats.denoise.json`,
+  and umbra exits with 75. The same command goes on, since it skips the frames that have
+  `umbraDenoise`. A second signal changes nothing, and only Ctrl-\ ends umbra
+  at once.
 
 The bracketed step is a phase of the progress, `Denoising <file> (3 of 24)`,
 which names the frame's place among the frames to denoise.

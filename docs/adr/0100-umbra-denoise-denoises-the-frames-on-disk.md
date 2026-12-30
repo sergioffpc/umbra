@@ -117,7 +117,7 @@ What the later issues decide:
   | --- | --- |
   | 0 | every frame was handled |
   | 75 | SIGTERM or SIGINT stopped it |
-  | 1 | a failure midway |
+  | 1 | a failure midway, or a file of figures that cannot be written |
   | 2 | a usage error, found before anything is written |
 
   The dry run makes every check that needs no frame: it opens the stage and its
@@ -129,7 +129,8 @@ What the later issues decide:
   when one fails.
 
   On SIGTERM or SIGINT, the command finishes the frames that it is denoising,
-  writes them, starts no other, and exits with 75. A warning after its summary
+  writes them, starts no other, writes the figures of the frames it denoised,
+  and exits with 75. A warning after its summary
   says how many frames it left. Going on is running the command again, which
   skips the frames that have the layer. There is no checkpoint. A second signal
   changes nothing but a line, as for `umbra encode`
