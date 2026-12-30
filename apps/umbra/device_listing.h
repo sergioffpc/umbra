@@ -10,7 +10,8 @@
 // - the output of `umbra devices`, which lists every device with the hardware
 //   behind it;
 // - the same list for a program, from `umbra devices --json`: the names and
-//   kinds of the devices, and why umbra cannot use the other GPUs;
+//   kinds of the devices, why umbra cannot use the other GPUs, and the
+//   hardware behind each device;
 // - the devices in the start block, the first lines of a render
 //   (docs/adr/0002-cli-diagnostics-on-stderr.md).
 //
@@ -55,17 +56,44 @@ namespace umbra::devices {
 // "gpu   none" stands for no GPU at all. Each line ends with a newline.
 [[nodiscard]] std::string FormatHardware(const Hardware& hardware);
 
-// The object of `umbra devices --json`:
+// The object of `umbra devices --json`. It holds what the listing shows, but
+// for the ISAs and the versions of CUDA and OptiX. Here it is broken to fit:
 //
 //   {"devices":[{"name":"cpu0","kind":"cpu"},{"name":"gpu0","kind":"gpu"}],
 //    "unusable_gpus":[{"name":"NVIDIA GeForce RTX 4090",
 //                      "reason":"older than sm_120"}],
-//    "gpu_error":null}
+//    "gpu_error":null,
+//    "cpus":[{"name":"cpu0","model":"AMD EPYC 9354","numa_node":0,
+//             "cores":32,"threads":64,"memory_bytes":137438953472,
+//             "cache_line_bytes":64,
+//             "core_groups":[{"cores":32,"caches":[
+//                 {"name":"L1d","size_bytes":32768,
+//                  "cores_per_instance":1,"instances":32},
+//                 {"name":"L3","size_bytes":33554432,
+//                  "cores_per_instance":8,"instances":4}]}]}],
+//    "gpus":[{"name":"gpu0","ordinal":0,"product":"NVIDIA RTX PRO 6000",
+//             "compute_capability":"12.0","memory_bytes":103079215104,
+//             "numa_node":0,"usable":true,"reason":null},
+//            {"name":null,"ordinal":1,"product":"NVIDIA GeForce RTX 4090",
+//             "compute_capability":"8.9","memory_bytes":25757220864,
+//             "numa_node":null,"usable":false,
+//             "reason":"older than sm_120"}],
+//    "driver":"580.82"}
 //
 // `devices` holds those that --devices can name, in the order of RenderDevices.
 // `unusable_gpus` holds the GPUs that umbra cannot use. The name of one that
 // the CUDA runtime cannot describe is "". `gpu_error` says why umbra could not
 // look for GPUs, such as a missing driver, and is null when it could.
+//
+// `cpus` holds each CPU node, by node number. A cache's `cores_per_instance`
+// is how many cores share one of it, and `instances` how many of it the core
+// group has. A size that sysfs does not give is 0.
+//
+// `gpus` holds every GPU in CUDA order, usable or not. `name` is its device
+// name, null for a GPU that umbra cannot use, which has a `reason` instead.
+// `compute_capability` is "<major>.<minor>", as NVIDIA writes it. `numa_node`
+// is null when the machine does not say. `driver` is the NVIDIA driver's
+// version, null when it is unknown or umbra could not look for GPUs.
 [[nodiscard]] base::bridge::json::Object HardwareObject(
     const Hardware& hardware);
 
