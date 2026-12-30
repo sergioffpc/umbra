@@ -115,8 +115,8 @@ class StageRender {
   // Returns the pixels of the var named `var` of product `product`, in the
   // product's order. They are the means of every pass the devices rendered
   // in the frame rendered last. They stay valid until the next RenderFrame.
-  // Empty when there is no such var, or when no device renders it, as for a
-  // denoised var.
+  // Empty when there is no such var, or when no device renders it, as for an
+  // lpe var.
   [[nodiscard]] std::span<const float> Pixels(
       std::string_view var, std::size_t product = 0) const UMBRA_LIFETIMEBOUND;
 

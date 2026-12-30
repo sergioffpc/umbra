@@ -7,7 +7,8 @@
 //
 // - the implicit product of settings that name none;
 // - the precedence of umbra:samplesPerPixel, and its default;
-// - the vars left out;
+// - the vars left out, the denoised var among them;
+// - the var names that umbra keeps for its own layers;
 // - each kind of settings that a render cannot use;
 // - umbra:imageTileOrder, its three values and its default;
 // - the crop of a run, and the products that it leaves without a pixel.
@@ -22,6 +23,7 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -362,6 +364,57 @@ TEST(SettingsProductsTest, RefusesACropThatMissesEveryProduct) {
   EXPECT_EQ(refused.error().message(),
             "render settings /Render/settings: the crop 4x4+8+0 holds no "
             "pixel of any of their products, in their 8x4 image");
+}
+
+// umbra keeps the var names that start with "umbra" and an uppercase letter
+// for the layers that it adds. A var named umbraDenoise or umbraAnything fails
+// the product, with a message that names the var. A var named umbrella is a
+// name like any other, and renders.
+TEST(SettingsProductsTest, RefusesAVarNamedAsUmbraNamesItsLayers) {
+  for (const std::string_view name : {"umbraDenoise", "umbraAnything"}) {
+    SettingsDescription reserved = OneProduct();
+    reserved.products.at(0).vars.at(0).name = name;
+    reserved.products.at(0).vars.at(0).source_name = "color";
+    EXPECT_EQ(Refusal(reserved),
+              std::format("render product /Render/beauty: render var '{}' has "
+                          "a name that umbra keeps for the layers that it "
+                          "adds, those that start with umbra and an uppercase "
+                          "letter; rename it",
+                          name));
+  }
+  SettingsDescription umbrella = OneProduct();
+  umbrella.products.at(0).vars.at(0).name = "umbrella";
+  umbrella.products.at(0).vars.at(0).source_name = "color";
+  const auto converted = ProductsOf(umbrella, kFrame12, std::nullopt);
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  ASSERT_EQ(converted->products.at(0).vars.size(), 1U);
+  EXPECT_EQ(converted->products.at(0).vars.at(0).name, "umbrella");
+}
+
+// A var whose sourceName is "denoised" is a quantity that umbra does not
+// know. It is left out, and a product that holds no other var has no var
+// that umbra renders.
+TEST(SettingsProductsTest, LeavesOutADenoisedVar) {
+  SettingsDescription settings = OneProduct();
+  settings.products.at(0).vars.push_back({
+      .name = "denoised",
+      .source_type = "raw",
+      .source_name = {},
+      .data_type = "color4f",
+      .data_type_authored = DataTypeAuthored::kYes,
+  });
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  ASSERT_EQ(converted->products.at(0).vars.size(), 1U);
+  EXPECT_EQ(converted->products.at(0).vars.at(0).name, "color");
+  ASSERT_EQ(converted->left_out.size(), 1U);
+  EXPECT_EQ(converted->left_out.at(0).what, "denoised");
+
+  SettingsDescription only = OneProduct();
+  only.products.at(0).vars.at(0).name = "denoised";
+  only.products.at(0).vars.at(0).source_name = {};
+  EXPECT_EQ(Refusal(only),
+            "render product /Render/beauty has no var umbra renders");
 }
 
 // Each conformPolicy token gives its policy, and an empty token gives

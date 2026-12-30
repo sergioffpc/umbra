@@ -10,7 +10,8 @@ first frame to its last:
 2. It hands out the work to the render nodes, which are other processes, often
    on other machines (`include/umbra/network/service/render_node.h`).
 3. It adds up what they send back.
-4. It denoises the images, and writes them.
+4. It writes the images, with their noise. `umbra denoise` takes the noise out
+   later.
 5. It reports what the frame cost.
 
 When a render node fails, it gives that render node's work to the others. When
@@ -26,7 +27,7 @@ there.
   the messages, and the outbox through which it sends to each render node
   (`include/umbra/network/service/outbox.h`);
 - `checkpoint` and `image`, of `coordinator`, for the checkpoint's file, the
-  denoise, the images and the display;
+  images and the display;
 - `film`, `pass`, `product`, `metric` and `provenance`, of `contract`, for
   what the coordinator node and the render nodes agree on. `ProductFilm` adds
   the results up (`include/umbra/contract/film/product_film.h`);
@@ -67,7 +68,8 @@ policy** in `CONTRIBUTING.md`).
 - `cluster_map.h`: `ClusterMap` is a table of what each render node and each
   device did over the whole run. It is logged as the run ends.
 - `products.h`: `ProductsOf` gives the image files of a frame, by the same
-  rules that the render nodes use.
+  rules that the render nodes use. `DenoiseWarnings` names the products that
+  `umbra denoise` cannot denoise, for the warnings with which a run starts.
 
 ## Private headers
 
@@ -97,8 +99,8 @@ They are in `src/coordinator/run/`.
     learning phase.
   - `frame_measures.h`: `FrameMeasures` measures how fast each render node is,
     and what its results cost to receive.
-  - `frame_write.h`: `FrameWrite` denoises and writes a frame on a thread of its
-    own, while the next one renders.
+  - `frame_write.h`: `FrameWrite` writes a frame on a thread of its own, while
+    the next one renders.
   - `product_frame_state.h`: `ProductFrameState` holds one image of one frame:
     its passes and its result so far. It also goes into a checkpoint from here,
     and comes back from one.

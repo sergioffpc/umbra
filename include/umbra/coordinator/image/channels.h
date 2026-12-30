@@ -34,7 +34,7 @@ namespace umbra::coordinator::image {
 
 // Returns the names of the channels of a var of `source` with `channels`
 // channels. They are the first `channels` names of a set:
-// - R, G, B, A for colors: color, denoised, albedo and lpe;
+// - R, G, B, A for colors: color, albedo and lpe;
 // - Z for the depth;
 // - X, Y, Z, W for the rest: normal and primvar.
 //

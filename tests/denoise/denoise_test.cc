@@ -62,8 +62,8 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/run_directory.h"
-#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/denoise/denoiser.h"
 
 namespace umbra::denoise {
 namespace {
@@ -77,9 +77,8 @@ using ::umbra::coordinator::checkpoint::ScratchDirectory;
 
 // The stand-in for the denoiser: each output pixel is the color halved, with
 // the color's alpha. It counts every pixel into the phase.
-std::expected<void, Error> Halve(
-    const coordinator::image::DenoiseImages& images,
-    base::diagnostic::ProgressPhase& phase) {
+std::expected<void, Error> Halve(const DenoiseImages& images,
+                                 base::diagnostic::ProgressPhase& phase) {
   for (std::size_t index = 0; index < images.color.size(); ++index) {
     const bool is_alpha = index % 4 == 3;
     images.output.subspan(index, 1).front() =
@@ -293,12 +292,12 @@ TEST_F(DenoiseTest, KeepsAFileThatChangesDuringItsDenoise) {
   const std::filesystem::path file = PathOf("beauty.0001.exr");
   WriteFrame(file, 1.0);
   const std::array frames{FrameAt(file)};
-  const DenoiseFunction rewrite =
-      [&file](const coordinator::image::DenoiseImages& images,
-              base::diagnostic::ProgressPhase& phase) {
-        WriteFrame(file, 7.0);
-        return Halve(images, phase);
-      };
+  const DenoiseFunction rewrite = [&file](
+                                      const DenoiseImages& images,
+                                      base::diagnostic::ProgressPhase& phase) {
+    WriteFrame(file, 7.0);
+    return Halve(images, phase);
+  };
 
   const auto summary = DenoiseFrames(frames, rewrite, std::stop_token());
 
@@ -364,9 +363,9 @@ TEST_F(DenoiseTest, AFailureEndsTheDenoiseAndKeepsTheFramesBefore) {
   WriteFrame(second, 2.0);
   const std::array frames{FrameAt(first), FrameAt(second)};
   int calls = 0;
-  const DenoiseFunction failing =
-      [&calls](const coordinator::image::DenoiseImages& images,
-               base::diagnostic::ProgressPhase& phase)
+  const DenoiseFunction failing = [&calls](
+                                      const DenoiseImages& images,
+                                      base::diagnostic::ProgressPhase& phase)
       -> std::expected<void, Error> {
     if (++calls == 2) {
       return std::unexpected(Error(ErrorCode::kUnavailable, "out of memory"));
@@ -427,7 +426,7 @@ TEST_F(DenoiseTest, SeveralDenoisersShareTheFrames) {
   std::mutex mutex;
   std::vector<float> seen;
   std::latch second_done(1);
-  const auto record = [&](const coordinator::image::DenoiseImages& images,
+  const auto record = [&](const DenoiseImages& images,
                           base::diagnostic::ProgressPhase& phase) {
     {
       const std::scoped_lock lock(mutex);
@@ -438,15 +437,13 @@ TEST_F(DenoiseTest, SeveralDenoisersShareTheFrames) {
   bool first_waits = true;
   bool second_counts = true;
   const std::array<DenoiseFunction, 2> functions{
-      [&](const coordinator::image::DenoiseImages& images,
-          base::diagnostic::ProgressPhase& phase) {
+      [&](const DenoiseImages& images, base::diagnostic::ProgressPhase& phase) {
         if (std::exchange(first_waits, false)) {
           second_done.wait();
         }
         return record(images, phase);
       },
-      [&](const coordinator::image::DenoiseImages& images,
-          base::diagnostic::ProgressPhase& phase) {
+      [&](const DenoiseImages& images, base::diagnostic::ProgressPhase& phase) {
         auto denoised = record(images, phase);
         if (std::exchange(second_counts, false)) {
           second_done.count_down();
@@ -489,8 +486,7 @@ TEST_F(DenoiseTest, AFailureAmongSeveralDenoisersEndsTheDenoise) {
   float held = 0.0F;
   float lost = 0.0F;
   const std::array<DenoiseFunction, 2> functions{
-      [&](const coordinator::image::DenoiseImages& images,
-          base::diagnostic::ProgressPhase& phase) {
+      [&](const DenoiseImages& images, base::diagnostic::ProgressPhase& phase) {
         if (held == 0.0F) {
           held = images.color.front();
           holding.count_down();
@@ -498,7 +494,7 @@ TEST_F(DenoiseTest, AFailureAmongSeveralDenoisersEndsTheDenoise) {
         }
         return Halve(images, phase);
       },
-      [&](const coordinator::image::DenoiseImages& images,
+      [&](const DenoiseImages& images,
           base::diagnostic::ProgressPhase&) -> std::expected<void, Error> {
         holding.wait();
         lost = images.color.front();
@@ -553,12 +549,12 @@ TEST_F(DenoiseTest, AStopFinishesTheFrameInProgressAndLeavesTheRest) {
     frames.push_back(FrameAt(file));
   }
   std::stop_source stop;
-  const DenoiseFunction stopping =
-      [&stop](const coordinator::image::DenoiseImages& images,
-              base::diagnostic::ProgressPhase& phase) {
-        static_cast<void>(stop.request_stop());
-        return Halve(images, phase);
-      };
+  const DenoiseFunction stopping = [&stop](
+                                       const DenoiseImages& images,
+                                       base::diagnostic::ProgressPhase& phase) {
+    static_cast<void>(stop.request_stop());
+    return Halve(images, phase);
+  };
 
   const auto summary = DenoiseFrames(frames, stopping, stop.get_token());
 
@@ -614,7 +610,7 @@ TEST_F(DenoiseTest, AStopAmongSeveralDenoisersLeavesTheFramesNoneTook) {
   const std::vector<PlannedFrame> frames = FramesAt(files);
   std::stop_source stop;
   const std::array<DenoiseFunction, 2> functions{
-      [&stop](const coordinator::image::DenoiseImages& images,
+      [&stop](const DenoiseImages& images,
               base::diagnostic::ProgressPhase& phase) {
         static_cast<void>(stop.request_stop());
         return Halve(images, phase);

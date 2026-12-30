@@ -18,22 +18,7 @@
 // - The render task of a render node makes the product's render buffers from
 //   it, for each frame (src/render/frontend/session/render_task.h).
 // - The coordinator node plans the product's film from it, one plane per var
-//   that devices render. It then takes the images to denoise and to write in
-//   the same order.
-//
-// Buffers that no file holds. The denoised color is computed from three other
-// images: the color, the normal and the albedo
-// (include/umbra/coordinator/image/denoiser.h). A product may ask for the
-// denoised color and not for those. They then have to be rendered all the same.
-// So they get buffers at the end of the list, after the vars. For example, a
-// product with the vars denoised and depth has five:
-//
-//   buffer   holds      channels   in the file
-//   0        denoised   4          yes
-//   1        depth      1          yes
-//   2        color      4          no
-//   3        normal     3          no
-//   4        albedo     3          no
+//   that devices render. It then takes the images to write in the same order.
 
 #pragma once
 
@@ -56,8 +41,7 @@ struct BufferSlot {
   // What the buffer holds. Hydra knows the buffer by the name of this source in
   // kRenderVars (include/umbra/contract/product/render_vars.h).
   RenderVarSource source = RenderVarSource::kColor;
-  // The channels per pixel, 1 to 4. A var's buffer takes the var's channels. A
-  // denoise input with no var takes its source's channels from kRenderVars.
+  // The channels per pixel, 1 to 4: those of the buffer's var.
   base::quantity::ChannelCount channels{1};
   // How two films of this var merge, pixel by pixel, from kRenderVars. The
   // device films, the partial films, the product film and the checkpoint all
@@ -80,13 +64,8 @@ struct BufferLayout {
   friend bool operator==(const BufferLayout&, const BufferLayout&) = default;
 };
 
-// Returns the render buffers of `product`, in this order:
-// 1. one buffer per var, in the product's order;
-// 2. for a product with a denoised var, one buffer per denoise input that
-//    the product has no var of. The inputs follow kRenderVars: color,
-//    normal, albedo. Each takes its source's channels.
-//
-// Every buffer takes its source's fold kind.
+// Returns the render buffers of `product`: one per var, in the product's order,
+// with the var's channels. Every buffer takes its source's fold kind.
 [[nodiscard]] BufferLayout LayoutOf(const RenderProduct& product);
 
 }  // namespace umbra::contract::product

@@ -4,7 +4,7 @@
 // The denoise of the frames on disk, one frame at a time, into each frame's own
 // file (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 // include/umbra/denoise/denoise_plan.h chooses the frames, and
-// include/umbra/coordinator/image/denoiser.h explains what a denoise is.
+// include/umbra/denoise/denoiser.h explains what a denoise is.
 //
 // The problem. A frame's file holds hours of rendering. Writing into it must
 // never spoil it, and must keep every layer and every attribute that it holds:
@@ -82,8 +82,8 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/denoise/denoiser.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -95,13 +95,12 @@ inline constexpr std::string_view kDenoiseDeviceAttribute =
     "umbra:denoiseDevice";
 
 // Denoises the images of one frame into their output, counting the pixels into
-// the phase, as coordinator::image::Denoiser::Denoise does. It is the seam
+// the phase, as Denoiser::Denoise does. It is the seam
 // between the frames' files and Open Image Denoise: the command passes a
 // Denoiser's Denoise, and the tests pass a stand-in that runs without Open
 // Image Denoise, so that they check the files alone.
 using DenoiseFunction = std::function<std::expected<void, base::core::Error>(
-    const coordinator::image::DenoiseImages& images,
-    base::diagnostic::ProgressPhase& phase)>;
+    const DenoiseImages& images, base::diagnostic::ProgressPhase& phase)>;
 
 // What happened to one frame.
 enum class FrameOutcome : std::uint8_t {

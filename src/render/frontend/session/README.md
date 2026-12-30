@@ -24,7 +24,7 @@ after the first converts only what changed since the frame before.
    is done with it.
 
 The coordinator node, the process that directs the render, hands out the work of
-each image. It also folds, denoises and writes the images. The session does none
+each image. It also folds and writes the images. The session does none
 of that (`docs/adr/0035-only-the-render-node-renders.md`). The session keeps the
 frame's figures in `metric`'s types, and the render node reports them
 (`include/umbra/contract/metric/frame_statistics.h`).

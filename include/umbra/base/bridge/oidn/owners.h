@@ -3,7 +3,7 @@
 //
 // Owners of what Open Image Denoise (OIDN) hands out, and the calls that
 // umbra's denoiser makes through them.
-// include/umbra/coordinator/image/denoiser.h says what denoising is, and what
+// include/umbra/denoise/denoiser.h says what denoising is, and what
 // its images and parameters mean.
 //
 // The three objects. OIDN works with three kinds of object:

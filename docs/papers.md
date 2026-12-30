@@ -194,7 +194,7 @@ umbra decides when a pixel is done, cleans its noise, and splits light by path.
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
 | 87 | Zwicker et al., [*Recent Advances in Adaptive Sampling and Reconstruction for Monte Carlo Rendering*](https://doi.org/10.1111/cgf.12592), CGF 34(2), 2015 | Where to sample more, and how to reconstruct | ADR 0043, 0097, roadmap 0.10.0 |
-| 88 | Chaitanya et al., [*Interactive Reconstruction of Monte Carlo Image Sequences using a Recurrent Denoising Autoencoder*](https://doi.org/10.1145/3072959.3073601), TOG 36(4), 2017 | Albedo and normal as a learned denoiser's inputs | code: `coordinator/image/denoiser.h` |
+| 88 | Chaitanya et al., [*Interactive Reconstruction of Monte Carlo Image Sequences using a Recurrent Denoising Autoencoder*](https://doi.org/10.1145/3072959.3073601), TOG 36(4), 2017 | Albedo and normal as a learned denoiser's inputs | code: `denoise/denoiser.h` |
 | 89 | Bako et al., [*Kernel-Predicting Convolutional Networks for Denoising Monte Carlo Renderings*](https://doi.org/10.1145/3072959.3073708), TOG 36(4), 2017 | The production denoiser of Pixar and Disney | OIDN follows this line |
 | 90 | Porter and Duff, [*Compositing Digital Images*](https://doi.org/10.1145/964965.808606), SIGGRAPH 1984 | Premultiplied alpha and *over*: the ground of holdouts | Roadmap 0.10.0, 0.12.0 |
 | 91 | Lokovic and Veach, [*Deep Shadow Maps*](https://doi.org/10.1145/344779.344958), SIGGRAPH 2000 | Several depths a pixel: where deep images begin | ADR 0051 |

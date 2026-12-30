@@ -17,15 +17,15 @@
 // and makes the image files from the films, the images that come back:
 //
 //   render node       load ─ sync ─ commit ─ render ──┐ films
-//   coordinator node                                  └─▶ denoise ─ write
+//   coordinator node                                  └─▶ write
 //
 // - The load opens the scene's files. Each render node loads once per run.
 // - The sync converts what changed in the scene
 //   (include/umbra/render/frontend/delegate/hydra.h).
 // - The commit gives that change to each device, each CPU or GPU that renders
 //   (include/umbra/render/frontend/commit/commit.h).
-// - The render, the denoise and the write each run once per render product, an
-//   image file that the frame makes.
+// - The render and the write each run once per render product, an image file
+//   that the frame makes.
 //
 // The phases overlap: a render node syncs a frame while its devices render the
 // frame before. So the times of the phases need not add up to the frame's.
@@ -39,7 +39,7 @@
 // Who fills what. A render node fills the load, the sync, the commit and the
 // render, and sends them to the coordinator node
 // (include/umbra/network/protocol/render_node_figures.h). The coordinator node
-// fills the denoise, the writes and the checkpoints
+// fills the writes and the checkpoints
 // (include/umbra/coordinator/run/frame_report.h). So no process fills all the
 // members of a FrameStatistics. No device touches these structs. The host reads
 // a device's figures once its commit, or its render of the product, is over.
@@ -56,7 +56,6 @@
 //       RenderStatistics
 //         DeviceRenderStatistics   once per device
 //       WriteStatistics
-//   DenoiseStatistics              once per product that is denoised
 //   CheckpointWriteStatistics      once per checkpoint
 //   CheckpointStatistics           once per run
 //
@@ -377,19 +376,6 @@ struct RenderStatistics {
   base::quantity::PixelCount pixels;
   // One per device of the render, in their order.
   std::vector<DeviceRenderStatistics> devices;
-};
-
-// The denoise of a product's color from its albedo and normal
-// (include/umbra/coordinator/image/denoiser.h).
-struct DenoiseStatistics {
-  // The time of Open Image Denoise's filter, and of the copies into the other
-  // denoised vars.
-  PhaseTime time{};
-  // The pixels denoised: the whole data window.
-  base::quantity::PixelCount pixels;
-  // Where Open Image Denoise ran. It is "cpu": the coordinator node denoises,
-  // and has no devices.
-  std::string device;
 };
 
 // The write of a product's file.

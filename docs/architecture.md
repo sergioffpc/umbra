@@ -87,8 +87,9 @@ From a stage to an image, umbra takes these steps:
    passes.
 4. umbra averages what the devices rendered. It can show the image in tev, an
    image viewer, as the samples add up.
-5. It removes the noise that is left, when the product asks for a denoised
-   color, and writes the product as an OpenEXR file.
+5. It writes the product as an OpenEXR file. `umbra denoise` removes the noise
+   that is left later, from the frames on disk
+   ([Denoising the frames](#denoising-the-frames)).
 
 The README's [Status](../README.md#status) lists the lights and the materials
 that umbra renders.
@@ -501,7 +502,7 @@ render/backend       network      movie
 
 `network` and `coordinator` use nothing of `render` or `device`. `movie`
 stands on `base` alone. `denoise` stands on `coordinator`, whose `directory`
-finds the frames and whose `image` holds the denoiser.
+finds the frames, and holds the denoiser itself.
 
 Each module is a static CMake library, or an interface library when it has
 headers alone. The graph between the modules has no cycle. A module links its
@@ -572,7 +573,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | `umbra render` | It finds the run directory with `directory`, and has `run` direct the render. It forks the render node of its machine. With `--cluster`, it announces its cluster through `discovery`. It turns the stop signals into a suspend or a cancel, and the end of the run into an exit status ([A render](#a-render), [Suspending, cancelling and checkpoints](#suspending-cancelling-and-checkpoints)). |
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
 | `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that lacks the image of a frame, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
-| `umbra denoise` | It reads the render settings, finds every run directory of a scene and settings with `directory`, and has `denoise` plan and denoise the frames on the devices of `--devices`, the CPU or GPUs, with the denoiser of `image` ([Denoising the frames](#denoising-the-frames)). |
+| `umbra denoise` | It reads the render settings, finds every run directory of a scene and settings with `directory`, and has `denoise` plan and denoise the frames on the devices of `--devices`, the CPU or GPUs ([Denoising the frames](#denoising-the-frames)). |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
 | `umbra devices`, `version`, `help`, `completion` | They list the devices, as text or as JSON for the agents of a render farm, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
@@ -644,7 +645,7 @@ its headers. In the order of the drawing:
 | `network/service` | How a render node serves a run, and how a node sends on its connection without waiting, through an outbox. A render node joins with the identity of its stage. It asks for zones of image tiles, feeds them to its devices, and sends back partial films and figures. It leaves when the run is for the other kind of device, when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it says how many passes the GPU lost in each zone ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
 | `network/transport` | The connection between the two, over TCP. It puts each message in a frame with its length and kind. Its handshake refuses another build, and has each end prove the cluster token, through `bridge::sodium` ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). A coordinator node always listens on the loopback too. The tests run the transport in memory, with a double that no production target links. | [src/network/transport/README.md](../src/network/transport/README.md) |
 | `network/discovery` | How a render node finds its coordinator node by the cluster's name, over mDNS. Each side is a state machine with no network and no clock, and a driver that runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
-| `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
+| `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
 | `render/frontend/subdivision` | The dicing of subdivision surfaces by their size on screen, over OpenSubdiv ([ADR 0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)). It includes no OpenUSD. | [src/render/frontend/subdivision/README.md](../src/render/frontend/subdivision/README.md) |
 | `render/frontend/ies` | IES profiles, the measured light of real lamps. It parses the text of a profile into checked numbers. It compiles OpenUSD's IES parser into itself, and catches what that parser throws. | [src/render/frontend/ies/README.md](../src/render/frontend/ies/README.md) |
 | `render/frontend/scene` | The host copies: what the stage becomes on the host, in umbra's types, meters and ACEScg. The rest of the render frontend works on them. | [src/render/frontend/scene/README.md](../src/render/frontend/scene/README.md) |
@@ -667,7 +668,7 @@ its headers. In the order of the drawing:
 | `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes and keeps the ledger of who holds which pass, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
 | `coordinator/checkpoint` | A run's checkpoints, the files from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). Each is one multipart OpenEXR of one unfinished frame. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
 | `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings, and finds the frames of a product in them. It owns the frames of a run: the time codes that `--frames` and `--step` give. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
-| `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
+| `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
 | `contract/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, and the feed of the zones that a render node is handed. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
@@ -684,7 +685,7 @@ its headers. In the order of the drawing:
 | `base/colorimetry` | A color as three numbers, in ACEScg or in CIE XYZ, and the step from one to the other. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
 | `base/bridge` | One thin layer over each third-party library bridged ([Bridges to third-party libraries](#bridges-to-third-party-libraries)). | [src/base/bridge/README.md](../src/base/bridge/README.md) |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It names the movie, chooses the layer that it shows, and refuses a movie that exists. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. It writes and reads `stats.encode.json`, the figures of the movies. | [src/movie/README.md](../src/movie/README.md) |
-| `denoise` | The denoise of the frames on disk. It finds every frame of every product in the run directories, refuses a product whose frames lack the albedo or the normal, and adds the denoised color to each frame's file as the layer `umbraDenoise`, unless the file changed since it was read. | [src/denoise/README.md](../src/denoise/README.md) |
+| `denoise` | The denoise of the frames on disk. It finds every frame of every product in the run directories, refuses a product whose frames lack the albedo or the normal, and adds the denoised color to each frame's file as the layer `umbraDenoise`, unless the file changed since it was read. It holds the denoiser, over Open Image Denoise. | [src/denoise/README.md](../src/denoise/README.md) |
 
 ### Level 2: inside the render delegate
 
@@ -772,8 +773,8 @@ image tiles. The zones come from the render node's `ProductPasses`
 (`include/umbra/contract/pass/product_passes.h`), which feeds the counter with
 the zones of the coordinator node. The results go back the
 same way. The devices' films are merged into the render buffers as a partial
-film, and `ProductPasses` sends it. The delegate denoises nothing and writes no
-file. The coordinator node does both.
+film, and `ProductPasses` sends it. The delegate writes no file. The
+coordinator node does.
 
 **A frame in progress** (`FrameInProgress`,
 `src/render/frontend/session/frames_in_progress.h`) owns everything of one
@@ -941,7 +942,7 @@ machine. They work with these things:
    product film, two buffers ◄──── chunks ────   partial film
         │ once every pass is folded
         ▼
-   denoise, write, while the next frame renders
+   write, while the next frame renders
 ```
 
 The messages of a run, in their order
@@ -1273,12 +1274,12 @@ film has two buffers:
 **Frames one after another, one synced ahead**
 ([ADR 0036](adr/0036-frames-render-one-after-another.md)). Two kinds of work
 would leave the devices idle between two frames: the sync of the next one, and
-the denoise and write of the last. Both run beside the render:
+the write of the last. Both run beside the render:
 
 ```text
  render node, host        │ sync N+1 │              │ sync N+2 │
  render node, devices     │ render N       │ commit  │ render N+1 …
- coordinator node, write                   │ denoise, write N │
+ coordinator node, write                   │ write N │
                                            ▲
                                            every pass of N is folded: kFrame N+1
 ```
@@ -1287,7 +1288,7 @@ the denoise and write of the last. Both run beside the render:
   announcement of N names the frame that comes after it, for the render node to
   sync ahead. That is N+1, unless N+1 needs no render, as when an earlier
   process of the run finished it.
-- A thread of its own denoises N, on the CPU, and writes it, product by product
+- A thread of its own writes N, product by product
   (`src/coordinator/run/frame_write.h`). A product film stays N's until its
   file is written. Until then, the coordinator node grants no film of N+1 of
   that product.
@@ -1467,8 +1468,7 @@ no render node for anything.
   implements) shows one product at a time: the first of the frame that does not
   hold every pass. The product film changes at every fold. So
   after each fold, the coordinator node copies the image into pixels of the
-  display's own (`src/coordinator/run/film_display.h`). A denoised var shows
-  nothing there. It is computed once the product is whole and off the display.
+  display's own (`src/coordinator/run/film_display.h`).
 - The line `Rendering <file>` counts the passes folded, and those that the
   devices finished and no film has brought yet
   (`include/umbra/coordinator/run/product_progress.h`). The heartbeats carry
@@ -1640,9 +1640,9 @@ other. A word in brackets is a phase, a step that umbra times:
  film         ──── kFilmSend ──────────►
               ◄─── kFilmHeader, chunks ─
  show the product film (tev)
- every pass of N folded: denoise and
-   write N [denoise, write], while N+1
-   is announced and renders
+ every pass of N folded: write N
+   [write], while N+1 is announced and
+   renders
  report N     ◄─── kFigures of N ───────  once N+1 is announced
 
  the last frame is written:
@@ -1831,8 +1831,8 @@ three places:
   sends the figures of a frame once the frame is over, in `kFigures`, or in
   `kBye` when it was asked to leave.
 - **The coordinator node** times each frame's render, from the first
-  `kCommitted` of the frame to its last pass folded. It times the denoise and
-  the write of each product. An `IoMeter`
+  `kCommitted` of the frame to its last pass folded. It times the write of each
+  product. An `IoMeter`
   (`include/umbra/base/machine/io_wait.h`) gives the IO of the write.
 - **A `SystemMeter`** (`include/umbra/base/machine/system_figures.h`) gives the
   state of the system over the frame, on the coordinator node and on each
@@ -1942,7 +1942,7 @@ still goes on ends first, before anything else is written:
 | Cancel | Gives up the frame in progress and sends `kEnd`. It writes nothing of that frame, and deletes nothing. | exit status 130 |
 | The last render node is gone, without a cluster, or after the listener has failed | Writes the checkpoint. | failed, resumable |
 | The frame in progress ends on an error: its learning phase fails, or no device has room for it | Writes the checkpoint, with every pass that the frame folded. | failed, resumable |
-| A frame cannot be denoised or written | Gives up the frame that renders, and writes the checkpoint of the frame that failed. | failed, resumable |
+| A frame cannot be written | Gives up the frame that renders, and writes the checkpoint of the frame that failed. | failed, resumable |
 
 If the last frame of the run is already whole when a stop is asked, the run
 completes instead. A run that completes leaves no checkpoint.
@@ -1964,8 +1964,8 @@ without a checkpoint is never one that lacks passes.
 **Stopping at a pass.** `umbra render --to-pass=<N>` stops every frame at pass
 N, for a look at the whole sequence. It is `RunRequest::to_pass`. The ledger of
 each product hands out no pass from N on, and the frame ends once those before N
-are folded. The write of the frame then saves its checkpoint, and denoises and
-writes its images, while the next frame renders. When a product is left with
+are folded. The write of the frame then saves its checkpoint, and writes its
+images, with their noise, while the next frame renders. When a product is left with
 passes, the run ends with `RunFigures::unfinished` frames and exit status 3. The
 images say how many passes they hold, in the attribute `umbra:passes`: the
 fewest passes that any pixel holds
@@ -2420,7 +2420,7 @@ The two exchange few things:
                                   ◄────  kFilmHeader, kFilmChunk …
    fold the film; choose T again
    kFrame: the products of N+1    ────►  commit N+1; sync N+2
-   denoise and write N            ◄────  kFigures: what N took
+   write N                        ◄────  kFigures: what N took
  the end
    kEnd, after the last frame     ────►
                                   ◄────  kFigures: of the last frame
@@ -2524,6 +2524,17 @@ rendering it again
 ([ADR 0100](adr/0100-umbra-denoise-denoises-the-frames-on-disk.md)). The result
 goes into the frame's own file, as the layer `umbraDenoise`.
 
+A run never denoises: it writes each frame with its noise, `--to-pass` too.
+Two rules of the run serve the denoise, and both hold as the run starts
+(`include/umbra/coordinator/run/products.h`):
+
+- A product that has the color and lacks the albedo or the normal renders,
+  with a warning that `umbra denoise` cannot denoise it.
+- A render var whose name starts with `umbra` and an uppercase letter fails the
+  run (`IsReservedVarName` in `include/umbra/contract/product/render_vars.h`).
+  umbra keeps such names for the layers that it adds, so that a run's layer
+  never takes the place of `umbraDenoise`.
+
 ```text
 umbra denoise scene.usda
 
@@ -2555,13 +2566,13 @@ umbra denoise scene.usda
      layer of both kinds of device
  find the devices of --devices: the CPU, or GPUs         apps/umbra
  for named CPU nodes, keep every thread on their CPUs    base/machine
- make a denoiser on the CPU, or one on each GPU          coordinator/image
+ make a denoiser on the CPU, or one on each GPU          denoise
  for each frame, each denoiser taking the next one,
    until a stop is requested
    note which file it is: its inode, size and times;     denoise
      count it as not found if it is gone
    read the color, the albedo and the normal             bridge::oiio
-   [denoising] denoise them                              coordinator/image
+   [denoising] denoise them                              denoise
    read the whole file, add umbraDenoise and             bridge::oiio
      umbra:denoiseDevice, write <file>.tmp
    if the file is still the one read, rename the         denoise,
@@ -2593,8 +2604,8 @@ denoised by then keep their layer.
   leave behind on a network disk. Two commands that end in the same instant
   may lose the figures of one, never an image.
 - **One frame at a time.** Each denoiser denoises one frame at a time, with
-  the denoiser that a run uses (`include/umbra/coordinator/image/denoiser.h`):
-  on the CPU, on the threads of oneTBB, or on a GPU of its own.
+  the denoiser of the module (`include/umbra/denoise/denoiser.h`): on the CPU,
+  on the threads of oneTBB, or on a GPU of its own.
 - **A dry run.** `--dry-run` makes the checks that need no frame, up to the
   refusal of the products' vars, and prints the build, the scene, the settings
   and their directory as one line of JSON, for a render farm to check a job
@@ -3592,7 +3603,7 @@ form several times on its way from the scene to a file:
   the films     CIE XYZ  ──▶ the wire, the checkpoint
       │  4. ShowPlane
       ▼
-  the image     ACEScg   ──▶ the denoiser, the display, the file
+  the image     ACEScg   ──▶ the display, the file ──▶ the denoiser
 ```
 
 1. **Into ACEScg.** ACEScg is the one color space of umbra's scene data.
@@ -3610,8 +3621,8 @@ form several times on its way from the scene to a file:
    checkpoint's file says so.
 4. **Back into ACEScg.** The coordinator node does this in one place,
    `image::ShowPlane` (`include/umbra/coordinator/image/film_color.h`), before
-   the denoise, the display and the file. The file's `chromaticities` say that
-   its colors are ACEScg.
+   the display and the file. The file's `chromaticities` say that its colors
+   are ACEScg, and `umbra denoise` reads them so.
 
 The render vars that hold no light do not change: the albedo, the depth and
 the normal.
@@ -3832,7 +3843,7 @@ The threads of a coordinator node:
 | `heartbeat` | Posts the heartbeats to the outboxes |
 | `outbox`, one per render node | Sends what is posted to that render node, so that no other thread waits on a send (`include/umbra/network/service/outbox.h`) |
 | `send watch` | Has every outbox look for a send that no longer moves |
-| `write` | Denoises and writes a frame while the next one renders |
+| `write` | Writes a frame while the next one renders |
 | `checkpoint` | Writes the periodic checkpoints |
 | `announcer` | Announces the cluster, with `--cluster` |
 | `stderr-relay` | Passes on what the forked render node writes, when it writes through its parent |

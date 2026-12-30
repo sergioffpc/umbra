@@ -21,8 +21,7 @@ same reasons.
 ## The decision
 
 - **A run never denoises**, neither an animation nor one image. The `denoised`
-  var leaves umbra (#1568). Until then, a run still denoises a product that has
-  a `denoised` var, and the command works beside it.
+  var leaves umbra (#1568), and a run denoises nothing.
 - **A command, `umbra denoise`, denoises frames that are on disk**, of
   animations and of single images:
 
@@ -53,7 +52,8 @@ same reasons.
   more than once. The implicit product, which has no productName, is left out
   by the name of its files, `<scene>.$FF.exr`. **`--overwrite`** denoises
   again the frames that already have the layer. By default they are skipped and
-  counted. A layer named `denoised`, which a run writes, does not count as done.
+  counted. A layer named `denoised`, which a run of an earlier build writes,
+  does not count as done.
 - **A frame that is not finished is denoised too**, and counted apart: its run
   directory holds its checkpoint, after `--to-pass` or a suspend.
 - **What it refuses, before it writes anything**, with exit status 2: a product

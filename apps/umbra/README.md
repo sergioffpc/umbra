@@ -202,12 +202,15 @@ figure is marked.
 
 The repository holds a scene to try, the Cornell box: a small room with one
 lamp. It renders a 512×512 image into
-`output/cornell_box/final/default/cornell_box.exr`. The image holds five
-render vars: the color, the albedo, the normal, the depth and the denoised
-color. [Preparing a scene](#preparing-a-scene) says what they are:
+`output/cornell_box/final/default/cornell_box.exr`. The image holds four
+render vars: the color, the albedo, the normal and the depth.
+[Preparing a scene](#preparing-a-scene) says what they are. `umbra denoise`
+then takes the noise out of the color (see
+[Denoising the frames](#denoising-the-frames)):
 
 ```sh
 umbra render examples/cornell_box.usda
+umbra denoise examples/cornell_box.usda
 ```
 
 A scene may hold several render settings, such as `preview` and `final`. The
@@ -294,7 +297,6 @@ The scene says what to render in prims of the types that OpenUSD's
   | `normal` | the direction the surface faces |
   | `depth` | the distance to the surface, in meters |
   | `guiding` | the direction from which path guiding expects the most light to reach the surface (see [Path guiding](#path-guiding)) |
-  | `denoised` | the color without its noise, which umbra computes once the image is whole |
 
   A channel is a 16-bit float, or a 32-bit one when the var's `dataType` is a
   float type. umbra writes a var of the types `lpe` and `primvar` as 0, with
@@ -302,6 +304,17 @@ The scene says what to render in prims of the types that OpenUSD's
   components. With more than 4 components (`matrix3d`, `matrix4d`,
   `frame4d`), umbra leaves it out, with a warning. It leaves out every other
   var with a warning too.
+
+  A run never takes the noise out of an image. `umbra denoise` does, later,
+  from the color, the albedo and the normal of each frame (see
+  [Denoising the frames](#denoising-the-frames)). So a run that starts warns
+  once of each product that has `color` and lacks `albedo` or `normal`, since
+  `umbra denoise` cannot denoise it. The run goes on.
+
+  A var's name may not start with `umbra` and an uppercase letter, as in
+  `umbraDenoise`. umbra keeps such names for the layers that it adds to a
+  frame's file, and a run that meets one fails as it starts. `umbrella` is a
+  name like any other.
 - **`umbra:samplesPerPixel`**: the samples per pixel. More samples give less
   noise and take longer. umbra reads it on the render product, or else on the
   render settings. The default is 64.
@@ -540,9 +553,8 @@ CPUs that leaves a usable GPU idle ends with a hint that says so (see
 `umbra render` runs as two processes:
 
 - a coordinator node, which reads the render settings and hands out the
-  sample passes of each frame. It gathers what the render node rendered. It
-  then takes the noise out, if the product has a `denoised` var, and writes
-  the images;
+  sample passes of each frame. It gathers what the render node rendered, and
+  writes the images;
 - a render node, which the coordinator node starts itself. The render node
   opens the scene and renders on the devices `--devices` names.
 
@@ -723,9 +735,10 @@ For each frame that has more passes than that, the run writes two things:
 
 1. its checkpoint, from which the frame goes on (see
    [Suspending and cancelling a render](#suspending-and-cancelling-a-render));
-2. its images, with the names of the final ones, denoised as those are. The
-   header of each image says how many passes it holds, in `umbra:passes`: the
-   fewest passes that any of its pixels holds.
+2. its images, with the names of the final ones, and with their noise:
+   `umbra denoise` can denoise them as any other frame. The header of each
+   image says how many passes it holds, in `umbra:passes`: the fewest passes
+   that any of its pixels holds.
 
 The pass is counted from the first pass of the frame. So `--to-pass=256` after
 `--to-pass=64` renders 192 more. A frame that is far enough already renders
@@ -793,9 +806,9 @@ status 2), before the scene loads. So is a crop of another form, such as
 The images keep their place. Each EXR file holds the whole resolution as its
 display window and the crop as its data window, so a viewer lays the crop over
 the whole image. Each pixel of the crop holds the value it has in the whole
-image, but for rounding in the last digits, in every render var but a denoised
-one. A denoised var blends a pixel with its neighbors, and a pixel at the
-crop's edge lacks some of them. A frame with path guiding first learns from
+image, but for rounding in the last digits. Its denoise by `umbra denoise`
+differs at the crop's edge: a denoise blends a pixel with its neighbors, and a
+pixel at the edge lacks some of them. A frame with path guiding first learns from
 the whole image, whatever the crop (see [Path guiding](#path-guiding)). Each
 run learns another field, so its pixels differ from the whole image's as two
 guided renders differ.
@@ -895,8 +908,8 @@ animations and of single images alike.
 | `--exclude-product=<productName>` | leaves out the product of this `productName`. It may be given more than once. Settings without products have one product, the implicit one, which this option names by the name of its files: `shot010.$FF.exr` for `shot010.usda` |
 | `--overwrite` | denoises again the frames that already have the layer `umbraDenoise`. Without it, they are skipped and counted |
 
-A layer named `denoised`, which a run writes for a `denoised` var, is not the
-layer `umbraDenoise`: a frame that has it is denoised like any other.
+Only the layer `umbraDenoise` counts as denoised. A frame with a layer of
+another name, such as `denoised`, is denoised like any other.
 
 A frame that is not finished, after `--to-pass` or a suspend, is denoised too,
 and counted apart. Its run directory holds its checkpoint, and its image changes
@@ -1159,8 +1172,8 @@ frames](#denoising-the-frames)), before it encodes anything:
 
 The refusal lists the frames without the layer, and gives both ways out:
 run `umbra denoise` on them, or give `--layer=color` to show the color with
-its noise. A layer named `denoised`, which a run writes for a `denoised`
-var, is not the layer `umbraDenoise`. The color var is the first var whose
+its noise. A layer named `denoised`, which frames of an earlier build hold,
+is not the layer `umbraDenoise`. The color var is the first var whose
 `sourceName` is the color, whatever its prim is named.
 
 **Colors.** An image of umbra holds light, with no upper limit. A screen has
@@ -1377,17 +1390,15 @@ figures:
 
 ```text
 Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
-Frame default: 9.34 s
-  render: 8.50 s (91%)
-  denoise: 753 ms (8%)
+Frame default: 8.59 s
+  render: 8.50 s (99%)
   write: 88 ms (1%)
   peak RSS: 542 MiB, coordinator node
 Product output/cornell_box/final/default/cornell_box.exr
   pixels: 262,144
   samples per pixel: 256
   films: 9
-  denoise: 753 ms, cpu
-  write: 88 ms, 1.84 MiB, 5 vars, 15 channels, zip
+  write: 88 ms, 1.84 MiB, 4 vars, 11 channels, zip
   write IO: blocked 0 ms, 0 major faults, 0 B read, 1.84 MiB written
 Render node 1 (render-01)
   passes: 256, 30.2 passes/s
@@ -1544,13 +1555,12 @@ the bytes received in films. The hints end the text:
 ```text
 Run: shot010.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
 Frames 1 to 48: 48 frames in 51.98 s
-  render: 25.90 s (50%), 539 ms per frame
-  denoise: 25.12 s (48%), 523 ms per frame
+  render: 51.30 s (99%), 1.07 s per frame
   write: 582 ms (1%), 12 ms per frame
-  rays: 9.7G, 3.6 per sample, 374.3 Mrays/s
+  rays: 9.7G, 3.6 per sample, 189.1 Mrays/s
   frame time: median 1.08 s, 95th percentile 1.15 s, 836 ms to 1.18 s
     ▃▆▆▆▇▆▆▆▆▆▇██▇▆▇▇▆▆▆▇▇▆▆▆▆▆▆▆▆▆▆▆▇▇▇▇█▇▇▇▆▆▆▅▆█▁
-  render time: median 537 ms, 95th percentile 585 ms, 402 ms to 614 ms
+  render time: median 1.07 s, 95th percentile 1.14 s, 826 ms to 1.17 s
     ▁▆▅▅▆▅▅▅▅▆▅▇█▆▆▅▇▆▆▅▅▇▆▅▆▅▅▆▆▆▅▅▅▆▆▆▆▇▆▆▆▆▆▆▆▆▆█
   frames over 1.5× the median: none
   frames to look at: 3 of 48
@@ -1647,8 +1657,7 @@ figures:
 frame has:
 
 - the number of `frames`;
-- the times, summed: `seconds`, `render_seconds`, `denoise_seconds` and
-  `write_seconds`;
+- the times, summed: `seconds`, `render_seconds` and `write_seconds`;
 - the rays, summed: `rays_camera`, `rays_bounce` and `rays_shadow`;
 - the largest `peak_rss_bytes`;
 - the IO, summed: `load_blocked_seconds`, `load_read_bytes`,
@@ -1705,7 +1714,6 @@ Run: shot010.usda, /Render/final
   new: umbra 0.6.0 (0fcdbdb02ceb, Release)
 Frame 1001: 27.80 s (was 31.20 s, −11%)
   render: 26.70 s (was 30.10 s, −11%) *
-  denoise: 851 ms (was 845 ms, +1%)
   write: 94 ms (was 96 ms, −2%)
   sync: 2.28 s (was 2.31 s, −1%)
   commit: 1.40 s (was 3.12 s, −55%) *
@@ -1744,7 +1752,7 @@ detail:
   its figures.
 
 **Several frames.** The comparison shows the totals of the frames that both
-runs hold, with the mean per frame: render, denoise, write, sync and commit.
+runs hold, with the mean per frame: render, write, sync and commit.
 Then come the rays, the slowest frame, the largest peak memory of the
 coordinator node, the IO, and a line per frame. The frames that only one of
 the runs has are named last. Three or more consecutive frames make a range,
@@ -1811,9 +1819,8 @@ Each render node sends what it has rendered to the coordinator node from time
 to time, as a partial film. tev shows the image anew each time one arrives.
 The image is the mean of the samples that have arrived so far. On one
 machine, it changes about once per second. On a cluster, it changes as often
-as the render nodes send their partial films (see [Clusters](#clusters)). A
-denoised var shows black until the frame is written. The OpenEXR files are
-written as usual.
+as the render nodes send their partial films (see [Clusters](#clusters)). The
+OpenEXR files are written as usual.
 
 A URL names a tev that listens elsewhere: `--display=tev://<host>` or
 `--display=tev://<host>:<port>`. The port is 14158 when it is left out. An
@@ -2231,7 +2238,7 @@ partial films would need more than a minute ends with the `film-interval` hint
 [Hints at the end of a run](diagnostics.md#hints-at-the-end-of-a-run)).
 
 The coordinator node joins the partial films of each product into one image,
-then denoises and writes it. The images are those one machine renders, but
+then writes it. The images are those one machine renders, but
 for rounding in the last digits. You may also start `umbra join` on the
 coordinator node's own machine. It then connects without the network.
 

@@ -19,9 +19,8 @@
 // hints, umbra's advice, end it (include/umbra/contract/metric/hints.h):
 //
 //   Run: cornell_box.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
-//   Frame default: 9.34 s
-//     render: 8.50 s (91%)
-//     denoise: 750 ms (8%)
+//   Frame default: 8.60 s
+//     render: 8.50 s (99%)
 //     write: 88 ms (1%)
 //     peak RSS: 542 MiB, coordinator node
 //   Product output/cornell_box.exr
@@ -52,11 +51,11 @@
 //
 // Missing figures. A figure that is absent or null leaves out its line, or its
 // part of a line. So a render node that was lost shows only what the
-// coordinator node measured of it, and a product that is not denoised shows no
-// denoise. Two lines show only when there is something to say: the checkpoints
-// whose write ended since the report of the frame before, and how long heat or
-// a power cap slowed a device down. With one render node chosen, the
-// checkpoints do not show, since the coordinator node writes them.
+// coordinator node measured of it. Two lines show only when there is something
+// to say: the checkpoints whose write ended since the report of the frame
+// before, and how long heat or a power cap slowed a device down. With one
+// render node chosen, the checkpoints do not show, since the coordinator node
+// writes them.
 //
 // The numbers are written as in the log
 // (include/umbra/base/diagnostic/number_format.h).
@@ -107,8 +106,8 @@ namespace umbra::stats {
 // `frames`, the reports as they were read, in order, each with the member
 // `findings` (apps/umbra/stats_findings.h), and `totals`:
 // - `frames`, how many frames there are;
-// - `seconds`, `render_seconds`, `denoise_seconds` and `write_seconds`, each
-//   summed over the frames;
+// - `seconds`, `render_seconds` and `write_seconds`, each summed over the
+//   frames;
 // - `rays_camera`, `rays_bounce` and `rays_shadow`, the rays by kind, summed,
 //   when a frame holds rays;
 // - `peak_rss_bytes`, the largest of the coordinator node;

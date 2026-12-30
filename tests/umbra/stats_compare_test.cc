@@ -66,7 +66,8 @@ struct Figures {
   double seconds = 31.2;
   // See seconds.
   double render = 30.1;
-  // See seconds.
+  // The product's denoise, in seconds, as the report of an earlier build holds
+  // it. The comparison leaves it out, since a run never denoises.
   double denoise = 0.845;
   // See seconds.
   double write = 0.096;
@@ -155,7 +156,6 @@ TEST(StatsCompareTest, AFrameShowsEachPhaseNewFirstThenTheBaseAndTheChange) {
             "  new: umbra 0.6.0 (0fcdbdb02ceb)\n"
             "Frame 1001: 27.80 s (was 31.20 s, −11%)\n"
             "  render: 26.70 s (was 30.10 s, −11%) *\n"
-            "  denoise: 851 ms (was 845 ms, +1%)\n"
             "  write: 94 ms (was 96 ms, −2%)\n"
             "  sync: 2.28 s (was 2.31 s, −1%)\n"
             "  commit: 1.40 s (was 3.12 s, −55%) *\n"
@@ -240,7 +240,6 @@ TEST(StatsCompareTest, FramesShowTheTotalsOfThoseInBothAndALineEach) {
             "Frames 1 to 2: 2 frames in both\n"
             "  render: 15.00 s (was 17.00 s, −12%), 7.50 s per frame "
             "(was 8.50 s) *\n"
-            "  denoise: 1.00 s (was 1.00 s), 500 ms per frame (was 500 ms)\n"
             "  write: 200 ms (was 200 ms), 100 ms per frame (was 100 ms)\n"
             "  sync: 4.62 s (was 4.62 s), 2.31 s per frame (was 2.31 s)\n"
             "  commit: 6.24 s (was 6.24 s), 3.12 s per frame (was 3.12 s)\n"
@@ -561,14 +560,14 @@ TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
       R"({"run":{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"},)"
       R"("frames":2,"seconds":22.0,"render_seconds":17.0,)"
-      R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
+      R"("write_seconds":0.2,"sync_seconds":4.62,)"
       R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
   EXPECT_EQ(
       JsonOf(base::bridge::json::Find(*report, "new")),
       R"({"run":{"umbra":"0.5.0","commit":"a1b2c3d4e5f6",)"
       R"("scene":"examples/cornell_box.usda","settings":"/Render/final"},)"
       R"("frames":2,"seconds":19.0,"render_seconds":15.0,)"
-      R"("denoise_seconds":1.0,"write_seconds":0.2,"sync_seconds":4.62,)"
+      R"("write_seconds":0.2,"sync_seconds":4.62,)"
       R"("commit_seconds":6.24,"peak_rss_bytes":1073741824})");
   EXPECT_EQ(JsonOf(base::bridge::json::Find(*report, "only_in_base")), "[3]");
   // Reports without IO figures give none.
@@ -583,10 +582,10 @@ TEST(StatsCompareTest, TheJsonHoldsTotalsPairsAndTheFramesOfOneRun) {
   EXPECT_EQ(JsonOf(&pairs.back()),
             R"({"frame":2,)"
             R"("base":{"seconds":12.0,"render_seconds":9.0,)"
-            R"("denoise_seconds":0.5,"write_seconds":0.1,"sync_seconds":2.31,)"
+            R"("write_seconds":0.1,"sync_seconds":2.31,)"
             R"("commit_seconds":3.12,"peak_rss_bytes":1073741824},)"
             R"("new":{"seconds":10.0,"render_seconds":8.0,)"
-            R"("denoise_seconds":0.5,"write_seconds":0.1,"sync_seconds":2.31,)"
+            R"("write_seconds":0.1,"sync_seconds":2.31,)"
             R"("commit_seconds":3.12,"peak_rss_bytes":1073741824}})");
 }
 

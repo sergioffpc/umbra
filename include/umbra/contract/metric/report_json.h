@@ -99,10 +99,6 @@ template <typename Item, typename ValueOf>
 [[nodiscard]] base::bridge::json::Value DeviceCommitOf(
     const DeviceCommitStatistics& device);
 
-// Returns a product's denoise: its time and the device it ran on.
-[[nodiscard]] base::bridge::json::Value DenoiseOf(
-    const DenoiseStatistics& denoise);
-
 // Returns a product's write: its time, the file's bytes on disk, its vars
 // and channels, and how its pixels are compressed. Then the write's IO.
 [[nodiscard]] base::bridge::json::Value WriteOf(const WriteStatistics& write);

@@ -73,11 +73,6 @@ void AddFrameFigures(Lines& lines, const Value& report) {
   lines.Add(
       1, "render",
       std::format("{} ({})", Duration(render), Percentage(render, whole)));
-  if (times.denoised > 0) {
-    lines.Add(1, "denoise",
-              std::format("{} ({})", Duration(times.denoise),
-                          Percentage(times.denoise, whole)));
-  }
   lines.Add(1, "write",
             std::format("{} ({})", Duration(times.write),
                         Percentage(times.write, whole)));
@@ -115,7 +110,7 @@ void AddWrite(Lines& lines, const Value& write, Attention hinted) {
 }
 
 // Adds a product of the frame that `report` reports: its pixels, its render,
-// its denoise and its write.
+// and its write.
 void AddProduct(Lines& lines, const Value& report, const Value& product) {
   lines.Add(0, std::format("Product {}", Text(product, "file")));
   lines.Add(1, "pixels", NumberPart(Count(product, "pixels")));
@@ -124,13 +119,6 @@ void AddProduct(Lines& lines, const Value& report, const Value& product) {
               lines.Mark(NumberPart(Count(*render, "samples_per_pixel")),
                          HintOnSamples(report)));
     lines.Add(1, "films", NumberPart(Count(*render, "films")));
-  }
-  if (const Value* const denoise = Child(product, "denoise")) {
-    lines.Add(1, "denoise",
-              Joined({
-                  DurationPart(TimeOf(*denoise, "seconds")),
-                  std::string(Text(*denoise, "device")),
-              }));
   }
   if (const Value* const write = Child(product, "write")) {
     AddWrite(lines, *write, HintOnWrite(report, product));
@@ -510,7 +498,7 @@ std::expected<const Value*, Error> RenderNodeOf(const Value& report,
 struct Totals {
   // The frames.
   std::uint64_t frames = 0;
-  // Their times, summed: whole, render, denoise and write.
+  // Their times, summed: whole, render and write.
   Seconds whole{};
   // See whole.
   Seconds render{};
@@ -555,8 +543,6 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     ++totals.frames;
     totals.whole += whole;
     totals.render += TimeOf(report, "render_seconds").value_or(Seconds());
-    totals.products.denoise += times.denoise;
-    totals.products.denoised += times.denoised;
     totals.products.write += times.write;
     Accumulate(totals.io, FrameIoOf(report));
     Accumulate(totals.checkpoints, CheckpointsOf(report));
@@ -681,9 +667,6 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames,
   }
   lines.Add(1, "render", PhaseTotal(totals.render, totals));
   lines.Add(1, "guided", guided);
-  if (totals.products.denoised > 0) {
-    lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
-  }
   lines.Add(1, "write", PhaseTotal(totals.products.write, totals));
   if (totals.compiled > 0) {
     lines.Add(
@@ -770,7 +753,6 @@ Value JoinedReport(std::span<const FrameFile> frames) {
       {.name = "frames", .value = totals.frames},
       {.name = "seconds", .value = totals.whole.count()},
       {.name = "render_seconds", .value = totals.render.count()},
-      {.name = "denoise_seconds", .value = totals.products.denoise.count()},
       {.name = "write_seconds", .value = totals.products.write.count()},
   };
   if (totals.rays.has_value()) {

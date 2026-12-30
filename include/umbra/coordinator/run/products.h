@@ -24,11 +24,20 @@
 // when they commit each frame (kCommitted,
 // include/umbra/network/protocol/protocol.h). Until then, the two matrices are
 // the identity, and the pixel aspect ratio is the product's own.
+//
+// What umbra denoise needs. A run never denoises. `umbra denoise` takes the
+// noise out of the frames on disk later, from three layers of each frame: the
+// color, the albedo and the normal (include/umbra/denoise/denoiser.h). A
+// product that has the color and lacks either of the two others renders well,
+// and cannot be denoised. The run says so as it starts, so that the scene can
+// be fixed before its frames render (DenoiseWarnings).
 
 #pragma once
 
 #include <expected>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -83,6 +92,21 @@ ProductsOf(const base::bridge::usd::SettingsPrim& settings,
     const base::bridge::usd::SettingsPrim& settings, std::string_view scene,
     std::optional<base::quantity::TimeCode> time_code,
     const contract::product::Crop& crop);
+
+// One warning per product of `frames` that `umbra denoise` cannot denoise: a
+// product that has a color var and lacks an albedo var, a normal var or both.
+// `frames` holds the products of each frame of a run, and a product that
+// several frames hold warns once, as its first frame has it. `settings` is the
+// path of the RenderSettings prim, which the implicit product takes as its
+// path. Each warning names the product and what it lacks:
+//
+//   render product /Render/beauty lacks the albedo and the normal, so umbra
+//   denoise cannot denoise it
+//
+// A product without a color var gives none, since it has nothing to denoise.
+[[nodiscard]] std::vector<std::string> DenoiseWarnings(
+    std::span<const std::vector<contract::product::RenderProduct>> frames,
+    std::string_view settings);
 
 // Whether the frame of `settings` is guided, as their umbra:pathGuiding says.
 // Fails as contract::product::PathGuidingOf does.

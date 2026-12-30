@@ -256,12 +256,9 @@ class RunControl {
 // One render var of a product in a checkpoint. A render var is one quantity
 // of an image, such as its color or its depth
 // (include/umbra/contract/product/render_vars.h). The checkpoint holds only
-// the vars that the devices render, and not the denoised color, which is
-// computed from them once the frame is whole.
+// the vars that the devices render.
 struct CheckpointVar {
-  // The var's name. The denoiser, which removes the noise of an image, may
-  // need a quantity that the product has no var for. That quantity goes by
-  // its own name ("albedo").
+  // The var's name, which names its layer in the product's file.
   std::string name;
   // The var's values per pixel, 1 to 4.
   base::quantity::ChannelCount channels{1};

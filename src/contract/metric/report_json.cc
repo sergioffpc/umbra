@@ -221,13 +221,6 @@ Value DeviceCommitOf(const DeviceCommitStatistics& device) {
   };
 }
 
-Value DenoiseOf(const DenoiseStatistics& denoise) {
-  return Object{
-      {.name = "seconds", .value = SecondsOf(denoise.time)},
-      {.name = "device", .value = denoise.device},
-  };
-}
-
 Value WriteOf(const WriteStatistics& write) {
   Object members{
       {.name = "seconds", .value = SecondsOf(write.time)},

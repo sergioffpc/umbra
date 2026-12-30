@@ -62,8 +62,6 @@ the slowest:
   render node hold after the last commit;
 - ``render``: from a frame's first pass handed out to its last pass added to
   the image. A pass is one sample of every pixel;
-- ``denoise``: removing the grain of the image, on the coordinator node, only
-  when a product denoises;
 - ``write``: writing the image, with the bytes written, the time blocked on
   IO and the major faults;
 - ``frame``: the frames' whole time, with the frames and the peak RSS, the
@@ -125,7 +123,6 @@ PHASES = (
     "sync",
     "commit",
     "render",
-    "denoise",
     "write",
     "frame",
 )
@@ -278,7 +275,7 @@ def frame_figures(run: Run) -> Figures:
 
 
 def product_figures(phase: str, run: Run) -> Figures:
-    """Returns the figures of a phase of the products: denoise or write.
+    """Returns the figures of a phase of the products: the write.
 
     The write's figures hold the bytes and the IO of the writes.
     """

@@ -6,18 +6,15 @@
 // overlap, and what happens to the frame when a write fails.
 //
 // The problem. When every pass of a frame is folded, the frame still has to be
-// denoised, which takes the grain out of the image, and written to its files.
-// If the render nodes had to wait for that, all their devices would stand still
-// between two frames.
+// written to its files. If the render nodes had to wait for that, all their
+// devices would stand still between two frames.
 //
 // The solution. A thread of its own writes the frame, while the coordinator
 // node goes on with the next one. It takes the products in turn:
 //
-// 1. If the product has a denoised var, it denoises the image on the CPU
-//    (include/umbra/coordinator/image/denoiser.h).
-// 2. It writes the file of the product
+// 1. It writes the file of the product
 //    (include/umbra/coordinator/image/product_file.h).
-// 3. It frees the product film.
+// 2. It frees the product film.
 //
 // The product film. Both frames need it: the write reads frame N from it, and
 // the films of frame N+1 fold into it. So the write holds each product film
@@ -25,9 +22,9 @@
 // that product wait. FilmRelease says which product films are free. For a frame
 // with two products:
 //
-//   write        │ denoise, write 0 │ denoise, write 1 │
-//   film of 0      held by N        │ free for N+1 …
-//   film of 1      held by N                           │ free for N+1 …
+//   write        │ write 0   │ write 1   │
+//   film of 0      held by N │ free for N+1 …
+//   film of 1      held by N             │ free for N+1 …
 //
 // When a write fails, as on a full disk, the write ends there. The film of that
 // product, and those after it, stay held. So the frame is still in memory, and
@@ -66,7 +63,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
-#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 
@@ -146,33 +142,11 @@ struct WrittenFrame {
   Checkpoints* UMBRA_NULLABLE save_in = nullptr;
 };
 
-// The denoiser of a run, on the CPU. It is made when a product first needs it,
-// and kept, since frames are written one at a time.
-class RunDenoiser {
- public:
-  // The denoiser. Fails as image::Denoiser::Create does.
-  [[nodiscard]] std::expected<image::Denoiser*, base::core::Error> Get() {
-    if (denoiser_ == nullptr) {
-      auto created = image::Denoiser::Create(image::DenoiseDeviceOf({}));
-      if (!created.has_value()) {
-        return std::unexpected(created.error());
-      }
-      denoiser_ = *std::move(created);
-    }
-    return denoiser_.get();
-  }
-
- private:
-  // Null until a product with a denoised var is written.
-  std::unique_ptr<image::Denoiser> denoiser_;
-};
-
-// Denoises the product of `product_frame` with `denoiser`, if it asks for it,
-// and writes its file, with the passes that its product film holds. The file
-// records the times of `frame`. Returns the report of the product.
+// Writes the file of the product of `product_frame`, with the passes that its
+// product film holds. The file records the times of `frame`. Returns the report
+// of the product.
 [[nodiscard]] std::expected<ProductReport, base::core::Error> WriteImage(
-    ProductFrameState& product_frame, const WrittenFrame& frame,
-    RunDenoiser& denoiser);
+    ProductFrameState& product_frame, const WrittenFrame& frame);
 
 // The write of one frame, on a thread of its own, as the file's description
 // says.
@@ -180,10 +154,9 @@ class FrameWrite {
  public:
   // Starts to write `product_frames`, the product frames of `frame`, with every
   // pass folded that the run renders of them. The write calls `writing` first,
-  // if it is set, with the frame's number. `denoiser` outlives the object.
+  // if it is set, with the frame's number.
   FrameWrite(const WrittenFrame& frame,
              std::vector<std::unique_ptr<ProductFrameState>> product_frames,
-             RunDenoiser& denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
              const FrameWriting& writing);
   FrameWrite(const FrameWrite&) = delete;
   FrameWrite& operator=(const FrameWrite&) = delete;
@@ -240,10 +213,10 @@ class FrameWrite {
   Join();
 
  private:
-  // Saves `frame` in its checkpoint first, if it asks for it. Then denoises and
-  // writes each product, and frees its product film. Stops at the first error,
-  // and keeps it.
-  void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser);
+  // Saves `frame` in its checkpoint first, if it asks for it. Then writes each
+  // product, and frees its product film. Stops at the first error, and keeps
+  // it.
+  void WriteAll(const WrittenFrame& frame);
 
   std::vector<std::unique_ptr<ProductFrameState>> product_frames_;
   FilmRelease release_;

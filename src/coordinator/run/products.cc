@@ -14,12 +14,20 @@
 //    frame, so each frame is checked here too.
 // 4. Take each file name from the run directory, and prepare the file for
 //    writing.
+//
+// DenoiseWarnings goes over the products of every frame, and keeps the path of
+// each product that it has seen, so that each warns once.
 
 #include "umbra/coordinator/run/products.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <optional>
+#include <ranges>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -38,6 +46,42 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::contract::product::RenderProduct;
+using ::umbra::contract::product::RenderVarSource;
+
+// Whether `product` has a var of `source`.
+bool HasVar(const RenderProduct& product, RenderVarSource source) {
+  return std::ranges::contains(product.vars, source,
+                               &contract::product::RenderVar::source);
+}
+
+// What `product` lacks of the layers that umbra denoise reads beside its color:
+// "the albedo", "the normal", "the albedo and the normal", or empty for
+// nothing.
+std::string_view DenoiseLacks(const RenderProduct& product) {
+  const bool albedo = HasVar(product, RenderVarSource::kAlbedo);
+  const bool normal = HasVar(product, RenderVarSource::kNormal);
+  if (albedo && normal) {
+    return {};
+  }
+  if (!albedo && !normal) {
+    return "the albedo and the normal";
+  }
+  return albedo ? "the normal" : "the albedo";
+}
+
+// The warning of `product`, which umbra denoise cannot denoise since it lacks
+// `lacks`. The implicit product has `settings` as its path.
+std::string DenoiseWarningOf(const RenderProduct& product,
+                             std::string_view settings,
+                             std::string_view lacks) {
+  const std::string who =
+      product.path == settings
+          ? std::format("the implicit product of render settings {}",
+                        product.path)
+          : std::format("render product {}", product.path);
+  return std::format("{} lacks {}, so umbra denoise cannot denoise it", who,
+                     lacks);
+}
 
 // umbra:samplesPerPixel as a prim authors it, in the product module's type.
 contract::product::AuthoredSamples SamplesOf(
@@ -158,6 +202,24 @@ std::expected<void, Error> CheckCrop(
                                        {.scene = scene, .time_code = time_code},
                                        crop)
       .transform([](const contract::product::SettingsProducts&) {});
+}
+
+std::vector<std::string> DenoiseWarnings(
+    std::span<const std::vector<RenderProduct>> frames,
+    std::string_view settings) {
+  std::vector<std::string> seen;
+  std::vector<std::string> warnings;
+  for (const RenderProduct& product : frames | std::views::join) {
+    if (std::ranges::contains(seen, product.path)) {
+      continue;
+    }
+    seen.push_back(product.path);
+    const std::string_view lacks = DenoiseLacks(product);
+    if (HasVar(product, RenderVarSource::kColor) && !lacks.empty()) {
+      warnings.push_back(DenoiseWarningOf(product, settings, lacks));
+    }
+  }
+  return warnings;
 }
 
 std::expected<contract::product::PathGuiding, Error> PathGuidingOf(

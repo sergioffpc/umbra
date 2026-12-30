@@ -67,8 +67,8 @@ struct ProductFrameState {
   // The render product, as its file is written.
   contract::product::RenderProduct product;
   // What each render buffer of the product holds, and in how many channels
-  // (contract::product::LayoutOf). The render vars of the product come first.
-  // Then come the images that only the denoise needs.
+  // (contract::product::LayoutOf), one per render var of the product, in its
+  // order.
   std::vector<contract::product::BufferSlot> slots;
   // How the film lays out its planes, one for each slot that a device renders,
   // in the order of the slots (include/umbra/contract/film/film_layout.h).

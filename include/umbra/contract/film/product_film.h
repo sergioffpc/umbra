@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The product film: the film in which the coordinator node gathers a whole
-// image. The coordinator node is the machine that leads a render. It denoises
-// the product film and writes it as an image file. This file owns the product
+// image. The coordinator node is the machine that leads a render. It writes the
+// product film as an image file. This file owns the product
 // film and the double-buffered fold.
 //
 // The problem. The render nodes, the machines that render, send what they

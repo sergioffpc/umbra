@@ -48,7 +48,7 @@
 //
 //   Frame 1001: 27.80 s (was 31.20 s, −11%)
 //     render: 26.70 s (was 30.10 s, −11%) *
-//     denoise: 851 ms (was 845 ms, +1%)
+//     write: 151 ms (was 145 ms, +4%)
 //
 // The mark. The time of a phase varies a little from one render to the next,
 // because the machine does other things too. This variation is called noise. A
@@ -131,8 +131,8 @@ namespace umbra::stats {
 // The totals of a run cover only the frames that both runs hold. They are:
 // - `run`, the run's identity, as its reports give it;
 // - `frames`, how many frames the totals cover;
-// - `seconds`, `render_seconds`, `denoise_seconds`, `write_seconds`,
-//   `sync_seconds` and `commit_seconds`, each summed over the frames. A
+// - `seconds`, `render_seconds`, `write_seconds`, `sync_seconds` and
+//   `commit_seconds`, each summed over the frames. A
 //   frame's sync and commit are those of its slowest render node;
 // - `peak_rss_bytes`, the largest of the coordinator node, or null;
 // - `rays_camera`, `rays_bounce` and `rays_shadow`, the rays by kind, when

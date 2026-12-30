@@ -49,7 +49,13 @@ from it:
 
 The image has 512 by 512 pixels, with 256 samples in each. It is the file
 `output/cornell_box/final/default/cornell_box.exr`, which holds the color, the
-albedo, the normal, the depth and the denoised color.
+albedo, the normal and the depth. `umbra denoise` takes the noise out of its
+color, and adds the result to the same file as the layer `umbraDenoise` (see
+[Denoising the frames](../apps/umbra/README.md#denoising-the-frames)):
+
+```sh
+umbra denoise <repository>/examples/cornell_box.usda
+```
 
 Two options to try with it:
 
@@ -94,8 +100,8 @@ Each run directory also holds a file of figures per frame,
 `showcase.usda` is the scene of the image in the repository's README, which
 shows what the latest release renders. Each release changes the scene to show
 what it adds. Here, it is the Cornell box, written as `showcase.exr`. For
-umbra's developers, `python3 -m forge release --showcase` renders it into
-`docs/images/showcase.png`.
+umbra's developers, `python3 -m forge release --showcase` renders and denoises
+it into `docs/images/showcase.png`.
 
 ## The sunlit room
 

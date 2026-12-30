@@ -25,6 +25,7 @@ umbra_add_test(
   losses_test.cc
   pass_ledger_test.cc
   product_progress_test.cc
+  products_test.cc
   render_phase_test.cc
   to_pass_test.cc
   zones_test.cc

@@ -31,7 +31,6 @@ std::span<const std::string_view> ChannelNames(
   std::span<const std::string_view> names = kVector;
   switch (source) {
     case contract::product::RenderVarSource::kColor:
-    case contract::product::RenderVarSource::kDenoisedColor:
     case contract::product::RenderVarSource::kAlbedo:
     case contract::product::RenderVarSource::kLpe:
       names = kColor;

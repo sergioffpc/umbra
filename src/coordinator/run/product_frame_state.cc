@@ -6,8 +6,7 @@
 //
 // 1. The layout. The film starts with its count plane, which says how many
 //    samples each pixel holds. One plane follows for each render buffer that a
-//    device renders, in the order of the slots. The denoised images have none,
-//    since the coordinator node makes them once the frame is whole.
+//    device renders, in the order of the slots.
 // 2. Into a checkpoint. The count plane and each other plane of the current
 //    buffer are copied, each with its name. A product frame that has not
 //    started may itself come from a checkpoint. Then what that one holds of it
@@ -134,19 +133,6 @@ std::vector<SlotPlane> PlanesOf(const ProductFrameState& product_frame) {
   return planes;
 }
 
-// The name that a checkpoint gives the plane of the `slot`th render buffer of
-// `product_frame`'s product. It is the name of the render var. An image that
-// only the denoise needs belongs to no render var, and takes the name that
-// Hydra gives it.
-std::string CheckpointVarName(const ProductFrameState& product_frame,
-                              std::size_t slot) {
-  return slot < product_frame.product.vars.size()
-             ? product_frame.product.vars.at(slot).name
-             : std::string(contract::product::RenderVarOf(
-                               product_frame.slots.at(slot).source)
-                               .name);
-}
-
 // What the plane of the `slot`th render buffer of `product_frame`'s product
 // holds: the var's own channels, or light as CIE XYZ
 // (contract::product::FilmValue).
@@ -171,7 +157,7 @@ void KeepPlanes(const ProductFrameState& product_frame,
     const std::size_t floats = pixels * plane.plane.channels.Value();
     checkpoint::CheckpointVar& var =
         out.vars.emplace_back(checkpoint::CheckpointVar{
-            .name = CheckpointVarName(product_frame, plane.slot),
+            .name = product_frame.product.vars.at(plane.slot).name,
             .channels = plane.plane.channels,
             .value = FilmValueOf(product_frame, plane.slot),
             .means = std::vector<float>(floats, 0.0F),

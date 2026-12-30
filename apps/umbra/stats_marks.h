@@ -62,8 +62,8 @@
 // marked, since a mark on the wrong render node misleads. The write-io hint
 // names no product, so its figures tell the products apart in the same way.
 //
-// Figures that are high and normal have no mark: the shares of the render, the
-// denoise and the write, the memory in use, and the throughputs.
+// Figures that are high and normal have no mark: the shares of the render and
+// the write, the memory in use, and the throughputs.
 
 #pragma once
 

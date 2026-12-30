@@ -372,7 +372,7 @@ _Avoid:_ packed film, cropped film
 **Product film**:
 The product film is the fold of every partial film of one product frame. A
 fold reads and writes the image tiles of the partial film's zones alone. The
-coordinator node holds it, denoises it and writes it
+coordinator node holds it and writes it
 (`film::ProductFilm`, include/umbra/contract/film/product_film.h).
 _Owner:_ `include/umbra/contract/film/product_film.h`
 _Avoid:_ the product's film, global film, coordinator film
@@ -555,7 +555,7 @@ _Owner:_ `include/umbra/base/core/build.h`
 **Coordinator node**:
 The coordinator node orchestrates a render: it is `umbra render`. It reads the
 render settings and hands out zones of image tiles, with their sample passes.
-It folds the partial films into product films, denoises them and writes them.
+It folds the partial films into product films and writes them.
 While the run renders, the coordinator node has no devices, runs no sync and
 holds no scene
 (docs/adr/0035-only-the-render-node-renders.md,
@@ -947,12 +947,12 @@ _Owner:_ `include/umbra/contract/product/render_vars.h`
 _Avoid:_ AOV
 
 **Denoised color**:
-The denoised color is the render var `denoised`: a render product's color,
-denoised. Open Image Denoise computes it from the color, albedo and normal. It
-denoises the whole image, once the devices have rendered it. The denoised
-color keeps the color's alpha (docs/adr/0012-umbra-is-a-hydra-renderer.md).
-`umbra denoise` computes it from the frame's file, into the umbraDenoise layer.
-_Owner:_ `include/umbra/coordinator/image/denoiser.h`
+The denoised color is a frame's color without its noise: the umbraDenoise
+layer, which `umbra denoise` adds to the frame's file. Open Image Denoise
+computes it from the color, albedo and normal of the whole image. The denoised
+color keeps the color's alpha. A run never denoises
+(docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
+_Owner:_ `include/umbra/denoise/denoiser.h`
 
 **Variance**:
 The variance is the render var `variance`. It says how uncertain each pixel's
@@ -1106,7 +1106,7 @@ _Avoid:_ abort, kill
 A phase is one part of umbra's work that umbra times and reports
 (docs/adr/0023-phases-are-timed-and-reported.md). Loading the stage is a
 phase, once per run. The sync and the commit are phases, once per frame. Each
-render product has three phases each frame: its render, denoise and write.
+render product has two phases each frame: its render and its write.
 The write of each checkpoint is a phase too. In `umbra encode`, measuring a
 product's frames and encoding them are phases.
 _Owner:_ `include/umbra/base/diagnostic/progress.h`
@@ -1140,12 +1140,19 @@ _Avoid:_ profiler, tracer
 **umbraDenoise layer**:
 The umbraDenoise layer is the denoised color that `umbra denoise` adds to a
 frame's own file, beside the layers that the run wrote. Its attribute
-`umbra:denoiseDevice` names the kind of device that denoised it. A layer named
-`denoised`, of the run's denoised var, is another layer
+`umbra:denoiseDevice` names the kind of device that denoised it. Its name is a
+reserved var name, so no layer of a run takes its place
 (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md). A movie shows
 the umbraDenoise layer when every frame of its product has it
 (include/umbra/movie/movie_plan.h).
 _Owner:_ `include/umbra/denoise/denoise_plan.h`
+
+**Reserved var name**:
+A reserved var name starts with `umbra` and an uppercase letter, as
+`umbraDenoise` does. umbra keeps such names for the layers that it adds to a
+frame's file, and a run refuses a render var so named as it starts. `umbrella`
+is not one (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
+_Owner:_ `include/umbra/contract/product/render_vars.h`
 
 **Denoise (the command)**:
 `umbra denoise` denoises the frames that a scene's runs have rendered, on
@@ -1491,12 +1498,12 @@ _Owner:_ `include/umbra/contract/product/image.h`
 
 **Denoising**:
 Denoising replaces each pixel by a blend of similar pixels near it.
-_Owner:_ `include/umbra/coordinator/image/denoiser.h`
+_Owner:_ `include/umbra/denoise/denoiser.h`
 
 **Denoise features**:
 The denoise features are clean images of the albedo and the normals, which
 show where the real edges are.
-_Owner:_ `include/umbra/coordinator/image/denoiser.h`
+_Owner:_ `include/umbra/denoise/denoiser.h`
 
 **Display view**:
 A display view fits the wide range of a scene's light into what a screen can
@@ -2399,8 +2406,8 @@ OpenID Connect: an identity layer over OAuth 2.0. A GitHub Actions job proves
 its identity by an OIDC token when it signs a release.
 
 **OIDN**:
-Intel Open Image Denoise: the library that denoises a render product's color
-into its denoised color.
+Intel Open Image Denoise: the library that denoises a frame's color into its
+denoised color, for `umbra denoise`.
 
 **OIIO**:
 OpenImageIO: the library that reads and writes umbra's images.

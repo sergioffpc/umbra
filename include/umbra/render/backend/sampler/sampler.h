@@ -246,7 +246,7 @@
 // optimization, after Belcour and Heitz, that makes neighboring pixels err in
 // opposite directions. The tables repeat across the image, and shift for each
 // domain. No pixel becomes more exact. But a filter that averages neighbors,
-// such as the denoiser (include/umbra/coordinator/image/denoiser.h), removes
+// such as the denoiser (include/umbra/denoise/denoiser.h), removes
 // more of the noise, since a bright pixel and its dark neighbor cancel.
 //
 // Frames. Each frame of an animation draws other points. With the same points,

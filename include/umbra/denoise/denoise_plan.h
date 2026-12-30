@@ -5,7 +5,7 @@
 // what it refuses before it writes anything
 // (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 // include/umbra/denoise/denoise.h denoises the frames of the plan, and
-// include/umbra/coordinator/image/denoiser.h explains what a denoise is.
+// include/umbra/denoise/denoiser.h explains what a denoise is.
 //
 // The problem. The runs of a scene leave their frames in run directories, one
 // OpenEXR file per frame and product. A denoise reads three layers of a frame's
@@ -55,9 +55,11 @@
 //
 // The umbraDenoise layer. The denoised color goes into a layer of the frame's
 // own file, named kDenoiseLayer. Its name starts with `umbra` and an uppercase
-// letter, which no var of a scene uses, so it never takes the place of a
-// layer that a run writes. The layer `denoised`, of a run's denoised var, is
-// another layer: a frame that holds it is not yet denoised by this command.
+// letter, which a run refuses as the name of a var
+// (IsReservedVarName in include/umbra/contract/product/render_vars.h), so it
+// never takes the place of a layer that a run writes. A layer named
+// `denoised`, as frames of an earlier build hold, is another layer: a frame
+// that holds it is not yet denoised by this command.
 //
 // Frames that are not finished. A run leaves the images of a frame before all
 // its passes are rendered, after --to-pass or a suspend

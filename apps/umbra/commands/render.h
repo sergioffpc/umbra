@@ -27,7 +27,7 @@
 //   parent: the coordinator node        child: a render node
 //   reads the render settings           opens the stage
 //   hands out sample passes      ─────▶ renders them on its devices
-//   joins the results, denoises  ◀───── sends partial films
+//   joins the results            ◀───── sends partial films
 //   writes the images
 //                TCP over the machine's loopback
 //
@@ -38,11 +38,10 @@
 // files explain the two sides:
 //
 // - the coordinator node: include/umbra/coordinator/run/coordinator_node.h. It
-//   reads the render settings without Hydra. It denoises with Open Image
-//   Denoise, on the CPU. It writes the products as OpenEXR files
-//   (include/umbra/coordinator/image/product_file.h) into the run directory
-//   (include/umbra/coordinator/directory/run_directory.h). It writes the
-//   figures of each frame to a JSON file there (apps/umbra/stats_report.h).
+//   reads the render settings without Hydra. It writes the products as OpenEXR
+//   files (include/umbra/coordinator/image/product_file.h) into the run
+//   directory (include/umbra/coordinator/directory/run_directory.h). It writes
+//   the figures of each frame to a JSON file there (apps/umbra/stats_report.h).
 //   With --display, it also shows the frames in tev as they render
 //   (apps/umbra/tev.h);
 // - the render node: apps/umbra/commands/join.h, which says how the child

@@ -37,8 +37,7 @@
 //    pixels of the image tiles 0 to 79 above, and no other
 //    (include/umbra/contract/film/zone_pixels.h). The coordinator node folds it
 //    into the product film (include/umbra/contract/film/product_film.h). When
-//    every pass is there, the coordinator node denoises the image and writes
-//    it.
+//    every pass is there, the coordinator node writes the image.
 //
 // The image tiles come the other way, in zones. Each product has a feed that
 // holds them (include/umbra/contract/pass/zone_feed.h), and the devices take

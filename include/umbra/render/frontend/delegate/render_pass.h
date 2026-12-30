@@ -164,8 +164,8 @@ struct ProductSource {
 };
 
 // The source that a device renders for the render var with the AOV name
-// `name`. It is empty for denoised, lpe, primvar and a name that umbra does
-// not know. No device fills their buffers.
+// `name`. It is empty for lpe, primvar and a name that umbra does not know. No
+// device fills their buffers.
 [[nodiscard]] std::optional<contract::product::VarSource> RenderedSourceOf(
     const pxr::TfToken& name);
 
@@ -174,9 +174,8 @@ struct ProductSource {
 [[nodiscard]] pxr::HdFormat FloatFormat(base::quantity::ChannelCount channels);
 
 // The AOV name of a render var of `source`, which binds its render buffer.
-// It is "color", "depth", "normal" or "albedo". It is "denoised" for the
-// vars that the coordinator node denoises. It is "lpe" or "primvar" for vars
-// that no device renders.
+// It is "color", "depth", "normal", "albedo" or "guiding". It is "lpe" or
+// "primvar" for vars that no device renders.
 [[nodiscard]] pxr::TfToken AovName(RenderVarSource source);
 
 // The render pass of one render product. Each Execute prepares the product
