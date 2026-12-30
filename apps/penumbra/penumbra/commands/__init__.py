@@ -6,6 +6,8 @@
 - ``render`` submits a job;
 - ``status`` and ``log`` show what the farm does;
 - ``stop`` stops a job or a task;
+- ``farm`` shows the farm as a whole: its engine, its hosts and their
+  devices;
 - ``host`` shows the hosts, and takes one out of the farm and back;
 - ``setup`` sets up the farm's engine on its machine;
 - ``completion`` prints the script that completes the commands in bash.

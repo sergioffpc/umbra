@@ -43,6 +43,8 @@ from alembic import config as alembic_config
 import sqlalchemy as sa
 from sqlalchemy.ext import compiler
 
+from penumbra import models
+
 MIGRATIONS = pathlib.Path(__file__).resolve().parent / "migrations"
 
 # How a text column of MariaDB compares: by the code of each character, spaces
@@ -114,6 +116,17 @@ def connect(url: str) -> sa.Engine:
     if engine.dialect.name == "sqlite":
         sa.event.listen(engine, "connect", _sqlite_foreign_keys)
     return engine
+
+
+def kind(engine: sa.Engine) -> models.DatabaseKind:
+    """Returns the kind of a database, which says nothing of its URL.
+
+    A MariaDB reached as ``mysql+pymysql://`` is a MariaDB all the same.
+    """
+    name = engine.dialect.name
+    if name in ("mariadb", "mysql"):
+        return models.DatabaseKind.MARIADB
+    return models.DatabaseKind(name)
 
 
 def _parse(url: str) -> sa.URL:

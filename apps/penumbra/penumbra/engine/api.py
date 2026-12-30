@@ -14,8 +14,8 @@ Two parts. The calls are in two groups:
 
 - **The public API** is for the command line, and for any other program
   (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). It covers the
-  farm and what a host needs to join it, the jobs, the tasks, the
-  invocations with their output, and the hosts.
+  farm, its view as a whole and what a host needs to join it, the jobs, the
+  tasks, the invocations with their output, and the hosts.
 - **The agents' API**, under ``/api/v1/agent``, is for penumbra.agent. Its
   calls are introduce, heartbeat, take, report and goodbye. It is internal to
   a release.
@@ -285,6 +285,17 @@ def create_app(
     @public.get("/farm", summary="The farm's version, current image and mounts")
     def get_farm() -> models.Farm:
         return farm.farm()
+
+    @public.get(
+        "/farm/view",
+        summary="The farm as a whole: its engine, its hosts and their devices",
+        description="The engine's version, commit and start, the farm's"
+        " image and mounts, the kind of its database, the hosts counted by"
+        " state, the devices of those that are not offline added up, and the"
+        " hosts. `penumbra farm` shows it.",
+    )
+    def get_farm_view() -> models.FarmView:
+        return farm.view()
 
     @public.get(
         "/farm/host",

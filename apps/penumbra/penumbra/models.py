@@ -486,6 +486,96 @@ class HostView(Model):
     )
 
 
+class DatabaseKind(enum.StrEnum):
+    """The kind of the engine's database
+    (docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)."""
+
+    SQLITE = "sqlite"
+    POSTGRESQL = "postgresql"
+    MARIADB = "mariadb"
+
+
+class HostCounts(Model):
+    """The farm's hosts, counted by what they do.
+
+    Each host counts once: offline, whatever its state, or else by its state.
+    """
+
+    total: int = pydantic.Field(description="Every host.")
+    enabled: int = pydantic.Field(description="Online, and enabled.")
+    disabled: int = pydantic.Field(description="Online, and disabled.")
+    quarantined: int = pydantic.Field(description="Online, and quarantined.")
+    offline: int = pydantic.Field(
+        description="Whose agent sent no heartbeat within L, or said goodbye."
+    )
+
+
+class GpuGroup(Model):
+    """The GPUs of the farm of one product, one size and, for those that
+    umbra cannot use, one reason."""
+
+    product: str = pydantic.Field(
+        description="The product name; empty when CUDA cannot read it.",
+        examples=["NVIDIA RTX 6000 Ada"],
+    )
+    memory_bytes: int = pydantic.Field(description="The memory of each.")
+    count: int
+    reason: str | None = pydantic.Field(
+        description="Why umbra cannot use them; none for those it can."
+    )
+
+
+class DeviceTotals(Model):
+    """The devices of the hosts that are not offline, added up."""
+
+    hosts: int = pydantic.Field(
+        description="The hosts counted: those that are not offline."
+    )
+    cpu_nodes: int
+    cores: int
+    memory_bytes: int = pydantic.Field(
+        description="The memory of the CPU nodes."
+    )
+    gpus: list[GpuGroup] = pydantic.Field(
+        description="The GPUs that umbra can use, most first."
+    )
+    unusable: list[GpuGroup] = pydantic.Field(
+        description="The GPUs that umbra cannot use, most first."
+    )
+    unknown: list[str] = pydantic.Field(
+        description="The hosts counted whose agents have not sent their"
+        " devices, which add none."
+    )
+
+
+class FarmView(Model):
+    """The farm as a whole: its engine, the totals of its hosts, and the
+    hosts."""
+
+    version: str = pydantic.Field(description="The engine's version.")
+    commit: str = pydantic.Field(
+        description="The git commit that the engine is built from, in full;"
+        " unknown in a source tree."
+    )
+    started: float = pydantic.Field(
+        description="When the engine started, in seconds since the epoch."
+    )
+    now: float = pydantic.Field(
+        description="The engine's time as it answered, in seconds since the"
+        " epoch."
+    )
+    image: str = pydantic.Field(description="The farm's current umbra image.")
+    mounts: list[str] = pydantic.Field(description="The farm's shared mounts.")
+    database: DatabaseKind = pydantic.Field(
+        description="The kind of the engine's database, without its URL."
+    )
+    hosts: HostCounts
+    devices: DeviceTotals
+    host_list: list[HostView] = pydantic.Field(
+        description="The hosts, by name."
+    )
+
+
 class Destination(Model):
     """The SSH destination of a host, as ``penumbra host add`` records it."""
 

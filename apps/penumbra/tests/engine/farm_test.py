@@ -535,6 +535,129 @@ class HostDevicesTest(fixtures.FarmTestCase):
         self.assertEqual(host.devices, fixtures.devices())
 
 
+class FarmViewTest(fixtures.FarmTestCase):
+    """The farm's view: the engine, the totals of the hosts, and the hosts."""
+
+    def describe(self, host: str, devices: models.Devices | None) -> None:
+        """Introduces a host with its software and, if given, its devices."""
+        self.farm.introduce(
+            models.Introduction(
+                host=host,
+                version=penumbra.__version__,
+                cpus=128,
+                gpus=0 if devices is None else len(devices.gpus),
+                memory=256 << 30,
+                system=fixtures.SYSTEM,
+                devices=devices,
+            )
+        )
+
+    def test_the_view_names_the_engine(self):
+        """The view gives the engine's version, commit, start, image and
+        mounts."""
+        self.clock.advance(3600)
+        view = self.farm.view()
+        self.assertEqual(view.version, penumbra.__version__)
+        self.assertEqual(view.commit, penumbra.__commit__)
+        self.assertEqual(view.started, 1_000_000.0)
+        self.assertEqual(view.now, 1_003_600.0)
+        self.assertEqual(view.image, "ghcr.io/sergioffpc/umbra:latest")
+        self.assertEqual(view.mounts, ["/mnt/renders", "/mnt/shots"])
+
+    def test_the_database_is_named_by_its_kind(self):
+        """The view names the database's kind, the one the tests run on."""
+        expected = {
+            "sqlite": models.DatabaseKind.SQLITE,
+            "postgresql": models.DatabaseKind.POSTGRESQL,
+            "mariadb": models.DatabaseKind.MARIADB,
+            "mysql": models.DatabaseKind.MARIADB,
+        }[self.database.dialect.name]
+        self.assertEqual(self.farm.view().database, expected)
+
+    def test_the_totals_leave_out_the_offline_hosts(self):
+        """The hosts are counted by state, and the devices of those that are
+        not offline are added up.
+
+        gpu01 and gpu02 have two CPU nodes of 32 cores and 128 GiB, and two
+        GPUs of 48 GiB, each. gpu03 is disabled, and gpu04 left the farm.
+        """
+        for host in ("gpu01", "gpu02", "gpu03", "gpu04"):
+            self.describe(host, fixtures.devices())
+        self.farm.disable("gpu03")
+        self.farm.goodbye("gpu04")
+        view = self.farm.view()
+        self.assertEqual(
+            view.hosts,
+            models.HostCounts(
+                total=4, enabled=2, disabled=1, quarantined=0, offline=1
+            ),
+        )
+        devices = view.devices
+        self.assertEqual(devices.hosts, 3)
+        self.assertEqual(devices.cpu_nodes, 6)
+        self.assertEqual(devices.cores, 192)
+        self.assertEqual(devices.memory_bytes, 768 << 30)
+        self.assertEqual(
+            devices.gpus,
+            [
+                models.GpuGroup(
+                    product="NVIDIA RTX 6000 Ada",
+                    memory_bytes=48 << 30,
+                    count=6,
+                    reason=None,
+                )
+            ],
+        )
+        self.assertEqual(devices.unknown, [])
+        self.assertEqual(
+            [host.name for host in view.host_list],
+            ["gpu01", "gpu02", "gpu03", "gpu04"],
+        )
+
+    def test_a_host_of_unknown_devices_is_counted_and_named(self):
+        """A host whose agent has sent no devices counts as a host, adds no
+        devices, and is named."""
+        self.describe("gpu01", fixtures.devices())
+        self.describe("cpu03", None)
+        devices = self.farm.view().devices
+        self.assertEqual(devices.hosts, 2)
+        self.assertEqual(devices.cpu_nodes, 2)
+        self.assertEqual(devices.unknown, ["cpu03"])
+
+    def test_unusable_gpus_are_counted_apart(self):
+        """The GPUs that umbra cannot use are grouped apart, with why."""
+        devices = fixtures.devices(1)
+        devices.gpus.append(
+            models.Gpu(
+                name=None,
+                ordinal=1,
+                product="NVIDIA GeForce RTX 4090",
+                compute_capability="8.9",
+                memory_bytes=24 << 30,
+                numa_node=None,
+                usable=False,
+                reason="older than sm_120",
+            )
+        )
+        self.describe("gpu01", devices)
+        totals = self.farm.view().devices
+        self.assertEqual(
+            [(group.product, group.count) for group in totals.gpus],
+            [("NVIDIA RTX 6000 Ada", 1)],
+        )
+        self.assertEqual(
+            totals.unusable,
+            [
+                models.GpuGroup(
+                    product="NVIDIA GeForce RTX 4090",
+                    memory_bytes=24 << 30,
+                    count=1,
+                    reason="older than sm_120",
+                )
+            ],
+        )
+
+
 class VersionTest(fixtures.FarmTestCase):
     """An engine refuses an agent of another version, naming both."""
 

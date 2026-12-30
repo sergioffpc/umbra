@@ -89,6 +89,11 @@ class Client:
             )
         )
 
+    @property
+    def url(self) -> str:
+        """The engine's URL."""
+        return str(self._http.base_url).rstrip("/")
+
     def close(self) -> None:
         """Closes the client's connections."""
         self._http.close()
@@ -96,6 +101,11 @@ class Client:
     def farm(self) -> models.Farm:
         """Returns the farm's version, current image and mounts."""
         return models.Farm.model_validate(self._call("GET", "/farm"))
+
+    def farm_view(self) -> models.FarmView:
+        """Returns the farm as a whole: its engine, the totals of its hosts,
+        and the hosts."""
+        return models.FarmView.model_validate(self._call("GET", "/farm/view"))
 
     def host_needs(self) -> models.HostNeeds:
         """Returns what a host needs to join the farm."""

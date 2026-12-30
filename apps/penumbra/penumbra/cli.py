@@ -19,6 +19,7 @@ import penumbra
 from penumbra import exit_status
 from penumbra.agent import command as agent_command
 from penumbra.commands import completion
+from penumbra.commands import farm
 from penumbra.commands import host
 from penumbra.commands import log
 from penumbra.commands import render
@@ -40,7 +41,7 @@ def parser() -> argparse.ArgumentParser:
         version=f"penumbra {penumbra.__version__}",
     )
     commands = program.add_subparsers(dest="command", metavar="COMMAND")
-    for command in (render, status, log, stop, host, setup):
+    for command in (render, status, log, stop, farm, host, setup):
         command.add_parser(commands)
     engine_command.add_parser(commands)
     agent_command.add_parser(commands)
