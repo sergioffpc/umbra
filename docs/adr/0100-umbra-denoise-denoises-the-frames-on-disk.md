@@ -141,6 +141,10 @@ What the later issues decide:
   Ctrl-\ (SIGQUIT) ends umbra at once, and a frame's file is replaced only
   once its result is whole, so every file stays whole.
 
+  On a farm, a denoise task that exits with 75 goes back into the queue, unless
+  someone stopped it
+  (docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md).
+
 ## Consequences
 
 - A frame can be denoised again, and with another denoiser, without rendering

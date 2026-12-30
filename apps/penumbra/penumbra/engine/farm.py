@@ -1465,8 +1465,6 @@ class Farm:
             return models.TaskState.COMPLETED, 0, task.attempts, "completed"
         if task.stop:
             return models.TaskState.STOPPED, 0, task.attempts, "stopped"
-        if kind == models.JobKind.DENOISE and status == exit_status.SUSPENDED:
-            return models.TaskState.STOPPED, 0, task.attempts, "stopped"
         if status == exit_status.SUSPENDED:
             return (
                 models.TaskState.QUEUED,
