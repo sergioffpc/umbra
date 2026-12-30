@@ -48,6 +48,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/byte_range.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -78,6 +79,9 @@ struct PrimEstimate {
   // The places in which the scene shows it: the instances of a prototype or
   // of a light. It is 0 for the other kinds.
   contract::prim::InstanceCount instances;
+  // The triangles of a prototype, as the change set holds them, after
+  // dicing. None for the other kinds.
+  std::optional<contract::metric::TriangleCount> triangles;
 };
 
 // What a frame would take in a device's memory (see the top of this file).
@@ -99,7 +103,8 @@ struct MemoryEstimate {
 };
 
 // Lists the prims that `changes` adds, as MemoryEstimate::prims holds them,
-// with their paths, their users and their instances, and no bytes. A device
+// with their paths, their users, their instances and the triangles of each
+// prototype, and no bytes. A device
 // fills in their bytes. `changes` is a frame's whole change set, as a device
 // that holds nothing would commit it: it adds every prim. Fails with
 // kInvalidArgument when it updates or removes one, or when an id is not

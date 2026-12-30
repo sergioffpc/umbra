@@ -10,6 +10,7 @@ umbra_add_module(
   frame_render.cc
   frame_schedule.cc
   memory_estimate.cc
+  memory_tree.cc
   DEPENDS
   base::core
   base::diagnostic
