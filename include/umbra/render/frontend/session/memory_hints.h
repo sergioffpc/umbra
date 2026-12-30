@@ -9,12 +9,12 @@
 // (include/umbra/device/pipeline/memory_check.h) says where in the scene the
 // memory lies. It does not say what to change. A user who sees 12 GiB under
 // /World/Trees still has to guess whether the meshes are diced too finely, or
-// are simply large.
+// are large by their nature.
 //
 // The solution. Two rules read the figures of the check, as the run's hints
 // read the figures of a run (docs/adr/0025-a-run-ends-with-measured-hints.md).
 // Each gives a hint only when its figures point at one cause, and the hint
-// says what was measured, what explains it, and the remedy
+// says what the check measures, what explains it, and the remedy
 // (include/umbra/contract/metric/hints.h). Both read a frame that a device
 // may not fit: its maximum is above the device's capacity. Of a frame that
 // fits, they say nothing.
@@ -50,6 +50,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/fraction.h"
@@ -58,6 +59,8 @@
 #include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/hints.h"
+#include "umbra/device/pipeline/memory_check.h"
+#include "umbra/render/frontend/session/frame_estimate.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -86,7 +89,7 @@ struct DicedMesh {
   contract::metric::TriangleCount triangles;
 };
 
-// Is the tag of the texels of a texture, its pixels.
+// The tag of a texture's texels, the pixels of its image.
 struct Texel {
   // Texels are counted in 32 bits.
   using Rep = std::uint32_t;
@@ -130,6 +133,18 @@ inline constexpr double kTexelsPerPixel = 4.0;
 // smaller texture saves the most. None when it finds none, or the frame fits.
 [[nodiscard]] std::optional<contract::metric::Hint> TextureSizeHint(
     const MemoryShortfall& frame, std::span<const TextureFigures> textures);
+
+// The hints of a check: those of each group of `groups` that may not fit,
+// read from the tree of its first device among `devices` in the frame that
+// decides its verdict. `frames` holds what the session found of each frame
+// checked, and `names` their names ("frame 1001"). The dicing rule reads the
+// meshes of that tree that the frame diced. A hint that two groups share
+// appears once. A device estimates no texels, so the texture rule has no
+// texture to read here.
+[[nodiscard]] std::vector<contract::metric::Hint> CheckHints(
+    std::span<const device::pipeline::DeviceGroup> groups,
+    std::span<const device::pipeline::CheckedDevice> devices,
+    std::span<const FrameEstimate> frames, std::span<const std::string> names);
 
 }  // namespace umbra::render::frontend::session
 

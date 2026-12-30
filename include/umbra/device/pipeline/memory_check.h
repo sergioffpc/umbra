@@ -15,11 +15,13 @@
 // The solution. Each device gets one of three verdicts, from its range and its
 // capacity:
 //
-//   range:            ├══════════════┤
-//                  minimum        maximum
-//   capacity here:  ▲                     it does not fit, by minimum −
-//   capacity capacity here:          ▲             it cannot tell capacity
-//   here:                    ▲   it fits
+//   range:              ├══════════════════┤
+//                     minimum            maximum
+//
+//   capacity:      ▲                            it does not fit, by
+//                                               minimum − capacity
+//   capacity:                ▲                  it cannot tell
+//   capacity:                          ▲        it fits
 //
 // - It fits when the maximum fits the capacity.
 // - It does not fit when even the minimum does not, by the bytes too many.
@@ -134,7 +136,7 @@ struct CheckedDevice {
 
 // The devices that share one verdict and one line (see the top of this file).
 struct DeviceGroup {
-  // The names of its devices, in the order they were checked.
+  // The names of its devices, in the order of the check.
   std::vector<std::string> devices;
   // Their kind.
   contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
@@ -161,6 +163,10 @@ struct DeviceGroup {
 // are written alike, and "1.2 – 1.5 GiB" otherwise. The unit is written once
 // when both ends share it.
 [[nodiscard]] std::string RangeText(const contract::metric::ByteRange& range);
+
+// The names of `devices`, joined by commas, as a group's line gives them:
+// "gpu0, gpu1".
+[[nodiscard]] std::string DeviceNames(std::span<const std::string> devices);
 
 // The text of `groups` (see the top of this file): each group's line, and
 // under the line of a group that does not fit, cannot tell or knows no

@@ -217,12 +217,17 @@ TEST(MemoryCheckTest, MergedFramesKeepEachNodesLargestRange) {
 // A row under a parent shows what tells it apart: the rest of a path under
 // the parent's, "the rest" for the nodes folded into one, and "…/" and the
 // last name of a long path elsewhere, as Hydra names a native instance's
-// prototype.
+// prototype. A long path at the top, as a texture's file, shows its last name
+// too.
 TEST(MemoryCheckTest, RowsShowTheirNameUnderTheirParent) {
   const std::string prototype =
       "/UsdNiPropagatedPrototypes/Primvars3682c1fa04a28a06/__Prototype_213/"
       "UsdNiPrototype/GEO/Plates";
-  std::vector<PrimEstimate> prims = {Mesh(0, prototype, GiB(8, 8))};
+  const std::string texture =
+      "/scenes/shot010/textures/surfacing/bricks/bricks_diffuse_16k.tx";
+  PrimEstimate bricks = Mesh(7, texture, GiB(1, 1));
+  bricks.prim = contract::prim::TextureId{0};
+  std::vector<PrimEstimate> prims = {Mesh(0, prototype, GiB(8, 8)), bricks};
   for (std::uint32_t small = 1; small <= 6; ++small) {
     prims.push_back(Mesh(small, std::format("/World/Props/Cup_{}", small),
                          {.minimum = Bytes(1), .maximum = Bytes(1)}));
@@ -243,6 +248,8 @@ TEST(MemoryCheckTest, RowsShowTheirNameUnderTheirParent) {
   EXPECT_TRUE(text.contains("└── …/Plates")) << text;
   EXPECT_TRUE(text.contains("└── the rest")) << text;
   EXPECT_FALSE(text.contains(prototype)) << text;
+  EXPECT_TRUE(text.contains("  …/bricks_diffuse_16k.tx")) << text;
+  EXPECT_FALSE(text.contains(texture)) << text;
 }
 
 // A range is one number when it is exact, or when its ends are written alike,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a session gives of a frame that it estimates, and renders not
+// What a session gives of a frame that it estimates without rendering it
 // (include/umbra/render/frontend/session/session.h, Session::EstimateFrame).
 // `umbra check` reads it
 // (docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md).
@@ -54,7 +54,7 @@ struct FrameEstimate {
   // The paths of the prototypes that the sync diced, as the estimate names
   // them.
   std::vector<std::string> diced;
-  // The dicing rate that they were diced at.
+  // The dicing rate of the sync, which diced them.
   subdivision::Pixels<double> dicing_rate{1.0};
 };
 

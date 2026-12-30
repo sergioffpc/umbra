@@ -213,19 +213,10 @@ std::string PaddedRight(std::string text, std::size_t columns) {
   return text;
 }
 
-// The names of `devices`, joined by commas.
-std::string NamesOf(std::span<const std::string> devices) {
-  std::string names;
-  for (const std::string& device : devices) {
-    names += names.empty() ? device : ", " + device;
-  }
-  return names;
-}
-
 // The line of `group` (see the top of memory_check.h). `when` is " in
 // <frame>" for a check of several frames, and empty otherwise.
 std::string LineOf(const DeviceGroup& group, std::string_view when) {
-  const std::string names = NamesOf(group.devices);
+  const std::string names = DeviceNames(group.devices);
   const Judgment& judgment = group.judgment;
   const std::string bytes = RangeText(judgment.bytes);
   if (!group.capacity.has_value() || judgment.verdict == Verdict::kNoCapacity) {
@@ -251,7 +242,7 @@ std::string LineOf(const DeviceGroup& group, std::string_view when) {
                      RangeText(group.tree.ByKind().at(kind)));
 }
 
-// The largest kinds of `bytes`, at most kLargestKinds, as "films 2 GiB,
+// The largest kinds of `bytes`, at most kNamedKinds, as "films 2 GiB,
 // paths 1 GiB". The kinds of no bytes are left out.
 std::string KindsText(const RangeByKind& bytes) {
   std::vector<std::size_t> kinds(kMemoryKinds);
@@ -291,7 +282,9 @@ std::string NoteOfRow(const MemoryNode& node,
     parts.push_back(std::format("{} triangles", *node.triangles));
   }
   if (node.kind == NodeKind::kRest) {
-    parts.push_back(std::format("{} nodes", node.folded));
+    parts.push_back(node.folded == NodeCount(1)
+                        ? std::string("1 node")
+                        : std::format("{} nodes", node.folded));
   } else if (frames.size() > 1 && node.frame.Position() < frames.size()) {
     parts.push_back(std::format("in {}", NameAt(frames, node.frame)));
   }
@@ -365,7 +358,8 @@ struct PendingRow {
 // name alone.
 constexpr std::size_t kLongestPath = 48;
 
-// The name of `node` in its row, under a parent named `parent`:
+// The name of `node` in its row, under a parent named `parent`, or at the
+// top when `parent` is empty:
 // - "the rest" for the rest of the parent;
 // - the rest of its path when the path lies under the parent's, "Facade"
 //   under "/World";
@@ -373,18 +367,15 @@ constexpr std::size_t kLongestPath = 48;
 // - the whole name otherwise.
 std::string RowName(const MemoryNode& node, std::string_view parent) {
   std::string name = NameOf(node);
-  if (parent.empty()) {
-    return name;
-  }
   if (node.kind == NodeKind::kRest) {
-    return "the rest";
+    return parent.empty() ? name : std::string("the rest");
   }
-  if (name.size() > parent.size() + 1 && name.starts_with(parent) &&
-      name.at(parent.size()) == '/') {
+  if (!parent.empty() && name.size() > parent.size() + 1 &&
+      name.starts_with(parent) && name.at(parent.size()) == '/') {
     return name.substr(parent.size() + 1);
   }
   const std::size_t last = name.rfind('/');
-  if (name.size() > kLongestPath && last != std::string::npos &&
+  if (ColumnsOf(name) > kLongestPath && last != std::string::npos &&
       last + 1 < name.size()) {
     return "…/" + name.substr(last + 1);
   }
@@ -545,6 +536,14 @@ std::string RangeText(const ByteRange& range) {
     minimum.resize(space);
   }
   return std::format("{} – {}", minimum, maximum);
+}
+
+std::string DeviceNames(std::span<const std::string> devices) {
+  std::string names;
+  for (const std::string& device : devices) {
+    names += names.empty() ? device : ", " + device;
+  }
+  return names;
 }
 
 std::string CheckText(std::span<const DeviceGroup> groups,

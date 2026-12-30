@@ -17,16 +17,26 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <set>
 #include <span>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/metric/hints.h"
+#include "umbra/contract/prim/prim_id.h"
+#include "umbra/device/pipeline/memory_check.h"
+#include "umbra/device/pipeline/memory_tree.h"
+#include "umbra/render/frontend/session/frame_estimate.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 
 namespace umbra::render::frontend::session {
@@ -144,6 +154,56 @@ bool IsOversized(const TextureFigures& texture, const MemoryShortfall& frame) {
              kTexelsPerPixel * std::max(texture.covered.Value(), 1.0);
 }
 
+// The diced meshes of `tree`, of a frame whose diced paths are `diced`.
+std::vector<DicedMesh> DicedMeshesOf(const device::pipeline::MemoryTree& tree,
+                                     const std::set<std::string>& diced) {
+  std::vector<DicedMesh> meshes;
+  for (const device::pipeline::MemoryNode& node : tree.nodes) {
+    if (node.prim.has_value() &&
+        std::holds_alternative<contract::prim::PrototypeId>(*node.prim) &&
+        diced.contains(node.path)) {
+      meshes.push_back({
+          .path = node.path,
+          .bytes = node.bytes.total(),
+          .triangles =
+              node.triangles.value_or(contract::metric::TriangleCount()),
+      });
+    }
+  }
+  return meshes;
+}
+
+// The dicing hint of `group`, from the trees of `devices` and the facts of
+// `frames`, named `names`. None for a group whose frame fits, or that the
+// devices do not hold.
+std::optional<Hint> GroupHint(
+    const device::pipeline::DeviceGroup& group,
+    std::span<const device::pipeline::CheckedDevice> devices,
+    std::span<const FrameEstimate> frames, std::span<const std::string> names) {
+  const std::size_t frame = group.frame.Position();
+  if (!group.capacity.has_value() ||
+      group.judgment.bytes.maximum <= *group.capacity ||
+      group.devices.empty() || frame >= frames.size() ||
+      frame >= names.size()) {
+    return std::nullopt;
+  }
+  const auto device = std::ranges::find(devices, group.devices.front(),
+                                        &device::pipeline::CheckedDevice::name);
+  if (device == devices.end() || frame >= device->frames.size()) {
+    return std::nullopt;
+  }
+  const FrameEstimate& facts = frames.subspan(frame).front();
+  const std::set<std::string> diced(facts.diced.begin(), facts.diced.end());
+  const MemoryShortfall shortfall{
+      .devices = device::pipeline::DeviceNames(group.devices),
+      .bytes = group.judgment.bytes,
+      .capacity = *group.capacity,
+      .label = names.subspan(frame).front(),
+  };
+  return DicingHint(shortfall, DicedMeshesOf(device->frames.at(frame), diced),
+                    facts.dicing_rate);
+}
+
 }  // namespace
 
 std::optional<Hint> DicingHint(const MemoryShortfall& frame,
@@ -194,6 +254,22 @@ std::optional<Hint> TextureSizeHint(const MemoryShortfall& frame,
   }
   return TextureHintOf(frame, *best, PowerOfTwoAbove(best->covered),
                        best_saving);
+}
+
+std::vector<Hint> CheckHints(
+    std::span<const device::pipeline::DeviceGroup> groups,
+    std::span<const device::pipeline::CheckedDevice> devices,
+    std::span<const FrameEstimate> frames, std::span<const std::string> names) {
+  std::vector<Hint> hints;
+  for (const device::pipeline::DeviceGroup& group : groups) {
+    auto hint = GroupHint(group, devices, frames, names);
+    if (hint.has_value() && std::ranges::none_of(hints, [&](const Hint& other) {
+          return contract::metric::IsSameFinding(*hint, other);
+        })) {
+      hints.push_back(*std::move(hint));
+    }
+  }
+  return hints;
 }
 
 }  // namespace umbra::render::frontend::session
