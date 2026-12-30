@@ -68,21 +68,21 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/pass/zone_feed.h"
-#include "umbra/contract/pass/zone_size.h"
-#include "umbra/contract/product/film_schedule.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/pass/zone_feed.h"
+#include "umbra/shared/pass/zone_size.h"
+#include "umbra/shared/product/film_schedule.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -93,7 +93,7 @@ void FrameFeeds::Prepare(base::quantity::FrameIndex frame) {
   next_frame_ = frame;
   next_.clear();
   next_film_feeds_.clear();
-  next_board_ = std::make_shared<contract::pass::FeedBoard>();
+  next_board_ = std::make_shared<shared::pass::FeedBoard>();
 }
 
 void FrameFeeds::Begin(base::quantity::FrameIndex frame,
@@ -112,12 +112,12 @@ void FrameFeeds::Begin(base::quantity::FrameIndex frame,
   });
   feeds_.clear();
   film_feeds_.clear();
-  board_ = std::make_shared<contract::pass::FeedBoard>();
+  board_ = std::make_shared<shared::pass::FeedBoard>();
   if (frame == next_frame_) {
     feeds_ = std::move(next_);
     film_feeds_ = std::move(next_film_feeds_);
-    board_ = std::exchange(next_board_,
-                           std::make_shared<contract::pass::FeedBoard>());
+    board_ =
+        std::exchange(next_board_, std::make_shared<shared::pass::FeedBoard>());
   }
   next_.clear();
   next_film_feeds_.clear();
@@ -246,7 +246,7 @@ void FrameFeeds::Field(protocol::FieldMessage field) {
   GuidanceOf(field.frame).Field(std::move(field));
 }
 
-contract::pass::FrameGuidance* UMBRA_NULLABLE FrameFeeds::Guidance() {
+shared::pass::FrameGuidance* UMBRA_NULLABLE FrameFeeds::Guidance() {
   const std::scoped_lock lock(mutex_);
   return &GuidanceOf(next_frame_);
 }
@@ -277,7 +277,7 @@ void FrameFeeds::Leave() {
 }
 
 void FrameFeeds::Lost(base::quantity::ProductIndex index,
-                      const contract::film::LostPasses& lost) {
+                      const shared::film::LostPasses& lost) {
   protocol::PassesLost message{
       .product = {},
       .passes = lost.passes,
@@ -289,7 +289,7 @@ void FrameFeeds::Lost(base::quantity::ProductIndex index,
   }
   UMBRA_LOG_DEBUG(kCluster, "lost: frame {}, product {}, {} image tile passes",
                   message.product.frame, message.product.product,
-                  contract::film::ImageTilePasses(lost.passes));
+                  shared::film::ImageTilePasses(lost.passes));
   // A device's thread calls this as its render fails. The outbox's thread
   // sends the message, so the device waits on no send.
   outbox_->Post(
@@ -396,15 +396,15 @@ void FrameFeeds::AskIfDue() {
   });
 }
 
-contract::pass::PassFeed* UMBRA_NULLABLE
+shared::pass::PassFeed* UMBRA_NULLABLE
 FrameFeeds::FeedOf(base::quantity::ProductIndex index) {
   const std::scoped_lock lock(mutex_);
   GrowNext(index);
   return next_.at(index.Position()).get();
 }
 
-contract::product::FilmSchedule& FrameFeeds::Rendering(
-    base::quantity::ProductIndex index, contract::pass::PartialFilms& films) {
+shared::product::FilmSchedule& FrameFeeds::Rendering(
+    base::quantity::ProductIndex index, shared::pass::PartialFilms& films) {
   // The frame syncing calls this as it prepares the product. The schedule
   // belongs to the next frame until Begin.
   const std::scoped_lock lock(mutex_);
@@ -468,7 +468,7 @@ void FrameFeeds::GrowNext(base::quantity::ProductIndex index) {
 
 std::unique_ptr<NodeFeed> FrameFeeds::NewFeed(
     base::quantity::ProductIndex index,
-    const std::shared_ptr<contract::pass::FeedBoard>& board) {
+    const std::shared_ptr<shared::pass::FeedBoard>& board) {
   auto feed = std::make_unique<NodeFeed>(*this, index, board);
   if (stopped_ == Stopped::kYes) {
     feed->zones().Stop();
@@ -523,7 +523,7 @@ std::optional<FrameFeeds::Granted> FrameFeeds::AwaitGranted() {
     return std::nullopt;
   }
   PartialFilmFeed& feed = film_feeds_.at(index->Position());
-  contract::pass::PartialFilms* const UMBRA_NULLABLE partial = feed.films;
+  shared::pass::PartialFilms* const UMBRA_NULLABLE partial = feed.films;
   UMBRA_ASSERT(partial != nullptr,
                "a film is granted only while due, and Finished lets its "
                "partial films go while one is due only once the feeds "
@@ -572,13 +572,12 @@ void FrameFeeds::SendTaken(const Granted& granted) {
 
 void FrameFeeds::SendMerged(const Granted& granted) {
   const protocol::ProductFrame product = granted.product;
-  const auto send = [&](const contract::film::FilmBuffers& film,
-                        const contract::film::ZonePasses& passes,
-                        const contract::film::FilmImageTiles& tiles) {
-    UMBRA_LOG_DEBUG(kCluster,
-                    "film: frame {}, product {}, {} image tile passes",
-                    product.frame, product.product,
-                    contract::film::ImageTilePasses(passes));
+  const auto send = [&](const shared::film::FilmBuffers& film,
+                        const shared::film::ZonePasses& passes,
+                        const shared::film::FilmImageTiles& tiles) {
+    UMBRA_LOG_DEBUG(
+        kCluster, "film: frame {}, product {}, {} image tile passes",
+        product.frame, product.product, shared::film::ImageTilePasses(passes));
     if (auto sent = outbox_->SendFilm(protocol::FilmSender(
             product, passes, tiles, film.counts, film.vars));
         !sent.has_value()) {
@@ -610,12 +609,12 @@ namespace {
 // see HandedOverWaiting. Then it marks where the wait began, on the clock
 // of the films' sends. The part of the wait that a film spent going out
 // counts as the film wait (src/network/service/film_waits.h).
-class Waiting final : public contract::pass::FeedIdle {
+class Waiting final : public shared::pass::FeedIdle {
  public:
   // The wait of a device of the `index`th product.
   Waiting(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS,
           base::quantity::ProductIndex index,
-          contract::pass::FeedIdle& idle UMBRA_LIFETIME_CAPTURE_BY_THIS)
+          shared::pass::FeedIdle& idle UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : owner_(&owner), index_(index), idle_(&idle) {}
   void BeforeWait() override {
     owner_->Waiting(index_);
@@ -636,20 +635,19 @@ class Waiting final : public contract::pass::FeedIdle {
  private:
   FrameFeeds* owner_;
   base::quantity::ProductIndex index_;
-  contract::pass::FeedIdle* idle_;
+  shared::pass::FeedIdle* idle_;
   // Where the wait began, if it began.
   std::optional<FilmWaits::Mark> start_;
 };
 
 }  // namespace
 
-contract::pass::TakenZone NodeFeed::TakeZone(
-    contract::product::Zone image, const contract::pass::ZoneLimit& limit,
-    contract::pass::FeedIdle& idle) {
+shared::pass::TakenZone NodeFeed::TakeZone(shared::product::Zone image,
+                                           const shared::pass::ZoneLimit& limit,
+                                           shared::pass::FeedIdle& idle) {
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle);
-  const contract::pass::TakenZone taken =
-      zones_.TakeZone(image, limit, waiting);
+  const shared::pass::TakenZone taken = zones_.TakeZone(image, limit, waiting);
   waiting.Done();
   owner_->AskIfDue();
   return taken;
@@ -657,7 +655,7 @@ contract::pass::TakenZone NodeFeed::TakeZone(
 
 bool NodeFeed::IsStopping() const { return zones_.IsStopping(); }
 
-void NodeFeed::Rendered(const contract::pass::TakenZone& taken) {
+void NodeFeed::Rendered(const shared::pass::TakenZone& taken) {
   finished_.fetch_add(taken.ImageTilePasses().Value(),
                       std::memory_order_relaxed);
 }
@@ -671,16 +669,16 @@ base::quantity::ImageTilePassTotal NodeFeed::WorkAtHand() const {
   return zones_.WorkAtHand();
 }
 
-contract::pass::TakenZone NodeFeed::TryTakeZone(
-    const contract::pass::ZoneLimit& limit) {
-  const contract::pass::TakenZone taken = zones_.TryTakeZone(limit);
+shared::pass::TakenZone NodeFeed::TryTakeZone(
+    const shared::pass::ZoneLimit& limit) {
+  const shared::pass::TakenZone taken = zones_.TryTakeZone(limit);
   owner_->AskIfDue();
   return taken;
 }
 
 void NodeFeed::AfterBatch() { owner_->AfterBatch(index_); }
 
-void NodeFeed::Lost(const contract::film::LostPasses& lost) {
+void NodeFeed::Lost(const shared::film::LostPasses& lost) {
   owner_->Lost(index_, lost);
 }
 

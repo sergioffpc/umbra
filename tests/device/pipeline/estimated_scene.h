@@ -42,12 +42,12 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -66,11 +66,11 @@ class EstimatedScene {
     MakeLights();
     MakeMaterials();
     changes_.ids = {
-        .prototypes = contract::prim::IdCount<contract::prim::PrototypeId>(2),
-        .lights = contract::prim::IdCount<contract::prim::LightId>(2),
-        .materials = contract::prim::IdCount<contract::prim::MaterialId>(2),
-        .cameras = contract::prim::IdCount<contract::prim::CameraId>(1),
-        .textures = contract::prim::IdCount<contract::prim::TextureId>(1),
+        .prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(2),
+        .lights = shared::prim::IdCount<shared::prim::LightId>(2),
+        .materials = shared::prim::IdCount<shared::prim::MaterialId>(2),
+        .cameras = shared::prim::IdCount<shared::prim::CameraId>(1),
+        .textures = shared::prim::IdCount<shared::prim::TextureId>(1),
     };
     changes_.prototypes.added = prototypes_;
     changes_.lights.added = lights_;
@@ -85,21 +85,21 @@ class EstimatedScene {
   ~EstimatedScene() = default;
 
   // The change set that adds the whole scene to a device that holds nothing.
-  [[nodiscard]] const contract::prim::ChangeSet& changes() const {
+  [[nodiscard]] const shared::prim::ChangeSet& changes() const {
     return changes_;
   }
 
   // The change set that changes nothing, once the scene is committed. Its
   // commit counts again what a device holds.
-  [[nodiscard]] contract::prim::ChangeSet unchanged() const {
-    contract::prim::ChangeSet unchanged;
+  [[nodiscard]] shared::prim::ChangeSet unchanged() const {
+    shared::prim::ChangeSet unchanged;
     unchanged.ids = changes_.ids;
     return unchanged;
   }
 
   // The product rendered: the depth of 32 × 32 pixels, through camera 0, with
   // 2 samples per pixel.
-  [[nodiscard]] const contract::product::FrameParameters& frame() const {
+  [[nodiscard]] const shared::product::FrameParameters& frame() const {
     return frame_;
   }
 
@@ -131,8 +131,8 @@ class EstimatedScene {
       ground_normals_.at((point * 3) + 2) = 1.0F;
     }
     ground_samples_.at(0) = ground_points_;
-    contract::prim::Prototype& ground = prototypes_.at(0);
-    ground.id = contract::prim::PrototypeId{0};
+    shared::prim::Prototype& ground = prototypes_.at(0);
+    ground.id = shared::prim::PrototypeId{0};
     ground.path = "/World/Ground";
     ground.points = ground_samples_;
     ground.triangles = ground_triangles_;
@@ -140,8 +140,8 @@ class EstimatedScene {
     ground.face_vertex_counts = ground_counts_;
     ground.normals = {
         .name = "normals",
-        .rate = contract::prim::PrimvarRate::kPerVertex,
-        .components = contract::prim::ComponentCount(3),
+        .rate = shared::prim::PrimvarRate::kPerVertex,
+        .components = shared::prim::ComponentCount(3),
         .floats = ground_normals_,
         .integers = {},
         .indices = {},
@@ -151,8 +151,8 @@ class EstimatedScene {
   }
 
   void MakeRock() {
-    contract::prim::Prototype& rock = prototypes_.at(1);
-    rock.id = contract::prim::PrototypeId{1};
+    shared::prim::Prototype& rock = prototypes_.at(1);
+    rock.id = shared::prim::PrototypeId{1};
     rock.path = "/World/Rock";
     rock.points = rock_samples_;
     rock.triangles = rock_triangles_;
@@ -163,19 +163,19 @@ class EstimatedScene {
   }
 
   void MakeLights() {
-    contract::prim::Light& lamp = lights_.at(0);
-    lamp.id = contract::prim::LightId{0};
+    shared::prim::Light& lamp = lights_.at(0);
+    lamp.id = shared::prim::LightId{0};
     lamp.path = "/World/Lamp";
-    lamp.shape = contract::prim::Light::Sphere{
+    lamp.shape = shared::prim::Light::Sphere{
         .radius = base::quantity::Meters<double>(0.1),
-        .kind = contract::prim::SphereKind::kSurface};
+        .kind = shared::prim::SphereKind::kSurface};
     lamp.instances = lamp_instances_;
-    contract::prim::Light& sky = lights_.at(1);
-    sky.id = contract::prim::LightId{1};
+    shared::prim::Light& sky = lights_.at(1);
+    sky.id = shared::prim::LightId{1};
     sky.path = "/World/Sky";
-    sky.shape = contract::prim::Light::Dome{
-        .texture = contract::prim::TextureId{0},
-        .format = contract::prim::DomeTextureFormat::kAutomatic,
+    sky.shape = shared::prim::Light::Dome{
+        .texture = shared::prim::TextureId{0},
+        .format = shared::prim::DomeTextureFormat::kAutomatic,
         .orientation = {},
         .portals = {},
     };
@@ -185,96 +185,92 @@ class EstimatedScene {
   void MakeMaterials() {
     for (std::size_t material = 0; material < materials_.size(); ++material) {
       materials_.at(material) = {
-          .id =
-              contract::prim::MaterialId{static_cast<std::uint32_t>(material)},
+          .id = shared::prim::MaterialId{static_cast<std::uint32_t>(material)},
           .path = material == 0 ? "/World/Looks/Ground" : "/World/Looks/Rock",
           .nodes = std::span(nodes_).subspan(material, 1),
-          .surface = {.node = contract::prim::NodeIndex(0), .name = "surface"},
+          .surface = {.node = shared::prim::NodeIndex(0), .name = "surface"},
       };
     }
   }
 
-  std::vector<contract::prim::Float3> ground_points_;
-  std::array<std::span<const contract::prim::Float3>, 1> ground_samples_;
-  std::vector<contract::prim::Triangle> ground_triangles_;
+  std::vector<shared::prim::Float3> ground_points_;
+  std::array<std::span<const shared::prim::Float3>, 1> ground_samples_;
+  std::vector<shared::prim::Triangle> ground_triangles_;
   std::vector<std::uint32_t> ground_faces_;
   std::vector<std::uint32_t> ground_counts_;
   std::vector<float> ground_normals_;
-  std::array<contract::prim::MaterialId, 1> ground_materials_ = {
-      contract::prim::MaterialId{0}};
+  std::array<shared::prim::MaterialId, 1> ground_materials_ = {
+      shared::prim::MaterialId{0}};
   std::array<base::math::Transformd<base::math::Object, base::math::World>, 1>
       ground_to_world_ = {Moved<base::math::Object>(0.0)};
-  std::array<contract::prim::Instance, 1> ground_instances_ = {
-      contract::prim::Instance{.to_world = ground_to_world_, .primvars = {}}};
+  std::array<shared::prim::Instance, 1> ground_instances_ = {
+      shared::prim::Instance{.to_world = ground_to_world_, .primvars = {}}};
 
-  std::array<contract::prim::Float3, 3> rock_points_ = {
-      contract::prim::Float3{.value = {0.0F, 0.0F, 0.1F}, .padding = 0.0F},
-      contract::prim::Float3{.value = {0.1F, 0.0F, 0.1F}, .padding = 0.0F},
-      contract::prim::Float3{.value = {0.0F, 0.1F, 0.1F}, .padding = 0.0F},
+  std::array<shared::prim::Float3, 3> rock_points_ = {
+      shared::prim::Float3{.value = {0.0F, 0.0F, 0.1F}, .padding = 0.0F},
+      shared::prim::Float3{.value = {0.1F, 0.0F, 0.1F}, .padding = 0.0F},
+      shared::prim::Float3{.value = {0.0F, 0.1F, 0.1F}, .padding = 0.0F},
   };
-  std::array<std::span<const contract::prim::Float3>, 1> rock_samples_ = {
+  std::array<std::span<const shared::prim::Float3>, 1> rock_samples_ = {
       rock_points_};
-  std::array<contract::prim::Triangle, 1> rock_triangles_ = {
-      contract::prim::Triangle{0, 1, 2}};
+  std::array<shared::prim::Triangle, 1> rock_triangles_ = {
+      shared::prim::Triangle{0, 1, 2}};
   std::array<std::uint32_t, 1> rock_faces_{};
   std::array<std::uint32_t, 1> rock_counts_ = {3};
-  std::array<contract::prim::MaterialId, 1> rock_materials_ = {
-      contract::prim::MaterialId{1}};
+  std::array<shared::prim::MaterialId, 1> rock_materials_ = {
+      shared::prim::MaterialId{1}};
   // Two still places, and one that moves over the shutter.
   std::array<base::math::Transformd<base::math::Object, base::math::World>, 4>
       rock_to_world_ = {
           Moved<base::math::Object>(1.0), Moved<base::math::Object>(2.0),
           Moved<base::math::Object>(3.0), Moved<base::math::Object>(3.5)};
-  std::array<contract::prim::Instance, 3> rock_instances_ = {
-      contract::prim::Instance{
+  std::array<shared::prim::Instance, 3> rock_instances_ = {
+      shared::prim::Instance{
           .to_world = std::span(rock_to_world_).subspan(0, 1), .primvars = {}},
-      contract::prim::Instance{
+      shared::prim::Instance{
           .to_world = std::span(rock_to_world_).subspan(1, 1), .primvars = {}},
-      contract::prim::Instance{
+      shared::prim::Instance{
           .to_world = std::span(rock_to_world_).subspan(2, 2), .primvars = {}},
   };
-  std::array<contract::prim::Prototype, 2> prototypes_{};
+  std::array<shared::prim::Prototype, 2> prototypes_{};
 
   std::array<base::math::Transformd<base::math::Light, base::math::World>, 1>
       lamp_to_world_ = {Moved<base::math::Light>(0.5)};
-  std::array<contract::prim::LightInstance, 1> lamp_instances_ = {
-      contract::prim::LightInstance{.to_world = lamp_to_world_,
-                                    .primvars = {}}};
+  std::array<shared::prim::LightInstance, 1> lamp_instances_ = {
+      shared::prim::LightInstance{.to_world = lamp_to_world_, .primvars = {}}};
   std::array<base::math::Transformd<base::math::Light, base::math::World>, 1>
       sky_to_world_ = {Moved<base::math::Light>(0.0)};
-  std::array<contract::prim::LightInstance, 1> sky_instances_ = {
-      contract::prim::LightInstance{.to_world = sky_to_world_, .primvars = {}}};
-  std::array<contract::prim::Light, 2> lights_{};
+  std::array<shared::prim::LightInstance, 1> sky_instances_ = {
+      shared::prim::LightInstance{.to_world = sky_to_world_, .primvars = {}}};
+  std::array<shared::prim::Light, 2> lights_{};
 
   // Each material's one node reads the texture, and has a roughness.
-  std::array<contract::prim::Parameter, 2> parameters_ = {
-      contract::prim::Parameter{.name = "base_color_texture",
-                                .value = contract::prim::TextureId{0}},
-      contract::prim::Parameter{.name = "specular_roughness", .value = 0.5F},
+  std::array<shared::prim::Parameter, 2> parameters_ = {
+      shared::prim::Parameter{.name = "base_color_texture",
+                              .value = shared::prim::TextureId{0}},
+      shared::prim::Parameter{.name = "specular_roughness", .value = 0.5F},
   };
-  std::array<contract::prim::MaterialNode, 2> nodes_ = {
-      contract::prim::MaterialNode{
-          .name = "ground_surface",
-          .kind = contract::prim::ShaderKind::kMaterialX,
-          .shader = "ND_standard_surface_surfaceshader",
-          .parameters = parameters_,
-          .connections = {}},
-      contract::prim::MaterialNode{
-          .name = "rock_surface",
-          .kind = contract::prim::ShaderKind::kMaterialX,
-          .shader = "ND_standard_surface_surfaceshader",
-          .parameters = parameters_,
-          .connections = {}},
+  std::array<shared::prim::MaterialNode, 2> nodes_ = {
+      shared::prim::MaterialNode{.name = "ground_surface",
+                                 .kind = shared::prim::ShaderKind::kMaterialX,
+                                 .shader = "ND_standard_surface_surfaceshader",
+                                 .parameters = parameters_,
+                                 .connections = {}},
+      shared::prim::MaterialNode{.name = "rock_surface",
+                                 .kind = shared::prim::ShaderKind::kMaterialX,
+                                 .shader = "ND_standard_surface_surfaceshader",
+                                 .parameters = parameters_,
+                                 .connections = {}},
   };
-  std::array<contract::prim::MaterialNetwork, 2> materials_{};
+  std::array<shared::prim::MaterialNetwork, 2> materials_{};
 
   std::array<base::math::Transformd<base::math::Camera, base::math::World>, 1>
       camera_to_world_ = {base::math::Transformd<
           base::math::Camera, base::math::World>::Translation(0.0, 0.0, 3.0)};
-  std::array<contract::prim::Camera, 1> cameras_ = {contract::prim::Camera{
-      .id = contract::prim::CameraId{0},
+  std::array<shared::prim::Camera, 1> cameras_ = {shared::prim::Camera{
+      .id = shared::prim::CameraId{0},
       .path = "/World/Camera",
-      .projection = contract::prim::Projection::kPerspective,
+      .projection = shared::prim::Projection::kPerspective,
       .camera_to_world = camera_to_world_,
       .focal_length = base::quantity::Meters<double>(0.035),
       .aperture = {base::quantity::Meters<double>(0.036),
@@ -287,22 +283,22 @@ class EstimatedScene {
       .exposure_scale = 1.0F,
   }};
 
-  std::array<contract::prim::Texture, 1> textures_ = {contract::prim::Texture{
-      .id = contract::prim::TextureId{0},
+  std::array<shared::prim::Texture, 1> textures_ = {shared::prim::Texture{
+      .id = shared::prim::TextureId{0},
       .file = "/tex/noise.exr",
       .color_space = "Raw",
   }};
 
-  contract::prim::ChangeSet changes_;
+  shared::prim::ChangeSet changes_;
 
   std::vector<float> depth_ = std::vector<float>(std::size_t{32} * 32);
-  std::array<contract::product::FilmVar, 1> vars_ = {
-      contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
-                                 .pixels = depth_,
-                                 .channels = base::quantity::ChannelCount(1)}};
-  contract::product::FrameParameters frame_{
+  std::array<shared::product::FilmVar, 1> vars_ = {
+      shared::product::FilmVar{.source = shared::product::VarSource::kDepth,
+                               .pixels = depth_,
+                               .channels = base::quantity::ChannelCount(1)}};
+  shared::product::FrameParameters frame_{
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = {.resolution = {32, 32},
                 .window = {.first = {0, 0}, .end = {32, 32}}},
       .samples_per_pixel = base::quantity::SampleCount(2),
@@ -313,7 +309,7 @@ class EstimatedScene {
 // Checks that each kind of `held` lies within the same kind's range of
 // `estimate`. Where the range is one number, the kind holds that number.
 void ExpectHeldWithin(const MemoryEstimate& estimate,
-                      const contract::metric::HeldByKind& held);
+                      const shared::metric::HeldByKind& held);
 
 }  // namespace umbra::device::pipeline::testing
 

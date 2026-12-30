@@ -44,25 +44,25 @@
 #include "umbra/base/bridge/optix/host.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 namespace umbra::device::gpu {
 namespace {
 
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::BytesOf;
-using ::umbra::contract::metric::ByteRange;
-using ::umbra::contract::metric::RangeByKind;
-using enum ::umbra::contract::metric::MemoryKind;
+using ::umbra::shared::metric::ByteRange;
+using ::umbra::shared::metric::RangeByKind;
+using enum ::umbra::shared::metric::MemoryKind;
 
 // The count of prims that `changes` adds: the entries of an estimate.
-std::size_t PrimsAdded(const contract::prim::ChangeSet& changes) {
+std::size_t PrimsAdded(const shared::prim::ChangeSet& changes) {
   return changes.prototypes.added.size() + changes.lights.added.size() +
          changes.materials.added.size() + changes.cameras.added.size() +
          changes.textures.added.size();
@@ -70,12 +70,12 @@ std::size_t PrimsAdded(const contract::prim::ChangeSet& changes) {
 
 // The records of the IAS: one per instance of each prototype with
 // triangles, and of each light with a shape.
-std::uint32_t IasRecords(const contract::prim::ChangeSet& changes) {
+std::uint32_t IasRecords(const shared::prim::ChangeSet& changes) {
   std::size_t records = 0;
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     records += prototype.triangles.empty() ? 0 : prototype.instances.size();
   }
-  for (const contract::prim::Light& light : changes.lights.added) {
+  for (const shared::prim::Light& light : changes.lights.added) {
     records += render::backend::light::ShapeOf(light.shape).has_value()
                    ? light.instances.size()
                    : 0;
@@ -86,10 +86,10 @@ std::uint32_t IasRecords(const contract::prim::ChangeSet& changes) {
 // The bytes of the emitters of every light of `changes`, joined, as
 // UploadEmitters uploads them, and of the emitter of each of the IAS's
 // `records`.
-ByteRange EmitterRange(const contract::prim::ChangeSet& changes,
+ByteRange EmitterRange(const shared::prim::ChangeSet& changes,
                        std::uint32_t records) {
   render::backend::light::EmitterArrays joined;
-  for (const contract::prim::Light& light : changes.lights.added) {
+  for (const shared::prim::Light& light : changes.lights.added) {
     render::backend::light::AddEmitters(light, joined);
   }
   const Bytes known =
@@ -106,10 +106,10 @@ ByteRange EmitterRange(const contract::prim::ChangeSet& changes,
 // The bytes of no prim (see the top of this file), with the IAS's size from
 // OptiX on `context`.
 backend::Result<RangeByKind> UnownedRange(
-    const contract::prim::ChangeSet& changes,
-    std::span<const contract::product::FrameParameters> products,
+    const shared::prim::ChangeSet& changes,
+    std::span<const shared::product::FrameParameters> products,
     OptixDeviceContext context) {
-  const contract::prim::IdCounts& ids = changes.ids;
+  const shared::prim::IdCounts& ids = changes.ids;
   RangeByKind kinds =
       RangeByKind::Exactly(backend::Renderer::HeldFor(products));
   kinds.at(kIndices) = ByteRange::Exactly(
@@ -164,16 +164,16 @@ backend::Result<std::size_t> FillEach(std::span<const View> views,
 // Writes into `prims` the bytes of each prim that `changes` adds, in
 // ListPrims' order: the prototypes, the lights, the materials, the cameras
 // and the textures. OptiX sizes the structures on `context`.
-backend::Result<void> FillPrims(const contract::prim::ChangeSet& changes,
+backend::Result<void> FillPrims(const shared::prim::ChangeSet& changes,
                                 OptixDeviceContext context,
                                 std::span<RangeByKind> prims) {
-  const auto prototype = [context](const contract::prim::Prototype& added) {
+  const auto prototype = [context](const shared::prim::Prototype& added) {
     return backend::EstimatePrototype(added, context);
   };
-  const auto light = [context](const contract::prim::Light& added) {
+  const auto light = [context](const shared::prim::Light& added) {
     return backend::EstimateLight(added, context);
   };
-  const auto camera = [](const contract::prim::Camera& added) {
+  const auto camera = [](const shared::prim::Camera& added) {
     return backend::Result<RangeByKind>(backend::EstimateCamera(added));
   };
   // A material and a texture hold nothing of their own.
@@ -199,8 +199,8 @@ backend::Result<void> FillPrims(const contract::prim::ChangeSet& changes,
 }  // namespace
 
 backend::Result<void> ModuleDevice::EstimateMemory(
-    const contract::prim::ChangeSet& changes,
-    std::span<const contract::product::FrameParameters> products,
+    const shared::prim::ChangeSet& changes,
+    std::span<const shared::product::FrameParameters> products,
     std::span<RangeByKind> prims, RangeByKind& unowned) {
   if (prims.size() != PrimsAdded(changes)) {
     return std::unexpected(

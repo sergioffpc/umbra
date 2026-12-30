@@ -19,7 +19,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -42,12 +42,12 @@ inline std::unexpected<Error> Inconsistent(std::string message) {
 // Whether `numbers` is aligned: its first byte is at an address that is a
 // multiple of kBufferAlignment, 16 bytes. The address 32 is aligned, and 36 is
 // not. The ray-tracing libraries read an array in place only from such an
-// address (include/umbra/contract/prim/render_data.h). An empty array has no
+// address (include/umbra/shared/prim/render_data.h). An empty array has no
 // first byte, so it counts as aligned.
 template <typename T>
 bool IsAligned(std::span<const T> numbers) {
   return numbers.empty() || std::bit_cast<std::uintptr_t>(numbers.data()) %
-                                    contract::prim::kBufferAlignment ==
+                                    shared::prim::kBufferAlignment ==
                                 0;
 }
 
@@ -59,7 +59,7 @@ Checked CheckAligned(std::span<const T> numbers, std::string_view owner,
   if (!IsAligned(numbers)) {
     return Inconsistent(std::format("{}: its {} are not aligned to {} bytes",
                                     owner, what,
-                                    contract::prim::kBufferAlignment));
+                                    shared::prim::kBufferAlignment));
   }
   return {};
 }

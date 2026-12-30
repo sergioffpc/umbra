@@ -24,8 +24,8 @@
 #include <utility>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::delegate {
 
@@ -42,7 +42,7 @@ void UnsupportedPrim::Sync(pxr::HdSceneDelegate* /*delegate*/,
                            pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                            pxr::HdDirtyBits* dirty_bits,
                            const pxr::TfToken& /*repr*/) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kUnsupported);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kUnsupported);
   *dirty_bits &= ~pxr::HdChangeTracker::AllSceneDirtyBits;
   synced_ = Synced::kSynced;
   CountSync(counter_, GetId());

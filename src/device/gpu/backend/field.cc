@@ -25,10 +25,10 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/render/backend/guiding/chosen_region.h"
 #include "umbra/render/backend/guiding/field_layout.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/metric/commit_figures.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -42,7 +42,7 @@ template <typename T>
 Result<base::bridge::cuda::DeviceBuffer> Copy(std::span<const T> values,
                                               cudaStream_t stream) {
   return base::bridge::cuda::DeviceBuffer::UploadOf(
-      values, AccountOf(contract::metric::MemoryKind::kGuiding), stream);
+      values, AccountOf(shared::metric::MemoryKind::kGuiding), stream);
 }
 
 // The view of `count` values of T at `buffer`'s address in the GPU's memory.

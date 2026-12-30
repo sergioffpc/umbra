@@ -29,9 +29,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -70,7 +70,7 @@ struct RunStartAt {
 
 // The products of each frame of a run, by the frame's index.
 using ProductsByFrame =
-    std::vector<std::vector<contract::product::RenderProduct>>;
+    std::vector<std::vector<shared::product::RenderProduct>>;
 
 // Where the run of `request`, whose frames have `products`, starts. A new run
 // renders every frame. A resumed one looks in its run directory, and `identity`

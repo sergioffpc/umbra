@@ -15,9 +15,9 @@ umbra_add_benchmark(
   base::core
   base::math
   base::quantity
-  contract::metric
-  contract::prim
-  contract::product
   device::gpu
-  device::pipeline)
+  device::pipeline
+  shared::metric
+  shared::prim
+  shared::product)
 add_dependencies(umbra_device_gpu_benchmarks umbra_device_gpu_backend)

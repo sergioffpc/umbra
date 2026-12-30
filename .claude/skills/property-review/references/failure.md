@@ -139,7 +139,7 @@ In `apps/penumbra`:
 **Question.** When a render is slow or fails, does umbra say where and why,
 to the person who has to fix it?
 
-**Applies to.** `base/diagnostic`, `base/machine`, `contract/metric`,
+**Applies to.** `base/diagnostic`, `base/machine`, `shared/metric`,
 `device/pipeline`, `network/service`, `coordinator/run`, `movie`, `denoise`,
 `apps/umbra` and `apps/penumbra`.
 

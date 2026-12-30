@@ -33,7 +33,7 @@
 // f-stop of 2, it is (1/50 · 4) / 4 = 0.02.
 //
 // This f-stop is an attribute of its own, and not the f-number that blurs. So a
-// pinhole camera has an exposure too (include/umbra/contract/prim/camera.h).
+// pinhole camera has an exposure too (include/umbra/shared/prim/camera.h).
 //
 // A setting may make the scale useless: an f-stop of 0 makes it infinite, and a
 // negative ISO makes it negative. Such a scale is ignored. The camera renders

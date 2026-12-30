@@ -52,10 +52,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/report_json.h"
 #include "umbra/denoise/denoise.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/report_json.h"
 
 namespace umbra::denoise {
 namespace {
@@ -89,10 +89,10 @@ bool IsSameFrame(const DenoisedFrame& frame, const FrameResult& result) {
 Value EntryOf(const DenoisedFrame& frame) {
   return Object{
       {.name = "product", .value = frame.product},
-      {.name = "frame", .value = contract::metric::TimeCodeOf(frame.time_code)},
+      {.name = "frame", .value = shared::metric::TimeCodeOf(frame.time_code)},
       {
           .name = "device",
-          .value = contract::metric::DeviceKindName(frame.device),
+          .value = shared::metric::DeviceKindName(frame.device),
       },
       {.name = "seconds", .value = frame.time.count()},
       {.name = "unfinished", .value = frame.state == FrameState::kUnfinished},
@@ -209,12 +209,12 @@ class EntryReader {
 
   // The member `name` as a kind of device, as DeviceKindName writes it. It
   // stands in with the CPU.
-  contract::metric::DeviceKind Device(std::string_view name) {
-    const auto kind = contract::metric::DeviceKindOfName(Text(name));
+  shared::metric::DeviceKind Device(std::string_view name) {
+    const auto kind = shared::metric::DeviceKindOfName(Text(name));
     if (!kind.has_value()) {
       Refuse(name);
     }
-    return kind.value_or(contract::metric::DeviceKind::kCpu);
+    return kind.value_or(shared::metric::DeviceKind::kCpu);
   }
 
   // The member `name` as true or false. It stands in with false.

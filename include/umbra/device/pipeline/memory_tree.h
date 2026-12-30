@@ -66,10 +66,10 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/instance.h"
 #include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/instance.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -156,19 +156,19 @@ struct MemoryNode {
   // The item of the estimate it holds, if any.
   std::optional<PrimKey> prim;
   // Its bytes and those of every node under it, by kind.
-  contract::metric::RangeByKind bytes;
+  shared::metric::RangeByKind bytes;
   // The prims that use its item: more than 1 for an item that they share,
   // and 0 otherwise.
-  contract::metric::PrimCount users;
+  shared::metric::PrimCount users;
   // The places where the scene shows its item, more than 1 for an
   // instanced prototype or light, and 0 otherwise.
-  contract::prim::InstanceCount instances;
+  shared::prim::InstanceCount instances;
   // Up to kNamedUsers prims that use its item, or instances of it, when it
   // is placed at the root or at the default prim. Empty otherwise.
   std::vector<std::string> named;
   // The triangles of its mesh, as the device holds them, after dicing. None
   // for a node that holds no mesh.
-  std::optional<contract::metric::TriangleCount> triangles;
+  std::optional<shared::metric::TriangleCount> triangles;
   // The nodes a kRest node folds. 0 for the other kinds.
   NodeCount folded;
   // The frame whose range the node holds, by its position among the frames
@@ -202,11 +202,11 @@ struct MemoryTree {
 
   // The bytes of the root and of no prim, by kind: the device's whole
   // estimate.
-  [[nodiscard]] contract::metric::RangeByKind ByKind() const;
+  [[nodiscard]] shared::metric::RangeByKind ByKind() const;
 };
 
 // The most users or instances a node names.
-inline constexpr contract::metric::PrimCount kNamedUsers{3};
+inline constexpr shared::metric::PrimCount kNamedUsers{3};
 // The share of the device's whole maximum that a node's maximum reaches to
 // be shown by CutForDisplay, whatever its size among its siblings.
 inline constexpr base::quantity::Fraction kShownShare{0.01F};

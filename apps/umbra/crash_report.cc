@@ -307,7 +307,7 @@ void EndReport(int /*alarm*/) {
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
   alarm(0);
-  struct sigaction action{};
+  struct sigaction action {};
   sigemptyset(&action.sa_mask);
   action.sa_handler = SIG_IGN;
   sigaction(SIGALRM, &action, nullptr);
@@ -348,7 +348,7 @@ void Report(int signal, siginfo_t* info, void* context) {
 std::expected<void, base::core::Error> InstallCrashReport() {
   PrepareStackTraces();
   base::thread::ConfigureThreadSignalStack();
-  struct sigaction action{};
+  struct sigaction action {};
   action.sa_sigaction = Report;
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&action.sa_mask);

@@ -65,9 +65,9 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/id_table.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::validation {
 namespace {
@@ -134,7 +134,7 @@ std::unexpected<Error> Inconsistent(const memory::IdError& error,
 // - an id is added that `table` holds;
 // - an id not below `count` is still held once the ids are applied.
 template <typename Changes, typename Record, typename Id>
-Checked Apply(std::string_view kind, contract::prim::IdCount<Id> count,
+Checked Apply(std::string_view kind, shared::prim::IdCount<Id> count,
               const Changes& changes, memory::IdTable<Record, Id>& table) {
   if (auto applied = memory::ApplyIds(changes, count, table).and_then([&] {
         return table.Shrink(count);
@@ -148,50 +148,50 @@ Checked Apply(std::string_view kind, contract::prim::IdCount<Id> count,
 // "prototype", "light", ... : the kind of `View`, as messages name it.
 template <typename View>
 constexpr std::string_view KindName() {
-  if constexpr (std::is_same_v<View, contract::prim::Light>) {
+  if constexpr (std::is_same_v<View, shared::prim::Light>) {
     return "light";
-  } else if constexpr (std::is_same_v<View, contract::prim::MaterialNetwork>) {
+  } else if constexpr (std::is_same_v<View, shared::prim::MaterialNetwork>) {
     return "material";
-  } else if constexpr (std::is_same_v<View, contract::prim::Camera>) {
+  } else if constexpr (std::is_same_v<View, shared::prim::Camera>) {
     return "camera";
   } else {
-    static_assert(std::is_same_v<View, contract::prim::Texture>);
+    static_assert(std::is_same_v<View, shared::prim::Texture>);
     return "texture";
   }
 }
 
 // The flags of `changes`, by name: "placement, points".
-std::string FlagNames(contract::prim::ChangeFlags changes) {
+std::string FlagNames(shared::prim::ChangeFlags changes) {
   struct FlagName {
-    contract::prim::ChangeFlags flag;
+    shared::prim::ChangeFlags flag;
     std::string_view name;
   };
   static constexpr std::array<FlagName, 6> kNames = {
       FlagName{
-          .flag = contract::prim::ChangeFlags::kPlacement,
+          .flag = shared::prim::ChangeFlags::kPlacement,
           .name = "placement",
       },
-      FlagName{.flag = contract::prim::ChangeFlags::kPoints, .name = "points"},
+      FlagName{.flag = shared::prim::ChangeFlags::kPoints, .name = "points"},
       FlagName{
-          .flag = contract::prim::ChangeFlags::kTopology,
+          .flag = shared::prim::ChangeFlags::kTopology,
           .name = "topology",
       },
       FlagName{
-          .flag = contract::prim::ChangeFlags::kPrimvars,
+          .flag = shared::prim::ChangeFlags::kPrimvars,
           .name = "primvars",
       },
       FlagName{
-          .flag = contract::prim::ChangeFlags::kMaterials,
+          .flag = shared::prim::ChangeFlags::kMaterials,
           .name = "materials",
       },
       FlagName{
-          .flag = contract::prim::ChangeFlags::kEmission,
+          .flag = shared::prim::ChangeFlags::kEmission,
           .name = "emission",
       },
   };
   std::string names;
   for (const auto& [flag, name] : kNames) {
-    if (contract::prim::HasAny(changes, flag)) {
+    if (shared::prim::HasAny(changes, flag)) {
       names += std::format("{}{}", names.empty() ? "" : ", ", name);
     }
   }
@@ -214,7 +214,7 @@ std::size_t CountHeld(const memory::IdTable<Record, Id>& table) {
 
 // Applies the ids of `changes` to `state`, kind by kind. This is step 2 of a
 // check. It stops at the first id that does not apply.
-Checked ApplyAll(const contract::prim::ChangeSet& changes, State& state) {
+Checked ApplyAll(const shared::prim::ChangeSet& changes, State& state) {
   return Apply("prototype", changes.ids.prototypes, changes.prototypes,
                state.prototypes)
       .and_then([&] {
@@ -256,9 +256,9 @@ Checked CheckAndRecord(std::span<const View> views, const Check& check,
 // Checks the views of `changes`, added and updated, with `check`, and
 // records them in `table`. A texture is never updated.
 template <typename View, typename Id, typename Record, typename Check>
-Checked CheckKind(const contract::prim::Changes<View, Id>& changes,
+Checked CheckKind(const shared::prim::Changes<View, Id>& changes,
                   const Check& check, memory::IdTable<Record, Id>& table) {
-  if constexpr (std::is_same_v<View, contract::prim::Texture>) {
+  if constexpr (std::is_same_v<View, shared::prim::Texture>) {
     if (!changes.updated.empty()) {
       return Inconsistent(
           std::format("texture {}: updated, and a texture is never updated",
@@ -274,7 +274,7 @@ Checked CheckKind(const contract::prim::Changes<View, Id>& changes,
 // record of a prototype added is still empty. Fails only when step 2 did not
 // run, which would be a mistake of this file.
 std::expected<PrototypeRecord*, Error> RecordFor(
-    const contract::prim::Prototype& prototype, State& state) {
+    const shared::prim::Prototype& prototype, State& state) {
   PrototypeRecord* record = state.prototypes.Find(prototype.id);
   if (record == nullptr) {
     return std::unexpected(Error(
@@ -287,18 +287,18 @@ std::expected<PrototypeRecord*, Error> RecordFor(
 // Checks the prototypes of `changes`, and records them in `state`. A prototype
 // added is checked and recorded whole. A prototype updated is checked against
 // its record, and only the members that its flags name are recorded.
-Checked CheckPrototypes(const contract::prim::PrototypeChanges& changes,
+Checked CheckPrototypes(const shared::prim::PrototypeChanges& changes,
                         State& state) {
-  for (const contract::prim::Prototype& prototype : changes.added) {
+  for (const shared::prim::Prototype& prototype : changes.added) {
     auto record = CheckPrototype(prototype, state.materials).and_then([&] {
       return RecordFor(prototype, state);
     });
     if (!record.has_value()) {
       return std::unexpected(std::move(record.error()));
     }
-    Record(prototype, contract::prim::kEveryChange, **record);
+    Record(prototype, shared::prim::kEveryChange, **record);
   }
-  for (const contract::prim::UpdatedPrototype& updated : changes.updated) {
+  for (const shared::prim::UpdatedPrototype& updated : changes.updated) {
     auto held = RecordFor(updated.prototype, state);
     if (!held.has_value()) {
       return std::unexpected(std::move(held.error()));
@@ -315,9 +315,9 @@ Checked CheckPrototypes(const contract::prim::PrototypeChanges& changes,
 // Checks that `prototype`, held as `key`, reads only materials of
 // `materials`.
 Checked CheckReadsHeld(const PrototypeRecord& prototype,
-                       contract::prim::PrototypeId key,
+                       shared::prim::PrototypeId key,
                        const Materials& materials) {
-  for (const contract::prim::MaterialId material : prototype.materials) {
+  for (const shared::prim::MaterialId material : prototype.materials) {
     if (!materials.Contains(material)) {
       return Inconsistent(
           std::format("prototype {} ({}): reads material {}, "
@@ -331,10 +331,10 @@ Checked CheckReadsHeld(const PrototypeRecord& prototype,
 
 // Checks that each light that `light` names as a portal is held in `lights`,
 // and has the shape of a portal. `light` is held as `key`. Only a dome light
-// names portals (include/umbra/contract/prim/light.h).
-Checked CheckPortalsHeld(const LightRecord& light, contract::prim::LightId key,
+// names portals (include/umbra/shared/prim/light.h).
+Checked CheckPortalsHeld(const LightRecord& light, shared::prim::LightId key,
                          const Lights& lights) {
-  for (const contract::prim::LightId portal : light.portals) {
+  for (const shared::prim::LightId portal : light.portals) {
     const LightRecord* held = lights.Find(portal);
     if (held == nullptr || held->shape != kPortalShape) {
       return Inconsistent(std::format(
@@ -350,7 +350,7 @@ Checked CheckPortalsHeld(const LightRecord& light, contract::prim::LightId key,
 Checked CheckHeldPortals(const State& state) {
   Checked checked;
   state.lights.ForEach(
-      [&](contract::prim::LightId key, const LightRecord& light) {
+      [&](shared::prim::LightId key, const LightRecord& light) {
         checked = checked.and_then(
             [&] { return CheckPortalsHeld(light, key, state.lights); });
       });
@@ -362,7 +362,7 @@ Checked CheckHeldPortals(const State& state) {
 Checked CheckHeldMaterials(const State& state) {
   Checked checked;
   state.prototypes.ForEach(
-      [&](contract::prim::PrototypeId key, const PrototypeRecord& held) {
+      [&](shared::prim::PrototypeId key, const PrototypeRecord& held) {
         checked = checked.and_then(
             [&] { return CheckReadsHeld(held, key, state.materials); });
       });
@@ -377,7 +377,7 @@ Checked CheckTexturesHeld(const Record& reader, std::string_view name,
                           const Textures& textures) {
   for (const Reference& reference : reader.digest.references) {
     const auto* const texture =
-        std::get_if<contract::prim::TextureId>(&reference);
+        std::get_if<shared::prim::TextureId>(&reference);
     if (texture != nullptr && !textures.Contains(*texture)) {
       return Inconsistent(std::format("{} ({}): reads texture {}, not held",
                                       name, reader.path,
@@ -407,7 +407,7 @@ Checked CheckHeldTextures(std::string_view kind,
 // Checks the values of every prim that `changes` gives, and records them in
 // `state`, to which the ids are already applied. These are steps 3 and 4 of a
 // check.
-Checked CheckAll(const contract::prim::ChangeSet& changes, State& state) {
+Checked CheckAll(const shared::prim::ChangeSet& changes, State& state) {
   return CheckKind(changes.textures, CheckTexture, state.textures)
       .and_then([&] {
         return CheckKind(changes.cameras, CheckCamera, state.cameras);
@@ -415,7 +415,7 @@ Checked CheckAll(const contract::prim::ChangeSet& changes, State& state) {
       .and_then([&] {
         return CheckKind(
             changes.materials,
-            [&](const contract::prim::MaterialNetwork& material) {
+            [&](const shared::prim::MaterialNetwork& material) {
               return CheckMaterial(material, state.textures);
             },
             state.materials);
@@ -423,7 +423,7 @@ Checked CheckAll(const contract::prim::ChangeSet& changes, State& state) {
       .and_then([&] {
         return CheckKind(
             changes.lights,
-            [&](const contract::prim::Light& light) {
+            [&](const shared::prim::Light& light) {
               return CheckLight(light, state.textures);
             },
             state.lights);
@@ -441,11 +441,11 @@ Checked CheckAll(const contract::prim::ChangeSet& changes, State& state) {
 
 // "12 prototypes (2.1M instances, 1.24M triangles, 2 emissive), 14 lights,
 // 57 materials, 1 camera, 210 textures".
-std::string DescribeAdded(const contract::prim::ChangeSet& changes) {
+std::string DescribeAdded(const shared::prim::ChangeSet& changes) {
   std::size_t instances = 0;
   std::size_t triangles = 0;
   std::size_t emissive = 0;
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     instances += prototype.instances.size();
     triangles += prototype.triangles.size();
     emissive += prototype.emission.has_value() ? 1U : 0U;
@@ -462,14 +462,14 @@ std::string DescribeAdded(const contract::prim::ChangeSet& changes) {
 }
 
 // The number of prims `changes` updates, of every kind.
-std::size_t CountUpdated(const contract::prim::ChangeSet& changes) {
+std::size_t CountUpdated(const shared::prim::ChangeSet& changes) {
   return changes.prototypes.updated.size() + changes.lights.updated.size() +
          changes.materials.updated.size() + changes.cameras.updated.size() +
          changes.textures.updated.size();
 }
 
 // The number of prims `changes` removes, of every kind.
-std::size_t CountRemoved(const contract::prim::ChangeSet& changes) {
+std::size_t CountRemoved(const shared::prim::ChangeSet& changes) {
   return changes.prototypes.removed.size() + changes.lights.removed.size() +
          changes.materials.removed.size() + changes.cameras.removed.size() +
          changes.textures.removed.size();
@@ -477,25 +477,25 @@ std::size_t CountRemoved(const contract::prim::ChangeSet& changes) {
 
 // Logs at trace level each prim `changes` adds, by kind, id and path. A
 // texture is logged by its file and color space.
-void TraceAdded(const contract::prim::ChangeSet& changes) {
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+void TraceAdded(const shared::prim::ChangeSet& changes) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     UMBRA_LOG_TRACE(kDevice, "added prototype {} ({})",
                     std::to_underlying(prototype.id), prototype.path);
   }
-  for (const contract::prim::Light& light : changes.lights.added) {
+  for (const shared::prim::Light& light : changes.lights.added) {
     UMBRA_LOG_TRACE(kDevice, "added light {} ({})",
                     std::to_underlying(light.id), light.path);
   }
-  for (const contract::prim::MaterialNetwork& material :
+  for (const shared::prim::MaterialNetwork& material :
        changes.materials.added) {
     UMBRA_LOG_TRACE(kDevice, "added material {} ({})",
                     std::to_underlying(material.id), material.path);
   }
-  for (const contract::prim::Camera& camera : changes.cameras.added) {
+  for (const shared::prim::Camera& camera : changes.cameras.added) {
     UMBRA_LOG_TRACE(kDevice, "added camera {} ({})",
                     std::to_underlying(camera.id), camera.path);
   }
-  for (const contract::prim::Texture& texture : changes.textures.added) {
+  for (const shared::prim::Texture& texture : changes.textures.added) {
     UMBRA_LOG_TRACE(kDevice, "added texture {} ({}, {})",
                     std::to_underlying(texture.id), texture.file,
                     texture.color_space);
@@ -505,7 +505,7 @@ void TraceAdded(const contract::prim::ChangeSet& changes) {
 // Logs at debug level each prim of one kind `changes` updates, with its
 // path.
 template <typename View, typename Id>
-void LogUpdated(const contract::prim::Changes<View, Id>& changes) {
+void LogUpdated(const shared::prim::Changes<View, Id>& changes) {
   for (const View& view : changes.updated) {
     UMBRA_LOG_DEBUG(kDevice, "change set check: updated {} {} ({})",
                     KindName<View>(), std::to_underlying(view.id), view.path);
@@ -536,8 +536,8 @@ void LogRemoved(std::string_view kind, std::span<const Id> removed,
 
 // Logs at debug level each prim `changes` updates or removes. `held` is the
 // state before the change set.
-void LogChanges(const contract::prim::ChangeSet& changes, const State& held) {
-  for (const contract::prim::UpdatedPrototype& updated :
+void LogChanges(const shared::prim::ChangeSet& changes, const State& held) {
+  for (const shared::prim::UpdatedPrototype& updated :
        changes.prototypes.updated) {
     UMBRA_LOG_DEBUG(kDevice, "change set check: updated prototype {} ({}): {}",
                     std::to_underlying(updated.prototype.id),
@@ -560,7 +560,7 @@ ChangeSetCheck::ChangeSetCheck() : state_(std::make_unique<State>()) {}
 ChangeSetCheck::~ChangeSetCheck() = default;
 
 std::expected<void, Error> ChangeSetCheck::Check(
-    const contract::prim::ChangeSet& changes) {
+    const shared::prim::ChangeSet& changes) {
   // Step 1: log the change set, removals by the paths held before.
   checked_ += base::quantity::Count<ChangeSetTag>(1);
   UMBRA_LOG_DEBUG(kDevice,

@@ -51,19 +51,19 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/stage_digest/stage_digest.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_digest/stage_digest.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -73,7 +73,7 @@ using ::umbra::base::core::ErrorCode;
 
 // The path of the RenderSettings prim that the run renders with: `given`, or
 // the one that the stage names when `given` is empty. Fails with
-// kInvalidArgument and contract::product::kNoSettingsMessage when neither names
+// kInvalidArgument and shared::product::kNoSettingsMessage when neither names
 // one.
 std::expected<std::string, Error> RunSettingsPath(
     const base::bridge::usd::Scene& stage, std::string_view given) {
@@ -82,7 +82,7 @@ std::expected<std::string, Error> RunSettingsPath(
         if (!path.has_value()) {
           return std::unexpected(
               Error(ErrorCode::kInvalidArgument,
-                    std::string(contract::product::kNoSettingsMessage)));
+                    std::string(shared::product::kNoSettingsMessage)));
         }
         return *std::move(path);
       });
@@ -92,11 +92,11 @@ std::expected<std::string, Error> RunSettingsPath(
 // crop leaves out, and whether it is guided.
 struct FrameSettings {
   // The products that the frame renders.
-  std::vector<contract::product::RenderProduct> products;
+  std::vector<shared::product::RenderProduct> products;
   // The paths of the products that the crop leaves without a pixel.
   std::vector<std::string> outside_crop;
   // Whether the frame is guided.
-  contract::product::PathGuiding guiding = contract::product::PathGuiding::kOff;
+  shared::product::PathGuiding guiding = shared::product::PathGuiding::kOff;
 };
 
 // Warns once, with one line, of each product in `outside`, which the crop of
@@ -111,7 +111,7 @@ void WarnOfOutsideCrop(const RunRequest& request,
     UMBRA_LOG_WARNING(kCluster,
                       "{}: the crop {} holds no pixel of it, so it does not "
                       "render in this run",
-                      path, contract::product::CropText(*request.crop));
+                      path, shared::product::CropText(*request.crop));
   }
 }
 
@@ -137,8 +137,8 @@ std::expected<FrameSettings, Error> FrameProductsOf(
   return stage
       .ReadSettings(settings, time_code,
                     {
-                        .samples = contract::product::kSamplesPerPixelName,
-                        .guiding = contract::product::kPathGuidingName,
+                        .samples = shared::product::kSamplesPerPixelName,
+                        .guiding = shared::product::kPathGuidingName,
                         .image_tile_order = {},
                     })
       .and_then([&](const base::bridge::usd::SettingsPrim& read)
@@ -167,7 +167,7 @@ std::expected<FrameSettings, Error> FrameProductsOf(
 // The image tile order of the run of `request`, from the RenderSettings prim at
 // `settings` on `stage`, read at the time code of the run's first frame. Fails
 // as reading the settings or ImageTileOrderOf does.
-std::expected<contract::product::ImageTileOrder, Error> RunImageTileOrder(
+std::expected<shared::product::ImageTileOrder, Error> RunImageTileOrder(
     const base::bridge::usd::Scene& stage, const std::string& settings,
     const RunRequest& request) {
   const std::optional<base::quantity::TimeCode> time_code =
@@ -176,9 +176,9 @@ std::expected<contract::product::ImageTileOrder, Error> RunImageTileOrder(
       .ReadSettings(
           settings, time_code,
           {
-              .samples = contract::product::kSamplesPerPixelName,
+              .samples = shared::product::kSamplesPerPixelName,
               .guiding = {},
-              .image_tile_order = contract::product::kImageTileOrderName,
+              .image_tile_order = shared::product::kImageTileOrderName,
           })
       .and_then([](const base::bridge::usd::SettingsPrim& read) {
         return ImageTileOrderOf(read);
@@ -189,10 +189,9 @@ std::expected<contract::product::ImageTileOrder, Error> RunImageTileOrder(
 // of that product. `products` holds the products of each frame. A product that
 // only some frames have counts too. Logs the memory at info. Fails as
 // ProductFramesOf does, and with kOutOfRange when the memory cannot be had.
-std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
-    const std::vector<std::vector<contract::product::RenderProduct>>&
-        products) {
-  std::vector<contract::film::FilmFloatCount> largest;
+std::expected<std::vector<shared::film::ProductFilm>, Error> ReserveFilms(
+    const std::vector<std::vector<shared::product::RenderProduct>>& products) {
+  std::vector<shared::film::FilmFloatCount> largest;
   for (base::quantity::FrameIndex frame; frame.Position() < products.size();
        ++frame) {
     const auto product_frames =
@@ -206,10 +205,10 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
           std::max(largest.at(index), product_frames->at(index)->layout.floats);
     }
   }
-  std::vector<contract::film::ProductFilm> product_films;
+  std::vector<shared::film::ProductFilm> product_films;
   base::quantity::Bytes reserved;
-  for (const contract::film::FilmFloatCount floats : largest) {
-    auto product_film = contract::film::ProductFilm::Reserve(floats);
+  for (const shared::film::FilmFloatCount floats : largest) {
+    auto product_film = shared::film::ProductFilm::Reserve(floats);
     if (!product_film.has_value()) {
       return std::unexpected(
           Error(product_film.error().code(),
@@ -226,11 +225,11 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
 }
 
 // The stage identity of `stage`, which that of each render node must equal
-// (include/umbra/contract/stage_identity/stage_identity.h). The layers are read
+// (include/umbra/shared/stage_identity/stage_identity.h). The layers are read
 // as a render node reads them (base::bridge::usd::UsedLayersOf).
-std::expected<contract::stage_identity::StageIdentity, Error> IdentityOfStage(
+std::expected<shared::stage_identity::StageIdentity, Error> IdentityOfStage(
     const base::bridge::usd::Scene& stage) {
-  std::vector<contract::stage_identity::LayerSource> sources;
+  std::vector<shared::stage_identity::LayerSource> sources;
   for (base::bridge::usd::UsedLayer& layer : stage.UsedLayers()) {
     sources.push_back({
         .identifier = std::move(layer.identifier),
@@ -238,7 +237,7 @@ std::expected<contract::stage_identity::StageIdentity, Error> IdentityOfStage(
         .text = std::move(layer.text),
     });
   }
-  return contract::stage_digest::IdentityOf(sources);
+  return shared::stage_digest::IdentityOf(sources);
 }
 
 // Reads the products of every frame of `request` into `read`, and whether

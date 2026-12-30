@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages of a frame's learning phase (include/umbra/contract/pass/
+// The messages of a frame's learning phase (include/umbra/shared/pass/
 // learning.h), between the coordinator node and its own render node, and the
 // guiding field that every render node renders the frame with.
 // include/umbra/network/protocol/protocol.h lays out the other messages, and
@@ -55,10 +55,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/pass/learning.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -71,12 +71,12 @@ struct LearnRound {
   // The frame. The render node traces only the frame it renders.
   base::quantity::FrameIndex frame;
   // The round.
-  contract::pass::RoundIndex round;
+  shared::pass::RoundIndex round;
   // The products whose cameras the round traces, by index, each once.
   std::vector<base::quantity::ProductIndex> products;
   // Whether the render node sends the round's small images, for the
   // coordinator node's display.
-  contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
+  shared::pass::ImageUse images = shared::pass::ImageUse::kNone;
 };
 
 // What a guiding field of kField is for.
@@ -161,32 +161,32 @@ class FieldAssembly {
 // kSamples: light samples of a round of the learning phase, from the own
 // render node. A round's samples come in chunks of at most kSamplesPerChunk
 // samples, so that a heartbeat waits little behind them. Each sample keeps the
-// rules of contract::pass::LightSample.
+// rules of shared::pass::LightSample.
 struct SampleChunk {
   // The frame.
   base::quantity::FrameIndex frame;
   // The round.
-  contract::pass::RoundIndex round;
+  shared::pass::RoundIndex round;
   // The passes of the round traced so far, over every camera. With kLast, it
   // is every pass of the round.
   base::quantity::PassCount traced;
   // Whether this is the round's last chunk.
   ChunkPart part = ChunkPart::kMore;
   // The samples.
-  std::vector<contract::pass::LightSample> samples;
+  std::vector<shared::pass::LightSample> samples;
 };
 
 // A camera's small image after a round of a learning phase, for the
-// coordinator node's display (contract::pass::ImageUse::kDisplay).
+// coordinator node's display (shared::pass::ImageUse::kDisplay).
 struct SmallImageMessage {
   // The frame.
   base::quantity::FrameIndex frame;
   // The round traced last.
-  contract::pass::RoundIndex round;
+  shared::pass::RoundIndex round;
   // The product whose camera the small image is of.
   base::quantity::ProductIndex product;
-  // The image's pixels, as contract::pass::FrameGuidance::Show gives them:
-  // contract::pass::kSmallImageChannels floats for each pixel of its data
+  // The image's pixels, as shared::pass::FrameGuidance::Show gives them:
+  // shared::pass::kSmallImageChannels floats for each pixel of its data
   // window, row by row.
   std::vector<float> pixels;
 };
@@ -209,7 +209,7 @@ struct SmallImageChunk {
   // The frame.
   base::quantity::FrameIndex frame;
   // The round traced last.
-  contract::pass::RoundIndex round;
+  shared::pass::RoundIndex round;
   // The product whose camera the small image is of.
   base::quantity::ProductIndex product;
   // Whether this is the image's last chunk.
@@ -236,9 +236,8 @@ class SmallImageAssembly {
 
  private:
   // What a chunk names its image by: the frame, the round and the product.
-  using Head =
-      std::tuple<base::quantity::FrameIndex, contract::pass::RoundIndex,
-                 base::quantity::ProductIndex>;
+  using Head = std::tuple<base::quantity::FrameIndex, shared::pass::RoundIndex,
+                          base::quantity::ProductIndex>;
   // The image so far.
   Assembly<kMostSmallImageFloats, Head, float> chunks_;
 };

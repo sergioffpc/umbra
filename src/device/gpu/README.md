@@ -83,10 +83,10 @@ Public headers (`include/umbra/device/gpu/`):
     copies or clears its film. It gives the figures of a device's last
     commit, and the GPU's live figures.
   - The change set crosses as the view of plain data that
-    `umbra/contract/prim/change_set.h` describes. The module reads it only
+    `umbra/shared/prim/change_set.h` describes. The module reads it only
     during the call. So does the guiding field, as the view of
     `umbra/render/backend/guiding/guiding_field.h`. The figures cross as the
-    plain `CommitFigures` of `umbra/contract/metric/commit_figures.h`, into the
+    plain `CommitFigures` of `umbra/shared/metric/commit_figures.h`, into the
     loader's memory. The light samples of a learning phase cross into a span of
     the loader's memory, which the loader sizes for every sample of the batch.
   - A call's status is a message and an outcome. The outcome tells out of
@@ -322,7 +322,7 @@ of the camera. It uses the camera code of `src/render/backend/camera`, which it
 builds in. Before its first render, a device compiles the pipeline. It uploads
 the sampler's cache and the spectral tables. Its film, in its memory, grows to
 the largest product it renders, as does the table of its image tiles, which the
-host numbers in the product's image tile order. The film code of `src/contract/film`, also built in,
+host numbers in the product's image tile order. The film code of `src/shared/film`, also built in,
 plans the film's layout on the host. The layout travels in each launch's
 parameters.
 

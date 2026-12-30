@@ -25,11 +25,6 @@ umbra_add_module(
   base::diagnostic
   base::machine
   base::quantity
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
-  contract::stage_identity
   device::pipeline
   render::backend::guiding
   render::frontend::commit
@@ -37,6 +32,11 @@ umbra_add_module(
   render::frontend::ies
   render::frontend::scene
   render::frontend::subdivision
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product
+  shared::stage_identity
   LINK
   tf
   gf

@@ -52,7 +52,7 @@
 // Before any pixel is compared, the two images must have the same channels, by
 // name, the same resolution and the same data window. The data window is the
 // rectangle of pixels that the file holds
-// (include/umbra/contract/product/image.h). Otherwise they are not pictures of
+// (include/umbra/shared/product/image.h). Otherwise they are not pictures of
 // the same thing, and no count of pixels says how they differ.
 //
 // The file. The same image always writes the same bytes. So writing the

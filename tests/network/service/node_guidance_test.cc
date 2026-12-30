@@ -35,7 +35,6 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
@@ -43,14 +42,15 @@
 #include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/pass/learning.h"
 
 namespace umbra::network::service {
 namespace {
 
-using contract::pass::GuidanceStep;
-using contract::pass::LightSample;
-using contract::pass::RoundIndex;
-using contract::pass::StepCount;
+using shared::pass::GuidanceStep;
+using shared::pass::LightSample;
+using shared::pass::RoundIndex;
+using shared::pass::StepCount;
 using transport::MessageKind;
 using transport::ReceiveStatus;
 
@@ -196,7 +196,7 @@ TEST(NodeGuidanceTest, AGuidedFrameTracesEachRoundWithTheFieldBeforeIt) {
   EXPECT_EQ(std::vector(round0.products.begin(), round0.products.end()),
             products);
   EXPECT_TRUE(round0.field.empty());
-  EXPECT_EQ(round0.images, contract::pass::ImageUse::kNone);
+  EXPECT_EQ(round0.images, shared::pass::ImageUse::kNone);
   EXPECT_EQ(round1.kind, GuidanceStep::Kind::kTrace);
   EXPECT_EQ(round1.round, RoundIndex(1));
   EXPECT_EQ(std::vector(round1.field.begin(), round1.field.end()),
@@ -318,12 +318,12 @@ TEST(NodeGuidanceTest, ARoundForADisplaySaysSo) {
   guidance.Learn({.frame = kFrame,
                   .round = RoundIndex(0),
                   .products = {base::quantity::ProductIndex(0)},
-                  .images = contract::pass::ImageUse::kDisplay});
+                  .images = shared::pass::ImageUse::kDisplay});
 
   const GuidanceStep round = guidance.Await(StepCount(0));
 
   EXPECT_EQ(round.kind, GuidanceStep::Kind::kTrace);
-  EXPECT_EQ(round.images, contract::pass::ImageUse::kDisplay);
+  EXPECT_EQ(round.images, shared::pass::ImageUse::kDisplay);
 }
 
 // A small image goes in kSmallImage chunks of at most kSmallImageChunkFloats,

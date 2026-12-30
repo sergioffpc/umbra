@@ -29,10 +29,10 @@
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -45,7 +45,7 @@ using ::umbra::base::core::ErrorCode;
 template <typename Id>
 class EntryTable {
  public:
-  explicit EntryTable(contract::prim::IdCount<Id> count)
+  explicit EntryTable(shared::prim::IdCount<Id> count)
       : entries_(count.Value()) {}
 
   // Notes that `prim`'s entry is the one at `position`. Fails when `prim` is
@@ -76,15 +76,15 @@ class EntryTable {
 // The tables of every kind. Only the lights, the materials and the textures
 // are referred to by others.
 struct EntryTables {
-  EntryTable<contract::prim::PrototypeId> prototypes;
-  EntryTable<contract::prim::LightId> lights;
-  EntryTable<contract::prim::MaterialId> materials;
-  EntryTable<contract::prim::TextureId> textures;
-  EntryTable<contract::prim::CameraId> cameras;
+  EntryTable<shared::prim::PrototypeId> prototypes;
+  EntryTable<shared::prim::LightId> lights;
+  EntryTable<shared::prim::MaterialId> materials;
+  EntryTable<shared::prim::TextureId> textures;
+  EntryTable<shared::prim::CameraId> cameras;
 };
 
 // Whether `changes` adds every prim, and updates and removes none.
-bool IsWhole(const contract::prim::ChangeSet& changes) {
+bool IsWhole(const shared::prim::ChangeSet& changes) {
   return changes.prototypes.updated.empty() &&
          changes.prototypes.removed.empty() && changes.lights.updated.empty() &&
          changes.lights.removed.empty() && changes.materials.updated.empty() &&
@@ -102,29 +102,29 @@ PrimEstimate EntryOf(PrimKey key, std::string_view path,
       .path = std::string(path),
       .bytes = {},
       .users = {},
-      .instances = contract::prim::InstanceCount(instances),
+      .instances = shared::prim::InstanceCount(instances),
       .triangles = std::nullopt,
   };
 }
 
 // The entries of the kinds: a texture is named by its file, the prototypes
 // and the lights have instances, and the prototypes have triangles.
-PrimEstimate EntryOf(const contract::prim::Prototype& prototype) {
+PrimEstimate EntryOf(const shared::prim::Prototype& prototype) {
   PrimEstimate entry =
       EntryOf(prototype.id, prototype.path, prototype.instances.size());
-  entry.triangles = contract::metric::TriangleCount(prototype.triangles.size());
+  entry.triangles = shared::metric::TriangleCount(prototype.triangles.size());
   return entry;
 }
-PrimEstimate EntryOf(const contract::prim::Light& light) {
+PrimEstimate EntryOf(const shared::prim::Light& light) {
   return EntryOf(light.id, light.path, light.instances.size());
 }
-PrimEstimate EntryOf(const contract::prim::MaterialNetwork& material) {
+PrimEstimate EntryOf(const shared::prim::MaterialNetwork& material) {
   return EntryOf(material.id, material.path, 0);
 }
-PrimEstimate EntryOf(const contract::prim::Camera& camera) {
+PrimEstimate EntryOf(const shared::prim::Camera& camera) {
   return EntryOf(camera.id, camera.path, 0);
 }
-PrimEstimate EntryOf(const contract::prim::Texture& texture) {
+PrimEstimate EntryOf(const shared::prim::Texture& texture) {
   return EntryOf(texture.id, texture.file, 0);
 }
 
@@ -161,48 +161,48 @@ void AddUser(std::vector<PrimEstimate>& prims, const EntryTable<Id>& table,
 }
 
 // The texture that `parameter` names, if any.
-std::optional<contract::prim::TextureId> TextureOf(
-    const contract::prim::Parameter& parameter) {
+std::optional<shared::prim::TextureId> TextureOf(
+    const shared::prim::Parameter& parameter) {
   if (const auto* const texture =
-          std::get_if<contract::prim::TextureId>(&parameter.value)) {
+          std::get_if<shared::prim::TextureId>(&parameter.value)) {
     return *texture;
   }
   return std::nullopt;
 }
 
 // The texture that `light`'s shape names, if any.
-std::optional<contract::prim::TextureId> TextureOf(
-    const contract::prim::Light& light) {
+std::optional<shared::prim::TextureId> TextureOf(
+    const shared::prim::Light& light) {
   if (const auto* const rect =
-          std::get_if<contract::prim::Light::Rect>(&light.shape)) {
+          std::get_if<shared::prim::Light::Rect>(&light.shape)) {
     return rect->texture;
   }
   if (const auto* const dome =
-          std::get_if<contract::prim::Light::Dome>(&light.shape)) {
+          std::get_if<shared::prim::Light::Dome>(&light.shape)) {
     return dome->texture;
   }
   return std::nullopt;
 }
 
 // Adds each prototype of `changes` to the users of the materials it binds.
-void AddMaterialUsers(const contract::prim::ChangeSet& changes,
+void AddMaterialUsers(const shared::prim::ChangeSet& changes,
                       const EntryTables& tables,
                       std::vector<PrimEstimate>& prims) {
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
-    for (const contract::prim::MaterialId material : prototype.materials) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
+    for (const shared::prim::MaterialId material : prototype.materials) {
       AddUser(prims, tables.materials, material, prototype.id);
     }
   }
 }
 
 // Adds `material` to the users of the textures its parameters name.
-void AddTextureUsers(const contract::prim::MaterialNetwork& material,
+void AddTextureUsers(const shared::prim::MaterialNetwork& material,
                      const EntryTables& tables,
                      std::vector<PrimEstimate>& prims) {
-  const auto parameters_of = [](const contract::prim::MaterialNode& node) {
+  const auto parameters_of = [](const shared::prim::MaterialNode& node) {
     return node.parameters;
   };
-  for (const contract::prim::Parameter& parameter :
+  for (const shared::prim::Parameter& parameter :
        material.nodes | std::views::transform(parameters_of) |
            std::views::join) {
     if (const auto texture = TextureOf(parameter)) {
@@ -213,39 +213,37 @@ void AddTextureUsers(const contract::prim::MaterialNetwork& material,
 
 // Adds `light` to the users of the texture its shape names, and of the
 // portals of a dome.
-void AddLightUsers(const contract::prim::Light& light,
-                   const EntryTables& tables,
+void AddLightUsers(const shared::prim::Light& light, const EntryTables& tables,
                    std::vector<PrimEstimate>& prims) {
   if (const auto texture = TextureOf(light); texture.has_value()) {
     AddUser(prims, tables.textures, *texture, light.id);
   }
-  const auto* const dome =
-      std::get_if<contract::prim::Light::Dome>(&light.shape);
-  const std::span<const contract::prim::LightId> portals =
-      dome == nullptr ? std::span<const contract::prim::LightId>()
+  const auto* const dome = std::get_if<shared::prim::Light::Dome>(&light.shape);
+  const std::span<const shared::prim::LightId> portals =
+      dome == nullptr ? std::span<const shared::prim::LightId>()
                       : dome->portals;
-  for (const contract::prim::LightId portal : portals) {
+  for (const shared::prim::LightId portal : portals) {
     AddUser(prims, tables.lights, portal, light.id);
   }
 }
 
 // Adds the users that the references of `changes` make, through `tables`.
-void AddUsers(const contract::prim::ChangeSet& changes,
-              const EntryTables& tables, std::vector<PrimEstimate>& prims) {
+void AddUsers(const shared::prim::ChangeSet& changes, const EntryTables& tables,
+              std::vector<PrimEstimate>& prims) {
   AddMaterialUsers(changes, tables, prims);
-  for (const contract::prim::MaterialNetwork& material :
+  for (const shared::prim::MaterialNetwork& material :
        changes.materials.added) {
     AddTextureUsers(material, tables, prims);
   }
-  for (const contract::prim::Light& light : changes.lights.added) {
+  for (const shared::prim::Light& light : changes.lights.added) {
     AddLightUsers(light, tables, prims);
   }
 }
 
 }  // namespace
 
-contract::metric::RangeByKind MemoryEstimate::ByKind() const {
-  contract::metric::RangeByKind kinds = unowned;
+shared::metric::RangeByKind MemoryEstimate::ByKind() const {
+  shared::metric::RangeByKind kinds = unowned;
   for (const PrimEstimate& prim : prims) {
     kinds += prim.bytes;
   }
@@ -253,7 +251,7 @@ contract::metric::RangeByKind MemoryEstimate::ByKind() const {
 }
 
 std::expected<MemoryEstimate, Error> ListPrims(
-    const contract::prim::ChangeSet& changes) {
+    const shared::prim::ChangeSet& changes) {
   if (!IsWhole(changes)) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,

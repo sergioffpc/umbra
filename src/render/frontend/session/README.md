@@ -19,7 +19,7 @@ after the first converts only what changed since the frame before.
 3. The host syncs the next frame meanwhile, so that the devices do not wait for
    it (`docs/adr/0036-frames-render-one-after-another.md`). A guided frame's
    devices first trace its learning phase, then take its guiding field
-   (`include/umbra/contract/pass/learning.h`).
+   (`include/umbra/shared/pass/learning.h`).
 4. The render node finishes the frame (`Session::FinishFrame`), once every device
    is done with it.
 
@@ -27,7 +27,7 @@ The coordinator node, the process that directs the render, hands out the work of
 each image. It also folds and writes the images. The session does none
 of that (`docs/adr/0035-only-the-render-node-renders.md`). The session keeps the
 frame's figures in `metric`'s types, and the render node reports them
-(`include/umbra/contract/metric/frame_statistics.h`).
+(`include/umbra/shared/metric/frame_statistics.h`).
 
 ## The module
 

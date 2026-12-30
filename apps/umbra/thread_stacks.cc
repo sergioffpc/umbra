@@ -634,7 +634,7 @@ void WriteQuitStacksTo(int output) {
 
 std::expected<void, base::core::Error> InstallThreadStacks() {
   PrepareStackTraces();
-  struct sigaction action{};
+  struct sigaction action {};
   action.sa_sigaction = OnSignal;
   action.sa_flags = SA_SIGINFO | SA_RESTART;
   sigemptyset(&action.sa_mask);

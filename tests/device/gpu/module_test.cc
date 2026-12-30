@@ -91,19 +91,19 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -111,8 +111,8 @@ namespace {
 // A length of a camera or a light, as render data holds it.
 using Meters = base::quantity::Meters<double>;
 
-using contract::prim::Float3;
-using contract::prim::Triangle;
+using shared::prim::Float3;
+using shared::prim::Triangle;
 
 // A translation by (x, y, z), from `Space` to the world, for row vectors.
 template <typename Space>
@@ -192,56 +192,56 @@ constexpr std::array<Float3, 8> kRaisedPoints = Raised(0.3F);
 // The materials of the scene: a red UsdPreviewSurface, and a standard
 // surface of blue base color at half its weight.
 const std::array kRedParameters = {
-    contract::prim::Parameter{
+    shared::prim::Parameter{
         .name = "diffuseColor",
         .value = base::colorimetry::Color{.rgb = {0.63F, 0.065F, 0.05F}},
     },
 };
 const std::array kBlueParameters = {
-    contract::prim::Parameter{
+    shared::prim::Parameter{
         .name = "base_color",
         .value = base::colorimetry::Color{.rgb = {0.1F, 0.2F, 0.9F}},
     },
-    contract::prim::Parameter{.name = "base", .value = 0.5F},
+    shared::prim::Parameter{.name = "base", .value = 0.5F},
 };
 const std::array kRedNodes = {
-    contract::prim::MaterialNode{
+    shared::prim::MaterialNode{
         .name = "surface",
-        .kind = contract::prim::ShaderKind::kMaterialX,
+        .kind = shared::prim::ShaderKind::kMaterialX,
         .shader = "ND_UsdPreviewSurface_surfaceshader",
         .parameters = kRedParameters,
         .connections = {},
     },
 };
 const std::array kBlueNodes = {
-    contract::prim::MaterialNode{
+    shared::prim::MaterialNode{
         .name = "surface",
-        .kind = contract::prim::ShaderKind::kMaterialX,
+        .kind = shared::prim::ShaderKind::kMaterialX,
         .shader = "ND_standard_surface_surfaceshader",
         .parameters = kBlueParameters,
         .connections = {},
     },
 };
 const std::array kMaterials = {
-    contract::prim::MaterialNetwork{
-        .id = contract::prim::MaterialId{0},
+    shared::prim::MaterialNetwork{
+        .id = shared::prim::MaterialId{0},
         .path = "/Looks/Red",
         .nodes = kRedNodes,
-        .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
+        .surface = {.node = shared::prim::NodeIndex(0), .name = "out"},
     },
-    contract::prim::MaterialNetwork{
-        .id = contract::prim::MaterialId{1},
+    shared::prim::MaterialNetwork{
+        .id = shared::prim::MaterialId{1},
         .path = "/Looks/Blue",
         .nodes = kBlueNodes,
-        .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
+        .surface = {.node = shared::prim::NodeIndex(0), .name = "out"},
     },
 };
 // The ground is red. The cube's faces alternate red and blue, by the
 // material of each triangle. The deforming cube has no material.
-constexpr std::array kGroundMaterials = {contract::prim::MaterialId{0}};
+constexpr std::array kGroundMaterials = {shared::prim::MaterialId{0}};
 constexpr std::array kCubeMaterials = {
-    contract::prim::MaterialId{0},
-    contract::prim::MaterialId{1},
+    shared::prim::MaterialId{0},
+    shared::prim::MaterialId{1},
 };
 constexpr std::array<std::uint32_t, 12> kCubeTriangleMaterials = {
     0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1,
@@ -280,21 +280,21 @@ class Scene {
         Translation<base::math::Camera>(0.4, 1.2, 8.0),
     };
     cube_instances_ = {
-        contract::prim::Instance{.to_world = still_, .primvars = {}},
-        contract::prim::Instance{.to_world = other_, .primvars = {}},
-        contract::prim::Instance{.to_world = moving_, .primvars = {}},
+        shared::prim::Instance{.to_world = still_, .primvars = {}},
+        shared::prim::Instance{.to_world = other_, .primvars = {}},
+        shared::prim::Instance{.to_world = moving_, .primvars = {}},
     };
     ground_instances_ = {
-        contract::prim::Instance{.to_world = origin_, .primvars = {}},
+        shared::prim::Instance{.to_world = origin_, .primvars = {}},
     };
     deforming_instances_ = {
-        contract::prim::Instance{.to_world = deforming_at_, .primvars = {}},
+        shared::prim::Instance{.to_world = deforming_at_, .primvars = {}},
     };
     sphere_instances_ = {
-        contract::prim::LightInstance{.to_world = sphere_at_, .primvars = {}},
+        shared::prim::LightInstance{.to_world = sphere_at_, .primvars = {}},
     };
     rect_instances_ = {
-        contract::prim::LightInstance{.to_world = rect_at_, .primvars = {}},
+        shared::prim::LightInstance{.to_world = rect_at_, .primvars = {}},
     };
     PlaceOtherLights();
     cube_keys_ = {kCubePoints};
@@ -304,7 +304,7 @@ class Scene {
 
   // The change set that adds the whole scene. Its views point into this
   // Scene, which must outlive it.
-  [[nodiscard]] contract::prim::ChangeSet Changes() {
+  [[nodiscard]] shared::prim::ChangeSet Changes() {
     prototypes_ = {
         Prototype(0, "/ground", ground_keys_, kGroundTriangles,
                   ground_instances_),
@@ -316,11 +316,10 @@ class Scene {
     prototypes_.at(1).materials = kCubeMaterials;
     prototypes_.at(1).triangle_materials = kCubeTriangleMaterials;
     lights_ = {
-        Light(0, "/sphere",
-              contract::prim::Light::Sphere{.radius = Meters(0.4)},
+        Light(0, "/sphere", shared::prim::Light::Sphere{.radius = Meters(0.4)},
               sphere_instances_),
         Light(1, "/rect",
-              contract::prim::Light::Rect{
+              shared::prim::Light::Rect{
                   .width = Meters(2.0),
                   .height = Meters(1.0),
                   .texture = {},
@@ -329,20 +328,19 @@ class Scene {
     };
     lights_.at(0).color = kSphereColor;
     lights_.at(1).color = kRectColor;
-    contract::prim::Camera camera;
+    shared::prim::Camera camera;
     camera.path = "/camera";
     camera.camera_to_world = camera_at_;
     camera.focal_length = Meters(35.0);
     camera.aperture = {Meters(36.0), Meters(24.0)};
     camera.clipping_range = {Meters(0.1), Meters(1000.0)};
     cameras_ = {camera};
-    contract::prim::ChangeSet changes;
+    shared::prim::ChangeSet changes;
     changes.ids.prototypes =
-        contract::prim::IdCount<contract::prim::PrototypeId>(3);
-    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(2);
-    changes.ids.materials =
-        contract::prim::IdCount<contract::prim::MaterialId>(2);
-    changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+        shared::prim::IdCount<shared::prim::PrototypeId>(3);
+    changes.ids.lights = shared::prim::IdCount<shared::prim::LightId>(2);
+    changes.ids.materials = shared::prim::IdCount<shared::prim::MaterialId>(2);
+    changes.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
@@ -351,14 +349,14 @@ class Scene {
   }
   // The change set of Changes, lit instead by every kind of light that a
   // path samples. Each light has a color of its own.
-  [[nodiscard]] contract::prim::ChangeSet AllLightsChanges() {
-    contract::prim::ChangeSet changes = Changes();
+  [[nodiscard]] shared::prim::ChangeSet AllLightsChanges() {
+    shared::prim::ChangeSet changes = Changes();
     lights_.clear();
     // Reserved, so that no light moves as the next is added.
     lights_.reserve(kAllLights);
     AddShapedLights();
     AddOtherLights();
-    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(
+    changes.ids.lights = shared::prim::IdCount<shared::prim::LightId>(
         static_cast<std::uint32_t>(lights_.size()));
     changes.lights.added = lights_;
     return changes;
@@ -366,9 +364,9 @@ class Scene {
   // The change set of Changes, seen instead by a 35 mm camera at f/1. Its
   // lens is 1.75 cm in radius, focused on the still cube 7 m away. The
   // camera moves 0.4 m right and 0.2 m up within the shutter.
-  [[nodiscard]] contract::prim::ChangeSet LensChanges() {
-    contract::prim::ChangeSet changes = Changes();
-    contract::prim::Camera& camera = cameras_.front();
+  [[nodiscard]] shared::prim::ChangeSet LensChanges() {
+    shared::prim::ChangeSet changes = Changes();
+    shared::prim::Camera& camera = cameras_.front();
     camera.camera_to_world = moving_camera_at_;
     camera.focal_length = Meters(0.035);
     camera.aperture = {Meters(0.036), Meters(0.024)};
@@ -380,13 +378,13 @@ class Scene {
  private:
   // Prototype `number` at `path`, with the points of each motion sample, its
   // triangles and its instances.
-  static contract::prim::Prototype Prototype(
+  static shared::prim::Prototype Prototype(
       std::uint32_t number, std::string_view path,
       std::span<const std::span<const Float3>> points,
       std::span<const Triangle> triangles,
-      std::span<const contract::prim::Instance> instances) {
-    contract::prim::Prototype prototype;
-    prototype.id = contract::prim::PrototypeId{number};
+      std::span<const shared::prim::Instance> instances) {
+    shared::prim::Prototype prototype;
+    prototype.id = shared::prim::PrototypeId{number};
     prototype.path = path;
     prototype.points = points;
     prototype.triangles = triangles;
@@ -398,12 +396,11 @@ class Scene {
   static constexpr std::size_t kAllLights = 9;
 
   // The instance of a light placed by `to_world`.
-  static std::vector<contract::prim::LightInstance> InstanceAt(
+  static std::vector<shared::prim::LightInstance> InstanceAt(
       std::span<
           const base::math::Transformd<base::math::Light, base::math::World>>
           to_world) {
-    return {
-        contract::prim::LightInstance{.to_world = to_world, .primvars = {}}};
+    return {shared::prim::LightInstance{.to_world = to_world, .primvars = {}}};
   }
 
   // Places the lights that only AllLightsChanges adds. A light faces along
@@ -427,11 +424,11 @@ class Scene {
 
   // Adds a light of `shape` at `path`, of `color`, placed by `at`, to
   // `lights_`.
-  contract::prim::Light& AddLight(
-      std::string_view path, const contract::prim::Light::Shape& shape,
-      std::span<const contract::prim::LightInstance> at,
-      const base::colorimetry::Color& color) {
-    contract::prim::Light light =
+  shared::prim::Light& AddLight(std::string_view path,
+                                const shared::prim::Light::Shape& shape,
+                                std::span<const shared::prim::LightInstance> at,
+                                const base::colorimetry::Color& color) {
+    shared::prim::Light light =
         Light(static_cast<std::uint32_t>(lights_.size()), path, shape, at);
     light.color = color;
     lights_.push_back(light);
@@ -441,20 +438,20 @@ class Scene {
   // Adds the lights of AllLightsChanges that have an area: a sphere, a rect,
   // a disk and a cylinder.
   void AddShapedLights() {
-    AddLight("/sphere", contract::prim::Light::Sphere{.radius = Meters(0.4)},
+    AddLight("/sphere", shared::prim::Light::Sphere{.radius = Meters(0.4)},
              sphere_instances_, kSphereColor);
     AddLight("/rect",
-             contract::prim::Light::Rect{
+             shared::prim::Light::Rect{
                  .width = Meters(2.0),
                  .height = Meters(1.0),
                  .texture = {},
              },
              rect_instances_, kRectColor);
-    AddLight("/disk", contract::prim::Light::Disk{.radius = Meters(0.5)},
+    AddLight("/disk", shared::prim::Light::Disk{.radius = Meters(0.5)},
              down_instances_, {.rgb = {0.9F, 0.5F, 0.3F}});
     AddLight("/cylinder",
-             contract::prim::Light::Cylinder{.length = Meters(1.0),
-                                             .radius = Meters(0.1)},
+             shared::prim::Light::Cylinder{.length = Meters(1.0),
+                                           .radius = Meters(0.1)},
              side_instances_, {.rgb = {0.3F, 0.9F, 0.4F}});
   }
 
@@ -463,31 +460,31 @@ class Scene {
   // dome.
   void AddOtherLights() {
     AddLight("/point",
-             contract::prim::Light::Sphere{
+             shared::prim::Light::Sphere{
                  .radius = Meters(0.1),
-                 .kind = contract::prim::SphereKind::kPoint,
+                 .kind = shared::prim::SphereKind::kPoint,
              },
              point_instances_, {.rgb = {1.0F, 1.0F, 1.0F}});
-    AddLight("/spot", contract::prim::Light::Sphere{.radius = Meters(0.05)},
+    AddLight("/spot", shared::prim::Light::Sphere{.radius = Meters(0.05)},
              spot_instances_, {.rgb = {1.0F, 0.8F, 0.6F}})
         .cone_angle = base::quantity::Radians<float>(0.6F);
-    AddLight("/distant", contract::prim::Light::Distant{}, slanted_instances_,
+    AddLight("/distant", shared::prim::Light::Distant{}, slanted_instances_,
              {.rgb = {0.2F, 0.2F, 0.25F}});
     AddLight("/sun",
-             contract::prim::Light::Distant{
+             shared::prim::Light::Distant{
                  .angular_diameter = base::quantity::Radians<double>(0.1)},
              sun_instances_, {.rgb = {0.5F, 0.45F, 0.4F}});
-    AddLight("/sky", contract::prim::Light::Dome{}, sky_instances_,
+    AddLight("/sky", shared::prim::Light::Dome{}, sky_instances_,
              {.rgb = {0.05F, 0.07F, 0.1F}});
   }
 
   // Light `number` at `path`, of `shape`, with its instances.
-  static contract::prim::Light Light(
+  static shared::prim::Light Light(
       std::uint32_t number, std::string_view path,
-      const contract::prim::Light::Shape& shape,
-      std::span<const contract::prim::LightInstance> instances) {
-    contract::prim::Light light;
-    light.id = contract::prim::LightId{number};
+      const shared::prim::Light::Shape& shape,
+      std::span<const shared::prim::LightInstance> instances) {
+    shared::prim::Light light;
+    light.id = shared::prim::LightId{number};
     light.path = path;
     light.shape = shape;
     light.instances = instances;
@@ -507,10 +504,10 @@ class Scene {
   std::vector<base::math::Transformd<base::math::Camera, base::math::World>>
       camera_at_, moving_camera_at_;
   // The instances of each prototype.
-  std::vector<contract::prim::Instance> cube_instances_, ground_instances_,
+  std::vector<shared::prim::Instance> cube_instances_, ground_instances_,
       deforming_instances_;
   // The instances of each light.
-  std::vector<contract::prim::LightInstance> sphere_instances_, rect_instances_,
+  std::vector<shared::prim::LightInstance> sphere_instances_, rect_instances_,
       down_instances_, side_instances_, point_instances_, spot_instances_,
       slanted_instances_, sun_instances_, sky_instances_;
   // The points of each prototype, one span per motion sample. The deforming
@@ -518,9 +515,9 @@ class Scene {
   std::vector<std::span<const Float3>> cube_keys_, ground_keys_,
       deforming_keys_;
   // The prims the change set adds, kept for its views.
-  std::vector<contract::prim::Prototype> prototypes_;
-  std::vector<contract::prim::Light> lights_;
-  std::vector<contract::prim::Camera> cameras_;
+  std::vector<shared::prim::Prototype> prototypes_;
+  std::vector<shared::prim::Light> lights_;
+  std::vector<shared::prim::Camera> cameras_;
 };
 
 // The image: 200 × 130 pixels. Neither side is a power of two, so the test
@@ -573,43 +570,43 @@ struct Buffers {
 // device film merges into the buffers as the render pass merges it. The
 // device counts its batches into `log`.
 Buffers Render(pipeline::Device& device, const Product& product,
-               contract::pass::BatchLog& log) {
+               shared::pass::BatchLog& log) {
   Buffers buffers(product.pixels());
   const std::array vars = {
-      contract::product::FilmVar{
-          .source = contract::product::VarSource::kDepth,
+      shared::product::FilmVar{
+          .source = shared::product::VarSource::kDepth,
           .pixels = buffers.depth,
           .channels = base::quantity::ChannelCount(1),
       },
-      contract::product::FilmVar{
-          .source = contract::product::VarSource::kNormal,
+      shared::product::FilmVar{
+          .source = shared::product::VarSource::kNormal,
           .pixels = buffers.normal,
           .channels = base::quantity::ChannelCount(3),
       },
-      contract::product::FilmVar{
-          .source = contract::product::VarSource::kColor,
+      shared::product::FilmVar{
+          .source = shared::product::VarSource::kColor,
           .pixels = buffers.color,
           .channels = base::quantity::ChannelCount(3),
       },
-      contract::product::FilmVar{
-          .source = contract::product::VarSource::kAlbedo,
+      shared::product::FilmVar{
+          .source = shared::product::VarSource::kAlbedo,
           .pixels = buffers.albedo,
           .channels = base::quantity::ChannelCount(3),
       },
-      contract::product::FilmVar{
-          .source = contract::product::VarSource::kGuiding,
+      shared::product::FilmVar{
+          .source = shared::product::VarSource::kGuiding,
           .pixels = buffers.guiding,
           .channels = base::quantity::ChannelCount(3),
       },
   };
-  const contract::product::FrameParameters frame{
+  const shared::product::FrameParameters frame{
       .number = base::quantity::FrameIndex(product.number),
       .shutter =
           {
               .open = base::quantity::FrameOffset(-0.25),
               .close = base::quantity::FrameOffset(0.25),
           },
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image =
           {
               .resolution = product.resolution,
@@ -623,27 +620,27 @@ Buffers Render(pipeline::Device& device, const Product& product,
       .samples_per_pixel = base::quantity::SampleCount(product.samples),
       .vars = vars,
   };
-  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
-  std::array<contract::film::HostFilm, 1> films;
+  shared::pass::ImageTileCounter passes(frame.samples_per_pixel);
+  std::array<shared::film::HostFilm, 1> films;
   const auto rendered = device.Render(frame, passes, films.front(), log);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
   EXPECT_TRUE(passes.HasHandedOutEveryImageTile());
-  const auto layout = contract::film::PlanFilm(frame);
+  const auto layout = shared::film::PlanFilm(frame);
   EXPECT_TRUE(layout.has_value());
   std::vector<float> counts(layout.has_value() ? layout->pixels.Value() : 0,
                             0.0F);
-  EXPECT_EQ(contract::film::TakeFilms(
-                films, layout.value_or(contract::film::FilmLayout()),
-                {.counts = counts, .vars = vars}),
+  EXPECT_EQ(shared::film::TakeFilms(films,
+                                    layout.value_or(shared::film::FilmLayout()),
+                                    {.counts = counts, .vars = vars}),
             base::quantity::ImageTilePassTotal(
                 std::uint64_t{passes.count().Value()} *
-                contract::product::ImageTilesIn(frame.image.window).Value()));
+                shared::product::ImageTilesIn(frame.image.window).Value()));
   return buffers;
 }
 
 // Render, with a log that only counts.
 Buffers Render(pipeline::Device& device, const Product& product = {}) {
-  contract::pass::BatchLog unrecorded;
+  shared::pass::BatchLog unrecorded;
   return Render(device, product, unrecorded);
 }
 
@@ -676,9 +673,9 @@ constexpr render::backend::integrator::testing::Agreement kAgreement =
 
 // Commits `changes` to a CPU device and to `gpu`, and renders `product` on
 // both. Gives the CPU's buffers, then the GPU's.
-std::pair<Buffers, Buffers> RenderOnBoth(
-    const contract::prim::ChangeSet& changes, pipeline::Device& gpu,
-    const Product& product = {}) {
+std::pair<Buffers, Buffers> RenderOnBoth(const shared::prim::ChangeSet& changes,
+                                         pipeline::Device& gpu,
+                                         const Product& product = {}) {
   const auto embree = base::bridge::embree::Initialize();
   EXPECT_TRUE(embree.has_value()) << embree.error().message();
   cpu::CpuDevice cpu(base::identity::NumaNode{0});
@@ -764,8 +761,8 @@ TEST(GpuRenderTest, RendersAProductLargerThanItsPaths) {
 
 // The bytes that `device` holds after a commit of no change to `scene`.
 base::quantity::Bytes HeldBytes(pipeline::Device& device,
-                                const contract::prim::ChangeSet& scene) {
-  contract::prim::ChangeSet unchanged;
+                                const shared::prim::ChangeSet& scene) {
+  shared::prim::ChangeSet unchanged;
   unchanged.ids = scene.ids;
   const auto committed = device.Commit(unchanged);
   EXPECT_TRUE(committed.has_value()) << committed.error().message();
@@ -785,7 +782,7 @@ TEST(GpuRenderTest, HoldsTheSameMemoryForProductsOfAnySize) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const auto committed = gpu->Commit(changes);
   ASSERT_TRUE(committed.has_value()) << committed.error().message();
   const Product large{.resolution = {1100, 960}, .samples = 2, .number = 0};
@@ -822,20 +819,20 @@ TEST(GpuRenderTest, CountsEveryByteHeldUnderAKind) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const auto committed = gpu->Commit(changes);
   ASSERT_TRUE(committed.has_value()) << committed.error().message();
   Render(*gpu);
   const base::quantity::Bytes held = HeldBytes(*gpu, changes);
 
-  const contract::metric::HeldByKind& kinds = gpu->last_commit().held_by_kind;
+  const shared::metric::HeldByKind& kinds = gpu->last_commit().held_by_kind;
   EXPECT_GT(held, base::quantity::Bytes());
   EXPECT_EQ(kinds.total(), held);
-  using enum contract::metric::MemoryKind;
-  for (const contract::metric::MemoryKind kind :
+  using enum shared::metric::MemoryKind;
+  for (const shared::metric::MemoryKind kind :
        {kPoints, kIndices, kStructures, kFilms, kPaths}) {
     EXPECT_GT(kinds.at(kind), base::quantity::Bytes())
-        << contract::metric::kMemoryKindNames.at(std::to_underlying(kind));
+        << shared::metric::kMemoryKindNames.at(std::to_underlying(kind));
   }
   EXPECT_EQ(kinds.at(kTextures), base::quantity::Bytes());
 }
@@ -856,7 +853,7 @@ TEST(GpuRenderTest, CastsTheCameraRaysOfTheCpuDevice) {
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
   cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.LensChanges();
+  const shared::prim::ChangeSet changes = scene.LensChanges();
   const auto cpu_committed = cpu.Commit(changes);
   ASSERT_TRUE(cpu_committed.has_value()) << cpu_committed.error().message();
   const auto gpu_committed = gpu->Commit(changes);
@@ -894,21 +891,21 @@ TEST(GpuRenderTest, CountsTheRaysOfTheCpuDevice) {
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
   cpu::CpuDevice cpu(base::identity::NumaNode{0});
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.AllLightsChanges();
+  const shared::prim::ChangeSet changes = scene.AllLightsChanges();
   ASSERT_TRUE(cpu.Commit(changes).has_value());
   ASSERT_TRUE(gpu->Commit(changes).has_value());
   const Product product;
-  contract::pass::BatchLog cpu_log;
-  contract::pass::BatchLog gpu_log;
+  shared::pass::BatchLog cpu_log;
+  shared::pass::BatchLog gpu_log;
   Render(cpu, product, cpu_log);
   Render(*gpu, product, gpu_log);
-  const contract::pass::RayCounts& expected = cpu_log.rays();
-  const contract::pass::RayCounts& actual = gpu_log.rays();
+  const shared::pass::RayCounts& expected = cpu_log.rays();
+  const shared::pass::RayCounts& actual = gpu_log.rays();
   EXPECT_EQ(actual.camera,
-            contract::pass::RayCount(product.pixels() * product.samples));
+            shared::pass::RayCount(product.pixels() * product.samples));
   EXPECT_EQ(actual.camera, expected.camera);
-  const auto agree = [](contract::pass::RayCount cpu_rays,
-                        contract::pass::RayCount gpu_rays) {
+  const auto agree = [](shared::pass::RayCount cpu_rays,
+                        shared::pass::RayCount gpu_rays) {
     const auto difference =
         static_cast<double>(std::max(cpu_rays, gpu_rays).Value() -
                             std::min(cpu_rays, gpu_rays).Value());
@@ -922,18 +919,18 @@ TEST(GpuRenderTest, CountsTheRaysOfTheCpuDevice) {
       << expected.shadow.Value() << " shadow rays on the CPU, "
       << actual.shadow.Value() << " on the GPU";
   // The paths bounce, and sample lights.
-  EXPECT_GT(expected.bounce, contract::pass::RayCount(0));
-  EXPECT_GT(expected.shadow, contract::pass::RayCount(0));
+  EXPECT_GT(expected.bounce, shared::pass::RayCount(0));
+  EXPECT_GT(expected.shadow, shared::pass::RayCount(0));
 }
 
 // The frame of a small image of `side` × `side` pixels, through the scene's
 // camera, as a learning phase traces it, with the vars `vars`.
-contract::product::FrameParameters SmallImage(
-    std::int32_t side, std::span<const contract::product::FilmVar> vars) {
+shared::product::FrameParameters SmallImage(
+    std::int32_t side, std::span<const shared::product::FilmVar> vars) {
   return {
       .number = base::quantity::FrameIndex(0),
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = {.resolution = {side, side},
                 .window = {.first = {0, 0}, .end = {side, side}}},
       .samples_per_pixel = base::quantity::SampleCount(kSamples),
@@ -945,28 +942,28 @@ contract::product::FrameParameters SmallImage(
 constexpr std::int32_t kSmallSide = 64;
 
 // The passes of a learning phase that the learning tests trace.
-constexpr contract::film::PassBatch kLearningPasses{
-    .first = contract::pass::kLearningFirstPass,
-    .end = contract::pass::kLearningFirstPass +
-           base::quantity::PassCount(kSamples),
+constexpr shared::film::PassBatch kLearningPasses{
+    .first = shared::pass::kLearningFirstPass,
+    .end =
+        shared::pass::kLearningFirstPass + base::quantity::PassCount(kSamples),
 };
 
 // The light samples that `device`, which holds the scene, keeps of
 // kLearningPasses of the small image, and the colors that it leaves in
 // `film` when `vars` asks for them.
-std::vector<contract::pass::LightSample> LearnOn(
-    pipeline::Device& device, std::span<const contract::product::FilmVar> vars,
+std::vector<shared::pass::LightSample> LearnOn(
+    pipeline::Device& device, std::span<const shared::product::FilmVar> vars,
     std::span<float> film) {
   auto samples =
       device.Learn(SmallImage(kSmallSide, vars), kLearningPasses, film);
   EXPECT_TRUE(samples.has_value()) << samples.error().message();
-  return samples.value_or(std::vector<contract::pass::LightSample>());
+  return samples.value_or(std::vector<shared::pass::LightSample>());
 }
 
 // The sum of the light of `samples`.
-double LightOf(std::span<const contract::pass::LightSample> samples) {
+double LightOf(std::span<const shared::pass::LightSample> samples) {
   double sum = 0.0;
-  for (const contract::pass::LightSample& sample : samples) {
+  for (const shared::pass::LightSample& sample : samples) {
     sum += static_cast<double>(sample.light);
   }
   return sum;
@@ -976,10 +973,10 @@ namespace openpgl = base::bridge::openpgl;
 
 // The field that Open PGL trains on `samples`, inside the box of the scene.
 render::backend::guiding::FieldArrays TrainedOn(
-    std::span<const contract::pass::LightSample> samples) {
+    std::span<const shared::pass::LightSample> samples) {
   std::vector<openpgl::Sample> training;
   training.reserve(samples.size());
-  for (const contract::pass::LightSample& sample : samples) {
+  for (const shared::pass::LightSample& sample : samples) {
     training.push_back({
         .position = sample.position,
         .direction = base::math::Normalized(sample.direction).direction,
@@ -1004,7 +1001,7 @@ render::backend::guiding::FieldArrays TrainedOn(
 
 // A CPU device that holds `changes`, on node 0.
 std::unique_ptr<cpu::CpuDevice> CommittedCpu(
-    const contract::prim::ChangeSet& changes) {
+    const shared::prim::ChangeSet& changes) {
   const auto embree = base::bridge::embree::Initialize();
   EXPECT_TRUE(embree.has_value()) << embree.error().message();
   auto cpu = std::make_unique<cpu::CpuDevice>(base::identity::NumaNode{0});
@@ -1016,7 +1013,7 @@ std::unique_ptr<cpu::CpuDevice> CommittedCpu(
 // The field of the scene that `cpu` holds, trained on the light samples of
 // its learning phase.
 render::backend::guiding::FieldArrays FieldOf(pipeline::Device& cpu) {
-  const std::vector<contract::pass::LightSample> samples = LearnOn(cpu, {}, {});
+  const std::vector<shared::pass::LightSample> samples = LearnOn(cpu, {}, {});
   EXPECT_FALSE(samples.empty());
   return TrainedOn(samples);
 }
@@ -1033,44 +1030,43 @@ class GroundScene {
     keys_ = {kGroundPoints};
     ground_at_ = {Translation<base::math::Object>(0.0, 0.0, 0.0)};
     ground_instances_ = {
-        contract::prim::Instance{.to_world = ground_at_, .primvars = {}}};
+        shared::prim::Instance{.to_world = ground_at_, .primvars = {}}};
     sphere_at_ = {Translation<base::math::Light>(0.0, 3.0, 0.0)};
     sphere_instances_ = {
-        contract::prim::LightInstance{.to_world = sphere_at_, .primvars = {}}};
+        shared::prim::LightInstance{.to_world = sphere_at_, .primvars = {}}};
     camera_at_ = {Translation<base::math::Camera>(0.0, 0.05, 8.0)};
   }
 
   // The change set that adds the ground, the light and the camera.
-  [[nodiscard]] contract::prim::ChangeSet Changes() {
-    contract::prim::Prototype ground;
-    ground.id = contract::prim::PrototypeId{0};
+  [[nodiscard]] shared::prim::ChangeSet Changes() {
+    shared::prim::Prototype ground;
+    ground.id = shared::prim::PrototypeId{0};
     ground.path = "/ground";
     ground.points = keys_;
     ground.triangles = kGroundTriangles;
     ground.materials = kGroundMaterials;
     ground.instances = ground_instances_;
     prototypes_ = {ground};
-    contract::prim::Light sphere;
-    sphere.id = contract::prim::LightId{0};
+    shared::prim::Light sphere;
+    sphere.id = shared::prim::LightId{0};
     sphere.path = "/sphere";
-    sphere.shape = contract::prim::Light::Sphere{.radius = Meters(0.4)};
+    sphere.shape = shared::prim::Light::Sphere{.radius = Meters(0.4)};
     sphere.instances = sphere_instances_;
     sphere.color = kSphereColor;
     lights_ = {sphere};
-    contract::prim::Camera camera;
+    shared::prim::Camera camera;
     camera.path = "/camera";
     camera.camera_to_world = camera_at_;
     camera.focal_length = Meters(35.0);
     camera.aperture = {Meters(36.0), Meters(24.0)};
     camera.clipping_range = {Meters(0.01), Meters(1000.0)};
     cameras_ = {camera};
-    contract::prim::ChangeSet changes;
+    shared::prim::ChangeSet changes;
     changes.ids.prototypes =
-        contract::prim::IdCount<contract::prim::PrototypeId>(1);
-    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(1);
-    changes.ids.materials =
-        contract::prim::IdCount<contract::prim::MaterialId>(2);
-    changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+        shared::prim::IdCount<shared::prim::PrototypeId>(1);
+    changes.ids.lights = shared::prim::IdCount<shared::prim::LightId>(1);
+    changes.ids.materials = shared::prim::IdCount<shared::prim::MaterialId>(2);
+    changes.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
@@ -1089,20 +1085,20 @@ class GroundScene {
   std::vector<base::math::Transformd<base::math::Camera, base::math::World>>
       camera_at_;
   // The instances of the ground and of the light.
-  std::vector<contract::prim::Instance> ground_instances_;
-  std::vector<contract::prim::LightInstance> sphere_instances_;
+  std::vector<shared::prim::Instance> ground_instances_;
+  std::vector<shared::prim::LightInstance> sphere_instances_;
   // The prims that the change set adds, kept for its views.
-  std::vector<contract::prim::Prototype> prototypes_;
-  std::vector<contract::prim::Light> lights_;
-  std::vector<contract::prim::Camera> cameras_;
+  std::vector<shared::prim::Prototype> prototypes_;
+  std::vector<shared::prim::Light> lights_;
+  std::vector<shared::prim::Camera> cameras_;
 };
 
 // The passes of the learning phase of the bounce test. A bounce off the
 // ground leaves it within 3 degrees of grazing about once in 450, so there
 // are many passes.
-constexpr contract::film::PassBatch kBouncePasses{
-    .first = contract::pass::kLearningFirstPass,
-    .end = contract::pass::kLearningFirstPass + base::quantity::PassCount(32),
+constexpr shared::film::PassBatch kBouncePasses{
+    .first = shared::pass::kLearningFirstPass,
+    .end = shared::pass::kLearningFirstPass + base::quantity::PassCount(32),
 };
 
 // The share of a bounce's direction that points away from the ground, below
@@ -1118,7 +1114,7 @@ constexpr base::quantity::Meters<float> kSelfHit(0.01F);
 
 // Whether `sample`, of a bounce off the ground of GroundScene, grazes it: it
 // leaves within kGrazing of it.
-bool IsGrazing(const contract::pass::LightSample& sample) {
+bool IsGrazing(const shared::pass::LightSample& sample) {
   const base::math::Vectorf<base::math::World> unit =
       base::math::Normalized(sample.direction).direction.AsVector();
   return std::fabs(unit.y()) < kGrazing.Value();
@@ -1126,7 +1122,7 @@ bool IsGrazing(const contract::pass::LightSample& sample) {
 
 // Whether the ray of `sample` met the surface it left: it went less than
 // kSelfHit.
-bool IsSelfHit(const contract::pass::LightSample& sample) {
+bool IsSelfHit(const shared::pass::LightSample& sample) {
   return sample.distance < kSelfHit;
 }
 
@@ -1143,7 +1139,7 @@ TEST(GpuBounceTest, NeverMeetsTheSurfaceItLeavesEvenAtAGrazingAngle) {
     GTEST_SKIP() << "no usable GPU";
   }
   GroundScene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
 
@@ -1179,17 +1175,16 @@ TEST(GpuGuidingTest, KeepsTheLightSamplesOfTheCpuDevice) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
 
-  const std::vector<contract::pass::LightSample> expected =
-      LearnOn(*cpu, {}, {});
-  const std::vector<contract::pass::LightSample> actual = LearnOn(*gpu, {}, {});
+  const std::vector<shared::pass::LightSample> expected = LearnOn(*cpu, {}, {});
+  const std::vector<shared::pass::LightSample> actual = LearnOn(*gpu, {}, {});
 
   ASSERT_FALSE(expected.empty());
   EXPECT_LE(actual.size(), static_cast<std::size_t>(kSmallSide) * kSmallSide *
-                               kSamples * contract::pass::kMostSampledBounces);
+                               kSamples * shared::pass::kMostSampledBounces);
   const auto counted = [](std::size_t count) {
     return static_cast<double>(count);
   };
@@ -1199,7 +1194,7 @@ TEST(GpuGuidingTest, KeepsTheLightSamplesOfTheCpuDevice) {
   EXPECT_GT(LightOf(expected), 0.0);
   EXPECT_NEAR(LightOf(actual), LightOf(expected),
               kSampleLightAgreement * LightOf(expected));
-  EXPECT_TRUE(std::ranges::all_of(actual, contract::pass::IsLightSample));
+  EXPECT_TRUE(std::ranges::all_of(actual, shared::pass::IsLightSample));
 }
 
 // A learning trace on the GPU leaves the colors of its small image in the
@@ -1213,14 +1208,14 @@ TEST(GpuGuidingTest, LeavesTheColorsOfTheSmallImageAsTheCpuDevice) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
   constexpr std::size_t kSmallPixels =
       static_cast<std::size_t>(kSmallSide) * kSmallSide;
   const std::array vars = {
-      contract::product::FilmVar{
-          .source = contract::product::VarSource::kColor,
+      shared::product::FilmVar{
+          .source = shared::product::VarSource::kColor,
           .pixels = {},
           .channels = base::quantity::ChannelCount(3),
       },
@@ -1256,7 +1251,7 @@ TEST(GpuGuidingTest, RendersTheGuidedLightOfTheCpuDevice) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
   const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
@@ -1283,7 +1278,7 @@ TEST(GpuGuidingTest, ShowsTheGuidingDirectionsOfTheCpuDevice) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
   const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
@@ -1330,7 +1325,7 @@ TEST(GpuGuidingTest, KeepsTheMeanOfTheUnguidedImage) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
@@ -1379,18 +1374,18 @@ TEST(GpuGuidingTest, CountsItsFieldUnderItsOwnKind) {
     GTEST_SKIP() << "no usable GPU";
   }
   Scene scene;
-  const contract::prim::ChangeSet changes = scene.Changes();
+  const shared::prim::ChangeSet changes = scene.Changes();
   const std::unique_ptr<cpu::CpuDevice> cpu = CommittedCpu(changes);
   const render::backend::guiding::FieldArrays field = FieldOf(*cpu);
   ASSERT_TRUE(gpu->Commit(changes).has_value());
   Render(*gpu);
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   std::ignore = HeldBytes(*gpu, changes);
   const base::quantity::Bytes unguided =
       gpu->last_commit().held_by_kind.at(kFilms);
 
   ASSERT_TRUE(gpu->Guide(&field).has_value());
-  const contract::metric::CommitFigures guided = gpu->last_commit();
+  const shared::metric::CommitFigures guided = gpu->last_commit();
   std::ignore = HeldBytes(*gpu, changes);
 
   const render::backend::guiding::GuidingField view = field.View();

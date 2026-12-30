@@ -20,7 +20,7 @@ Public headers (`include/umbra/base/colorimetry/`):
 
 - `color.h`: a color in ACEScg, with or without an alpha. Render data
   carries every color as one
-  (`include/umbra/contract/prim/render_data.h`).
+  (`include/umbra/shared/prim/render_data.h`).
 - `colorimetry.h`: a color in CIE XYZ, and the conversions between XYZ and
   ACEScg. The header explains why three numbers describe a color, what X, Y
   and Z are, what a chromaticity is, and what the primaries and the white of

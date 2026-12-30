@@ -69,10 +69,10 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/camera/camera_model.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::render::backend::camera {
 namespace {
@@ -95,12 +95,12 @@ constexpr std::array<CameraToWorld, 1> kStill{};
 // A perspective camera at the origin, looking down −Z, with a pinhole. Its
 // aperture is 2 m by 1 m, and its focal length is 1 m. So its screen window, at
 // a distance of 1, is 2 by 1.
-contract::prim::Camera PinholeCamera(
+shared::prim::Camera PinholeCamera(
     std::span<const CameraToWorld> camera_to_world = kStill) {
   return {
-      .id = contract::prim::CameraId{0},
+      .id = shared::prim::CameraId{0},
       .path = "/cam",
-      .projection = contract::prim::Projection::kPerspective,
+      .projection = shared::prim::Projection::kPerspective,
       .camera_to_world = camera_to_world,
       .focal_length = Meters(1.0),
       .aperture = {Meters(2.0), Meters(1.0)},
@@ -113,9 +113,9 @@ contract::prim::Camera PinholeCamera(
 }
 
 // An image of `resolution`, with every pixel in its data window.
-contract::product::Image ImageOf(
+shared::product::Image ImageOf(
     std::array<std::int32_t, 2> resolution,
-    contract::product::AspectRatioConformPolicy policy) {
+    shared::product::AspectRatioConformPolicy policy) {
   return {
       .resolution = resolution,
       .window =
@@ -129,14 +129,13 @@ contract::product::Image ImageOf(
 }
 
 // The frame parameters of `image`, with motion blur and depth of field.
-contract::product::FrameParameters FrameOf(
-    const contract::product::Image& image) {
+shared::product::FrameParameters FrameOf(const shared::product::Image& image) {
   return {
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = image,
-      .motion_blur = contract::product::MotionBlur::kEnabled,
-      .depth_of_field = contract::product::DepthOfField::kEnabled,
+      .motion_blur = shared::product::MotionBlur::kEnabled,
+      .depth_of_field = shared::product::DepthOfField::kEnabled,
       .samples_per_pixel = base::quantity::SampleCount(1),
       .vars = {},
   };
@@ -178,8 +177,8 @@ Numbers Unit(float x, float y, float z) {
 }
 
 // The ray of `samples` at pixel (`column`, `row`) of `frame`.
-CameraRay RayAt(const contract::prim::Camera& camera,
-                const contract::product::FrameParameters& frame,
+CameraRay RayAt(const shared::prim::Camera& camera,
+                const shared::product::FrameParameters& frame,
                 std::int32_t column, std::int32_t row,
                 const CameraSamples& samples) {
   return GenerateRay(MakeCameraModel(camera, frame), {column, row}, samples);
@@ -188,9 +187,9 @@ CameraRay RayAt(const contract::prim::Camera& camera,
 // Expects the corners of an image of `resolution`, conformed by `policy`,
 // to meet the corners of a screen window `width` by `height`.
 void ExpectCorners(std::array<std::int32_t, 2> resolution,
-                   contract::product::AspectRatioConformPolicy policy,
+                   shared::product::AspectRatioConformPolicy policy,
                    float width, float height) {
-  const contract::product::FrameParameters frame =
+  const shared::product::FrameParameters frame =
       FrameOf(ImageOf(resolution, policy));
   const CameraRay top_left = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
   const CameraRay bottom_right =
@@ -208,8 +207,8 @@ void ExpectCorners(std::array<std::int32_t, 2> resolution,
 // pixel.
 TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
   // The center of a 4 × 4 image is the corner between pixels 1 and 2.
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
 
@@ -221,7 +220,7 @@ TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
 // aperture over a square image grows to 2 by 2.
 TEST(GenerateRayTest, ExpandsTheApertureToATallerImage) {
   ExpectCorners({4, 4},
-                contract::product::AspectRatioConformPolicy::kExpandAperture,
+                shared::product::AspectRatioConformPolicy::kExpandAperture,
                 2.0F, 2.0F);
 }
 
@@ -229,7 +228,7 @@ TEST(GenerateRayTest, ExpandsTheApertureToATallerImage) {
 // aperture over an image 4 times as wide as high grows to 4 by 1.
 TEST(GenerateRayTest, ExpandsTheApertureToAWiderImage) {
   ExpectCorners({8, 2},
-                contract::product::AspectRatioConformPolicy::kExpandAperture,
+                shared::product::AspectRatioConformPolicy::kExpandAperture,
                 4.0F, 1.0F);
 }
 
@@ -237,28 +236,28 @@ TEST(GenerateRayTest, ExpandsTheApertureToAWiderImage) {
 // aperture over a square image shrinks to 1 by 1.
 TEST(GenerateRayTest, CropsTheApertureToATallerImage) {
   ExpectCorners({4, 4},
-                contract::product::AspectRatioConformPolicy::kCropAperture,
-                1.0F, 1.0F);
+                shared::product::AspectRatioConformPolicy::kCropAperture, 1.0F,
+                1.0F);
 }
 
 // Crop shrinks the aperture's height to match a wider image. The 2 by 1
 // aperture over an image 4 times as wide as high shrinks to 2 by 0.5.
 TEST(GenerateRayTest, CropsTheApertureToAWiderImage) {
   ExpectCorners({8, 2},
-                contract::product::AspectRatioConformPolicy::kCropAperture,
-                2.0F, 0.5F);
+                shared::product::AspectRatioConformPolicy::kCropAperture, 2.0F,
+                0.5F);
 }
 
 // Adjust width sets the width from the image, whether that grows or
 // shrinks it. The height stays 1. Over an 8 × 2 image the width grows to
 // 4, and over a 4 × 4 image the width shrinks to 1.
 TEST(GenerateRayTest, AdjustsTheAperturesWidth) {
-  ExpectCorners(
-      {8, 2}, contract::product::AspectRatioConformPolicy::kAdjustApertureWidth,
-      4.0F, 1.0F);
-  ExpectCorners(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kAdjustApertureWidth,
-      1.0F, 1.0F);
+  ExpectCorners({8, 2},
+                shared::product::AspectRatioConformPolicy::kAdjustApertureWidth,
+                4.0F, 1.0F);
+  ExpectCorners({4, 4},
+                shared::product::AspectRatioConformPolicy::kAdjustApertureWidth,
+                1.0F, 1.0F);
 }
 
 // Adjust height sets the height from the image, whether that grows or
@@ -266,13 +265,11 @@ TEST(GenerateRayTest, AdjustsTheAperturesWidth) {
 // 0.5, and over a 4 × 4 image the height grows to 2.
 TEST(GenerateRayTest, AdjustsTheAperturesHeight) {
   ExpectCorners(
-      {8, 2},
-      contract::product::AspectRatioConformPolicy::kAdjustApertureHeight, 2.0F,
-      0.5F);
+      {8, 2}, shared::product::AspectRatioConformPolicy::kAdjustApertureHeight,
+      2.0F, 0.5F);
   ExpectCorners(
-      {4, 4},
-      contract::product::AspectRatioConformPolicy::kAdjustApertureHeight, 2.0F,
-      2.0F);
+      {4, 4}, shared::product::AspectRatioConformPolicy::kAdjustApertureHeight,
+      2.0F, 2.0F);
 }
 
 // Adjust pixel aspect ratio keeps the aperture, and the pixels take up the
@@ -281,17 +278,17 @@ TEST(GenerateRayTest, AdjustsTheAperturesHeight) {
 TEST(GenerateRayTest, KeepsTheApertureWhenThePixelsAdjust) {
   ExpectCorners(
       {8, 2},
-      contract::product::AspectRatioConformPolicy::kAdjustPixelAspectRatio,
-      2.0F, 1.0F);
+      shared::product::AspectRatioConformPolicy::kAdjustPixelAspectRatio, 2.0F,
+      1.0F);
 }
 
 // Adjust pixel aspect ratio reshapes the pixels to fit the aperture. An
 // aperture of aspect 2 over 8 × 2 pixels makes each pixel half as wide as
 // it is high.
 TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
-  const contract::product::ConformedAperture conformed = ConformAperture(
+  const shared::product::ConformedAperture conformed = ConformAperture(
       {Meters(2.0), Meters(1.0)}, {8, 2}, 1.0,
-      contract::product::AspectRatioConformPolicy::kAdjustPixelAspectRatio);
+      shared::product::AspectRatioConformPolicy::kAdjustPixelAspectRatio);
 
   EXPECT_DOUBLE_EQ(conformed.pixel_aspect_ratio, 0.5);
 }
@@ -300,8 +297,8 @@ TEST(ConformApertureTest, AdjustsThePixelAspectRatio) {
 // wide as high make a 4 × 4 image twice as wide as high. So the expanded
 // aperture stays 2 by 1.
 TEST(GenerateRayTest, TakesThePixelAspectRatio) {
-  contract::product::Image image = ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture);
+  shared::product::Image image = ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture);
   image.pixel_aspect_ratio = 2.0F;
 
   const CameraRay ray = RayAt(PinholeCamera(), FrameOf(image), 0, 0, kTopLeft);
@@ -313,11 +310,11 @@ TEST(GenerateRayTest, TakesThePixelAspectRatio) {
 // The center of an 8 × 2 image, the bottom right of pixel (3, 0), looks at
 // the offset itself.
 TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
-  contract::prim::Camera camera = PinholeCamera();
+  shared::prim::Camera camera = PinholeCamera();
   camera.aperture_offset = {Meters(0.5), Meters(0.25)};
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
       {8, 2},
-      contract::product::AspectRatioConformPolicy::kAdjustPixelAspectRatio));
+      shared::product::AspectRatioConformPolicy::kAdjustPixelAspectRatio));
 
   const CameraRay ray = RayAt(camera, frame, 3, 0, kBottomRight);
 
@@ -328,8 +325,8 @@ TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
 // reach them. The ray through the center of a 4 × 4 image runs along the axis,
 // and the ray through its corner is slanted.
 TEST(GenerateRayTest, ClipsToTheClippingRange) {
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay center = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
   const CameraRay corner = RayAt(PinholeCamera(), frame, 0, 0, kTopLeft);
@@ -346,10 +343,10 @@ TEST(GenerateRayTest, ClipsToTheClippingRange) {
 // the axis. The case is the top left corner of a 4 by 1 window, expanded
 // from 2 by 1 to an 8 × 2 image.
 TEST(GenerateRayTest, ProjectsOrthographically) {
-  contract::prim::Camera camera = PinholeCamera();
-  camera.projection = contract::prim::Projection::kOrthographic;
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {8, 2}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  shared::prim::Camera camera = PinholeCamera();
+  camera.projection = shared::prim::Projection::kOrthographic;
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {8, 2}, shared::product::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray = RayAt(camera, frame, 0, 0, kTopLeft);
 
@@ -360,8 +357,8 @@ TEST(GenerateRayTest, ProjectsOrthographically) {
 
 // A camera with a thin lens of f-number 1 and focal length 1, so of radius
 // 0.5, focused at 10.
-contract::prim::Camera LensCamera() {
-  contract::prim::Camera camera = PinholeCamera();
+shared::prim::Camera LensCamera() {
+  shared::prim::Camera camera = PinholeCamera();
   camera.f_stop = 1.0;
   camera.focus_distance = Meters(10.0);
   return camera;
@@ -371,8 +368,8 @@ contract::prim::Camera LensCamera() {
 // ray from the lens's edge leaves at r = F / (2N) = 0.5 from the center. It
 // aims at the axis's point in focus, 10 m away.
 TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
   // The lens's edge on +X.
   const CameraSamples samples{
       .filter = {0.5F, 0.5F},
@@ -390,8 +387,8 @@ TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
 // pinhole ray's point. That is the defining property of focus: what lies
 // there is sharp. Three lens samples of a corner pixel show it.
 TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
 
   for (const base::math::Point2f<base::math::UnitSquare>& lens : {
            base::math::Point2f<base::math::UnitSquare>(0.1F, 0.2F),
@@ -415,9 +412,9 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
 // With depth of field disabled, the lens is a pinhole. A ray with a lens
 // sample at the lens's edge still leaves from the lens's center.
 TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
-  contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
-  frame.depth_of_field = contract::product::DepthOfField::kDisabled;
+  shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
+  frame.depth_of_field = shared::product::DepthOfField::kDisabled;
   const CameraSamples samples{
       .filter = {0.5F, 0.5F},
       .lens = {1.0F, 0.5F},
@@ -441,8 +438,8 @@ constexpr std::array<CameraToWorld, 2> kMoving{
 // time. A quarter of the way through the shutter, the camera is a quarter
 // of the way from its first motion sample to its second.
 TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
-  contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
   frame.shutter = {
       .open = base::quantity::FrameOffset(-0.5),
       .close = base::quantity::FrameOffset(0.5),
@@ -460,14 +457,14 @@ TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
 // the shutter. The frame lies a quarter of the way into the shutter, so a
 // time sample of 0.9 still gives a time of 0.25.
 TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
-  contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
   // The frame is a quarter of the way into the shutter.
   frame.shutter = {
       .open = base::quantity::FrameOffset(-0.25),
       .close = base::quantity::FrameOffset(0.75),
   };
-  frame.motion_blur = contract::product::MotionBlur::kDisabled;
+  frame.motion_blur = shared::product::MotionBlur::kDisabled;
   CameraSamples samples = kBottomRight;
   samples.time = base::quantity::ShutterFraction(0.9F);
 
@@ -483,8 +480,8 @@ TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   // A camera scaled by 2: its clipping range is twice as far in the world.
   const std::array<CameraToWorld, 1> camera_to_world{
       CameraToWorld::Scaling(2.0, 2.0, 2.0)};
-  const contract::product::FrameParameters frame = FrameOf(ImageOf(
-      {4, 4}, contract::product::AspectRatioConformPolicy::kExpandAperture));
+  const shared::product::FrameParameters frame = FrameOf(ImageOf(
+      {4, 4}, shared::product::AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray =
       RayAt(PinholeCamera(camera_to_world), frame, 1, 1, kBottomRight);
@@ -505,7 +502,7 @@ CameraModel UnitLens() {
       .focus_distance = base::quantity::Meters<float>(1.0F),
       .near = base::quantity::Meters<float>(0.1F),
       .far = base::quantity::Meters<float>(10.0F),
-      .motion_blur = contract::product::MotionBlur::kDisabled,
+      .motion_blur = shared::product::MotionBlur::kDisabled,
   };
 }
 

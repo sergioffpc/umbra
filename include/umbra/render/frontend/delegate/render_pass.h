@@ -8,7 +8,7 @@
 // One render pass, one product. A frame may write several images, its render
 // products. umbra has one render pass for each. A product has one render buffer
 // for each quantity that it holds, such as color or depth
-// (include/umbra/contract/product/render_vars.h). Hydra calls such a quantity
+// (include/umbra/shared/product/render_vars.h). Hydra calls such a quantity
 // an AOV, and names each buffer by it. A buffer covers the product's data
 // window, the rectangle of pixels that is rendered, with floats.
 //
@@ -31,7 +31,7 @@
 //    buffers. This is a partial film. A pixel's value is the mean of the
 //    devices' means, each counted by its number of samples.
 // 5. The partial film goes to the coordinator node
-//    (include/umbra/contract/pass/product_passes.h). It adds all of them up,
+//    (include/umbra/shared/pass/product_passes.h). It adds all of them up,
 //    removes the noise, and writes the file.
 //
 // For example, one device has a mean of 0.4 from 30 samples, and another 0.8
@@ -67,15 +67,15 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_carry.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/film/film_carry.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -158,15 +158,15 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
 // All of them outlive the product's render.
 struct ProductSource {
   // See ProductSource.
-  contract::pass::ProductPasses* passes;
+  shared::pass::ProductPasses* passes;
   base::quantity::ProductIndex index;
-  contract::pass::PassFeed* feed;
+  shared::pass::PassFeed* feed;
 };
 
 // The source that a device renders for the render var with the AOV name
 // `name`. It is empty for lpe, primvar and a name that umbra does not know. No
 // device fills their buffers.
-[[nodiscard]] std::optional<contract::product::VarSource> RenderedSourceOf(
+[[nodiscard]] std::optional<shared::product::VarSource> RenderedSourceOf(
     const pxr::TfToken& name);
 
 // The float32 format of `channels` channels, 1 to 4. It is HdFormatInvalid
@@ -188,10 +188,10 @@ struct ProductSource {
 //   passes the feed hands out;
 // - one host film per device. The devices swap and zero them. The source's
 //   ProductPasses takes them as partial films while the devices render, and
-//   once more as the product ends (contract::pass::PartialFilms). The films
+//   once more as the product ends (shared::pass::PartialFilms). The films
 //   take the memory of the product's frame before, and give theirs to the
 //   next frame of the product once its last partial film is sent
-//   (contract::film::FilmCarry).
+//   (shared::film::FilmCarry).
 //
 // The render task then hands every product of the frame to the devices
 // (FramePipeline). It tells each pass as its product starts, becomes the
@@ -211,7 +211,7 @@ class RenderPass final : public pxr::HdRenderPass {
   RenderPass(
       pxr::HdRenderIndex* index, const pxr::HdRprimCollection& collection,
       std::span<device::pipeline::Device* const> devices UMBRA_LIFETIMEBOUND,
-      contract::film::FilmCarry& carry UMBRA_LIFETIMEBOUND);
+      shared::film::FilmCarry& carry UMBRA_LIFETIMEBOUND);
   RenderPass(const RenderPass&) = delete;
   RenderPass& operator=(const RenderPass&) = delete;
   RenderPass(RenderPass&&) = delete;
@@ -223,9 +223,9 @@ class RenderPass final : public pxr::HdRenderPass {
   // phase fills. `source` says where its passes come from and its films go.
   // All of them outlive the product's render.
   void SetProduct(const RenderProduct& product UMBRA_LIFETIME_CAPTURE_BY_THIS,
-                  const contract::product::FrameParameters& frame
+                  const shared::product::FrameParameters& frame
                       UMBRA_LIFETIME_CAPTURE_BY_THIS,
-                  contract::metric::ProductStatistics& statistics
+                  shared::metric::ProductStatistics& statistics
                       UMBRA_LIFETIME_CAPTURE_BY_THIS,
                   ProductSource source);
 
@@ -283,12 +283,12 @@ class RenderPass final : public pxr::HdRenderPass {
   // The devices that render, each on a host thread of its own.
   std::span<device::pipeline::Device* const> devices_;
   // What carries the host films from frame to frame.
-  contract::film::FilmCarry* carry_;
+  shared::film::FilmCarry* carry_;
   // What SetProduct gave. They are null until SetProduct, and must not be
   // null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
-  const contract::product::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
-  contract::metric::ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
+  const shared::product::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
+  shared::metric::ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
   std::optional<ProductSource> source_;
   // The product's render, from Execute to Finish.
   std::unique_ptr<Prepared> prepared_;

@@ -58,7 +58,7 @@
 // one is missing: the files 1, 3 and 5 are a good sequence with a spacing of 2.
 //
 // The picture. An OpenEXR file has two rectangles
-// (include/umbra/contract/product/image.h). The display window is the whole
+// (include/umbra/shared/product/image.h). The display window is the whole
 // image, and becomes the picture of the movie. The data window is the part that
 // was rendered. Where it does not reach, the picture is black. What it holds
 // outside the display window is left out:

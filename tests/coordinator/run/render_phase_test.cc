@@ -21,10 +21,10 @@
 
 #include "fake_render_node.h"
 #include "stage_render.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -72,7 +72,7 @@ TEST_F(RenderPhaseTest, ARenderNodeSlowToCommitCountsNotInTheRenderPhase) {
   ASSERT_EQ(figures->frames.size(), 1U);
   const FrameReport& report = figures->frames.front();
   EXPECT_GE(report.time, kSlowStart);
-  EXPECT_GT(report.render, contract::metric::PhaseTime::zero());
+  EXPECT_GT(report.render, shared::metric::PhaseTime::zero());
   EXPECT_LT(report.render, kSlowStart);
 }
 

@@ -15,7 +15,7 @@
 // read the figures of a run (docs/adr/0025-a-run-ends-with-measured-hints.md).
 // Each gives a hint only when its figures point at one cause, and the hint
 // says what the check measures, what explains it, and the remedy
-// (include/umbra/contract/metric/hints.h). Both read a frame that a device
+// (include/umbra/shared/metric/hints.h). Both read a frame that a device
 // may not fit: its maximum is above the device's capacity. Of a frame that
 // fits, they say nothing.
 //
@@ -56,12 +56,12 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/hints.h"
 #include "umbra/device/pipeline/memory_check.h"
 #include "umbra/render/frontend/session/frame_estimate.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/hints.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -72,7 +72,7 @@ struct MemoryShortfall {
   // The devices, by their names, joined by commas ("gpu0, gpu1").
   std::string devices;
   // The frame's whole estimate on each of them.
-  contract::metric::ByteRange bytes;
+  shared::metric::ByteRange bytes;
   // The bytes of each one's memory.
   base::quantity::Bytes capacity{0};
   // The name of the frame ("frame 1001").
@@ -84,9 +84,9 @@ struct DicedMesh {
   // Its path in the memory tree.
   std::string path;
   // Its bytes on the devices, every kind summed.
-  contract::metric::ByteRange bytes;
+  shared::metric::ByteRange bytes;
   // Its triangles after dicing.
-  contract::metric::TriangleCount triangles;
+  shared::metric::TriangleCount triangles;
 };
 
 // The tag of a texture's texels, the pixels of its image.
@@ -102,7 +102,7 @@ struct TextureFigures {
   // Its path in the memory tree, its file's.
   std::string path;
   // Its bytes on the devices.
-  contract::metric::ByteRange bytes;
+  shared::metric::ByteRange bytes;
   // Its texels across, along its longer side.
   TexelCount texels;
   // The pixels across that the prims which read it cover in the frame, the
@@ -124,14 +124,14 @@ inline constexpr double kTexelsPerPixel = 4.0;
 // `rate` (see the top of this file). It reads the largest mesh. None when the
 // frame fits, when that mesh takes less than kDicedShare of the frame, or
 // when a rate kMostRateFactor times `rate` would not save the bytes too many.
-[[nodiscard]] std::optional<contract::metric::Hint> DicingHint(
+[[nodiscard]] std::optional<shared::metric::Hint> DicingHint(
     const MemoryShortfall& frame, std::span<const DicedMesh> meshes,
     subdivision::Pixels<double> rate);
 
 // The texture-size hint of `frame`, whose textures are `textures` (see the top
 // of this file). Of the textures that the rule finds, it names the one whose
 // smaller texture saves the most. None when it finds none, or the frame fits.
-[[nodiscard]] std::optional<contract::metric::Hint> TextureSizeHint(
+[[nodiscard]] std::optional<shared::metric::Hint> TextureSizeHint(
     const MemoryShortfall& frame, std::span<const TextureFigures> textures);
 
 // The hints of a check: those of each group of `groups` that may not fit,
@@ -141,7 +141,7 @@ inline constexpr double kTexelsPerPixel = 4.0;
 // meshes of that tree that the frame diced. A hint that two groups share
 // appears once. A device estimates no texels, so the texture rule has no
 // texture to read here.
-[[nodiscard]] std::vector<contract::metric::Hint> CheckHints(
+[[nodiscard]] std::vector<shared::metric::Hint> CheckHints(
     std::span<const device::pipeline::DeviceGroup> groups,
     std::span<const device::pipeline::CheckedDevice> devices,
     std::span<const FrameEstimate> frames, std::span<const std::string> names);

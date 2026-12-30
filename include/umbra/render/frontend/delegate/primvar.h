@@ -83,7 +83,7 @@ struct Values {
   // integer primvars, and float for every other.
   scene::Numbers numbers;
   // 1 for a scalar, 2 to 4 for a vector, 16 for a 4 × 4 matrix.
-  contract::prim::ComponentCount components{1};
+  shared::prim::ComponentCount components{1};
   // The count of elements. It is 1 for a value that is not an array.
   ElementCount count;
 };

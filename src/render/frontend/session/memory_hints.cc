@@ -32,19 +32,19 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/prim/prim_id.h"
 #include "umbra/device/pipeline/memory_check.h"
 #include "umbra/device/pipeline/memory_tree.h"
 #include "umbra/render/frontend/session/frame_estimate.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/prim/prim_id.h"
 
 namespace umbra::render::frontend::session {
 namespace {
 
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::Fraction;
-using ::umbra::contract::metric::Hint;
+using ::umbra::shared::metric::Hint;
 
 // The bytes of `bytes` as a double, for the ratios of the rules.
 double ValueOf(Bytes bytes) { return static_cast<double>(bytes.Value()); }
@@ -160,13 +160,12 @@ std::vector<DicedMesh> DicedMeshesOf(const device::pipeline::MemoryTree& tree,
   std::vector<DicedMesh> meshes;
   for (const device::pipeline::MemoryNode& node : tree.nodes) {
     if (node.prim.has_value() &&
-        std::holds_alternative<contract::prim::PrototypeId>(*node.prim) &&
+        std::holds_alternative<shared::prim::PrototypeId>(*node.prim) &&
         diced.contains(node.path)) {
       meshes.push_back({
           .path = node.path,
           .bytes = node.bytes.total(),
-          .triangles =
-              node.triangles.value_or(contract::metric::TriangleCount()),
+          .triangles = node.triangles.value_or(shared::metric::TriangleCount()),
       });
     }
   }
@@ -264,7 +263,7 @@ std::vector<Hint> CheckHints(
   for (const device::pipeline::DeviceGroup& group : groups) {
     auto hint = GroupHint(group, devices, frames, names);
     if (hint.has_value() && std::ranges::none_of(hints, [&](const Hint& other) {
-          return contract::metric::IsSameFinding(*hint, other);
+          return shared::metric::IsSameFinding(*hint, other);
         })) {
       hints.push_back(*std::move(hint));
     }

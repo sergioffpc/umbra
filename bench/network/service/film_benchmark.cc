@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Benchmarks of one partial film's way from a render node into the product
-// film (include/umbra/contract/film/product_film.h). They measure what a film
+// film (include/umbra/shared/film/product_film.h). They measure what a film
 // costs the coordinator node, and the film interval T that follows from it,
 // for runs of several render nodes.
 //
@@ -59,17 +59,17 @@
 #include "umbra/base/quantity/byte_rate.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::network::service {
 namespace {
@@ -100,7 +100,7 @@ constexpr LinkShape kLink{
 // How long one Receive waits before the coordinator node looks at the time.
 constexpr std::chrono::milliseconds kPoll{20};
 // The 16:9 window of the product, 3840 × 2160 pixels.
-constexpr contract::product::PixelWindow kWindow{
+constexpr shared::product::PixelWindow kWindow{
     .first = {0, 0},
     .end = {3840, fixtures::k4K},
 };
@@ -116,7 +116,7 @@ struct Crossing {
 // The coordinator node's end of a film: it reads the film's messages from
 // `connection`, and folds them into `product_film`, until the film is whole.
 std::expected<Crossing, Error> Fold(transport::Connection& connection,
-                                    contract::film::ProductFilm& product_film) {
+                                    shared::film::ProductFilm& product_film) {
   Crossing crossing;
   const auto deadline = Clock::now() + kPatience;
   while (Clock::now() < deadline) {
@@ -176,7 +176,7 @@ void Send(transport::Connection& connection, protocol::FilmSender film) {
 void BM_PartialFilm(benchmark::State& state) {
   const base::quantity::RenderNodeCount nodes(
       static_cast<std::uint32_t>(state.range(0)));
-  const contract::film::FilmLayout layout =
+  const shared::film::FilmLayout layout =
       fixtures::FilmLayoutOf(fixtures::k4K, 4);
   if (!fixtures::Affordable(
           base::quantity::BytesOf<float>(3 * layout.floats.Value()))) {
@@ -188,19 +188,18 @@ void BM_PartialFilm(benchmark::State& state) {
   std::vector<float> buffer(layout.floats.Value(), 0.5F);
   std::ranges::fill(std::span(buffer).first(layout.pixels.Value()),
                     static_cast<float>(kPasses.Value()));
-  const std::vector<contract::product::FilmVar> vars =
+  const std::vector<shared::product::FilmVar> vars =
       fixtures::FilmVarsOver(layout, buffer);
-  const contract::product::Zone image =
-      contract::product::WholeImageOf(kWindow);
-  const contract::film::ZonePasses passes(
+  const shared::product::Zone image = shared::product::WholeImageOf(kWindow);
+  const shared::film::ZonePasses passes(
       {.first = image.first,
        .end = image.first + base::quantity::ImageTileCount(
                                 image.size().Value() / nodes.Value())},
       kPasses);
 
-  const contract::film::FilmImageTiles tiles(
-      kWindow, contract::product::ImageTileOrder::kHilbert);
-  auto product_film = contract::film::ProductFilm::Reserve(layout.floats);
+  const shared::film::FilmImageTiles tiles(
+      kWindow, shared::product::ImageTileOrder::kHilbert);
+  auto product_film = shared::film::ProductFilm::Reserve(layout.floats);
   auto ends = Open(kLink);
   if (!product_film.has_value() || !ends.has_value() ||
       !product_film->Start(layout, tiles).has_value()) {
@@ -211,7 +210,7 @@ void BM_PartialFilm(benchmark::State& state) {
   Seconds cost{0.0};
   for (auto _ : state) {
     if (product_film->Ready(kSender) !=
-        contract::film::ProductFilm::Answer::kSend) {
+        shared::film::ProductFilm::Answer::kSend) {
       state.SkipWithError("the film was not granted");
       return;
     }

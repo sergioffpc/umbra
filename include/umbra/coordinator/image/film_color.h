@@ -3,7 +3,7 @@
 //
 // Where the light in a film becomes the color of an image. A film is the memory
 // that holds an image while it renders
-// (include/umbra/contract/film/film_layout.h). This file owns when its numbers
+// (include/umbra/shared/film/film_layout.h). This file owns when its numbers
 // turn from CIE XYZ into ACEScg, and why they turn so late.
 //
 // The problem. A color can be written as three numbers in more than one way.
@@ -51,14 +51,14 @@
 // Not every plane holds light. A plane is the part of a film that holds one
 // render var, one quantity per pixel such as the color or the depth. A depth in
 // meters is no color, and must not change. FilmValue says which kind a plane is
-// (include/umbra/contract/product/film_value.h), and ShowPlane goes by it.
+// (include/umbra/shared/product/film_value.h), and ShowPlane goes by it.
 
 #pragma once
 
 #include <span>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/product/film_value.h"
+#include "umbra/shared/product/film_value.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -73,7 +73,7 @@ namespace umbra::coordinator::image {
 // `plane` and `shown` have the same size, in whole pixels. A red, a green or a
 // blue comes out negative when the color lies outside ACEScg's triangle, and
 // ShowPlane keeps it so.
-void ShowPlane(contract::product::FilmValue value, std::span<const float> plane,
+void ShowPlane(shared::product::FilmValue value, std::span<const float> plane,
                std::span<float> shown);
 
 }  // namespace umbra::coordinator::image

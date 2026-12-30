@@ -56,8 +56,8 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::denoise {
 namespace {
@@ -95,7 +95,7 @@ std::chrono::nanoseconds SinceEpoch(const timespec& time) {
 // The stamp of the file at `file`. Fails with kNotFound when it does not
 // exist, and with kUnavailable when stat fails otherwise.
 std::expected<FileStamp, Error> StampOf(const std::filesystem::path& file) {
-  struct stat status{};
+  struct stat status {};
   if (stat(file.c_str(), &status) != 0) {
     const int error = errno;
     return std::unexpected(
@@ -272,14 +272,15 @@ std::expected<void, Error> DenoiseImages(const PlannedFrame& frame,
 
 // Writes the denoised `images` of `frame` into its file, with the device
 // attribute of `kind`, unless the file no longer has `stamp`.
-std::expected<FrameOutcome, Error> WriteLayer(
-    const PlannedFrame& frame, const FrameImages& images,
-    const FileStamp& stamp, contract::metric::DeviceKind kind) {
+std::expected<FrameOutcome, Error> WriteLayer(const PlannedFrame& frame,
+                                              const FrameImages& images,
+                                              const FileStamp& stamp,
+                                              shared::metric::DeviceKind kind) {
   const std::vector<float> pixels = LayerPixels(images);
   const std::array attributes{
       base::bridge::oiio::ExrAttribute{
           .name = kDenoiseDeviceAttribute,
-          .value = contract::metric::DeviceKindName(kind),
+          .value = shared::metric::DeviceKindName(kind),
       },
   };
   const auto written = base::bridge::oiio::AddExrLayer({
@@ -307,7 +308,7 @@ std::expected<FrameOutcome, Error> WriteLayer(
 // Denoises `frame` into its file, on a device of `kind`. See DenoiseFrames.
 std::expected<FrameOutcome, Error> DenoiseFrame(
     const PlannedFrame& frame, const FramePosition& position,
-    const DenoiseFunction& denoise, contract::metric::DeviceKind kind) {
+    const DenoiseFunction& denoise, shared::metric::DeviceKind kind) {
   const auto stamp = StampOf(frame.file);
   if (!stamp.has_value()) {
     if (stamp.error().code() == ErrorCode::kNotFound) {
@@ -353,7 +354,7 @@ void Count(FrameOutcome outcome, FrameState state, DenoiseSummary& summary) {
 // The result of `frame`, which ended as `outcome` after `time`, on a device of
 // `kind`.
 FrameResult ResultOf(const PlannedFrame& frame, FrameOutcome outcome,
-                     contract::metric::DeviceKind kind,
+                     shared::metric::DeviceKind kind,
                      std::chrono::duration<double> time) {
   return {
       .product = frame.product,
@@ -370,7 +371,7 @@ struct SharedFrames {
   // The frames.
   std::span<const PlannedFrame> frames;
   // The kind of the denoisers' device.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // The index of the next frame to take.
   std::atomic<std::size_t> next{0};
   // Whether a denoiser failed, so that the others take no frame.
@@ -480,7 +481,7 @@ std::expected<DenoiseSummary, Error> DenoiseFrames(
   const std::array functions{denoise};
   return DenoiseFrames(frames,
                        {
-                           .kind = contract::metric::DeviceKind::kCpu,
+                           .kind = shared::metric::DeviceKind::kCpu,
                            .functions = functions,
                        },
                        stop);

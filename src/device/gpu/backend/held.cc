@@ -28,14 +28,14 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
 
 using base::bridge::cuda::Replace;
 
-Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
+Result<HeldPrimvar> UploadPrimvar(const shared::prim::Primvar& primvar,
                                   cudaStream_t stream) {
   HeldPrimvar held{
       .name = std::string(primvar.name),
@@ -45,7 +45,7 @@ Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
       .integers = {},
       .indices = {},
   };
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   return Replace(held.floats, primvar.floats, AccountOf(kPrimvars), stream)
       .and_then([&] {
         return Replace(held.integers, primvar.integers, AccountOf(kPrimvars),
@@ -58,10 +58,9 @@ Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
       .transform([&] { return std::move(held); });
 }
 
-contract::metric::HeldByKind PrimvarBytes(
-    const contract::prim::Primvar& primvar) {
-  using enum contract::metric::MemoryKind;
-  contract::metric::HeldByKind kinds;
+shared::metric::HeldByKind PrimvarBytes(const shared::prim::Primvar& primvar) {
+  using enum shared::metric::MemoryKind;
+  shared::metric::HeldByKind kinds;
   kinds.at(kPrimvars) =
       base::quantity::BytesOf<float>(primvar.floats.size()) +
       base::quantity::BytesOf<std::int32_t>(primvar.integers.size());
@@ -72,9 +71,9 @@ contract::metric::HeldByKind PrimvarBytes(
 
 template <typename Space>
 base::quantity::Bytes PlacementsBytes(
-    std::span<const contract::prim::Placement<Space>> instances) {
+    std::span<const shared::prim::Placement<Space>> instances) {
   std::size_t keys = 0;
-  for (const contract::prim::Placement<Space>& instance : instances) {
+  for (const shared::prim::Placement<Space>& instance : instances) {
     keys += instance.to_world.size();
   }
   return base::quantity::BytesOf<KeyRange>(instances.size()) +
@@ -83,12 +82,12 @@ base::quantity::Bytes PlacementsBytes(
 
 template <typename Space>
 Result<HeldPlacements> UploadPlacements(
-    std::span<const contract::prim::Placement<Space>> instances,
+    std::span<const shared::prim::Placement<Space>> instances,
     base::bridge::cuda::BufferAccount account, cudaStream_t stream) {
   std::vector<KeyRange> ranges;
   ranges.reserve(instances.size());
   std::vector<std::array<float, 12>> keys;
-  for (const contract::prim::Placement<Space>& instance : instances) {
+  for (const shared::prim::Placement<Space>& instance : instances) {
     ranges.push_back({
         .first = static_cast<std::uint32_t>(keys.size()),
         .count = static_cast<std::uint32_t>(instance.to_world.size()),
@@ -114,17 +113,17 @@ Result<HeldPlacements> UploadPlacements(
 
 // The kinds of placement uploaded: of lights and of cameras.
 template Result<HeldPlacements> UploadPlacements(
-    std::span<const contract::prim::LightInstance> instances,
+    std::span<const shared::prim::LightInstance> instances,
     base::bridge::cuda::BufferAccount account, cudaStream_t stream);
 // See the placements of lights.
 template Result<HeldPlacements> UploadPlacements(
-    std::span<const contract::prim::Placement<base::math::Camera>> instances,
+    std::span<const shared::prim::Placement<base::math::Camera>> instances,
     base::bridge::cuda::BufferAccount account, cudaStream_t stream);
 // The bytes of the placements uploaded, of lights and of cameras.
 template base::quantity::Bytes PlacementsBytes(
-    std::span<const contract::prim::LightInstance> instances);
+    std::span<const shared::prim::LightInstance> instances);
 // See the bytes of the placements of lights.
 template base::quantity::Bytes PlacementsBytes(
-    std::span<const contract::prim::Placement<base::math::Camera>> instances);
+    std::span<const shared::prim::Placement<base::math::Camera>> instances);
 
 }  // namespace umbra::device::gpu::backend

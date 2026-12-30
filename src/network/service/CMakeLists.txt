@@ -17,10 +17,10 @@ umbra_add_module(
   base::machine
   base::quantity
   base::thread
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::stage_identity
   network::protocol
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_identity)

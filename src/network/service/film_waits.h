@@ -8,7 +8,7 @@
 // to know what to do about it. A slow network is one cause. A partial film is
 // large, and while it is on its way, the coordinator node cannot finish adding
 // it up, nor take another film of the same product. The end of the frame may
-// wait for it (include/umbra/contract/metric/hints.h). But devices wait for
+// wait for it (include/umbra/shared/metric/hints.h). But devices wait for
 // other reasons too, such as another render node that has not finished. The
 // whole time that they wait does not say how much of it has to do with films.
 //

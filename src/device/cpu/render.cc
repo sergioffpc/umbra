@@ -22,7 +22,7 @@
 //       number into the inputs that the image tiles read, with the view of the
 //       frame's guiding field.
 //    e. It numbers the window's image tiles in the product's image tile order
-//       (include/umbra/contract/product/image_tiles.h). The calling thread
+//       (include/umbra/shared/product/image_tiles.h). The calling thread
 //       writes them, so they lie on the device's node.
 //    It logs on which node each thing that it allocates lies.
 // 3. RenderZones renders the product's zones, each image tile through all
@@ -63,17 +63,17 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -85,11 +85,11 @@ using ImageTileRun = tbb::blocked_range<std::size_t>;
 // Renders the batch's samples of `image_tiles`, one after another, in their
 // order. It renders into `film`, the planes of `state`'s device film. `paths`
 // is the calling thread's path buffer.
-void RenderImageTiles(
-    const RenderState& state, PathBuffer& paths, std::span<float> film,
-    std::span<const contract::product::PixelWindow> image_tiles)
+void RenderImageTiles(const RenderState& state, PathBuffer& paths,
+                      std::span<float> film,
+                      std::span<const shared::product::PixelWindow> image_tiles)
     [[clang::nonblocking]] {
-  for (const contract::product::PixelWindow& image_tile : image_tiles) {
+  for (const shared::product::PixelWindow& image_tile : image_tiles) {
     RenderImageTile(state, paths,
                     {
                         .image_tile = image_tile,
@@ -119,7 +119,7 @@ void LogNode(std::string_view device, std::string_view what,
 // spectral tables, the first time, and planes that are large enough. The
 // calling thread touches each first, so each lies on the thread's node. Logs
 // where, as the device `name`.
-void PrepareFilm(Film& film, const contract::film::FilmLayout& layout,
+void PrepareFilm(Film& film, const shared::film::FilmLayout& layout,
                  std::string_view name) {
   if (film.sampler_cache.empty()) {
     film.sampler_cache.resize(render::backend::sampler::kSamplerCacheSize);
@@ -180,7 +180,7 @@ void PrepareLearned(RenderState& state, std::size_t room,
   if (state.learned.size() >= room) {
     return;
   }
-  state.learned = std::vector<contract::pass::LightSample>(room);
+  state.learned = std::vector<shared::pass::LightSample>(room);
   LogNode(name, "light samples", state.learned.data());
 }
 
@@ -190,12 +190,12 @@ void PrepareLearned(RenderState& state, std::size_t room,
 // An image tile has a place for every sample that its paths may keep. It has
 // one path for each pass of each of its pixels.
 std::vector<SamplePlace> FirstPlaces(
-    std::span<const contract::product::PixelWindow> image_tiles,
+    std::span<const shared::product::PixelWindow> image_tiles,
     base::quantity::PassCount passes) {
   std::vector<SamplePlace> places;
   places.reserve(image_tiles.size() + 1);
   places.emplace_back();
-  for (const contract::product::PixelWindow& image_tile : image_tiles) {
+  for (const shared::product::PixelWindow& image_tile : image_tiles) {
     const base::quantity::SampleTotal paths(
         static_cast<std::uint64_t>(image_tile.width()) *
         static_cast<std::uint64_t>(image_tile.height()) * passes.Value());
@@ -239,10 +239,10 @@ void LinkRecords(RenderState& state, Records records) {
 
 // The places of `output` that belong to the image tiles of `run`: from the
 // first place of the first one to the last place of the last one.
-std::span<contract::pass::LightSample> PlacesOf(const LearningOutput& output,
-                                                const ImageTileRun& run) {
+std::span<shared::pass::LightSample> PlacesOf(const LearningOutput& output,
+                                              const ImageTileRun& run) {
   const SamplePlace first = output.first_places.at(run.begin());
-  const contract::pass::LightSampleCount room =
+  const shared::pass::LightSampleCount room =
       output.first_places.at(run.end()) - first;
   return output.samples.subspan(first.Position(),
                                 static_cast<std::size_t>(room.Value()));
@@ -262,9 +262,9 @@ void TraceImageTiles(const RenderState& state, const LearningOutput& output,
                "a learning render points each thread's path buffer at the "
                "thread's bounce records before it traces (LinkRecords)");
   BounceRecords& records = *paths.records;
-  const std::span<contract::pass::LightSample> own = PlacesOf(output, run);
+  const std::span<shared::pass::LightSample> own = PlacesOf(output, run);
   records.free = own;
-  const std::span<const contract::product::PixelWindow> image_tiles(
+  const std::span<const shared::product::PixelWindow> image_tiles(
       state.inputs.image_tiles);
   RenderImageTiles(state, paths, film,
                    image_tiles.subspan(run.begin(), run.size()));
@@ -295,18 +295,18 @@ void RenderBatch(RenderState& state, const LearningOutput& output) {
 // The samples that the threads of `state` kept in the last learning render:
 // a copy of the places that each thread filled, one thread after another.
 // Called when no thread renders.
-std::vector<contract::pass::LightSample> KeptBy(const RenderState& state) {
+std::vector<shared::pass::LightSample> KeptBy(const RenderState& state) {
   std::size_t total = 0;
   for (const std::unique_ptr<BounceRecords>& records : state.records) {
-    for (const std::span<const contract::pass::LightSample> part :
+    for (const std::span<const shared::pass::LightSample> part :
          records->kept) {
       total += part.size();
     }
   }
-  std::vector<contract::pass::LightSample> samples;
+  std::vector<shared::pass::LightSample> samples;
   samples.reserve(total);
   for (const std::unique_ptr<BounceRecords>& records : state.records) {
-    for (const std::span<const contract::pass::LightSample> part :
+    for (const std::span<const shared::pass::LightSample> part :
          records->kept) {
       samples.insert(samples.end(), part.begin(), part.end());
     }
@@ -330,10 +330,10 @@ std::uint64_t TakeDropped(const RenderState& state) {
   return dropped;
 }
 
-contract::pass::RayCounts TakeRays(const RenderState& state) {
-  contract::pass::RayCounts rays;
+shared::pass::RayCounts TakeRays(const RenderState& state) {
+  shared::pass::RayCounts rays;
   for (const std::unique_ptr<PathBuffer>& paths : state.paths) {
-    rays += std::exchange(paths->traced, contract::pass::RayCounts());
+    rays += std::exchange(paths->traced, shared::pass::RayCounts());
   }
   return rays;
 }
@@ -348,7 +348,7 @@ std::unique_ptr<RenderState> MakeRenderState(
   auto state = std::make_unique<RenderState>();
   state->image_tile_size = image_tile_size;
   // The first zone holds an image tile for each thread of the arena.
-  state->zone_size = contract::pass::ZoneSize(
+  state->zone_size = shared::pass::ZoneSize(
       base::quantity::ImageTileCount(
           static_cast<std::uint32_t>(tbb::this_task_arena::max_concurrency())),
       base::quantity::PixelCount(
@@ -360,8 +360,8 @@ std::unique_ptr<RenderState> MakeRenderState(
 
 void StartProduct(RenderState& state,
                   const render::backend::camera::CameraModel& camera,
-                  const contract::film::FilmLayout& layout,
-                  const contract::product::FrameParameters& frame,
+                  const shared::film::FilmLayout& layout,
+                  const shared::product::FrameParameters& frame,
                   std::string_view name) {
   PrepareFilm(state.film, layout, name);
   PreparePaths(state, name);
@@ -375,15 +375,15 @@ void StartProduct(RenderState& state,
                 state.field->View())
           : std::nullopt;
   state.inputs.shown_field =
-      contract::film::HasPlaneOf(layout, contract::product::VarSource::kGuiding)
+      shared::film::HasPlaneOf(layout, shared::product::VarSource::kGuiding)
           ? state.inputs.field
           : std::nullopt;
-  state.inputs.image_tiles = contract::product::NumberImageTiles(
+  state.inputs.image_tiles = shared::product::NumberImageTiles(
       frame.image.window, state.image_tile_size, frame.image_tile_order);
 }
 
-std::vector<contract::pass::LightSample> TraceToLearn(
-    RenderState& state, const contract::film::PassBatch& passes,
+std::vector<shared::pass::LightSample> TraceToLearn(
+    RenderState& state, const shared::film::PassBatch& passes,
     std::string_view name) {
   PrepareRecords(state, name);
   LearningOutput output{

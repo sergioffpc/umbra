@@ -273,7 +273,7 @@ results. So the bridge checks the samples, the bounds and the state of the
 field before it calls Open PGL, and returns what it finds as a `core::Error`.
 
 The field is bytes, and not types of the bridge, since the render backend, a
-device's memory and the parts of `contract` that a device reads stand on no
+device's memory and the parts of `shared` that a device reads stand on no
 bridge (`forge/modules.py`). Bytes cross the network, and are copied into a
 device's memory, as they are. The render backend checks the layout from the
 bytes themselves (`include/umbra/render/backend/guiding/field_arrays.h`). Its

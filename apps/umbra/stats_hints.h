@@ -3,7 +3,7 @@
 //
 // The hints that end the text of `umbra stats` (apps/umbra/stats_view.h). A
 // hint is umbra's advice on what held the render back
-// (include/umbra/contract/metric/hints.h).
+// (include/umbra/shared/metric/hints.h).
 //
 // The problem. A hint gives figures of its frame. So in a run of a hundred
 // frames that all wait for the same disk, one rule gives a hundred hints, each

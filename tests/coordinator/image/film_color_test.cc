@@ -42,7 +42,7 @@ TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
     plane.push_back(alpha);
   }
   std::vector<float> shown(plane.size());
-  ShowPlane(contract::product::FilmValue::kXyz, plane, shown);
+  ShowPlane(shared::product::FilmValue::kXyz, plane, shown);
   for (std::size_t pixel = 0; pixel < kPixels.size(); ++pixel) {
     for (std::size_t channel = 0; channel < 4; ++channel) {
       EXPECT_NEAR(shown.at((pixel * 4) + channel),
@@ -59,7 +59,7 @@ TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
 TEST(FilmColorTest, CopiesAPlaneThatHoldsNoLight) {
   const std::vector<float> plane = {0.0F, -1.0F, 7.5F, 0.25F, 3.0F};
   std::vector<float> shown(plane.size());
-  ShowPlane(contract::product::FilmValue::kAsShown, plane, shown);
+  ShowPlane(shared::product::FilmValue::kAsShown, plane, shown);
   EXPECT_EQ(shown, plane);
 }
 

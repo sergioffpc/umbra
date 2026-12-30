@@ -43,7 +43,7 @@
 //   (include/umbra/base/math/transform.h).
 //
 // Layout. A host copy already has the layout that the devices use
-// (include/umbra/contract/prim/render_data.h). Each attribute is one array: the
+// (include/umbra/shared/prim/render_data.h). Each attribute is one array: the
 // points of a mesh are one array of Float3, not one array per coordinate. Every
 // numeric array is a HostBuffer, whose memory starts at a multiple of 16 bytes.
 // The libraries that trace rays read such arrays as they are: Embree as shared
@@ -56,7 +56,7 @@
 // small as a view of three. It owns nothing, so a device cannot free the host's
 // memory, or keep it alive. It is plain data, so it can cross into the GPU
 // module, which is built apart. include/umbra/render/frontend/commit/views.h
-// makes the views, and include/umbra/contract/prim/change_set.h lists them.
+// makes the views, and include/umbra/shared/prim/change_set.h lists them.
 //
 // Lifetime. A view is valid only while the array it points to exists. So
 // everything happens in one order
@@ -92,11 +92,11 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/frontend/ies/ies_tilt.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -108,29 +108,29 @@ namespace umbra::render::frontend::scene {
 template <typename T>
 using HostBuffer = std::vector<T>;
 static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >=
-              contract::prim::kBufferAlignment);
+              shared::prim::kBufferAlignment);
 
 // The device types that a host copy holds as they are. They are plain values
 // with no pointer, so the host copy and its view share them.
 using base::colorimetry::Color;
 using base::colorimetry::ColorAlpha;
-using contract::prim::DomeTextureFormat;
-using contract::prim::Emission;
-using contract::prim::Float3;
-using contract::prim::Normalization;
-using contract::prim::PrimvarRate;
-using contract::prim::Projection;
-using contract::prim::ShaderKind;
-using contract::prim::Sidedness;
-using contract::prim::SphereKind;
-using contract::prim::Triangle;
-using contract::product::Shutter;
+using shared::prim::DomeTextureFormat;
+using shared::prim::Emission;
+using shared::prim::Float3;
+using shared::prim::Normalization;
+using shared::prim::PrimvarRate;
+using shared::prim::Projection;
+using shared::prim::ShaderKind;
+using shared::prim::Sidedness;
+using shared::prim::SphereKind;
+using shared::prim::Triangle;
+using shared::product::Shutter;
 
 // The numbers of a primvar: floats, or integers for a primvar of integers.
 // The view splits them into two spans, one of them empty.
 using Numbers = std::variant<HostBuffer<float>, HostBuffer<std::int32_t>>;
 
-// The host copy behind contract::prim::Primvar. A primvar is a named value on a
+// The host copy behind shared::prim::Primvar. A primvar is a named value on a
 // surface, such as a color. Its rate says whether it is given per point, face
 // or corner, or once (include/umbra/render/frontend/delegate/mesh.h).
 struct Primvar {
@@ -142,7 +142,7 @@ struct Primvar {
   PrimvarRate rate = PrimvarRate::kConstant;
   // The components of each value: 1, 2, 3, 4, or 16 for a 4 × 4 matrix,
   // row-major.
-  contract::prim::ComponentCount components{1};
+  shared::prim::ComponentCount components{1};
   // The values, `components` numbers each, one after another.
   Numbers values;
   // For kPerCorner only: three indices per triangle, in the triangle's
@@ -200,7 +200,7 @@ struct Connection {
   // The input's name on the node that holds the connection.
   std::string input;
   // The node whose output the input reads, in MaterialNetwork::nodes.
-  contract::prim::NodeIndex node;
+  shared::prim::NodeIndex node;
   // The output's name on that node.
   std::string output;
 };
@@ -224,7 +224,7 @@ struct MaterialNode {
 // The output of a node, by the node's index and the output's name.
 struct NodeOutput {
   // The node, in MaterialNetwork::nodes.
-  contract::prim::NodeIndex node;
+  shared::prim::NodeIndex node;
   // The output's name on that node.
   std::string name;
 };
@@ -287,7 +287,7 @@ struct Mesh {
   Sidedness sidedness = Sidedness::kSingleSided;
   // Its materials, by the ids the commit assigns. Its own comes first, then
   // those of its GeomSubsets, sets of its faces, that bind one.
-  HostBuffer<contract::prim::MaterialId> materials;
+  HostBuffer<shared::prim::MaterialId> materials;
   // The material of each triangle, as an index into `materials`. It is
   // empty when every triangle has materials[0].
   HostBuffer<std::uint32_t> triangle_materials;
@@ -298,33 +298,31 @@ struct Mesh {
 
 // The change flags of a mesh given whole, with its instances, as a device first
 // receives it. kPoints is not among them: kTopology gives the points too.
-inline constexpr contract::prim::ChangeFlags kWholeMesh =
-    contract::prim::ChangeFlags::kPlacement |
-    contract::prim::ChangeFlags::kTopology |
-    contract::prim::ChangeFlags::kPrimvars |
-    contract::prim::ChangeFlags::kMaterials |
-    contract::prim::ChangeFlags::kEmission;
+inline constexpr shared::prim::ChangeFlags kWholeMesh =
+    shared::prim::ChangeFlags::kPlacement |
+    shared::prim::ChangeFlags::kTopology |
+    shared::prim::ChangeFlags::kPrimvars |
+    shared::prim::ChangeFlags::kMaterials |
+    shared::prim::ChangeFlags::kEmission;
 
 // The change flags that name each group of members of a mesh's host copy and of
-// its instances, as contract::prim::UpdatedPrototype lists them. A change gives
+// its instances, as shared::prim::UpdatedPrototype lists them. A change gives
 // a group when it has any of the group's flags. An update's view points only at
 // the groups it gives, so a device copies only what changed.
 struct MeshMemberFlags {
   // Its points. New topology brings new points with it.
-  contract::prim::ChangeFlags points = contract::prim::ChangeFlags::kPoints |
-                                       contract::prim::ChangeFlags::kTopology;
+  shared::prim::ChangeFlags points =
+      shared::prim::ChangeFlags::kPoints | shared::prim::ChangeFlags::kTopology;
   // Its triangles, source faces, face-vertex counts and sidedness.
-  contract::prim::ChangeFlags topology = contract::prim::ChangeFlags::kTopology;
+  shared::prim::ChangeFlags topology = shared::prim::ChangeFlags::kTopology;
   // Its normals and its other primvars.
-  contract::prim::ChangeFlags primvars = contract::prim::ChangeFlags::kPrimvars;
+  shared::prim::ChangeFlags primvars = shared::prim::ChangeFlags::kPrimvars;
   // Its materials and the material of each triangle.
-  contract::prim::ChangeFlags materials =
-      contract::prim::ChangeFlags::kMaterials;
+  shared::prim::ChangeFlags materials = shared::prim::ChangeFlags::kMaterials;
   // Its instances.
-  contract::prim::ChangeFlags instances =
-      contract::prim::ChangeFlags::kPlacement;
+  shared::prim::ChangeFlags instances = shared::prim::ChangeFlags::kPlacement;
   // Its emission.
-  contract::prim::ChangeFlags emission = contract::prim::ChangeFlags::kEmission;
+  shared::prim::ChangeFlags emission = shared::prim::ChangeFlags::kEmission;
 };
 // The one grouping of a mesh's members. The mesh prim frees by it what did not
 // change, and the change set's builder leaves the same groups out.
@@ -332,7 +330,7 @@ inline constexpr MeshMemberFlags kMeshMembers{};
 
 // An IES profile: a measured table of how bright a lamp is in each direction
 // (src/render/frontend/delegate/ies_profile.h). It is the host copy behind
-// contract::prim::IesProfile, in type C photometry.
+// shared::prim::IesProfile, in type C photometry.
 struct IesProfile {
   // The vertical angles, ascending, within 0 and π. The angle 0 is the
   // profile's nadir, straight down from the lamp.
@@ -355,7 +353,7 @@ struct IesProfile {
 };
 
 // A light: an emitter of one of six shapes, or a portal. It is the host copy
-// behind contract::prim::Light, whose members say their axes and units in full.
+// behind shared::prim::Light, whose members say their axes and units in full.
 // See include/umbra/render/frontend/delegate/light.h for its emission, and
 // include/umbra/render/backend/light/light_shapes.h for its shapes.
 struct Light {
@@ -403,13 +401,13 @@ struct Light {
     // the light's space.
     base::math::Transformd<base::math::Dome, base::math::Light> orientation;
     // Its portals, by the ids the commit assigns.
-    HostBuffer<contract::prim::LightId> portals;
+    HostBuffer<shared::prim::LightId> portals;
   };
   // An opening that the dome lights that target it shine through. It emits
   // nothing, and no device samples with it
-  // (include/umbra/contract/prim/light.h). It holds no pointer, so it is the
+  // (include/umbra/shared/prim/light.h). It holds no pointer, so it is the
   // device's own type.
-  using Portal = contract::prim::Light::Portal;
+  using Portal = shared::prim::Light::Portal;
   // What it is, with its size.
   using Shape =
       std::variant<Sphere, Rect, Disk, Cylinder, Distant, Dome, Portal>;
@@ -443,7 +441,7 @@ struct Light {
   HostBuffer<float> tilt_factors;
 };
 
-// A camera: the host copy behind contract::prim::Camera. Its members describe a
+// A camera: the host copy behind shared::prim::Camera. Its members describe a
 // real camera, with a film and a lens
 // (include/umbra/render/backend/camera/camera_rays.h).
 struct Camera {
@@ -475,25 +473,24 @@ struct Camera {
 // Adds the bytes `mesh` holds to `bytes`, by kind: its points, its indices, and
 // the values of its primvars and normals. The session calls every AddBytes as
 // the commit starts, for the frame's statistics.
-void AddBytes(const Mesh& mesh, contract::metric::HostCopyStatistics& bytes);
+void AddBytes(const Mesh& mesh, shared::metric::HostCopyStatistics& bytes);
 // Adds the bytes `instances` hold to `bytes`: their transforms, and the
 // values of their primvars.
 void AddBytes(std::span<const Instance> instances,
-              contract::metric::HostCopyStatistics& bytes);
+              shared::metric::HostCopyStatistics& bytes);
 // Adds the bytes `instances` hold to `bytes`, as for a mesh's instances.
 void AddBytes(std::span<const LightInstance> instances,
-              contract::metric::HostCopyStatistics& bytes);
+              shared::metric::HostCopyStatistics& bytes);
 // Adds the bytes `light` holds to `bytes`: the light itself, its arrays, its
 // strings and its instances.
-void AddBytes(const Light& light, contract::metric::HostCopyStatistics& bytes);
+void AddBytes(const Light& light, shared::metric::HostCopyStatistics& bytes);
 // Adds the bytes `camera` holds to `bytes`: the camera itself and its
 // transforms.
-void AddBytes(const Camera& camera,
-              contract::metric::HostCopyStatistics& bytes);
+void AddBytes(const Camera& camera, shared::metric::HostCopyStatistics& bytes);
 // Adds the bytes `network` holds to `bytes`: its nodes, parameters,
 // connections and strings.
 void AddBytes(const MaterialNetwork& network,
-              contract::metric::HostCopyStatistics& bytes);
+              shared::metric::HostCopyStatistics& bytes);
 
 }  // namespace umbra::render::frontend::scene
 

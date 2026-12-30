@@ -14,10 +14,10 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/zone_passes.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
 #include "wire.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -40,9 +40,9 @@ inline void PutProduct(WireWriter& out, ProductFrame product) {
 // Writes `passes`: the count of their zones, then each zone's first image
 // tile, its end and its count of passes.
 inline void PutZonePasses(WireWriter& out,
-                          const contract::film::ZonePasses& passes) {
+                          const shared::film::ZonePasses& passes) {
   out.Put<std::uint64_t>(passes.zones().size());
-  for (const contract::film::ZoneCount& held : passes.zones()) {
+  for (const shared::film::ZoneCount& held : passes.zones()) {
     out.Put(held.zone.first);
     out.Put(held.zone.end);
     out.PutPasses(held.passes);

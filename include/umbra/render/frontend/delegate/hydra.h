@@ -87,7 +87,7 @@
 //       so they need no lock among them.
 // 2. Commit. Hydra calls CommitResources, on one thread. The committer builds
 //    the change set: the list of the prims added, changed and removed since the
-//    last commit (include/umbra/contract/prim/change_set.h). It compares the
+//    last commit (include/umbra/shared/prim/change_set.h). It compares the
 //    prims with the ledger, the record of what the devices hold
 //    (include/umbra/render/frontend/commit/ledger.h). The change set holds no
 //    copy of the prims' data, only views of the host copies.
@@ -138,9 +138,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/film_carry.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/camera_prim.h"  // IWYU pragma: export
 #include "umbra/render/frontend/delegate/instancer.h"
@@ -155,6 +152,9 @@
 #include "umbra/render/frontend/ies/ies_tilt.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/film/film_carry.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -196,7 +196,7 @@ struct SyncedPrims {
   std::map<pxr::SdfPath, LightPrim*> lights;
   // The placed PortalLights that a placed dome light targets. A portal is an
   // opening, such as a window, that a dome's light comes in through
-  // (include/umbra/contract/prim/light.h). The commit gives only these portals
+  // (include/umbra/shared/prim/light.h). The commit gives only these portals
   // to the devices.
   std::set<pxr::SdfPath> guided_portals;
 };
@@ -210,14 +210,14 @@ struct Committed {
   RenderSettings settings;
   // The frame parameters: what every device takes besides its render data
   // to render a product of this frame.
-  contract::product::FrameParameters frame;
+  shared::product::FrameParameters frame;
   // How many prims were committed, for the debug log. It is empty when that log
   // is off.
   std::string description;
   // The change set every device commits as it moves to the frame. It holds
   // views of the host copies, valid until RenderDelegate::FreeHostCopies.
   // The frame in progress that takes the change set calls FreeHostCopies.
-  std::shared_ptr<const contract::prim::ChangeSet> changes;
+  std::shared_ptr<const shared::prim::ChangeSet> changes;
 };
 
 // The committer: what commits the host copies of the synced prims to the
@@ -323,7 +323,7 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   // What carries each product's host films from a product frame to the next
   // frame of the product. The render passes begin and end their films in
   // it. The render task says how many products each frame has.
-  [[nodiscard]] contract::film::FilmCarry& film_carry() UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] shared::film::FilmCarry& film_carry() UMBRA_LIFETIMEBOUND {
     return film_carry_;
   }
 
@@ -432,7 +432,7 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   std::optional<std::expected<Committed, base::core::Error>> committed_;
   // See film_carry(). It frees the films' memory as the render delegate
   // goes, at the end of the run.
-  contract::film::FilmCarry film_carry_;
+  shared::film::FilmCarry film_carry_;
 };
 
 }  // namespace umbra::render::frontend::delegate

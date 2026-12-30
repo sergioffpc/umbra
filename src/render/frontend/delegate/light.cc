@@ -85,8 +85,6 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/instancer.h"
 #include "umbra/render/frontend/delegate/meters.h"
@@ -94,6 +92,8 @@
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/ies/ies_tilt.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -232,7 +232,7 @@ scene::DomeTextureFormat DomeFormat(const pxr::TfToken& format) {
               {pxr::TfToken("angular"), kAngular},
               {pxr::TfToken("cubeMapVerticalCross"), kCubeMapVerticalCross},
           },
-  };
+      };
   for (const auto& [token, value] : kFormats) {
     if (token == format) {
       return value;
@@ -644,7 +644,7 @@ pxr::HdDirtyBits LightPrim::GetInitialDirtyBitsMask() const {
 void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                      pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                      pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kLight);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kLight);
   // A fallback prim reads nothing.
   if (counter_ == nullptr) {
     *dirty_bits = pxr::HdLight::Clean;
@@ -659,7 +659,7 @@ void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   counter_->Add();
   if (state_ == LightState::kConverted) {
     UMBRA_LOG_TRACE(kUsd, "synced {} ({} light)", GetId().GetString(),
-                    contract::prim::kLightShapeNames.at(light_.shape.index()));
+                    shared::prim::kLightShapeNames.at(light_.shape.index()));
   } else {
     UMBRA_LOG_TRACE(kUsd, "synced {}", GetId().GetString());
   }
@@ -669,7 +669,7 @@ void LightPrim::Read(pxr::HdSceneDelegate& delegate) {
   // Every read starts from nothing. What the previous sync read is gone.
   changed_ = Changed::kYes;
   state_ = LightState::kHidden;
-  instance_count_ = contract::prim::InstanceCount();
+  instance_count_ = shared::prim::InstanceCount();
   notes_.clear();
   fatal_.reset();
   portals_.clear();
@@ -736,7 +736,7 @@ void LightPrim::Place(const scene::Shutter& shutter,
   }
   if (std::ranges::find(render_tags, render_tag_) == render_tags.end()) {
     state_ = LightState::kHidden;
-    instance_count_ = contract::prim::InstanceCount();
+    instance_count_ = shared::prim::InstanceCount();
     return;
   }
   // An unsupported light is only counted. It places no instances.
@@ -747,7 +747,7 @@ void LightPrim::Place(const scene::Shutter& shutter,
       PlaceInstances<base::math::Light>(*delegate_, GetId(), GetInstancerId(),
                                         shutter);
   motion_outcome_ = placement.outcome;
-  instance_count_ = contract::prim::InstanceCount(placement.instances.size());
+  instance_count_ = shared::prim::InstanceCount(placement.instances.size());
   // A light's instances carry no primvars, because nothing on a light reads
   // them.
   light_.instances = HostInstances<base::math::Light>(
@@ -760,7 +760,7 @@ void LightPrim::Place(const scene::Shutter& shutter,
   }
 }
 
-void LightPrim::AssignPortals(std::span<const contract::prim::LightId> ids) {
+void LightPrim::AssignPortals(std::span<const shared::prim::LightId> ids) {
   if (auto* const dome = std::get_if<scene::Light::Dome>(&light_.shape)) {
     dome->portals.assign(ids.begin(), ids.end());
   }

@@ -71,7 +71,7 @@ constexpr std::array<base::quantity::Fraction, kRefreshes.Value()>
         base::quantity::Fraction(0.85F),
         base::quantity::Fraction(0.90F),
         base::quantity::Fraction(0.95F),
-};
+    };
 // The wait after the first failed try of a coordinator node, and the longest
 // wait. The wait doubles after each failed try
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).

@@ -18,10 +18,10 @@
 //                   for              of the machine     render on
 //
 // Names. A device has a name that says its kind and its number, such as cpu0
-// or gpu3. include/umbra/contract/metric/device_kind.h owns the names.
+// or gpu3. include/umbra/shared/metric/device_kind.h owns the names.
 //
 // One kind. A run renders on CPU devices or on GPU devices, never on both
-// (include/umbra/contract/metric/device_kind.h). So every value of --devices
+// (include/umbra/shared/metric/device_kind.h). So every value of --devices
 // says one kind, also when it names no device:
 //
 //   value                  devices                   kind
@@ -47,7 +47,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/contract/metric/device_kind.h"
+#include "umbra/shared/metric/device_kind.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -58,14 +58,14 @@ struct RenderDevice {
   // What the device runs on: the NUMA node of a CPU device, or the CUDA
   // ordinal of a GPU device.
   std::variant<base::identity::NumaNode, base::identity::CudaOrdinal> id;
-  // The device's name, as contract::metric::DeviceName gives it.
+  // The device's name, as shared::metric::DeviceName gives it.
   std::string name;
 
   // The device's kind, which `id` decides.
-  [[nodiscard]] contract::metric::DeviceKind kind() const {
+  [[nodiscard]] shared::metric::DeviceKind kind() const {
     return std::holds_alternative<base::identity::NumaNode>(id)
-               ? contract::metric::DeviceKind::kCpu
-               : contract::metric::DeviceKind::kGpu;
+               ? shared::metric::DeviceKind::kCpu
+               : shared::metric::DeviceKind::kGpu;
   }
 };
 
@@ -101,7 +101,7 @@ enum class DevicePick : std::uint8_t {
 // lack the devices.
 struct DeviceChoice {
   // The kind of every device.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // Which devices of the kind.
   DevicePick pick = DevicePick::kAll;
   // The names of the devices in the order given, for kNamed. Each is there

@@ -19,9 +19,9 @@
 #include "stats_fields.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/diagnostic/word_list.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise_plan.h"
 #include "umbra/denoise/denoise_stats.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::stats {
 namespace {
@@ -73,7 +73,7 @@ std::vector<ProductDenoise> ByProduct(std::span<const DenoisedFrame> frames) {
     }
     found->time += frame.time;
     const std::string_view device =
-        contract::metric::DeviceKindName(frame.device);
+        shared::metric::DeviceKindName(frame.device);
     if (!std::ranges::contains(found->devices, device)) {
       found->devices.push_back(device);
     }
@@ -130,7 +130,7 @@ std::string FrameDenoiseText(std::span<const DenoisedFrame> frames) {
         1, frame.product,
         Joined({
             Duration(frame.time),
-            std::string(contract::metric::DeviceKindName(frame.device)),
+            std::string(shared::metric::DeviceKindName(frame.device)),
             frame.state == FrameState::kUnfinished ? std::string("not finished")
                                                    : std::string("finished"),
         }));

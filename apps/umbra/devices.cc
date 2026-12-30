@@ -33,12 +33,12 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/device_choice.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::devices {
 namespace {
@@ -143,11 +143,11 @@ void Own(std::unique_ptr<device::pipeline::Device> device,
 }  // namespace
 
 std::string DeviceName(base::identity::NumaNode node) {
-  return contract::metric::DeviceName(node);
+  return shared::metric::DeviceName(node);
 }
 
 std::string DeviceName(base::identity::CudaOrdinal ordinal) {
-  return contract::metric::DeviceName(ordinal);
+  return shared::metric::DeviceName(ordinal);
 }
 
 std::expected<Hardware, Error> ReadHardware() {

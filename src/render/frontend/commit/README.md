@@ -45,7 +45,7 @@ Public headers (`include/umbra/render/frontend/commit/`):
   scale of 1.
 - `commit_products.h`: the render products of the render settings, which the
   coordinator node writes. It describes the settings prim to `product`, which
-  converts it (`include/umbra/contract/product/settings_products.h`). It indexes
+  converts it (`include/umbra/shared/product/settings_products.h`). It indexes
   each product's camera and places it at the frame.
 - `commit_warnings.h`: the warnings of the commits, each logged once.
 

@@ -77,7 +77,6 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/network/discovery/cluster.h"
@@ -88,6 +87,7 @@
 #include "umbra/network/transport/tcp_transport.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/pass/product_passes.h"
 
 namespace umbra::commands {
 namespace {
@@ -109,7 +109,7 @@ constexpr std::chrono::milliseconds kForkedWelcomeWait = std::chrono::hours(24);
 // coordinator node acts on them. Fails with kUnavailable when the system
 // refuses.
 std::expected<void, Error> IgnoreTerminalSignals() {
-  struct sigaction action{};
+  struct sigaction action {};
   action.sa_handler = SIG_IGN;
   sigemptyset(&action.sa_mask);
   for (const int signal : {SIGINT, SIGTERM, SIGTSTP}) {
@@ -137,7 +137,7 @@ std::expected<void, Error> WriteThroughCoordinatorNode(int pipe) {
   const int terminal =
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl is variadic.
       fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, kLowestTerminalCopy);
-  struct sigaction ignored{};
+  struct sigaction ignored {};
   ignored.sa_handler = SIG_IGN;
   sigemptyset(&ignored.sa_mask);
   if (terminal < 0 || sigaction(SIGPIPE, &ignored, nullptr) != 0 ||
@@ -249,7 +249,7 @@ std::expected<network::service::RunEnd, Error> ServeOneRun(
   return network::service::ServeRun(
       link, RenderNodeOf(node, origin),
       [devices](const network::protocol::RunMessage& run,
-                contract::pass::ProductPasses& passes) {
+                shared::pass::ProductPasses& passes) {
         return OpenNodeStage(run, passes, devices);
       },
       network::protocol::SteadyClock(), std::move(leave));

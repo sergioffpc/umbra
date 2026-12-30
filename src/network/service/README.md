@@ -34,7 +34,7 @@ A guided frame starts with a learning phase. Its devices take no pass until
 the frame's field comes. The coordinator node's own render node first traces
 the rounds that the coordinator node asks for, and sends their light samples,
 and in a run with a display each camera's small image
-(`include/umbra/contract/pass/learning.h`).
+(`include/umbra/shared/pass/learning.h`).
 7. It leaves when the run ends, when it is asked to stop, or when it has a
    problem and cannot go on. Its products differ from those announced, for
    example, or a device fails in a way that halts the render. A GPU that fails as it renders sits
@@ -53,7 +53,7 @@ The module runs over a render node's one connection of `transport`, and speaks
 the messages of `protocol`. It depends on these modules:
 
 - `transport` and `protocol`, of `network`;
-- `film`, `pass`, `product`, `metric` and `stage_identity`, of `contract`;
+- `film`, `pass`, `product`, `metric` and `stage_identity`, of `shared`;
 - `core`, `quantity`, `identity`, `diagnostic`, `machine` and `thread`, of
   `base`.
 

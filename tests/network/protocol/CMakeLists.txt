@@ -12,9 +12,9 @@ umbra_add_test_support(
   send_film.cc
   DEPENDS
   base::core
-  contract::film
   network::protocol
-  network::transport)
+  network::transport
+  shared::film)
 
 umbra_add_test(
   umbra_network_protocol_tests
@@ -28,12 +28,12 @@ umbra_add_test(
   base::machine
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
   network::protocol
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product)
 target_link_libraries(umbra_network_protocol_tests PRIVATE
                       umbra_network_protocol_test_support
                       umbra_network_transport_test_support)

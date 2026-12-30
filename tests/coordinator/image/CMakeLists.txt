@@ -9,6 +9,6 @@ umbra_add_test(
   product_file_test.cc
   DEPENDS
   base::colorimetry
-  contract::film
-  contract::product
-  coordinator::image)
+  coordinator::image
+  shared::film
+  shared::product)

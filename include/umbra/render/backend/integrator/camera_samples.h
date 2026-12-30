@@ -49,12 +49,12 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/pixel/pixel_filter.h"
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -62,7 +62,7 @@ namespace umbra::render::backend::integrator {
 
 // What a device needs to start the paths of a batch. A batch is the sample
 // passes that the device renders at once, a step of its image tiles
-// (include/umbra/contract/pass/pass_feed.h). PixelSampling points into the
+// (include/umbra/shared/pass/pass_feed.h). PixelSampling points into the
 // device's own memory, and lives while the device renders the batch. Its maker
 // names every field.
 // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): made whole
@@ -75,12 +75,12 @@ struct PixelSampling {
   // The device's spectral tables, initialized (see
   // include/umbra/render/backend/spectrum/spectral_tables.h).
   const spectrum::SpectralTables* spectral_tables;
-  // The frame's number in the run (see contract::product::FrameParameters). It
+  // The frame's number in the run (see shared::product::FrameParameters). It
   // has no default, so no device backend can leave it out and draw every frame
   // alike.
   base::quantity::FrameIndex frame;
   // The passes of the batch: each pixel draws one sample per pass.
-  contract::film::PassBatch passes;
+  shared::film::PassBatch passes;
 };
 
 // The sampler of the sample that pass `pass` takes of `pixel`. The samples of

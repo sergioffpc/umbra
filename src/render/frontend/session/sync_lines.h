@@ -16,7 +16,7 @@
 //   host copies: 1.2 GiB: points 410 MiB, indices 520 MiB, ...
 //
 // The figures are those of the frame's statistics
-// (include/umbra/contract/metric/frame_statistics.h). The levels and number
+// (include/umbra/shared/metric/frame_statistics.h). The levels and number
 // formats are those of docs/adr/0023-phases-are-timed-and-reported.md.
 //
 // The sync's work. Hydra syncs prims on many threads at once. The work of the
@@ -41,7 +41,7 @@
 #include <string>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -50,7 +50,7 @@ namespace umbra::render::frontend::session {
 // How many layers, or files, the stage is made of, their bytes on disk, and how
 // many of them have no file of their own.
 [[nodiscard]] std::string LayersLine(
-    const contract::metric::LoadStatistics& load);
+    const shared::metric::LoadStatistics& load);
 
 // The IO, the reading and writing of files, that loading the stage waited on
 // and caused. The line gives the time that a thread stood still for IO, which
@@ -59,28 +59,28 @@ namespace umbra::render::frontend::session {
 // the bytes read and written. include/umbra/base/machine/io_wait.h explains
 // each figure.
 [[nodiscard]] std::string LoadIoLine(
-    const contract::metric::LoadStatistics& load);
+    const shared::metric::LoadStatistics& load);
 
 // The prims of each type that synced, in the order of kPrimTypeNames. The
 // meshes come with how many were diced. Meshes, materials, lights and
 // cameras always appear. Instancers, render settings and unsupported rprims
 // appear when any synced.
 [[nodiscard]] std::string SyncCountsLine(
-    const contract::metric::SyncStatistics& sync);
+    const shared::metric::SyncStatistics& sync);
 
 // The work of each type of prim that synced, the most first.
 [[nodiscard]] std::string SyncWorkLine(
-    const contract::metric::SyncStatistics& sync);
+    const shared::metric::SyncStatistics& sync);
 
 // The meshes diced, their work, their wall and CPU time, and their
 // triangles before and after dicing.
 [[nodiscard]] std::string DicingLine(
-    const contract::metric::DicingStatistics& dicing);
+    const shared::metric::DicingStatistics& dicing);
 
 // The bytes of the host copies, what the prims converted themselves into, in
 // total and by kind (include/umbra/render/frontend/scene/host_copy.h).
 [[nodiscard]] std::string HostCopiesLine(
-    const contract::metric::SyncStatistics& sync);
+    const shared::metric::SyncStatistics& sync);
 
 }  // namespace umbra::render::frontend::session
 

@@ -44,8 +44,8 @@
 #include "umbra/base/math/trigonometry.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::fixtures {
 namespace {
@@ -80,8 +80,8 @@ base::math::Transformd<base::math::Object, base::math::Object> RandomRotation(
 }
 
 // The points and triangles of a cloud of `count` triangles (step 1).
-std::pair<std::vector<contract::prim::Float3>,
-          std::vector<contract::prim::Triangle>>
+std::pair<std::vector<shared::prim::Float3>,
+          std::vector<shared::prim::Triangle>>
 CloudMesh(std::uint32_t count, std::uint64_t seed) {
   base::math::Random48 random(seed);
   const double edge = 2.0 / std::cbrt(static_cast<double>(count));
@@ -96,8 +96,8 @@ CloudMesh(std::uint32_t count, std::uint64_t seed) {
         radius * base::math::Cos(angle), radius * base::math::Sin(angle), 0.0);
   }
 
-  std::vector<contract::prim::Float3> points;
-  std::vector<contract::prim::Triangle> triangles;
+  std::vector<shared::prim::Float3> points;
+  std::vector<shared::prim::Triangle> triangles;
   points.reserve(std::size_t{count} * 3);
   triangles.reserve(count);
   for (std::uint32_t triangle = 0; triangle < count; ++triangle) {
@@ -110,13 +110,13 @@ CloudMesh(std::uint32_t count, std::uint64_t seed) {
         rotation = RandomRotation(random);
     const auto first = static_cast<std::uint32_t>(points.size());
     for (const base::math::Vectord<base::math::Object>& corner : corners) {
-      points.push_back(contract::prim::Float3{
+      points.push_back(shared::prim::Float3{
           .value =
               base::math::Pointf<base::math::Object>(center + rotation(corner)),
           .padding = 0.0F,
       });
     }
-    triangles.push_back(contract::prim::Triangle{first, first + 1, first + 2});
+    triangles.push_back(shared::prim::Triangle{first, first + 1, first + 2});
   }
   return {std::move(points), std::move(triangles)};
 }
@@ -124,9 +124,9 @@ CloudMesh(std::uint32_t count, std::uint64_t seed) {
 }  // namespace
 
 Scene::Scene(
-    std::vector<contract::prim::Float3> points,
-    std::vector<contract::prim::Triangle> triangles,
-    contract::prim::Sidedness sidedness,
+    std::vector<shared::prim::Float3> points,
+    std::vector<shared::prim::Triangle> triangles,
+    shared::prim::Sidedness sidedness,
     std::vector<base::math::Transformd<base::math::Object, base::math::World>>
         placements)
     : points_(std::move(points)),
@@ -141,14 +141,14 @@ Scene::Scene(
   instances_.reserve(placements_.size());
   for (const base::math::Transformd<base::math::Object, base::math::World>&
            placement : placements_) {
-    instances_.push_back(contract::prim::Instance{
+    instances_.push_back(shared::prim::Instance{
         .to_world = std::span(&placement, 1),
         .primvars = {},
     });
   }
 
-  contract::prim::Prototype& prototype = prototypes_.at(0);
-  prototype.id = contract::prim::PrototypeId{0};
+  shared::prim::Prototype& prototype = prototypes_.at(0);
+  prototype.id = shared::prim::PrototypeId{0};
   prototype.path = "/Bench/Mesh";
   prototype.points = point_samples_;
   prototype.triangles = triangles_;
@@ -161,10 +161,10 @@ Scene::Scene(
       base::math::Transformd<base::math::Light, base::math::World>::Translation(
           0.0, 0.0, kLightDistance.Value());
   light_instances_.at(0).to_world = light_to_world_;
-  contract::prim::Light& light = lights_.at(0);
-  light.id = contract::prim::LightId{0};
+  shared::prim::Light& light = lights_.at(0);
+  light.id = shared::prim::LightId{0};
   light.path = "/Bench/Light";
-  light.shape = contract::prim::Light::Rect{
+  light.shape = shared::prim::Light::Rect{
       .width = kLightSide,
       .height = kLightSide,
       .texture = {},
@@ -175,10 +175,10 @@ Scene::Scene(
   camera_to_world_.at(0) =
       base::math::Transformd<base::math::Camera, base::math::World>::
           Translation(0.0, 0.0, kCameraDistance.Value());
-  cameras_.at(0) = contract::prim::Camera{
-      .id = contract::prim::CameraId{0},
+  cameras_.at(0) = shared::prim::Camera{
+      .id = shared::prim::CameraId{0},
       .path = "/Bench/Camera",
-      .projection = contract::prim::Projection::kPerspective,
+      .projection = shared::prim::Projection::kPerspective,
       .camera_to_world = camera_to_world_,
       .focal_length = kFocalLength,
       .aperture = {kFilmWidth, kFilmHeight},
@@ -190,10 +190,9 @@ Scene::Scene(
       .exposure_scale = 1.0F,
   };
 
-  changes_.ids.prototypes =
-      contract::prim::IdCount<contract::prim::PrototypeId>(1);
-  changes_.ids.lights = contract::prim::IdCount<contract::prim::LightId>(1);
-  changes_.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+  changes_.ids.prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(1);
+  changes_.ids.lights = shared::prim::IdCount<shared::prim::LightId>(1);
+  changes_.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
   changes_.prototypes.added = prototypes_;
   changes_.lights.added = lights_;
   changes_.cameras.added = cameras_;
@@ -203,22 +202,20 @@ Scene Plane() {
   const float side = kPlaneHalfSide.Value();
   return Scene(
       {
-          contract::prim::Float3{.value = {-side, -side, 0.0F},
-                                 .padding = 0.0F},
-          contract::prim::Float3{.value = {side, -side, 0.0F}, .padding = 0.0F},
-          contract::prim::Float3{.value = {side, side, 0.0F}, .padding = 0.0F},
-          contract::prim::Float3{.value = {-side, side, 0.0F}, .padding = 0.0F},
+          shared::prim::Float3{.value = {-side, -side, 0.0F}, .padding = 0.0F},
+          shared::prim::Float3{.value = {side, -side, 0.0F}, .padding = 0.0F},
+          shared::prim::Float3{.value = {side, side, 0.0F}, .padding = 0.0F},
+          shared::prim::Float3{.value = {-side, side, 0.0F}, .padding = 0.0F},
       },
-      {contract::prim::Triangle{0, 1, 2}, contract::prim::Triangle{0, 2, 3}},
-      contract::prim::Sidedness::kSingleSided,
+      {shared::prim::Triangle{0, 1, 2}, shared::prim::Triangle{0, 2, 3}},
+      shared::prim::Sidedness::kSingleSided,
       {base::math::Transformd<base::math::Object, base::math::World>()});
 }
 
 Scene Cloud(std::uint32_t triangles, std::uint64_t seed) {
   auto [points, mesh] = CloudMesh(triangles, seed);
   return Scene(
-      std::move(points), std::move(mesh),
-      contract::prim::Sidedness::kDoubleSided,
+      std::move(points), std::move(mesh), shared::prim::Sidedness::kDoubleSided,
       {base::math::Transformd<base::math::Object, base::math::World>()});
 }
 
@@ -250,7 +247,7 @@ Scene Instanced(std::uint32_t instances, std::uint32_t triangles_per_instance,
     placements.push_back(scale * RandomRotation(random) * translation);
   }
   return Scene(std::move(points), std::move(mesh),
-               contract::prim::Sidedness::kDoubleSided, std::move(placements));
+               shared::prim::Sidedness::kDoubleSided, std::move(placements));
 }
 
 }  // namespace umbra::fixtures

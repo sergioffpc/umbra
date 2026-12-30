@@ -24,13 +24,13 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
+#include "umbra/shared/pass/learning.h"
 
 namespace umbra::render::backend::integrator {
 namespace {
@@ -92,7 +92,7 @@ TEST(LightSamplesTest, ARecordKeepsTheRayItsDensityAndItsThroughput) {
 // The path gained (2, 2, 2, 2) after the record: over β, that is 4, 4 and 8
 // at the wavelengths whose β is above 0, whose mean is 16 / 3.
 TEST(LightSamplesTest, TheLightIsWhatThePathGainedOverItsThroughput) {
-  const std::optional<contract::pass::LightSample> sample =
+  const std::optional<shared::pass::LightSample> sample =
       LightSampleOf(RecordAtFourMeters(), SampledSpectrum(3.0F));
 
   ASSERT_TRUE(sample.has_value());
@@ -106,7 +106,7 @@ TEST(LightSamplesTest, TheLightIsWhatThePathGainedOverItsThroughput) {
 // A path that gained nothing after the record keeps a sample of no light: the
 // direction is known to bring none.
 TEST(LightSamplesTest, APathThatGainedNothingKeepsASampleOfNoLight) {
-  const std::optional<contract::pass::LightSample> sample =
+  const std::optional<shared::pass::LightSample> sample =
       LightSampleOf(RecordAtFourMeters(), SampledSpectrum(1.0F));
 
   ASSERT_TRUE(sample.has_value());
@@ -119,7 +119,7 @@ TEST(LightSamplesTest, LightFromNoSurfaceComesFromInfinitelyFar) {
   record.distance =
       base::quantity::Meters<float>(std::numeric_limits<float>::infinity());
 
-  const std::optional<contract::pass::LightSample> sample =
+  const std::optional<shared::pass::LightSample> sample =
       LightSampleOf(record, SampledSpectrum(3.0F));
 
   ASSERT_TRUE(sample.has_value());

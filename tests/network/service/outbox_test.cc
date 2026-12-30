@@ -41,11 +41,6 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -53,6 +48,11 @@
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::network::service {
 namespace {
@@ -265,18 +265,18 @@ TEST(OutboxTest, HeartbeatsAndZoneRequestsCrossBetweenAFilmsChunks) {
   // the film's one image tile.
   constexpr std::size_t kPixels =
       3 * protocol::kFilmChunkBytes / (2 * sizeof(float));
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {static_cast<std::int32_t>(kPixels), 1}},
       {static_cast<std::int32_t>(kPixels), 1},
-      contract::product::ImageTileOrder::kScanline);
+      shared::product::ImageTileOrder::kScanline);
   std::vector<float> counts(kPixels, 1.0F);
   std::vector<float> depth(kPixels, 0.5F);
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kDepth,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kDepth,
        .pixels = depth,
        .channels = base::quantity::ChannelCount(1)},
   };
-  const contract::film::ZonePasses passes(
+  const shared::film::ZonePasses passes(
       {.first = base::quantity::ImageTileIndex(0),
        .end = base::quantity::ImageTileIndex(1)},
       PassCount(1));
@@ -319,13 +319,13 @@ TEST(OutboxTest, HeartbeatsAndZoneRequestsCrossBetweenAFilmsChunks) {
 // counts and 5 depth floats fits one chunk, so a header and one chunk go out.
 TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {5, 1}},
-      contract::product::ImageTileOrder::kScanline);
+      shared::product::ImageTileOrder::kScanline);
   std::vector<float> counts(5, 2.0F);
   std::vector<float> depth(5, 1.0F);
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kDepth,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kDepth,
        .pixels = depth,
        .channels = base::quantity::ChannelCount(1)},
   };
@@ -335,7 +335,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   ASSERT_TRUE(outbox
                   .SendFilm(protocol::FilmSender(
                       ProductFrameOf(1, 0),
-                      contract::film::ZonePasses(
+                      shared::film::ZonePasses(
                           {.first = base::quantity::ImageTileIndex(0),
                            .end = base::quantity::ImageTileIndex(1)},
                           PassCount(2)),

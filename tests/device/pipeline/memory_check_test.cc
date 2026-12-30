@@ -28,14 +28,14 @@
 
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/instance.h"
-#include "umbra/contract/prim/prim_id.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/device/pipeline/memory_tree.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/prim_id.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -43,13 +43,13 @@ namespace {
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::FrameIndex;
 using ::umbra::base::quantity::kGiB;
-using ::umbra::contract::metric::ByteRange;
-using ::umbra::contract::metric::DeviceKind;
-using ::umbra::contract::metric::MemoryKind;
-using ::umbra::contract::metric::RangeByKind;
-using ::umbra::contract::metric::TriangleCount;
-using ::umbra::contract::prim::InstanceCount;
-using ::umbra::contract::prim::PrototypeId;
+using ::umbra::shared::metric::ByteRange;
+using ::umbra::shared::metric::DeviceKind;
+using ::umbra::shared::metric::MemoryKind;
+using ::umbra::shared::metric::RangeByKind;
+using ::umbra::shared::metric::TriangleCount;
+using ::umbra::shared::prim::InstanceCount;
+using ::umbra::shared::prim::PrototypeId;
 
 // `minimum` to `maximum` GiB.
 ByteRange GiB(std::uint64_t minimum, std::uint64_t maximum) {
@@ -226,7 +226,7 @@ TEST(MemoryCheckTest, RowsShowTheirNameUnderTheirParent) {
   const std::string texture =
       "/scenes/shot010/textures/surfacing/bricks/bricks_diffuse_16k.tx";
   PrimEstimate bricks = Mesh(7, texture, GiB(1, 1));
-  bricks.prim = contract::prim::TextureId{0};
+  bricks.prim = shared::prim::TextureId{0};
   std::vector<PrimEstimate> prims = {Mesh(0, prototype, GiB(8, 8)), bricks};
   for (std::uint32_t small = 1; small <= 6; ++small) {
     prims.push_back(Mesh(small, std::format("/World/Props/Cup_{}", small),

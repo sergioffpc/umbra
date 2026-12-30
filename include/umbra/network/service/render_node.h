@@ -30,12 +30,12 @@
 // - The scene does not cross. The render node gets the path of the scene's
 //   file, and opens it itself, from a file system that the machines share.
 // - The work crosses as a few numbers. A sample pass is one sample of every
-//   pixel (include/umbra/contract/pass/image_tile_counter.h). A zone is a
+//   pixel (include/umbra/shared/pass/image_tile_counter.h). A zone is a
 //   run of image tiles with the passes left of them, such as image tiles 64
-//   to 127 through passes 0 to 255 (include/umbra/contract/pass/zone_feed.h).
+//   to 127 through passes 0 to 255 (include/umbra/shared/pass/zone_feed.h).
 // - The results cross as partial films. A partial film is what all the devices
 //   of the render node have rendered since the last one, merged
-//   (include/umbra/contract/pass/product_passes.h).
+//   (include/umbra/shared/pass/product_passes.h).
 //
 // The two processes talk over one connection, which carries messages in both
 // directions (include/umbra/network/transport/connection.h). A name such as
@@ -53,7 +53,7 @@
 //    parameters.
 // 2. The render node compares that kind with its own. A render node has one
 //    kind of device, and a run renders on one kind
-//    (include/umbra/contract/metric/device_kind.h). If they differ, the render
+//    (include/umbra/shared/metric/device_kind.h). If they differ, the render
 //    node says so and leaves (kBye). It holds little memory while it waits for
 //    the next run, since it opens no scene.
 // 3. The render node opens the scene. An open scene is a stage, made of one or
@@ -67,7 +67,7 @@
 //    devices, the time the stage took to open, the time its devices took to
 //    compile when they compiled, and the stage identity, which tells whether
 //    two processes opened the same scene
-//    (include/umbra/contract/stage_identity/stage_identity.h).
+//    (include/umbra/shared/stage_identity/stage_identity.h).
 // 6. The coordinator node compares that identity with its own. It accepts the
 //    render node when they are equal (kAccepted). Otherwise it refuses the
 //    render node and says what differs (kRefused), and the render node logs a
@@ -126,7 +126,7 @@
 // The coordinator node hands out the passes of the first product that has some
 // left. When a device's feed is empty and another feed holds passes, the device
 // goes on to that one, and may come back. An empty zone says that a product
-// has no pass left for good (include/umbra/contract/pass/zone_feed.h).
+// has no pass left for good (include/umbra/shared/pass/zone_feed.h).
 //
 // When a partial film is due. Each partial film costs time to send and to add
 // up. So the render node sends one only every T, the film interval. The
@@ -145,7 +145,7 @@
 //
 // 1. A device ends a batch and finds that T has passed. It asks every device to
 //    hand its film over: each gives what it has rendered, and starts again from
-//    zero (include/umbra/contract/film/host_film.h).
+//    zero (include/umbra/shared/film/host_film.h).
 // 2. Once the first device has done so, the render node says that a partial
 //    film is ready (kFilmReady).
 // 3. The coordinator node grants it (kFilmSend). It takes one film per product
@@ -251,14 +251,14 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -283,9 +283,9 @@ class NodeStage {
 
   // The stage identity: a digest of each layer the stage used, and of the
   // color configuration
-  // (include/umbra/contract/stage_identity/stage_identity.h). The coordinator
+  // (include/umbra/shared/stage_identity/stage_identity.h). The coordinator
   // node compares it with its own. Fails when a layer cannot be read.
-  [[nodiscard]] virtual std::expected<contract::stage_identity::StageIdentity,
+  [[nodiscard]] virtual std::expected<shared::stage_identity::StageIdentity,
                                       base::core::Error>
   Identity() const = 0;
 
@@ -311,11 +311,11 @@ class NodeStage {
   }
 
   // The bytes of the host copies of the frame synced last, the frame's
-  // changes, by kind (contract::metric::KindsOf). The render node gives them
+  // changes, by kind (shared::metric::KindsOf). The render node gives them
   // with its commit of the frame (kCommitted), so that the coordinator node
   // can name them when no device has room for the frame. Zeros by default, for
   // a stage that counts none.
-  [[nodiscard]] virtual contract::metric::HeldByKind HostCopies() const {
+  [[nodiscard]] virtual shared::metric::HeldByKind HostCopies() const {
     return {};
   }
 
@@ -333,20 +333,20 @@ class NodeStage {
   FinishFrame() = 0;
 
   // The figures of the frame FinishFrame finished last, as the stage
-  // measured them (include/umbra/contract/metric/frame_statistics.h):
+  // measured them (include/umbra/shared/metric/frame_statistics.h):
   //
   // - the frame's sync;
   // - its commit, and each device's commit with its fit;
   // - each product's render, with each device's passes, time and waits.
   //
   // A stage that measures nothing gives them empty, as this default does.
-  [[nodiscard]] virtual contract::metric::FrameStatistics FrameFigures() const {
+  [[nodiscard]] virtual shared::metric::FrameStatistics FrameFigures() const {
     return {};
   }
 
   // The figures of opening the stage. A stage that measures nothing gives
   // them empty, as this default does.
-  [[nodiscard]] virtual contract::metric::LoadStatistics LoadFigures() const {
+  [[nodiscard]] virtual shared::metric::LoadStatistics LoadFigures() const {
     return {};
   }
 
@@ -356,7 +356,7 @@ class NodeStage {
   // did, as this default does for a stage whose devices have none. A device
   // that cannot make them ready fails again as it renders, and the stage
   // leaves it to fail there.
-  [[nodiscard]] virtual std::optional<contract::metric::PhaseTime>
+  [[nodiscard]] virtual std::optional<shared::metric::PhaseTime>
   CompilePrograms() {
     return std::nullopt;
   }
@@ -376,8 +376,7 @@ class NodeStage {
 // products take their passes from `passes`, which outlives the stage.
 using StageOpener =
     std::function<std::expected<std::unique_ptr<NodeStage>, base::core::Error>(
-        const protocol::RunMessage& run,
-        contract::pass::ProductPasses& passes)>;
+        const protocol::RunMessage& run, shared::pass::ProductPasses& passes)>;
 
 // The render node, as it introduces itself once its stage is open. Its
 // Link holds its machine's host name, which its hello gave.
@@ -387,11 +386,11 @@ struct RenderNode {
   std::vector<protocol::NodeDevice> devices;
   // How it came to the run. The coordinator node's own render node traces
   // the learning phase of each guided frame
-  // (include/umbra/contract/pass/learning.h).
+  // (include/umbra/shared/pass/learning.h).
   protocol::NodeOrigin origin = protocol::NodeOrigin::kJoined;
 
   // The kind of the devices.
-  [[nodiscard]] contract::metric::DeviceKind kind() const {
+  [[nodiscard]] shared::metric::DeviceKind kind() const {
     UMBRA_ASSERT(!devices.empty(),
                  "umbra gives a render node a device at least, and refuses "
                  "--devices=none for one");

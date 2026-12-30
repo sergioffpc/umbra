@@ -13,9 +13,9 @@
 // passes in order, and can later decide where each part of it stops.
 //
 // The solution. A GPU takes larger zones, of 256 image tiles
-// (contract::product::kGpuZoneImageTiles), and renders all the pixels of its
+// (shared::product::kGpuZoneImageTiles), and renders all the pixels of its
 // zone at once. It goes through the passes in steps of 16
-// (contract::pass::kStepPasses). One step of a whole zone is 16 passes of
+// (shared::pass::kStepPasses). One step of a whole zone is 16 passes of
 // 65,536 pixels, which fills one wave of paths:
 //
 //   zone 0:  │ passes 0–15 │ 16–31 │ 32–47 │      zone 1:  │ 0–15 │ ...
@@ -32,7 +32,7 @@
 //
 // A GPU that fails in the middle of a zone gives back every pass of the zone
 // that no copy of its film holds. On a render node, the coordinator node hands
-// them out again, to another GPU (contract::pass::ImageTileCounter::Lose).
+// them out again, to another GPU (shared::pass::ImageTileCounter::Lose).
 
 #pragma once
 
@@ -41,12 +41,12 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -67,7 +67,7 @@ class GpuSteps {
   // film. Each pixel's samples join the mean that its count says it holds.
   // Gives the samples it dropped as not finite, and the rays it traced.
   [[nodiscard]] virtual std::expected<RenderedStep, base::core::Error>
-  RenderStep(const contract::pass::TakenZone& step) = 0;
+  RenderStep(const shared::pass::TakenZone& step) = 0;
 
   // Copies the device film into `film`, in host memory.
   [[nodiscard]] virtual std::expected<void, base::core::Error> CopyFilm(
@@ -80,18 +80,18 @@ class GpuSteps {
 // Renders the zones that `gpu` takes from `passes`, as the file description
 // says, until the counter has no zone left or stops. `frame` is the product
 // that `gpu` is prepared for, whose film is laid out as
-// contract::film::PlanFilm plans it for `frame`. The film
-// goes to `film` when contract::film::FilmHandOff says so. The render is
+// shared::film::PlanFilm plans it for `frame`. The film
+// goes to `film` when shared::film::FilmHandOff says so. The render is
 // recorded in `log` as one batch, of the passes of the whole image that the
 // device rendered.
 //
 // Fails when a step or a copy fails. The passes that the device took and that
 // `film` does not hold are then lost, and it tells the counter which they are
-// (contract::pass::ImageTileCounter::Lose).
+// (shared::pass::ImageTileCounter::Lose).
 [[nodiscard]] std::expected<void, base::core::Error> RenderZones(
-    GpuSteps& gpu, const contract::product::FrameParameters& frame,
-    contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-    contract::pass::BatchLog& log);
+    GpuSteps& gpu, const shared::product::FrameParameters& frame,
+    shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+    shared::pass::BatchLog& log);
 
 }  // namespace umbra::device::gpu::internal
 

@@ -45,18 +45,18 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/tcp_transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 #include "wire.h"
 
 namespace umbra::network::protocol {
@@ -92,7 +92,7 @@ constexpr std::uint64_t kTimeCodeBytes = 1;
 constexpr std::uint64_t kLayerBytes = 2 * kStringBytes;
 // A device's commit: its fit, its bytes held, and those of each kind.
 constexpr std::uint64_t kCommitBytes =
-    1 + 8 + (8 * contract::metric::kMemoryKinds);
+    1 + 8 + (8 * shared::metric::kMemoryKinds);
 // A product's view: two 4 × 4 matrices of doubles and a float.
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // A count of passes.
@@ -156,7 +156,7 @@ std::optional<base::quantity::TimeCode> GetTimeCode(WireReader& wire) {
 // Writes an optional crop: a byte, 1 when there is one, then its width, its
 // height and its two offsets.
 void PutCrop(WireWriter& out,
-             const std::optional<contract::product::Crop>& crop) {
+             const std::optional<shared::product::Crop>& crop) {
   out.Put<std::uint8_t>(crop.has_value() ? 1 : 0);
   if (crop.has_value()) {
     for (const std::int32_t value : {
@@ -172,12 +172,12 @@ void PutCrop(WireWriter& out,
 
 // Reads an optional crop, as PutCrop writes one. A byte above 1, or a width or
 // a height below 1, fails the read.
-std::optional<contract::product::Crop> GetCrop(WireReader& wire) {
+std::optional<shared::product::Crop> GetCrop(WireReader& wire) {
   const auto has = wire.Get<std::uint8_t>();
   if (has == 0) {
     return std::nullopt;
   }
-  contract::product::Crop crop;
+  shared::product::Crop crop;
   crop.size = {wire.Get<std::int32_t>(), wire.Get<std::int32_t>()};
   crop.offset = {wire.Get<std::int32_t>(), wire.Get<std::int32_t>()};
   if (has > 1 || crop.size.at(0) < 1 || crop.size.at(1) < 1) {
@@ -203,12 +203,12 @@ constexpr std::uint64_t kZoneBytes = 16;
 // ZonePasses holds them. A zone that is empty, that holds no pass, that starts
 // before the end of the zone before it, or that meets it with as many passes,
 // fails the message. So the set reads back as it was written.
-contract::film::ZonePasses GetZonePasses(WireReader& wire) {
-  contract::film::ZonePasses passes;
+shared::film::ZonePasses GetZonePasses(WireReader& wire) {
+  shared::film::ZonePasses passes;
   const std::uint64_t count = wire.GetCount(kZoneBytes);
-  contract::film::ZoneCount last;
+  shared::film::ZoneCount last;
   for (std::uint64_t index = 0; index < count && !wire.HasFailed(); ++index) {
-    const contract::film::ZoneCount held{
+    const shared::film::ZoneCount held{
         .zone =
             {
                 .first = wire.Get<base::quantity::ImageTileIndex>(),
@@ -340,7 +340,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
     PutBytes(out, device.memory_bytes);
   }
   out.Put<std::uint64_t>(ready.identity.layers.size());
-  for (const contract::stage_identity::LayerDigest& layer :
+  for (const shared::stage_identity::LayerDigest& layer :
        ready.identity.layers) {
     out.PutString(layer.identifier);
     out.PutString(layer.sha1);
@@ -480,9 +480,8 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   RunMessage run;
   run.scene = wire.GetString();
   run.settings = wire.GetString();
-  run.kind = wire.GetEnum(contract::metric::DeviceKind::kGpu);
-  run.image_tile_order =
-      wire.GetEnum(contract::product::ImageTileOrder::kSpiral);
+  run.kind = wire.GetEnum(shared::metric::DeviceKind::kGpu);
+  run.image_tile_order = wire.GetEnum(shared::product::ImageTileOrder::kSpiral);
   const std::uint64_t frames = wire.GetCount(kTimeCodeBytes);
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));
@@ -498,12 +497,12 @@ std::expected<NodeReady, Error> ReadReady(std::span<const std::byte> payload) {
   for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
     NodeDevice& device = ready.devices.emplace_back();
     device.name = wire.GetString();
-    device.kind = wire.GetEnum(contract::metric::DeviceKind::kGpu);
+    device.kind = wire.GetEnum(shared::metric::DeviceKind::kGpu);
     device.memory_bytes = GetBytes(wire);
   }
   const std::uint64_t layers = wire.GetCount(kLayerBytes);
   for (std::uint64_t index = 0; index < layers && !wire.HasFailed(); ++index) {
-    contract::stage_identity::LayerDigest& layer =
+    shared::stage_identity::LayerDigest& layer =
         ready.identity.layers.emplace_back();
     layer.identifier = wire.GetString();
     layer.sha1 = wire.GetString();
@@ -620,7 +619,7 @@ std::expected<PassesLost, Error> ReadPassesLost(
   lost.product = GetProduct(wire);
   lost.passes = GetZonePasses(wire);
   lost.finished = base::quantity::ImageTilePassTotal(wire.Get<std::uint64_t>());
-  if (lost.finished > contract::film::ImageTilePasses(lost.passes)) {
+  if (lost.finished > shared::film::ImageTilePasses(lost.passes)) {
     wire.Fail();
   }
   return Whole(wire, std::move(lost), MessageKind::kPassesLost);
@@ -674,7 +673,7 @@ std::expected<FilmHead, Error> ReadFilmHead(
   FilmHead head;
   head.product = GetProduct(wire);
   head.passes = GetZonePasses(wire);
-  head.floats = wire.Get<contract::film::FilmFloatCount>();
+  head.floats = wire.Get<shared::film::FilmFloatCount>();
   return Whole(wire, std::move(head), MessageKind::kFilmHeader);
 }
 

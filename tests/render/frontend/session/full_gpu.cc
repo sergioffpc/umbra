@@ -14,13 +14,13 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 namespace umbra::render::frontend::session::testing {
 namespace {
@@ -33,14 +33,14 @@ class FullGpu final : public device::pipeline::Device {
   [[nodiscard]] std::string_view name() const override { return "gpu0"; }
 
   [[nodiscard]] std::expected<void, base::core::Error> Commit(
-      const contract::prim::ChangeSet& /*changes*/) override {
+      const shared::prim::ChangeSet& /*changes*/) override {
     return std::unexpected(base::core::Error(
         base::core::ErrorCode::kResourceExhausted, "cudaMalloc failed"));
   }
 
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
-    using enum contract::metric::MemoryKind;
-    contract::metric::CommitFigures figures;
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override {
+    using enum shared::metric::MemoryKind;
+    shared::metric::CommitFigures figures;
     figures.held_by_kind.at(kTextures) = kMiB * 9U;
     figures.held_by_kind.at(kStructures) = kMiB * 3U;
     figures.held_by_kind.at(kPoints) = kMiB;
@@ -51,10 +51,10 @@ class FullGpu final : public device::pipeline::Device {
 
   // Renders nothing: no commit of the device ever fits.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
-      const contract::product::FrameParameters& /*frame*/,
-      contract::pass::ImageTileCounter& /*passes*/,
-      contract::film::HostFilm& /*film*/,
-      contract::pass::BatchLog& /*batches*/) override {
+      const shared::product::FrameParameters& /*frame*/,
+      shared::pass::ImageTileCounter& /*passes*/,
+      shared::film::HostFilm& /*film*/,
+      shared::pass::BatchLog& /*batches*/) override {
     return {};
   }
 

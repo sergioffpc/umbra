@@ -45,10 +45,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::denoise {
 namespace {
@@ -74,7 +74,7 @@ class DenoisePlanTest : public ::testing::Test {
 
   // The request of `products` over `runs`, for the scene "shot010.usda".
   [[nodiscard]] DenoiseRequest RequestOf(
-      std::span<const contract::product::PlannedProduct> products,
+      std::span<const shared::product::PlannedProduct> products,
       std::span<const FoundRun> runs) const {
     return {
         .products = products,
@@ -84,7 +84,7 @@ class DenoisePlanTest : public ::testing::Test {
         .frames = std::nullopt,
         .excluded = {},
         .overwrite = Overwrite::kSkip,
-        .device = contract::metric::DeviceKind::kCpu,
+        .device = shared::metric::DeviceKind::kCpu,
     };
   }
 
@@ -449,7 +449,7 @@ TEST_F(DenoisePlanTest, RefusesFramesOfAnotherKindBesideAFrameOutsideFrames) {
   request.frames = {.start = TimeCode(2.0), .end = TimeCode(2.0)};
 
   const auto on_cpu = PlanDenoise(request);
-  request.device = contract::metric::DeviceKind::kGpu;
+  request.device = shared::metric::DeviceKind::kGpu;
   const auto on_gpu = PlanDenoise(request);
 
   ASSERT_FALSE(on_cpu.has_value());
@@ -475,7 +475,7 @@ TEST_F(DenoisePlanTest, AcceptsAnotherKindWithOverwriteOverAllTheFrames) {
   WriteFrame(settings() / "1-2/beauty.0002.exr", 2.0);
   const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
   DenoiseRequest request = RequestOf(products, runs);
-  request.device = contract::metric::DeviceKind::kGpu;
+  request.device = shared::metric::DeviceKind::kGpu;
 
   const auto skipping = PlanDenoise(request);
   request.overwrite = Overwrite::kDenoiseAgain;

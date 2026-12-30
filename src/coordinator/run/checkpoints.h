@@ -76,10 +76,10 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -152,12 +152,12 @@ class Checkpoints {
 
   // The figures of the checkpoints written so far. It first waits for any
   // periodic checkpoint being written.
-  [[nodiscard]] contract::metric::CheckpointStatistics Statistics();
+  [[nodiscard]] shared::metric::CheckpointStatistics Statistics();
 
   // The writes that ended since the last call, in the order in which they
   // ended. It does not wait for one still being written, which comes with the
   // next call.
-  [[nodiscard]] std::vector<contract::metric::CheckpointWriteStatistics>
+  [[nodiscard]] std::vector<shared::metric::CheckpointWriteStatistics>
   TakeWrites();
 
  private:
@@ -198,9 +198,9 @@ class Checkpoints {
   // over. One that could not be written is then not tried again at once.
   std::size_t finished_then_ UMBRA_GUARDED_BY(mutex_) = 0;
   // See Statistics.
-  contract::metric::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
+  shared::metric::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
   // See TakeWrites.
-  std::vector<contract::metric::CheckpointWriteStatistics> writes_
+  std::vector<shared::metric::CheckpointWriteStatistics> writes_
       UMBRA_GUARDED_BY(mutex_);
   // The thread that writes the periodic checkpoint. It is declared last, so
   // that it is joined before the members it uses are destroyed.

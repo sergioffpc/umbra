@@ -18,9 +18,9 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/crop.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/product/crop.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -42,8 +42,8 @@ struct RenderRequest {
   // renders every pass.
   std::optional<base::quantity::PassCount> to_pass;
   // The rectangle of the image to render, from --crop. None renders the whole
-  // image (include/umbra/contract/product/crop.h).
-  std::optional<contract::product::Crop> crop;
+  // image (include/umbra/shared/product/crop.h).
+  std::optional<shared::product::Crop> crop;
   // The devices of the own render node, from --devices, and the kind of device
   // of the whole run. DevicePick::kNone means no render node of its own.
   devices::DeviceChoice devices;

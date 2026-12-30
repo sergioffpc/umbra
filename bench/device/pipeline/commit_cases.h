@@ -65,7 +65,7 @@
 // otherwise.
 //
 // Each case but the copy case reports these figures per commit
-// (include/umbra/contract/metric/commit_figures.h):
+// (include/umbra/shared/metric/commit_figures.h):
 //
 // - structures_seconds and tlas_seconds: the time of the BLAS and of the TLAS,
 //   as the device measured them (CommitFigures::structures_time and tlas_time);

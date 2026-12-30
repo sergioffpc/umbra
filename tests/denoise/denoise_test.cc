@@ -60,10 +60,10 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/denoise/denoise_plan.h"
 #include "umbra/denoise/denoiser.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::denoise {
 namespace {
@@ -277,7 +277,7 @@ TEST_F(DenoiseTest, GivesEachFramesResult) {
   EXPECT_EQ(denoised.time_code, base::quantity::TimeCode(1.0));
   EXPECT_EQ(denoised.state, FrameState::kFinished);
   EXPECT_EQ(denoised.outcome, FrameOutcome::kDenoised);
-  EXPECT_EQ(denoised.device, contract::metric::DeviceKind::kCpu);
+  EXPECT_EQ(denoised.device, shared::metric::DeviceKind::kCpu);
   EXPECT_GT(denoised.time, std::chrono::duration<double>::zero());
   EXPECT_EQ(summary->results.at(1).time_code, base::quantity::TimeCode(2.0));
   EXPECT_EQ(summary->results.at(1).outcome, FrameOutcome::kNotFound);
@@ -454,7 +454,7 @@ TEST_F(DenoiseTest, SeveralDenoisersShareTheFrames) {
 
   const auto summary = DenoiseFrames(
       frames,
-      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions},
+      {.kind = shared::metric::DeviceKind::kGpu, .functions = functions},
       std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
@@ -505,7 +505,7 @@ TEST_F(DenoiseTest, AFailureAmongSeveralDenoisersEndsTheDenoise) {
 
   const auto summary = DenoiseFrames(
       frames,
-      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions},
+      {.kind = shared::metric::DeviceKind::kGpu, .functions = functions},
       std::stop_token());
 
   ASSERT_FALSE(summary.has_value());
@@ -620,7 +620,7 @@ TEST_F(DenoiseTest, AStopAmongSeveralDenoisersLeavesTheFramesNoneTook) {
 
   const auto summary = DenoiseFrames(
       frames,
-      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions},
+      {.kind = shared::metric::DeviceKind::kGpu, .functions = functions},
       stop.get_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();

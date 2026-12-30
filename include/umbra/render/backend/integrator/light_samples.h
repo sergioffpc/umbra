@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the bounces of a path give the light samples of a learning phase
-// (include/umbra/contract/pass/learning.h), on every device. This file owns
+// (include/umbra/shared/pass/learning.h), on every device. This file owns
 // the bounce record.
 //
 // The problem. A light sample says how much light came back along the
@@ -12,7 +12,7 @@
 // the light that will come back along the new direction is not found yet.
 //
 // The solution. Each path keeps a record of each of its first
-// contract::pass::kMostSampledBounces bounces, and the light comes from the
+// shared::pass::kMostSampledBounces bounces, and the light comes from the
 // records once the path has ended:
 //
 //   camera ─▶ bounce 0 ─▶ bounce 1 ─▶ bounce 2 ─▶ ... ─▶ the path ends
@@ -67,11 +67,11 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
+#include "umbra/shared/pass/learning.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -136,10 +136,10 @@ UMBRA_HOST_DEVICE inline void ForEachLane(
 
 // The light sample of `record` in a path whose light ended as `light` (step
 // 4), or none when its numbers break the rules of a light sample
-// (contract::pass::IsLightSample): when no wavelength's β is above 0, when it
+// (shared::pass::IsLightSample): when no wavelength's β is above 0, when it
 // was drawn by a delta, or when its ray met something at no distance.
 UMBRA_HOST_DEVICE
-[[nodiscard]] inline std::optional<contract::pass::LightSample> LightSampleOf(
+[[nodiscard]] inline std::optional<shared::pass::LightSample> LightSampleOf(
     const BounceRecord& record,
     const spectrum::SampledSpectrum& light) UMBRA_NONBLOCKING {
   // The sum, over the wavelengths whose β is above 0, of the light gained
@@ -159,14 +159,14 @@ UMBRA_HOST_DEVICE
   }
   // A NaN stays NaN, and breaks the rules of a light sample.
   const float mean = sum / counted;
-  const contract::pass::LightSample sample{
+  const shared::pass::LightSample sample{
       .position = record.position,
       .direction = record.direction,
       .light = mean < 0.0F ? 0.0F : mean,
       .density = record.density.Value(),
       .distance = record.distance,
   };
-  if (!contract::pass::IsLightSample(sample)) {
+  if (!shared::pass::IsLightSample(sample)) {
     return std::nullopt;
   }
   return sample;
@@ -176,7 +176,7 @@ UMBRA_HOST_DEVICE
 // 1): a path keeps one of each of its first kMostSampledBounces bounces.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr bool IsRecordedBounce(
     BounceCount bounces) UMBRA_NONBLOCKING {
-  return bounces.Value() < contract::pass::kMostSampledBounces;
+  return bounces.Value() < shared::pass::kMostSampledBounces;
 }
 
 // How far the light came from, along a ray of `direction` that met something
@@ -212,10 +212,10 @@ UMBRA_HOST_DEVICE inline void EndRecord(
 // The most light samples that a batch of `paths` paths, one per sample,
 // keeps: one per record of each path. Every device makes this room for a
 // learning render.
-UMBRA_HOST_DEVICE [[nodiscard]] constexpr contract::pass::LightSampleCount
+UMBRA_HOST_DEVICE [[nodiscard]] constexpr shared::pass::LightSampleCount
 LightSampleRoom(base::quantity::SampleTotal paths) UMBRA_NONBLOCKING {
-  return contract::pass::LightSampleCount(paths.Value() *
-                                          contract::pass::kMostSampledBounces);
+  return shared::pass::LightSampleCount(paths.Value() *
+                                        shared::pass::kMostSampledBounces);
 }
 
 // Writes into `into` the light samples of `records`, the records of a path
@@ -224,13 +224,13 @@ LightSampleRoom(base::quantity::SampleTotal paths) UMBRA_NONBLOCKING {
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint32_t KeepLightSamples(
     std::span<const BounceRecord> records,
     const spectrum::SampledSpectrum& light,
-    std::span<contract::pass::LightSample, contract::pass::kMostSampledBounces>
+    std::span<shared::pass::LightSample, shared::pass::kMostSampledBounces>
         into) UMBRA_NONBLOCKING {
   UMBRA_DEBUG_ASSERT(records.size() <= into.size(),
                      "a path keeps at most kMostSampledBounces records");
   std::uint32_t kept = 0;
   for (const BounceRecord& record : records) {
-    const std::optional<contract::pass::LightSample> sample =
+    const std::optional<shared::pass::LightSample> sample =
         LightSampleOf(record, light);
     if (sample.has_value()) {
       into.subspan(kept, 1).front() = *sample;

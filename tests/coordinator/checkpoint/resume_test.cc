@@ -41,9 +41,9 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
@@ -56,7 +56,7 @@ CheckpointIdentity RunIdentity() {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
-      .kind = contract::metric::DeviceKind::kGpu,
+      .kind = shared::metric::DeviceKind::kGpu,
       .layers =
           {
               {.identifier = "/shots/shot010.usda",
@@ -72,7 +72,7 @@ CheckpointIdentity RunIdentity() {
 // The size and modification time of the file at `path`, as a checkpoint
 // stamps a file.
 FileStamp StampOf(const std::filesystem::path& path) {
-  struct stat status{};
+  struct stat status {};
   EXPECT_EQ(stat(path.c_str(), &status), 0) << path;
   return {
       .path = path.string(),
@@ -195,7 +195,7 @@ TEST(CheckSameRunTest, RefusesOtherRenderSettings) {
 // the option that asks for the checkpoint's.
 TEST(CheckSameRunTest, RefusesTheOtherKindOfDevice) {
   CheckpointIdentity now = RunIdentity();
-  now.kind = contract::metric::DeviceKind::kCpu;
+  now.kind = shared::metric::DeviceKind::kCpu;
 
   ExpectRefused(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,

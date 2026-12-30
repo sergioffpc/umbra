@@ -201,9 +201,9 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prototype.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prototype.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -245,7 +245,7 @@ struct AccelPoints {
   // with no points.
   base::quantity::MotionSampleCount motion_samples;
   // The number of points in each motion sample.
-  contract::prim::PointCount count;
+  shared::prim::PointCount count;
 
   friend bool operator==(const AccelPoints&, const AccelPoints&) = default;
 };
@@ -254,7 +254,7 @@ struct AccelPoints {
 // first sample. Every other sample has as many. Both counts are zero when the
 // prototype has no points.
 [[nodiscard]] AccelPoints AccelPointsOf(
-    const contract::prim::Prototype& prototype);
+    const shared::prim::Prototype& prototype);
 
 // What PlanAccelUpdate needs to know of a prototype's acceleration
 // structure, as a device last built or refitted it. It is not the structure
@@ -303,7 +303,7 @@ enum class AccelUpdate : std::uint8_t {
 // The device then counts a refit into HeldAccel::refits, and sets the count
 // back to 0 at a rebuild.
 [[nodiscard]] AccelUpdate PlanAccelUpdate(const HeldAccel& held,
-                                          contract::prim::ChangeFlags changes,
+                                          shared::prim::ChangeFlags changes,
                                           const AccelPoints& points);
 
 }  // namespace umbra::device::memory

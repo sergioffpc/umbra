@@ -41,18 +41,18 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/buffer_layout.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/buffer_layout.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -63,19 +63,19 @@ using ::umbra::base::core::ErrorCode;
 // The state of `product`, the `index`th product of frame `frame`, ready to
 // hand out. Its product film comes when the frame starts. Fails with
 // kInvalidArgument when the product has no film layout
-// (contract::film::PlanFilm). Then the product has more vars than a film holds,
+// (shared::film::PlanFilm). Then the product has more vars than a film holds,
 // or more samples per pixel than a film counts.
 std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
-    contract::product::RenderProduct product, base::quantity::FrameIndex frame,
+    shared::product::RenderProduct product, base::quantity::FrameIndex frame,
     base::quantity::ProductIndex index) {
   auto product_frame = std::make_unique<ProductFrameState>();
   product_frame->product = std::move(product);
   product_frame->slots =
-      contract::product::LayoutOf(product_frame->product).slots;
-  std::vector<contract::product::FilmVar> planes;
-  for (const contract::product::BufferSlot& slot : product_frame->slots) {
+      shared::product::LayoutOf(product_frame->product).slots;
+  std::vector<shared::product::FilmVar> planes;
+  for (const shared::product::BufferSlot& slot : product_frame->slots) {
     if (const auto rendered =
-            contract::product::RenderVarOf(slot.source).rendered) {
+            shared::product::RenderVarOf(slot.source).rendered) {
       planes.push_back({
           .source = *rendered,
           .pixels = {},
@@ -84,18 +84,18 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
       });
     }
   }
-  contract::product::FrameParameters parameters;
-  parameters.image = contract::product::ImageOf(product_frame->product);
+  shared::product::FrameParameters parameters;
+  parameters.image = shared::product::ImageOf(product_frame->product);
   parameters.samples_per_pixel = product_frame->product.samples_per_pixel;
   parameters.vars = planes;
-  const auto planned = contract::film::PlanFilm(parameters);
+  const auto planned = shared::film::PlanFilm(parameters);
   if (!planned.has_value()) {
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
         std::format("{}: more vars than a film holds, or more samples per "
                     "pixel than it counts ({})",
                     product_frame->product.file,
-                    contract::film::kMostSamplesCounted)));
+                    shared::film::kMostSamplesCounted)));
   }
   product_frame->layout = *planned;
   product_frame->figures.file = product_frame->product.file;
@@ -105,7 +105,7 @@ std::expected<std::unique_ptr<ProductFrameState>, Error> ProductFrameOf(
 }
 
 // The number of pixels in `product`'s data window.
-std::size_t PixelsOf(const contract::product::RenderProduct& product) {
+std::size_t PixelsOf(const shared::product::RenderProduct& product) {
   return static_cast<std::size_t>(product.window.width()) *
          static_cast<std::size_t>(product.window.height());
 }
@@ -114,7 +114,7 @@ std::size_t PixelsOf(const contract::product::RenderProduct& product) {
 // holds, by index among the product's slots, and where the plane lies.
 struct SlotPlane {
   std::size_t slot = 0;
-  contract::film::FilmPlane plane;
+  shared::film::FilmPlane plane;
 };
 
 // The planes of `product_frame`'s film, one per slot a device renders, in slot
@@ -123,7 +123,7 @@ std::vector<SlotPlane> PlanesOf(const ProductFrameState& product_frame) {
   std::vector<SlotPlane> planes;
   std::size_t plane = 0;
   for (std::size_t slot = 0; slot < product_frame.slots.size(); ++slot) {
-    if (contract::product::RenderVarOf(product_frame.slots.at(slot).source)
+    if (shared::product::RenderVarOf(product_frame.slots.at(slot).source)
             .rendered.has_value()) {
       planes.push_back(
           {.slot = slot, .plane = product_frame.layout.storage.at(plane)});
@@ -135,11 +135,10 @@ std::vector<SlotPlane> PlanesOf(const ProductFrameState& product_frame) {
 
 // What the plane of the `slot`th render buffer of `product_frame`'s product
 // holds: the var's own channels, or light as CIE XYZ
-// (contract::product::FilmValue).
-contract::product::FilmValue FilmValueOf(const ProductFrameState& product_frame,
-                                         std::size_t slot) {
-  return contract::product::RenderVarOf(product_frame.slots.at(slot).source)
-      .film;
+// (shared::product::FilmValue).
+shared::product::FilmValue FilmValueOf(const ProductFrameState& product_frame,
+                                       std::size_t slot) {
+  return shared::product::RenderVarOf(product_frame.slots.at(slot).source).film;
 }
 
 // Copies into `out` the count plane and the var planes of `product_frame`'s
@@ -176,7 +175,7 @@ void KeepPlanes(const ProductFrameState& product_frame,
 // - no pass otherwise.
 checkpoint::CheckpointProduct CheckpointProductOf(
     const ProductFrameState& product_frame) {
-  const contract::product::RenderProduct& product = product_frame.product;
+  const shared::product::RenderProduct& product = product_frame.product;
   checkpoint::CheckpointProduct out{
       .file = product.file,
       .resolution = product.resolution,
@@ -213,14 +212,14 @@ checkpoint::CheckpointProduct CheckpointProductOf(
 // Whether `passes`, a checkpoint's passes, lie in the image of `product`, with
 // no more passes than the product's. Its image tiles may hold different
 // passes: some every pass, some a few, some none.
-bool IsOfTheImage(const contract::film::ZonePasses& passes,
-                  const contract::product::RenderProduct& product) {
-  const contract::product::Zone image =
-      contract::product::WholeImageOf(product.window);
+bool IsOfTheImage(const shared::film::ZonePasses& passes,
+                  const shared::product::RenderProduct& product) {
+  const shared::product::Zone image =
+      shared::product::WholeImageOf(product.window);
   const base::quantity::PassCount most =
       base::quantity::PassesOf(product.samples_per_pixel);
   return std::ranges::all_of(
-      passes.zones(), [image, most](const contract::film::ZoneCount& held) {
+      passes.zones(), [image, most](const shared::film::ZoneCount& held) {
         return image.first <= held.zone.first && held.zone.end <= image.end &&
                held.passes <= most;
       });
@@ -246,7 +245,7 @@ std::vector<float> ResumedFilmOf(const ProductFrameState& product_frame) {
 }  // namespace
 
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>, Error>
-ProductFramesOf(std::vector<contract::product::RenderProduct> products,
+ProductFramesOf(std::vector<shared::product::RenderProduct> products,
                 base::quantity::FrameIndex frame) {
   std::vector<std::unique_ptr<ProductFrameState>> product_frames;
   for (base::quantity::ProductIndex index; index.Position() < products.size();
@@ -299,7 +298,7 @@ std::expected<void, Error> Resume(
   if (resumed->passes.IsEmpty()) {
     return {};
   }
-  const contract::product::RenderProduct& product = product_frame.product;
+  const shared::product::RenderProduct& product = product_frame.product;
   const std::vector<SlotPlane> planes = PlanesOf(product_frame);
   const std::size_t pixels = PixelsOf(product);
   const std::array<std::int32_t, 2> size{
@@ -314,7 +313,7 @@ std::expected<void, Error> Resume(
                  IsOfTheImage(resumed->passes, product);
   for (std::size_t index = 0; matches && index < planes.size(); ++index) {
     const checkpoint::CheckpointVar& var = resumed->vars.at(index);
-    const contract::film::FilmPlane& plane = planes.at(index).plane;
+    const shared::film::FilmPlane& plane = planes.at(index).plane;
     matches = var.channels == plane.channels &&
               var.value == FilmValueOf(product_frame, planes.at(index).slot) &&
               var.means.size() == pixels * plane.channels.Value();
@@ -343,24 +342,24 @@ base::quantity::PassCount PassesAsked(
 
 void HandOut(ProductFrameState& product_frame,
              std::optional<base::quantity::PassCount> to_pass,
-             contract::metric::DeviceKind kind,
-             contract::product::ImageTileOrder order) {
+             shared::metric::DeviceKind kind,
+             shared::product::ImageTileOrder order) {
   const base::quantity::PassCount end =
       PassesAsked(product_frame.product.samples_per_pixel, to_pass);
   product_frame.image_tile_order = order;
   product_frame.zone =
-      contract::product::WholeImageOf(product_frame.product.window);
+      shared::product::WholeImageOf(product_frame.product.window);
   // The ledger has one zone, the whole image, from which TakeZone cuts zones
   // sized by rate, on CPU devices and on GPUs alike.
-  product_frame.first_zone = kind == contract::metric::DeviceKind::kCpu
-                                 ? contract::product::kCpuZoneImageTiles
-                                 : contract::product::kGpuZoneImageTiles;
-  const contract::film::ZonePasses held = product_frame.resumed != nullptr
-                                              ? product_frame.resumed->passes
-                                              : contract::film::ZonePasses();
+  product_frame.first_zone = kind == shared::metric::DeviceKind::kCpu
+                                 ? shared::product::kCpuZoneImageTiles
+                                 : shared::product::kGpuZoneImageTiles;
+  const shared::film::ZonePasses held = product_frame.resumed != nullptr
+                                            ? product_frame.resumed->passes
+                                            : shared::film::ZonePasses();
   // Each image tile ends with the passes it holds and those asked.
-  contract::film::ZonePasses ends_with(product_frame.zone, end);
-  ends_with.Add(contract::film::Without(held, ends_with));
+  shared::film::ZonePasses ends_with(product_frame.zone, end);
+  ends_with.Add(shared::film::Without(held, ends_with));
   product_frame.wanted = ends_with.In(product_frame.zone);
   product_frame.ledger = std::make_unique<PassLedger>(
       base::quantity::SamplesIn(end), std::span(&product_frame.zone, 1), held);
@@ -368,7 +367,7 @@ void HandOut(ProductFrameState& product_frame,
 
 std::expected<void, Error> StartFilm(
     ProductFrameState& product_frame,
-    std::vector<contract::film::ProductFilm>& product_films) {
+    std::vector<shared::film::ProductFilm>& product_films) {
   const std::size_t index = product_frame.figures.product.Position();
   if (index >= product_films.size()) {
     return std::unexpected(
@@ -378,8 +377,8 @@ std::expected<void, Error> StartFilm(
   product_frame.product_film = &product_films.at(index);
   auto started = product_frame.product_film->Start(
       product_frame.layout,
-      contract::film::FilmImageTiles(product_frame.product.window,
-                                     product_frame.image_tile_order));
+      shared::film::FilmImageTiles(product_frame.product.window,
+                                   product_frame.image_tile_order));
   if (started.has_value() && product_frame.resumed != nullptr) {
     started = product_frame.product_film->Resume(product_frame.resumed->passes,
                                                  ResumedFilmOf(product_frame));

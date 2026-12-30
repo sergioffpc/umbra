@@ -17,7 +17,7 @@
 // Copying only what changed. An animated mesh has new points in every frame,
 // and the same triangles in all of them. An update says which groups of a
 // prototype's members changed: its points, its triangles, its materials and so
-// on (ChangeFlags in include/umbra/contract/prim/change_set.h). So the copy of
+// on (ChangeFlags in include/umbra/shared/prim/change_set.h). So the copy of
 // a prototype holds each group in memory of its own. The device frees and
 // copies the groups that changed, and leaves the others.
 //
@@ -70,8 +70,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -210,7 +210,7 @@ class UMBRA_OWNER Storage {
   template <typename T>
   [[nodiscard]] std::span<T> Array(std::size_t count) {
     static_assert(std::is_trivially_destructible_v<T>);
-    static_assert(alignof(T) <= contract::prim::kBufferAlignment);
+    static_assert(alignof(T) <= shared::prim::kBufferAlignment);
     const std::span<std::byte> bytes = Bytes(count * sizeof(T));
     if (bytes.empty()) {
       return {};
@@ -251,7 +251,7 @@ class UMBRA_OWNER Storage {
 // replaces together.
 struct PrototypeCopy {
   // The prototype. Its spans point into the storages below.
-  contract::prim::Prototype view;
+  shared::prim::Prototype view;
   // The prototype's path.
   Storage path;
   // kPlacement: its instances.
@@ -281,27 +281,26 @@ struct Copy {
 
 // Copies `prototype` into `copy`, every member. Returns the bytes it
 // copied.
-base::quantity::Bytes CopyPrototype(const contract::prim::Prototype& prototype,
+base::quantity::Bytes CopyPrototype(const shared::prim::Prototype& prototype,
                                     PrototypeCopy& copy);
 
 // Applies `updated` to `copy`. It copies the members the flags name, and
 // keeps the others. Returns the bytes it copied.
 base::quantity::Bytes UpdatePrototype(
-    const contract::prim::UpdatedPrototype& updated, PrototypeCopy& copy);
+    const shared::prim::UpdatedPrototype& updated, PrototypeCopy& copy);
 
 // Return copies of a light, a camera, a material network and a texture. The
 // arrays and strings they point to are copied into `storage`. `storage` must
 // outlive the copy.
-[[nodiscard]] contract::prim::Light CopyOf(
-    const contract::prim::Light& light, Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] contract::prim::Camera CopyOf(
-    const contract::prim::Camera& camera, Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] contract::prim::MaterialNetwork CopyOf(
-    const contract::prim::MaterialNetwork& material,
+[[nodiscard]] shared::prim::Light CopyOf(const shared::prim::Light& light,
+                                         Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] shared::prim::Camera CopyOf(const shared::prim::Camera& camera,
+                                          Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] shared::prim::MaterialNetwork CopyOf(
+    const shared::prim::MaterialNetwork& material,
     Storage& storage UMBRA_LIFETIMEBOUND);
-[[nodiscard]] contract::prim::Texture CopyOf(
-    const contract::prim::Texture& texture,
-    Storage& storage UMBRA_LIFETIMEBOUND);
+[[nodiscard]] shared::prim::Texture CopyOf(
+    const shared::prim::Texture& texture, Storage& storage UMBRA_LIFETIMEBOUND);
 
 }  // namespace umbra::device::cpu::internal
 

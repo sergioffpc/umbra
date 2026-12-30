@@ -51,14 +51,14 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -66,8 +66,8 @@ namespace {
 using base::quantity::Bytes;
 using base::quantity::Fraction;
 using base::quantity::FromHundredths;
-using contract::metric::DeviceKind;
-using contract::metric::PhaseTime;
+using shared::metric::DeviceKind;
+using shared::metric::PhaseTime;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::coordinator::run::scripted::Passes;
@@ -103,15 +103,15 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.peak_rss_bytes = rss;
   for (std::size_t index = 0; index < did.size(); ++index) {
     const Did& one = did.at(index);
-    const std::string name = contract::metric::DeviceName(
+    const std::string name = shared::metric::DeviceName(
         base::identity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back(
         {.name = name, .kind = DeviceKind::kCpu, .memory_bytes = Bytes()});
-    contract::metric::CommitFigures device_commit;
+    shared::metric::CommitFigures device_commit;
     device_commit.held_bytes = held;
     figures.devices.push_back({
         .name = name,
-        .fit = contract::metric::CommitFit::kFits,
+        .fit = shared::metric::CommitFit::kFits,
         .commit = device_commit,
         .products = {{.passes = base::quantity::PassCount(one.passes),
                       .batches = base::quantity::BatchCount(1),
@@ -299,7 +299,7 @@ TEST(ClusterMapTest, NamesTheFramesInWhichADeviceSatOut) {
   RenderNodeFrame tight =
       NodeOf(1, "render-01", {{.passes = 4, .seconds = 10.0}, {}});
   tight.fit = 1;
-  tight.figures->devices.at(1).fit = contract::metric::CommitFit::kSatOut;
+  tight.figures->devices.at(1).fit = shared::metric::CommitFit::kSatOut;
   tight.figures->devices.at(1).products.clear();
   const std::vector<FrameReport> frames{
       FrameOf(0, base::quantity::TimeCode(1001.0), 10.0,

@@ -20,9 +20,9 @@ umbra_add_benchmark(
   base::identity
   base::math
   base::quantity
-  contract::metric
-  contract::prim
-  contract::product
   device::cpu
   device::pipeline
-  render::backend::guiding)
+  render::backend::guiding
+  shared::metric
+  shared::prim
+  shared::product)

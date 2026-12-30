@@ -6,7 +6,7 @@
 // system is.
 //
 // The problem. When umbra spends most of a phase waiting for a file, it gives
-// the user a hint of what to do (include/umbra/contract/metric/hints.h). The
+// the user a hint of what to do (include/umbra/shared/metric/hints.h). The
 // right advice depends on where the file is. A slow disk calls for a faster
 // disk. A slow server calls for a copy of the scene on a local disk. The path
 // does not tell: /mnt/scenes/a.usd may be on either.

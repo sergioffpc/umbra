@@ -40,16 +40,16 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -60,14 +60,14 @@ namespace openpgl = ::umbra::base::bridge::openpgl;
 
 // The pixels of `product`'s data window that the scene gives, which the
 // learning phase traces whatever the crop.
-std::int64_t PixelsOf(const contract::product::RenderProduct& product) {
+std::int64_t PixelsOf(const shared::product::RenderProduct& product) {
   return static_cast<std::int64_t>(product.scene_window.width()) *
          product.scene_window.height();
 }
 
 // `sample`, as the bridge takes it. Its direction has unit length within
-// kUnitTolerance (contract::pass::IsLightSample), so it is normalized again.
-openpgl::Sample BridgeSampleOf(const contract::pass::LightSample& sample) {
+// kUnitTolerance (shared::pass::IsLightSample), so it is normalized again.
+openpgl::Sample BridgeSampleOf(const shared::pass::LightSample& sample) {
   return {
       .position = sample.position,
       .direction = base::math::Normalized(sample.direction).direction,
@@ -143,12 +143,12 @@ std::expected<std::vector<std::byte>, Error> TrainField(
 }
 
 // Whether `products` has a guiding var.
-bool HasGuidingVar(std::span<const contract::product::RenderProduct> products) {
+bool HasGuidingVar(std::span<const shared::product::RenderProduct> products) {
   return std::ranges::any_of(
-      products, [](const contract::product::RenderProduct& product) {
+      products, [](const shared::product::RenderProduct& product) {
         return std::ranges::any_of(
-            product.vars, [](const contract::product::RenderVar& var) {
-              return var.source == contract::product::RenderVarSource::kGuiding;
+            product.vars, [](const shared::product::RenderVar& var) {
+              return var.source == shared::product::RenderVarSource::kGuiding;
             });
       });
 }
@@ -157,33 +157,33 @@ bool HasGuidingVar(std::span<const contract::product::RenderProduct> products) {
 
 std::expected<void, Error> CheckGuidedFramesLearn(
     const RunRequest& request, std::string_view settings,
-    std::span<const contract::product::PathGuiding> guiding) {
+    std::span<const shared::product::PathGuiding> guiding) {
   if (request.own == OwnRenderNode::kForked ||
-      !std::ranges::contains(guiding, contract::product::PathGuiding::kOn)) {
+      !std::ranges::contains(guiding, shared::product::PathGuiding::kOn)) {
     return {};
   }
-  const std::string_view kind = contract::metric::DeviceKindName(request.kind);
+  const std::string_view kind = shared::metric::DeviceKindName(request.kind);
   return std::unexpected(Error(
       ErrorCode::kInvalidArgument,
       std::format("{}: path guiding learns on the coordinator node's own "
                   "render node, and --devices=none,{} forks none: give the "
                   "coordinator node devices, as with --devices=all,{}, or set "
                   "{} to false",
-                  settings, kind, kind, contract::product::kPathGuidingName)));
+                  settings, kind, kind, shared::product::kPathGuidingName)));
 }
 
-GuidingOutcome GuidingOf(contract::product::PathGuiding guiding) {
-  return guiding == contract::product::PathGuiding::kOn
+GuidingOutcome GuidingOf(shared::product::PathGuiding guiding) {
+  return guiding == shared::product::PathGuiding::kOn
              ? GuidingOutcome::kGuided
              : GuidingOutcome::kOffInScene;
 }
 
 void WarnOfBlackGuidingVar(
-    std::span<const std::vector<contract::product::RenderProduct>> products,
-    std::span<const contract::product::PathGuiding> guiding) {
+    std::span<const std::vector<shared::product::RenderProduct>> products,
+    std::span<const shared::product::PathGuiding> guiding) {
   for (const auto& [frame_products, frame_guiding] :
        std::views::zip(products, guiding)) {
-    if (frame_guiding == contract::product::PathGuiding::kOff &&
+    if (frame_guiding == shared::product::PathGuiding::kOff &&
         HasGuidingVar(frame_products)) {
       UMBRA_LOG_WARNING(kCluster,
                         "The guiding var is black in the frames that render "
@@ -199,7 +199,7 @@ std::vector<base::quantity::ProductIndex> CamerasOf(
   std::map<std::string_view, base::quantity::ProductIndex> chosen;
   for (base::quantity::ProductIndex index;
        index.Position() < product_frames.size(); ++index) {
-    const contract::product::RenderProduct& product =
+    const shared::product::RenderProduct& product =
         product_frames.at(index.Position())->product;
     const auto [kept, added] = chosen.try_emplace(product.camera_prim, index);
     if (!added &&
@@ -254,7 +254,7 @@ void FrameLearning::Committed(Member& member, Members& members) {
   started_ = std::chrono::steady_clock::now();
   progress_ = std::make_unique<base::diagnostic::ProgressPhase>(
       name_, "passes",
-      std::uint64_t{contract::pass::kLearningRounds.Value()} *
+      std::uint64_t{shared::pass::kLearningRounds.Value()} *
           PassesOfRound().Value());
   if (!member.HasFitDevice()) {
     Fail(Error(ErrorCode::kResourceExhausted,
@@ -265,7 +265,7 @@ void FrameLearning::Committed(Member& member, Members& members) {
   }
   UMBRA_LOG_DEBUG(kCluster, "learn: frame {}, {} cameras, on {}", frame_,
                   cameras_.size(), member.Name());
-  Learn(contract::pass::RoundIndex(0), members);
+  Learn(shared::pass::RoundIndex(0), members);
 }
 
 std::expected<void, Fault> FrameLearning::Samples(
@@ -281,15 +281,15 @@ std::expected<void, Fault> FrameLearning::Samples(
     return {};
   }
   tracing_parts_.Restart(now_);
-  const contract::pass::LightSampleCount most = MostSamplesOfRound();
-  if (const contract::pass::LightSampleCount sent(samples_.size() +
-                                                  chunk->samples.size());
+  const shared::pass::LightSampleCount most = MostSamplesOfRound();
+  if (const shared::pass::LightSampleCount sent(samples_.size() +
+                                                chunk->samples.size());
       sent > most) {
     return std::unexpected(Fault(std::format(
         "{} light samples of round {}, more than the {} that its passes make",
         sent, round_, most)));
   }
-  for (const contract::pass::LightSample& sample : chunk->samples) {
+  for (const shared::pass::LightSample& sample : chunk->samples) {
     samples_.push_back(BridgeSampleOf(sample));
   }
   if (chunk->part == network::protocol::ChunkPart::kLast) {
@@ -305,7 +305,7 @@ FrameLearning::SmallImage(const Member& member,
   if (!chunk.has_value()) {
     return std::unexpected(Fault(chunk.error().message()));
   }
-  if (images_ != contract::pass::ImageUse::kDisplay ||
+  if (images_ != shared::pass::ImageUse::kDisplay ||
       member.figures.number != own_ || chunk->frame != frame_) {
     UMBRA_LOG_DEBUG(kCluster, "a small image of frame {} of {} dropped",
                     chunk->frame, member.Name());
@@ -433,7 +433,7 @@ void FrameLearning::CheckTracing(const Members& members) {
                          round_, kHang.count())));
 }
 
-void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
+void FrameLearning::Learn(shared::pass::RoundIndex round, Members& members) {
   Member* const UMBRA_NULLABLE own = members.Find(own_);
   if (own == nullptr || !own->IsLive()) {
     Fail(Error(ErrorCode::kUnavailable,
@@ -455,9 +455,9 @@ void FrameLearning::Learn(contract::pass::RoundIndex round, Members& members) {
 void FrameLearning::StartTraining() {
   stage_ = Stage::kTraining;
   report_.trace += std::chrono::steady_clock::now() - tracing_;
-  report_.rounds += contract::pass::RoundCount(1);
+  report_.rounds += shared::pass::RoundCount(1);
   report_.passes += PassesOfRound();
-  report_.samples += contract::pass::LightSampleCount(samples_.size());
+  report_.samples += shared::pass::LightSampleCount(samples_.size());
   progress_->Add(PassesOfRound().Value());
   UMBRA_LOG_DEBUG(kCluster, "train: frame {}, round {}, {} samples", frame_,
                   round_, samples_.size());
@@ -490,9 +490,9 @@ Released FrameLearning::Trained(Training training, Members& members) {
     Release(members, {});
     return Released::kYes;
   }
-  if (round_.Value() + 1 < contract::pass::kLearningRounds.Value()) {
+  if (round_.Value() + 1 < shared::pass::kLearningRounds.Value()) {
     SendForRound(members, *std::move(trained));
-    Learn(contract::pass::RoundIndex(round_.Value() + 1), members);
+    Learn(shared::pass::RoundIndex(round_.Value() + 1), members);
     return Released::kNo;
   }
   Release(members, *std::move(trained));
@@ -537,23 +537,23 @@ void FrameLearning::Release(Members& members, std::vector<std::byte> field) {
   }));
 }
 
-contract::pass::LightSampleCount FrameLearning::MostSamplesOfRound() const {
+shared::pass::LightSampleCount FrameLearning::MostSamplesOfRound() const {
   // The pixels of every camera's small image. They are the scene's numbers,
   // and no message's: an image whose film the coordinator node holds has far
   // fewer pixels than their count holds.
   base::quantity::PixelCount pixels;
-  for (const contract::product::PixelWindow& window : windows_) {
-    pixels += contract::film::PixelsIn(window);
+  for (const shared::product::PixelWindow& window : windows_) {
+    pixels += shared::film::PixelsIn(window);
   }
   // A pass traces one path through each pixel, and a path keeps
   // kMostSampledBounces light samples at most.
-  return contract::pass::LightSampleCount(
-      pixels.Value() * contract::pass::kLearningPasses.Value() *
-      contract::pass::kMostSampledBounces);
+  return shared::pass::LightSampleCount(pixels.Value() *
+                                        shared::pass::kLearningPasses.Value() *
+                                        shared::pass::kMostSampledBounces);
 }
 
 base::quantity::PassCount FrameLearning::PassesOfRound() const {
-  return base::quantity::PassCount(contract::pass::kLearningPasses.Value() *
+  return base::quantity::PassCount(shared::pass::kLearningPasses.Value() *
                                    static_cast<std::uint32_t>(cameras_.size()));
 }
 

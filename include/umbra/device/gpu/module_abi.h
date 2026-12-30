@@ -29,17 +29,17 @@
 // What crosses. Every call returns only once its work is done, and the module
 // reads what it is given only during the call. The change set, the frame
 // parameters and the guiding field cross as views of plain data, which
-// include/umbra/contract/prim/change_set.h,
-// include/umbra/contract/product/frame_parameters.h and
+// include/umbra/shared/prim/change_set.h,
+// include/umbra/shared/product/frame_parameters.h and
 // include/umbra/render/backend/guiding/guiding_field.h describe. The module
 // hands back plain data of a fixed size: a status, or a commit's figures
-// (include/umbra/contract/metric/commit_figures.h). It writes them, and the
+// (include/umbra/shared/metric/commit_figures.h). It writes them, and the
 // light samples of a learning phase, into memory that the loader owns. So
 // neither side ever frees memory that the other allocated.
 //
 // What the calls do to the GPU is in src/device/gpu/backend/paths.h, which
 // follows a sample through it, and in src/device/gpu/backend/pipeline.h.
-// include/umbra/contract/pass/image_tile_counter.h defines sample passes.
+// include/umbra/shared/pass/image_tile_counter.h defines sample passes.
 
 #pragma once
 
@@ -61,16 +61,16 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi_version.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -261,16 +261,16 @@ struct RenderedStep {
   // (include/umbra/render/backend/integrator/pixel_sums.h).
   base::quantity::SampleTotal dropped;
   // The rays the step traced, by kind.
-  contract::pass::RayCounts rays;
+  shared::pass::RayCounts rays;
 };
 
 // What a GPU counted as it traced a batch of a learning phase
-// (include/umbra/contract/pass/learning.h).
+// (include/umbra/shared/pass/learning.h).
 struct LearnedBatch {
   // What it counted as a step of the batch's passes would.
   RenderedStep rendered;
   // The light samples it kept.
-  contract::pass::LightSampleCount kept;
+  shared::pass::LightSampleCount kept;
 };
 
 // Where the programs of a GPU came from, once compile_programs made them
@@ -338,7 +338,7 @@ struct ModuleApi {
   // call. Fails with the cause when it cannot. The device must then not
   // render.
   ModuleStatus (*commit)(ModuleDevice* gpu,
-                         const contract::prim::ChangeSet* changes);
+                         const shared::prim::ChangeSet* changes);
 
   // Prepares `gpu` to render the render product that `frame` describes,
   // from what it committed. It sets the camera model. It makes a device film
@@ -349,16 +349,16 @@ struct ModuleApi {
   // the first render, it does what compile_programs does, unless
   // compile_programs did it. It reads `frame` only during the call. Fails
   // with the cause when it cannot.
-  ModuleStatus (*prepare_render)(
-      ModuleDevice* gpu, const contract::product::FrameParameters* frame);
+  ModuleStatus (*prepare_render)(ModuleDevice* gpu,
+                                 const shared::product::FrameParameters* frame);
 
   // Renders the passes `passes` of every pixel of the image tiles of `zone`,
   // in waves of paths, into the device film of the prepared product. Each
   // pixel's samples join the mean that the pixel's count in the film says it
   // holds. The call waits for the step. It writes into *counted the samples
   // the step dropped as not finite, and the rays it traced.
-  ModuleStatus (*render_step)(ModuleDevice* gpu, contract::product::Zone zone,
-                              contract::film::PassBatch passes,
+  ModuleStatus (*render_step)(ModuleDevice* gpu, shared::product::Zone zone,
+                              shared::film::PassBatch passes,
                               RenderedStep* counted);
 
   // Sets every float of the device film of the prepared product to 0, so
@@ -381,13 +381,13 @@ struct ModuleApi {
   // a learning phase, over every pixel of its data window, guided by the field
   // that `gpu` holds, if any. It sets the device film to zero first, so the
   // film then holds the mean of the batch's passes alone. It keeps a light
-  // sample of each of the first contract::pass::kMostSampledBounces bounces of
+  // sample of each of the first shared::pass::kMostSampledBounces bounces of
   // each path, and copies them into `samples`, which has room for that many of
   // every sample of the batch. The call waits for the batch and the copy. It
   // writes into *learned how many samples it kept, and what render_step would
   // count.
-  ModuleStatus (*learn)(ModuleDevice* gpu, contract::film::PassBatch batch,
-                        std::span<contract::pass::LightSample> samples,
+  ModuleStatus (*learn)(ModuleDevice* gpu, shared::film::PassBatch batch,
+                        std::span<shared::pass::LightSample> samples,
                         LearnedBatch* learned);
 
   // Copies the device film of the prepared product into `film`, in host
@@ -400,7 +400,7 @@ struct ModuleApi {
   // commit. After a failed commit, they count as far as it went. It reads
   // only what the device counted.
   void (*commit_figures)(const ModuleDevice* gpu,
-                         contract::metric::CommitFigures* figures);
+                         shared::metric::CommitFigures* figures);
 
   // Writes into *figures the VRAM, the slowdown and the load of `gpu`, as
   // NVML says them now. Any thread calls it, even while the device renders.
@@ -416,10 +416,10 @@ struct ModuleApi {
   // `gpu` holds. It reads `changes` and `products` only during the call.
   // Fails with the cause when it cannot.
   ModuleStatus (*estimate_memory)(
-      ModuleDevice* gpu, const contract::prim::ChangeSet* changes,
-      std::span<const contract::product::FrameParameters> products,
-      std::span<contract::metric::RangeByKind> prims,
-      contract::metric::RangeByKind* unowned);
+      ModuleDevice* gpu, const shared::prim::ChangeSet* changes,
+      std::span<const shared::product::FrameParameters> products,
+      std::span<shared::metric::RangeByKind> prims,
+      shared::metric::RangeByKind* unowned);
 };
 
 // The type of the module's entry point. It returns the module's table, or

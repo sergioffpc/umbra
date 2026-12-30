@@ -25,7 +25,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/contract/metric/device_kind.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -33,7 +33,7 @@ namespace {
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::identity::CudaOrdinal;
 using ::umbra::base::identity::NumaNode;
-using ::umbra::contract::metric::DeviceKind;
+using ::umbra::shared::metric::DeviceKind;
 
 // A machine that offers two CPU nodes, and the GPUs 0 and 3. It offers no
 // GPU 1 or 2: a machine offers only the GPUs that umbra can use.

@@ -4,7 +4,7 @@
 // How the render products of the render settings are committed.
 // include/umbra/render/frontend/commit/commit_products.h says what a product
 // is, and how it frames its camera.
-// include/umbra/contract/product/settings_products.h holds the rules that
+// include/umbra/shared/product/settings_products.h holds the rules that
 // convert the settings into products.
 //
 // 1. Describe the synced settings prim to the product module, which converts it
@@ -40,10 +40,6 @@
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_vars.h"
-#include "umbra/contract/product/settings_products.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/frontend/commit/commit.h"
 #include "umbra/render/frontend/commit/commit_cameras.h"
@@ -53,11 +49,15 @@
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/render_settings_prim.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_vars.h"
+#include "umbra/shared/product/settings_products.h"
 
 namespace umbra::render::frontend::commit {
 std::optional<delegate::RenderVarSource> SourceOf(
     const pxr::TfToken& source_type, std::string_view source_name) {
-  return contract::product::SourceOf(source_type.GetString(), source_name);
+  return shared::product::SourceOf(source_type.GetString(), source_name);
 }
 
 namespace {
@@ -106,19 +106,19 @@ std::expected<void, Error> PlaceCamera(delegate::RenderProduct& product,
   }
   // A view of the camera at the frame, for the camera model's projection.
   // Its id is unused.
-  const contract::prim::Camera view =
-      ChangeSetBuilder::CameraOf(contract::prim::CameraId{}, at_frame);
+  const shared::prim::Camera view =
+      ChangeSetBuilder::CameraOf(shared::prim::CameraId{}, at_frame);
   const base::math::Transformd<base::math::World, base::math::Camera>
       world_to_camera = base::math::Inverse(camera_to_world);
   product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
       world_to_camera *
-      backend::camera::CameraToNdc(view, contract::product::ImageOf(product));
+      backend::camera::CameraToNdc(view, shared::product::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels. The file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio =
-      static_cast<float>(contract::product::ConformAperture(
+      static_cast<float>(shared::product::ConformAperture(
                              at_frame.aperture, product.resolution,
                              static_cast<double>(product.pixel_aspect_ratio),
                              product.aspect_ratio_conform_policy)
@@ -130,8 +130,8 @@ std::expected<void, Error> PlaceCamera(delegate::RenderProduct& product,
 // device leaves at 0.
 void CountZero(const delegate::RenderProduct& product, Tally& zero) {
   for (const delegate::RenderVar& var : product.vars) {
-    if (contract::product::RenderVarOf(var.source).kind ==
-        contract::product::RenderVarKind::kNamed) {
+    if (shared::product::RenderVarOf(var.source).kind ==
+        shared::product::RenderVarKind::kNamed) {
       zero.Add(pxr::SdfPath(product.path), var.source_name);
     }
   }
@@ -146,8 +146,8 @@ void ProductConverter::Report(Warnings& warnings) const {
 }
 
 void ProductConverter::Count(
-    const contract::product::SettingsProducts& converted) {
-  for (const contract::product::LeftOutVar& var : converted.left_out) {
+    const shared::product::SettingsProducts& converted) {
+  for (const shared::product::LeftOutVar& var : converted.left_out) {
     unsupported_.Add(pxr::SdfPath(var.product), var.what);
   }
   for (const delegate::RenderProduct& product : converted.products) {
@@ -168,8 +168,8 @@ std::expected<void, Error> ProductConverter::SeeThrough(
 
 std::expected<std::vector<delegate::RenderProduct>, Error>
 ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
-                           contract::prim::CameraId camera) {
-  auto converted = contract::product::ProductsOf(
+                           shared::prim::CameraId camera) {
+  auto converted = shared::product::ProductsOf(
       delegate::DescriptionOf(settings),
       {.scene = inputs_->scene_path, .time_code = inputs_->time_code},
       inputs_->crop);

@@ -15,7 +15,7 @@ The module `run` decides when to write it (`src/coordinator/run/checkpoints.h`).
    the coordinator node reads the request there.
 2. The coordinator node gives the module the frame in progress: the film of each
    product, with the passes that it holds in each zone of its image
-   (`include/umbra/contract/film/zone_passes.h`).
+   (`include/umbra/shared/film/zone_passes.h`).
 3. The module writes the frame, with the run's identity, to the file
    `checkpoint.<frame>` in the run directory. It replaces the last checkpoint of
    that frame only once the new one is whole on the disk.
@@ -38,7 +38,7 @@ goes unnoticed (`resume.h`).
 
 The module writes and reads the file through the OpenImageIO bridge,
 `bridge::oiio`. It also depends on `core` and `quantity`, of `base`, and on
-`film`, `product` and `stage_identity`, of `contract`. It links neither OpenUSD
+`film`, `product` and `stage_identity`, of `shared`. It links neither OpenUSD
 nor Hydra, so the coordinator node, which links no Hydra, can use it.
 
 In the run directory, which `directory` owns, the module deletes only the
@@ -55,9 +55,9 @@ Public headers (`include/umbra/coordinator/checkpoint/`):
   disk.
   - `WriteCheckpoint` writes the file, and `RemoveCheckpoint` removes it.
   - `CheckpointIdentity` is what the file says of its run, its kind of device
-    included (`include/umbra/contract/metric/device_kind.h`). The digests of the
+    included (`include/umbra/shared/metric/device_kind.h`). The digests of the
     layers and of the color configuration come from `stage_identity`
-    (`include/umbra/contract/stage_identity/stage_identity.h`).
+    (`include/umbra/shared/stage_identity/stage_identity.h`).
   - `CanonicalScenePath` gives every spelling of a scene's path the same path.
 - `resume.h` owns how a run goes on.
   - `ReadCheckpoint` reads the file, and `ReadCheckpointHeader` all of it but

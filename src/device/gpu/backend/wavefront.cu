@@ -50,7 +50,6 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/guiding/streamed_region.h"
@@ -68,6 +67,7 @@
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/shared/film/film_layout.h"
 #include "zone_pixels.h"
 
 // The launch's parameters, the same for every thread (launch.h). OptiX fills
@@ -179,7 +179,7 @@ __device__ base::colorimetry::Color TriangleBaseColor(std::uint32_t prototype,
   if (index >= held.material_count) {
     return fallback;
   }
-  // A contract::prim::MaterialId is its 32-bit number.
+  // A shared::prim::MaterialId is its 32-bit number.
   const std::uint32_t material = Load<std::uint32_t>(held.materials, index);
   return material < params.base_color_count
              ? Load<base::colorimetry::Color>(params.base_colors, material)
@@ -470,14 +470,14 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
   const base::math::Point2i<base::math::Raster> pixel =
       PixelAt(sample % PixelCount());
   const base::quantity::PixelIndex index =
-      contract::film::PixelIndexOf(params.window, pixel);
+      shared::film::PixelIndexOf(params.window, pixel);
   const std::span<float> film{reinterpret_cast<float*>(params.film),
                               params.layout.floats.Value()};
   render::backend::pixel::AccumulatePixel(
       render::backend::pixel::Exposed(sums.Mean(),
                                       params.camera.exposure_scale),
       {.before =
-           contract::film::SamplesOf(film.subspan(index.Position(), 1).front()),
+           shared::film::SamplesOf(film.subspan(index.Position(), 1).front()),
        .batch = sums.samples()},
       index, params.layout, film);
 }

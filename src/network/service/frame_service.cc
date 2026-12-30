@@ -48,9 +48,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/peak_rss.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/named_figures.h"
@@ -61,6 +58,9 @@
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/peak_rss.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -81,7 +81,7 @@ std::string ListOf(std::span<const std::string> paths) {
 
 // A device's render of a product, `rendered`, as kFigures carries it.
 protocol::DeviceProductFigures ProductFiguresOf(
-    const contract::metric::DeviceRenderStatistics& rendered) {
+    const shared::metric::DeviceRenderStatistics& rendered) {
   return {
       .passes = rendered.passes,
       .batches = rendered.batches,
@@ -159,7 +159,7 @@ base::quantity::Bytes UncountedBytes(
   base::quantity::Bytes counted = host_copy;
   for (std::size_t index = 0; const protocol::DeviceFigures& device : devices) {
     if (index < node.devices.size() &&
-        node.devices.at(index).kind == contract::metric::DeviceKind::kCpu) {
+        node.devices.at(index).kind == shared::metric::DeviceKind::kCpu) {
       counted += device.commit.held_bytes;
     }
     ++index;
@@ -462,7 +462,7 @@ std::expected<std::vector<std::string>, base::core::Error> FrameService::Sync(
 protocol::RenderNodeFigures FrameService::FiguresOf(
     base::quantity::FrameIndex number,
     std::chrono::steady_clock::duration tail) {
-  const contract::metric::FrameStatistics stage = stage_->FrameFigures();
+  const shared::metric::FrameStatistics stage = stage_->FrameFigures();
   protocol::RenderNodeFigures figures;
   figures.frame = number;
   if (load_ == Load::kToSend) {
@@ -475,7 +475,7 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
   for (base::quantity::DeviceIndex index;
        index.Position() < node_->devices.size(); ++index) {
     figures.devices.push_back(
-        DeviceFiguresOf(stage, index, contract::metric::PhaseTime(tail)));
+        DeviceFiguresOf(stage, index, shared::metric::PhaseTime(tail)));
   }
   figures.film_wait = feeds_->film_wait();
   if (const auto link = connection_->link(); link.has_value()) {
@@ -485,7 +485,7 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
     figures.time = std::chrono::steady_clock::now() - span_->start;
     figures.system = span_->meter.Read();
   }
-  figures.peak_rss_bytes = contract::metric::PeakRssBytes();
+  figures.peak_rss_bytes = shared::metric::PeakRssBytes();
   figures.rss_bytes = stage.commit.rss_bytes;
   figures.uncounted_bytes = UncountedBytes(
       figures.rss_bytes, stage.sync.host_copy_bytes, *node_, figures.devices);
@@ -494,11 +494,11 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
 }
 
 protocol::DeviceFigures FrameService::DeviceFiguresOf(
-    const contract::metric::FrameStatistics& stage,
-    base::quantity::DeviceIndex index, contract::metric::PhaseTime tail) const {
+    const shared::metric::FrameStatistics& stage,
+    base::quantity::DeviceIndex index, shared::metric::PhaseTime tail) const {
   protocol::DeviceFigures device{
       .name = node_->devices.at(index.Position()).name,
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {},
       .waiting = {},
@@ -506,25 +506,25 @@ protocol::DeviceFigures FrameService::DeviceFiguresOf(
   if (index.Position() < committed_.size()) {
     const protocol::DeviceCommit& committed = committed_.at(index.Position());
     device.fit = committed.fit == protocol::DeviceFit::kFits
-                     ? contract::metric::CommitFit::kFits
-                     : contract::metric::CommitFit::kSatOut;
+                     ? shared::metric::CommitFit::kFits
+                     : shared::metric::CommitFit::kSatOut;
     device.commit.held_bytes = committed.held_bytes;
     device.commit.held_by_kind = committed.held_by_kind;
   }
   const auto commit =
       std::ranges::find(stage.commit.by_device, device.name,
-                        &contract::metric::DeviceCommitStatistics::name);
+                        &shared::metric::DeviceCommitStatistics::name);
   if (commit != stage.commit.by_device.end()) {
     device.fit = commit->fit;
     device.commit = commit->figures;
   }
-  if (device.fit == contract::metric::CommitFit::kSatOut) {
+  if (device.fit == shared::metric::CommitFit::kSatOut) {
     return device;
   }
-  for (const contract::metric::ProductStatistics& product : stage.products) {
+  for (const shared::metric::ProductStatistics& product : stage.products) {
     const auto rendered =
         std::ranges::find(product.render.devices, device.name,
-                          &contract::metric::DeviceRenderStatistics::name);
+                          &shared::metric::DeviceRenderStatistics::name);
     const protocol::DeviceProductFigures& figures =
         device.products.emplace_back(rendered != product.render.devices.end()
                                          ? ProductFiguresOf(*rendered)
@@ -558,7 +558,7 @@ std::expected<void, base::core::Error> FrameService::Render(
   // The frame committed is still the one synced last. The next frame
   // syncs once the commit is said.
   std::vector<protocol::ProductView> views = stage_->Views();
-  const contract::metric::HeldByKind host_copies = stage_->HostCopies();
+  const shared::metric::HeldByKind host_copies = stage_->HostCopies();
   const auto fit = static_cast<std::uint32_t>(std::ranges::count(
       *committed, protocol::DeviceFit::kFits, &protocol::DeviceCommit::fit));
   // A commit that cannot be said is the connection's failure. The calling

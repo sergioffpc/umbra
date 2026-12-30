@@ -15,7 +15,7 @@ the image is wrong.
 computes?
 
 **Applies to.** `render/backend/*`, `device/cpu`, `device/gpu`,
-`base/colorimetry`, `base/math`, `contract/film`, `contract/prim`,
+`base/colorimetry`, `base/math`, `shared/film`, `shared/prim`,
 `coordinator/image`, and the modules of `render/frontend/` that convert a
 stage's values: `delegate`, `ies` and `subdivision`.
 
@@ -81,7 +81,7 @@ it.
 that a stage can give?
 
 **Applies to.** `render/backend/*`, `device/*`, `base/math`, `base/quantity`,
-`base/colorimetry`, `contract/film`, and `render/frontend/delegate` and
+`base/colorimetry`, `shared/film`, and `render/frontend/delegate` and
 `subdivision`, which receive a stage's geometry.
 
 **umbra's standard.**

@@ -26,7 +26,7 @@
 //
 // The name. The number is the one that umbra puts into the names of its own
 // files: `0012` for time code 12, and `0012.5` for 12.5 (FrameNumber in
-// include/umbra/contract/product/outputs.h). So the two files of a frame sort
+// include/umbra/shared/product/outputs.h). So the two files of a frame sort
 // to the same place. A run of the default time, that of a scene without
 // animation, writes `stats.json`.
 //

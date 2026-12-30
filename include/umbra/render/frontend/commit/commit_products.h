@@ -7,13 +7,13 @@
 //
 // A render product has a file, a framing, render vars and a number of samples
 // per pixel. A render var is one quantity stored for each pixel, such as the
-// color or the depth. include/umbra/contract/product/render_vars.h explains
+// color or the depth. include/umbra/shared/product/render_vars.h explains
 // products and vars, and says what each var holds. The products stay on the
 // host. The devices learn of them through the frame parameters, not through the
-// change set (include/umbra/contract/product/frame_parameters.h).
+// change set (include/umbra/shared/product/frame_parameters.h).
 //
 // Framing. The framing says which part of the camera's picture lands on which
-// pixels (include/umbra/contract/product/image.h):
+// pixels (include/umbra/shared/product/image.h):
 //
 // - the resolution and the dataWindowNDC give the pixels that the product
 //   renders;
@@ -40,13 +40,13 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/settings_products.h"
 #include "umbra/render/frontend/commit/commit.h"
 #include "umbra/render/frontend/commit/commit_cameras.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/settings_products.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -70,7 +70,7 @@ class ProductConverter {
       : inputs_(&inputs), cameras_(&cameras) {}
 
   // The products of `settings`, as the product module converts them
-  // (include/umbra/contract/product/settings_products.h). Settings with no
+  // (include/umbra/shared/product/settings_products.h). Settings with no
   // products have an implicit one, of one color var, seen through `camera`, the
   // settings' camera. Each product has:
   // - its file, its framing, its render vars and its samples per pixel;
@@ -78,14 +78,14 @@ class ProductConverter {
   // - its camera's transforms at the frame.
   //
   // The render vars umbra does not render are left out. The lpe and
-  // primvar vars are rendered as 0. Fails as contract::product::ProductsOf
+  // primvar vars are rendered as 0. Fails as shared::product::ProductsOf
   // does. Also fails with kInvalidArgument when a product's camera is not a
   // Camera, or its transform at the frame is singular, which means that no
   // transform undoes it.
   [[nodiscard]] std::expected<std::vector<delegate::RenderProduct>,
                               base::core::Error>
   Products(const delegate::RenderSettingsPrim& settings,
-           contract::prim::CameraId camera);
+           shared::prim::CameraId camera);
 
   // Reports one warning for the render vars left out, and one for those
   // rendered as 0. The first reads:
@@ -97,7 +97,7 @@ class ProductConverter {
  private:
   // Counts the render vars that `converted` left out. Also counts those of
   // its products that every device leaves at 0.
-  void Count(const contract::product::SettingsProducts& converted);
+  void Count(const shared::product::SettingsProducts& converted);
   // Gives `product` the id of the camera at `camera_path`, and that camera's
   // transforms at the frame. `owner` names the product in errors. Fails as
   // Cameras::Index does, and when the transform is singular.

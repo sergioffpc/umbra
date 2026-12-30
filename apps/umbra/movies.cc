@@ -28,11 +28,11 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/product_frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/movie/movie_plan.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra {
 namespace {
@@ -51,18 +51,17 @@ struct Product {
 };
 
 // What the layer of `var` holds, as a movie tells layers apart.
-movie::LayerKind LayerKindOf(const contract::product::PlannedVar& var) {
-  return var.source == contract::product::RenderVarSource::kColor
+movie::LayerKind LayerKindOf(const shared::product::PlannedVar& var) {
+  return var.source == shared::product::RenderVarSource::kColor
              ? movie::LayerKind::kColor
              : movie::LayerKind::kOther;
 }
 
 // The color layer of a product with `vars`.
-std::string DefaultLayerOf(
-    std::span<const contract::product::PlannedVar> vars) {
+std::string DefaultLayerOf(std::span<const shared::product::PlannedVar> vars) {
   std::vector<movie::MovieLayer> layers;
   layers.reserve(vars.size());
-  for (const contract::product::PlannedVar& var : vars) {
+  for (const shared::product::PlannedVar& var : vars) {
     layers.push_back({.name = var.name, .kind = LayerKindOf(var)});
   }
   return movie::DefaultLayer(layers);
@@ -80,7 +79,7 @@ std::vector<Product> ProductsWithFrames(
         .layer = "color",
     });
   }
-  for (const contract::product::PlannedProduct& product : plan.products) {
+  for (const shared::product::PlannedProduct& product : plan.products) {
     auto framed = coordinator::directory::FramedProductOf(product);
     if (!framed.has_value()) {
       UMBRA_LOG_WARNING(kCore,

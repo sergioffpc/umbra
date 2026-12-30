@@ -34,25 +34,25 @@
 #include "estimated_scene.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/instance.h"
-#include "umbra/contract/prim/prim_id.h"
 #include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/prim_id.h"
 
 namespace umbra::device::pipeline {
 namespace {
 
 using ::testing::ElementsAre;
 using ::umbra::base::quantity::Bytes;
-using ::umbra::contract::metric::ByteRange;
-using ::umbra::contract::metric::MemoryKind;
-using ::umbra::contract::metric::RangeByKind;
-using ::umbra::contract::prim::InstanceCount;
-using ::umbra::contract::prim::MaterialId;
-using ::umbra::contract::prim::PrototypeId;
-using ::umbra::contract::prim::TextureId;
+using ::umbra::shared::metric::ByteRange;
+using ::umbra::shared::metric::MemoryKind;
+using ::umbra::shared::metric::RangeByKind;
+using ::umbra::shared::prim::InstanceCount;
+using ::umbra::shared::prim::MaterialId;
+using ::umbra::shared::prim::PrototypeId;
+using ::umbra::shared::prim::TextureId;
 
 // The range of `minimum` to `maximum` bytes.
 ByteRange Range(std::uint64_t minimum, std::uint64_t maximum) {
@@ -181,7 +181,7 @@ TEST(BuildMemoryTreeTest, CountsASharedTextureOnceAtTheCommonAncestor) {
   EXPECT_EQ(wood.kind, NodeKind::kPlaced);
   EXPECT_EQ(wood.prim, PrimKey(TextureId{0}));
   EXPECT_EQ(wood.bytes.total(), Range(4096, 4096));
-  EXPECT_EQ(wood.users, contract::metric::PrimCount(2));
+  EXPECT_EQ(wood.users, shared::metric::PrimCount(2));
   EXPECT_TRUE(wood.named.empty());
   EXPECT_EQ(NoteOf(wood), "shared by 2 prims");
   const MemoryNode& x = Child(*tree, a, "/World/A/x");
@@ -236,7 +236,7 @@ TEST(BuildMemoryTreeTest, CountsAPrototypeOnceWithItsInstances) {
   PrimEstimate tree_mesh =
       Mesh(0, "/Prototypes/Tree", Range(1 << 20, 1 << 20), Range(1, 2));
   tree_mesh.instances = InstanceCount(10000);
-  tree_mesh.triangles = contract::metric::TriangleCount(50000);
+  tree_mesh.triangles = shared::metric::TriangleCount(50000);
   tree_mesh.bytes.at(MemoryKind::kInstances) = Range(640000, 640000);
   estimate.prims = {tree_mesh,
                     Mesh(1, "/World/Ground", Range(10, 10), Range(0, 0))};
@@ -257,7 +257,7 @@ TEST(BuildMemoryTreeTest, CountsAPrototypeOnceWithItsInstances) {
   const MemoryNode& node = tree->at(at_forest.children.front());
   EXPECT_EQ(node.kind, NodeKind::kPlaced);
   EXPECT_EQ(node.instances, InstanceCount(10000));
-  EXPECT_EQ(node.triangles, contract::metric::TriangleCount(50000));
+  EXPECT_EQ(node.triangles, shared::metric::TriangleCount(50000));
   EXPECT_EQ(node.bytes, tree_mesh.bytes);
   EXPECT_TRUE(node.named.empty());
   EXPECT_EQ(NoteOf(node), "10000 instances");
@@ -360,9 +360,9 @@ TEST(BuildMemoryTreeTest, SumsToTheTotalOfAWholeScene) {
   const MemoryNode& world = Child(*tree, tree->root(), "/World");
   const MemoryNode& noise = Child(*tree, world, "/tex/noise.exr");
   EXPECT_EQ(NoteOf(noise), "shared by 3 prims");
-  EXPECT_EQ(Child(*tree, world, "/World/Ground").triangles,
-            contract::metric::TriangleCount(
-                testing::EstimatedScene::kGroundTriangles));
+  EXPECT_EQ(
+      Child(*tree, world, "/World/Ground").triangles,
+      shared::metric::TriangleCount(testing::EstimatedScene::kGroundTriangles));
   EXPECT_EQ(tree->ByKind(), estimate->ByKind());
   EXPECT_EQ(tree->ByKind().total(), estimate->ByKind().total());
 }

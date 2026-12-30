@@ -282,7 +282,7 @@ ways:
 | What runs a stage | The thread that has the image tile | One OptiX launch, over all the paths that wait for the stage |
 | Owner | `src/device/cpu/zone_render.h`, `src/device/cpu/paths.h` | `src/device/gpu/backend/paths.h` |
 
-Both kinds share out the image (`include/umbra/contract/pass/`). The
+Both kinds share out the image (`include/umbra/shared/pass/`). The
 coordinator node hands each render node zones of a product's image tiles
 ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)):
 
@@ -293,7 +293,7 @@ coordinator node hands each render node zones of a product's image tiles
   no render node holds more than a minute of work. Near the end of the
   product, the zone holds at most the render node's share by rate of what is
   left: half of its part by the rates, as for factoring
-  (`include/umbra/contract/pass/share_by_rate.h`). The share counts the render
+  (`include/umbra/shared/pass/share_by_rate.h`). The share counts the render
   nodes that have committed the frame with a device that fits. A render node
   that asks gets one image tile at least, the last one of the product
   included, however slow it is. The first zone, before the rate is known,
@@ -323,7 +323,7 @@ coordinator node hands each render node zones of a product's image tiles
 both. Embree and OptiX do not find quite the same hits, for example at the edge
 of a curve. So a frame that both rendered could show a seam, and an animation
 could flicker. The kind belongs to the run, as its scene does
-(`include/umbra/contract/metric/device_kind.h`):
+(`include/umbra/shared/metric/device_kind.h`):
 
 - `--devices` gives it, also when it names no device (`none,gpu`). It is CPU
   without the option. `include/umbra/device/pipeline/device_choice.h` owns the
@@ -345,7 +345,7 @@ settings: `hilbert`, the default, `scanline` or `spiral`
 coordinator node reads it, refuses any other value before the run begins, and
 sends it to each render node with the run (`kRun`). The render node gives it to
 its devices in the frame parameters. The numbering and the size of an image
-tile are in `contract/product` (`include/umbra/contract/product/image_tiles.h`),
+tile are in `shared/product` (`include/umbra/shared/product/image_tiles.h`),
 where the coordinator node and the devices both reach them. The image is the
 same in every order, up to rounding.
 
@@ -365,7 +365,7 @@ join into 0.6, of 16 samples. Three things keep this right:
 - A film crosses the network in chunks, and each chunk ends on a pixel. So no
   fold splits the numbers of one pixel.
 
-`include/umbra/contract/film/film_layout.h` explains the layout of a film.
+`include/umbra/shared/film/film_layout.h` explains the layout of a film.
 
 **Typed quantities.** The problem: a function that takes a `float` takes
 meters, centimeters and degrees alike, and the image comes out wrong with no
@@ -438,7 +438,7 @@ the USD stage, through Hydra                 the stage's render settings
 │ └──────────────────────────────────────┘ │
 └──────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ contract  what umbra's parts agree on                                │
+│ shared  what umbra's parts agree on                                  │
 │    product  film  pass  metric  stage_identity  stage_digest  prim   │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -460,15 +460,16 @@ responsibility. A directory of `src/` is a group of modules, and `movie` and
 `denoise` are modules of their own. A module's directory, namespace and CMake target are one
 name: `src/render/backend/sampler`, `umbra::render::backend::sampler` and
 `umbra_render_backend_sampler`. `include/umbra/`, `tests/` and `bench/`
-mirror the tree ([ADR 0075](adr/0075-modules-are-grouped-by-component.md)).
+mirror the tree ([ADR 0075](adr/0075-modules-are-grouped-by-component.md),
+[ADR 0105](adr/0105-the-contract-group-is-named-shared.md)).
 
 **The two roles.** A render node runs `network`, `render` and `device`. The
-coordinator node runs `network` and `coordinator`. Both run `contract` and
+coordinator node runs `network` and `coordinator`. Both run `shared` and
 `base`. `apps/umbra` is both: `umbra render` forks its render node and is the
 coordinator node of its run, and `umbra join` is a render node.
 
-**What `contract` holds.** Two parts that work together have to mean the same
-by the same data. `contract` holds two kinds of agreement:
+**What `shared` holds.** Two parts that work together have to mean the same
+by the same data. `shared` holds two kinds of agreement:
 
 - the two processes agree on `product`, `film`, `pass`, `metric` and
   `stage_identity`. `stage_digest` computes the identity that
@@ -496,7 +497,7 @@ render/backend       network      movie
        │                │           │
        └───────┬────────┘           │
                ▼                    │
-           contract                 │
+            shared                  │
                │                    │
                └──────▶ base ◀──────┘
 ```
@@ -534,13 +535,13 @@ the graph against these rules, and the includes of the modules and of
 - OpenUSD lies in the render frontend, in `bridge::usd` and in `run`
   ([ADR 0019](adr/0019-imath-is-the-math-framework.md)). `run` reads the stage's
   render settings through that bridge, and reaches no Hydra
-  ([ADR 0035](adr/0035-only-the-render-node-renders.md)). `contract`, `network`,
+  ([ADR 0035](adr/0035-only-the-render-node-renders.md)). `shared`, `network`,
   `device`, the render backend, `movie`, `denoise`, and the other modules of
   `base` and `coordinator` reach neither OpenUSD's libraries nor that bridge.
 - The render backend reaches no bridge. Both clang and nvcc compile its code
   ([ADR
   0066](adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md)).
-- What a device's code reads of `contract` reaches no bridge: `film`,
+- What a device's code reads of `shared` reaches no bridge: `film`,
   `pass`, `prim` and `product`. Neither do `validation` and `memory`.
   `metric` is the exception. It reaches `bridge::json`, which writes the
   report's figures. So `pipeline`, `cpu` and `gpu`, which return a commit's
@@ -675,13 +676,13 @@ its headers. In the order of the drawing:
 | `coordinator/checkpoint` | A run's checkpoints, the files from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). Each is one multipart OpenEXR of one unfinished frame. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
 | `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings, and finds the frames of a product in them. It owns the frames of a run: the time codes that `--frames` and `--step` give. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
-| `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
-| `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
-| `contract/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, and the feed of the zones that a render node is handed. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
-| `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
-| `contract/stage_identity` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/stage_identity/README.md](../src/contract/stage_identity/README.md) |
-| `contract/stage_digest` | How a process computes its stage identity: the SHA-1 of each layer, through `bridge::oiio`, and of the OpenColorIO config's text, through `bridge::ocio`. | [src/contract/stage_digest/README.md](../src/contract/stage_digest/README.md) |
-| `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
+| `shared/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/shared/product/README.md](../src/shared/product/README.md) |
+| `shared/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/shared/film/README.md](../src/shared/film/README.md) |
+| `shared/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, and the feed of the zones that a render node is handed. | [src/shared/pass/README.md](../src/shared/pass/README.md) |
+| `shared/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/shared/metric/README.md](../src/shared/metric/README.md) |
+| `shared/stage_identity` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/shared/stage_identity/README.md](../src/shared/stage_identity/README.md) |
+| `shared/stage_digest` | How a process computes its stage identity: the SHA-1 of each layer, through `bridge::oiio`, and of the OpenColorIO config's text, through `bridge::ocio`. | [src/shared/stage_digest/README.md](../src/shared/stage_digest/README.md) |
+| `shared/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/shared/prim/README.md](../src/shared/prim/README.md) |
 | `base/core` | What every file is written with: errors, the safety macros, the marks of single-source code, the owner of a library's handle, and the build. | [src/base/core/README.md](../src/base/core/README.md) |
 | `base/quantity` | The numbers that carry their unit or their role, and how they are written ([ADR 0069](adr/0069-quantities-carry-their-unit.md)). | [src/base/quantity/README.md](../src/base/quantity/README.md) |
 | `base/identity` | The values that name a thing and only compare: a render node's id, a NUMA node, a CUDA ordinal, an IPv4 address, a port, a host's name. | [src/base/identity/README.md](../src/base/identity/README.md) |
@@ -777,7 +778,7 @@ thread of its own, for the whole render. Frames render one after another
 image tile counter. A sample pass is one sample of every pixel. The devices
 take zones of image tiles from the counter, each with every pass left of its
 image tiles. The zones come from the render node's `ProductPasses`
-(`include/umbra/contract/pass/product_passes.h`), which feeds the counter with
+(`include/umbra/shared/pass/product_passes.h`), which feeds the counter with
 the zones of the coordinator node. The results go back the
 same way. The devices' films are merged into the render buffers as a partial
 film, and `ProductPasses` sends it. The delegate writes no file. The
@@ -833,7 +834,7 @@ image that it computes there too, in its **device film**:
 - The device hands its film over between two steps of a GPU, or once every
   thread is at the end of a step, never within one. It does so when a partial film is
   due, before it waits for passes, and at the end of the product
-  (`include/umbra/contract/film/film_hand_off.h`).
+  (`include/umbra/shared/film/film_hand_off.h`).
 - Between its commit and its first product, a device may take the frame's
   **guiding field**, which says from which directions light reaches each part of
   the scene (`Device::Guide`). A CPU device copies it into its node's memory, and
@@ -845,7 +846,7 @@ image that it computes there too, in its **device film**:
   frame's learning phase on the devices that the render node's guidance asks
   for (`Device::Learn`), then hands each device the frame's field, or none.
 
-**The film** (`include/umbra/contract/film/film_layout.h`) holds the mean of
+**The film** (`include/umbra/shared/film/film_layout.h`) holds the mean of
 each pixel's samples, and how many they are. Its first plane is the count
 plane, one count per pixel. The planes of the vars follow. Each has the fold
 kind of its var, which says how two films of it are joined
@@ -1016,11 +1017,11 @@ prepares the run in these steps:
    (`CheckGuidedFramesLearn`, `src/coordinator/run/frame_learning.h`).
 3. It turns the settings read into products through the one function of
    `product` that the render delegate uses too
-   (`include/umbra/contract/product/settings_products.h`,
+   (`include/umbra/shared/product/settings_products.h`,
    `include/umbra/coordinator/run/products.h`). So its product film lays its
    planes out as a render node's film does. A run with `--crop` narrows each
    product's data window there, and leaves out a product that the crop misses
-   (`include/umbra/contract/product/crop.h`). A crop that misses every product
+   (`include/umbra/shared/product/crop.h`). A crop that misses every product
    fails the run here, before any render node opens the stage.
 4. It reserves the memory of every product film, for the product's largest
    frame of the run, and logs it at info. A run that needs more memory than the
@@ -1066,7 +1067,7 @@ any time:
 **The identity check.** Two machines may find different files at the same path.
 The mean of two scenes is an image of neither, and no step would fail. So each
 process describes the scene that it read in a **stage identity**
-(`include/umbra/contract/stage_identity/stage_identity.h`):
+(`include/umbra/shared/stage_identity/stage_identity.h`):
 
 - the SHA-1 of each layer that the stage uses, by the layer's identifier. The
   layers and manifests that its value clips name count too, opened or not;
@@ -1118,12 +1119,12 @@ w = r · T · I
 
 passes of image tiles at most, and at least one image tile. Near the end of the
 product, a zone holds at most the render node's share by rate of what is left
-(`include/umbra/contract/pass/share_by_rate.h`,
+(`include/umbra/shared/pass/share_by_rate.h`,
 `src/coordinator/run/frame_passes.h`). A render node without a rate gets 64
 image tiles on CPU devices, and 256 on GPUs.
 
 **Asking for passes.** Requests and zones follow these rules
-(`include/umbra/contract/pass/zone_feed.h`, `src/network/service/frame_feeds.h`):
+(`include/umbra/shared/pass/zone_feed.h`, `src/network/service/frame_feeds.h`):
 
 - A render node asks before its devices run out: when the image tiles at hand
   in its feeds that no device has taken are fewer than its devices that fit the
@@ -1208,7 +1209,7 @@ They go in chunks of at most 256 KiB, and each chunk ends at the end of a
 pixel. The requests and heartbeats posted meanwhile go between two chunks. So
 none of them waits behind a whole film.
 
-**The film of zones** (`include/umbra/contract/film/zone_pixels.h`). A render
+**The film of zones** (`include/umbra/shared/film/zone_pixels.h`). A render
 node renders the zones that it is handed, each a patch of the image. Its
 partial film holds samples in the image tiles of those zones, and a count of 0
 in every other pixel. So the film that crosses the network holds the pixels of
@@ -1249,7 +1250,7 @@ the option, the connection works on without the limit, and says so once, at
 debug level.
 
 **The fold, double-buffered**
-(`include/umbra/contract/film/product_film.h`). A connection may drop in the
+(`include/umbra/shared/film/product_film.h`). A connection may drop in the
 middle of a film. Half a film in the image could not be taken out again, and
 its samples would count twice once its passes are rendered anew. So the product
 film has two buffers:
@@ -1331,13 +1332,13 @@ and the bytes of the frame's changes, each with its largest kinds.
 **Losing a render node.** The **pass ledger** of a product frame
 (`src/coordinator/run/pass_ledger.h`) says where each pass is, in each
 zone of the image: a run of image tiles, numbered as the image tile order
-numbers them (`include/umbra/contract/product/image_tiles.h`). The coordinator
+numbers them (`include/umbra/shared/product/image_tiles.h`). The coordinator
 node cuts zones from the image as it hands them out, sized by each render
 node's rate, each with every pass left of its image tiles. A zone has one
 holder at a time, and the passes of a pixel render in order. So a count says
 which passes a film holds of an image tile: the first ones, or those after the
 passes of the films before. Films, losses and checkpoints name their passes by
-a count per zone (`include/umbra/contract/film/zone_passes.h`). A render node
+a count per zone (`include/umbra/shared/film/zone_passes.h`). A render node
 holds a pass until a film with that pass has folded:
 
 ```text
@@ -1531,7 +1532,7 @@ gives:
 - a summary, in the log;
 - a warning of the samples that the devices dropped, if any;
 - the hints, each of which names what slowed the frame down, and what to change
-  (`include/umbra/contract/metric/hints.h`);
+  (`include/umbra/shared/metric/hints.h`);
 - the frame's `stats.<frame>.json`, which the app writes from the report
   (`RunRequest::frame_ended`). Its `render_nodes` hold the raw figures of every
   render node, device by device. The entry of a lost render node holds
@@ -1669,7 +1670,7 @@ other. A word in brackets is a phase, a step that umbra times:
 
 The stage identity holds the digests of the stage's files. It tells whether
 two processes opened the same scene
-(`include/umbra/contract/stage_identity/stage_identity.h`). T is the film
+(`include/umbra/shared/stage_identity/stage_identity.h`). T is the film
 interval, which the coordinator node chooses for each render node
 (`include/umbra/coordinator/run/film_interval.h`).
 
@@ -1804,7 +1805,7 @@ schema, with `bridge::usd`
 var that the other kept, the films would be read wrongly.
 
 So the rules are in one function, `ProductsOf`
-(`include/umbra/contract/product/settings_products.h`), and each side only
+(`include/umbra/shared/product/settings_products.h`), and each side only
 describes to it what it read:
 
 ```text
@@ -1837,7 +1838,7 @@ three places:
 
 - **The render node's session** gives the load, the sync, the commit and the
   renders of the devices
-  (`include/umbra/contract/metric/frame_statistics.h`). The sync also has the
+  (`include/umbra/shared/metric/frame_statistics.h`). The sync also has the
   work per type of prim, summed over Hydra's threads
   (`include/umbra/render/frontend/delegate/sync_counter.h`). The render node
   sends the figures of a frame once the frame is over, in `kFigures`, or in
@@ -1869,7 +1870,7 @@ report (`include/umbra/coordinator/run/frame_report.h`) goes three ways:
 A hint says what held the render back and what to change
 ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). The rules are one pure
 function, from the figures of a frame to its hints
-(`include/umbra/contract/metric/hints.h`, which lists them). The coordinator
+(`include/umbra/shared/metric/hints.h`, which lists them). The coordinator
 node applies them to its own machine and to each render node, and a hint on a
 render node names it. The rules on memory and CPU limits read the figures of a
 `SystemMeter`. The others read these:
@@ -2009,7 +2010,7 @@ the checkpoint of the next frame at once for this, even without a pass.
 **What a checkpoint holds.** It holds one frame. For
 each product, it holds the product film: the mean and the count of each pixel,
 and which passes they are of in each zone (`ZonePasses`,
-`include/umbra/contract/film/zone_passes.h`). So a checkpoint says exactly
+`include/umbra/shared/film/zone_passes.h`). So a checkpoint says exactly
 which passes are left to render. A checkpoint of a run on CPU devices may hold
 image tiles that are finished, begun, and not begun. A suspend writes the image
 of the passes so far, and an image tile that no film reached is empty in it.
@@ -2133,7 +2134,7 @@ zone's missing passes, those after its count. For a product of 16 passes:
   pass that the checkpoint holds.
 
 **The same image.** The checkpoint's film counts as one film already folded
-(`include/umbra/contract/film/product_film.h`). Each pass reaches the fold
+(`include/umbra/shared/film/product_film.h`). Each pass reaches the fold
 once, so the mean is that of a run that never stopped, up to rounding. A
 product that the checkpoint holds whole ends at once, and a product's progress
 starts from the passes held. The devices and the render nodes need not be
@@ -2192,7 +2193,7 @@ run, and the other devices render on
 (`include/umbra/device/pipeline/frame_render.h`).
 
 **The figures.** Each device counts its own commit
-(`include/umbra/contract/metric/commit_figures.h`): the bytes that it holds and
+(`include/umbra/shared/metric/commit_figures.h`): the bytes that it holds and
 copied, the structures kept, refitted and rebuilt, the instances of the TLAS,
 and the time of each part. The last device to commit gathers them into the
 frame's statistics. The info line of the commit ends with the bytes held,
@@ -2219,7 +2220,7 @@ scene. So nobody splits the work beforehand. The devices take zones of the
 image with their passes from one counter, and a faster device comes back more
 often
 ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md),
-`include/umbra/contract/pass/image_tile_counter.h`):
+`include/umbra/shared/pass/image_tile_counter.h`):
 
 ```text
  coordinator node: each product's ledger hands out zones of its image tiles
@@ -2291,11 +2292,11 @@ pixel of each sample in a table of the zone's image tiles, which the host
 numbers once per product (`src/device/gpu/backend/zone_pixels.h`).
 
 **The share of a device.** A CPU device takes its share by rate of the work
-at hand (`include/umbra/contract/pass/share_by_rate.h`,
-`include/umbra/contract/pass/zone_size.h`). The faster device takes more, the
+at hand (`include/umbra/shared/pass/share_by_rate.h`,
+`include/umbra/shared/pass/zone_size.h`). The faster device takes more, the
 slower takes less, and each takes one image tile at least. The devices show
 each other their times through atomics, without a lock
-(`include/umbra/contract/pass/takers.h`).
+(`include/umbra/shared/pass/takers.h`).
 
 **From product to product.** The time at the end of a product in which devices
 wait for the last zones is its tail. To use it, each device goes on by
@@ -2446,7 +2447,7 @@ A name such as `kRun` is a kind of message. The exchange from
 `kZoneRequest` to `kFilmChunk` repeats until the frame has every pass.
 
 **A guided frame** starts with a learning phase
-(`include/umbra/contract/pass/learning.h`). A frame is guided when the render
+(`include/umbra/shared/pass/learning.h`). A frame is guided when the render
 settings of its stage author `umbra:pathGuiding = true`. The render node that
 `umbra render` forks joins marked as the coordinator node's own
 (`NodeOrigin::kForked`), and it alone traces. A run that forked none, with
@@ -2543,7 +2544,7 @@ Two rules of the run serve the denoise, and both hold as the run starts
 - A product that has the color and lacks the albedo or the normal renders,
   with a warning that `umbra denoise` cannot denoise it.
 - A render var whose name starts with `umbra` and an uppercase letter fails the
-  run (`IsReservedVarName` in `include/umbra/contract/product/render_vars.h`).
+  run (`IsReservedVarName` in `include/umbra/shared/product/render_vars.h`).
   umbra keeps such names for the layers that it adds, so that a run's layer
   never takes the place of `umbraDenoise`.
 
@@ -3428,7 +3429,7 @@ one allocation per group of arrays, not one per array.
 - a GPU names a kind as it allocates each buffer
   (`include/umbra/base/bridge/cuda/owners.h`).
 
-`include/umbra/contract/metric/commit_figures.h` lists the kinds, which add up
+`include/umbra/shared/metric/commit_figures.h` lists the kinds, which add up
 to `held_bytes`. A device allocates its film and its paths at its first
 render. So they count from the commit of the second frame on.
 

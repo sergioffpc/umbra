@@ -26,9 +26,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
+#include "umbra/shared/pass/image_tile_counter.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

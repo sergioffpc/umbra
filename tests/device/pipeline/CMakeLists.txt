@@ -11,10 +11,10 @@ umbra_add_test_support(
   base::core
   base::math
   base::quantity
-  contract::metric
-  contract::prim
-  contract::product
-  device::pipeline)
+  device::pipeline
+  shared::metric
+  shared::prim
+  shared::product)
 find_package(GTest CONFIG REQUIRED)
 target_link_libraries(umbra_device_pipeline_test_support PUBLIC GTest::gtest)
 
@@ -33,14 +33,14 @@ umbra_add_test(
   base::identity
   base::machine
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
   device::cpu
   device::pipeline
-  render::backend::guiding)
+  render::backend::guiding
+  shared::film
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product)
 target_link_libraries(umbra_device_pipeline_tests PRIVATE
                       umbra_base_diagnostic_test_support
                       umbra_device_pipeline_test_support)

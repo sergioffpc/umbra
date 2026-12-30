@@ -32,9 +32,9 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -54,8 +54,8 @@ using ArenaThreadCount = base::quantity::Count<ArenaThread>;
 // with `threads` threads, which holds nothing, would hold once it had
 // committed `changes` and rendered each of `products` (see the top of this
 // file). It allocates nothing of the copies' size, and changes no device.
-void EstimateHeld(const contract::prim::ChangeSet& changes,
-                  std::span<const contract::product::FrameParameters> products,
+void EstimateHeld(const shared::prim::ChangeSet& changes,
+                  std::span<const shared::product::FrameParameters> products,
                   ArenaThreadCount threads, pipeline::MemoryEstimate& estimate);
 
 }  // namespace umbra::device::cpu::internal

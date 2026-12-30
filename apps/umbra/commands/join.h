@@ -27,7 +27,7 @@
 //       This also happens when the coordinator node is gone.
 //
 // One kind of device. A render node has CPU devices or GPU devices, and a run
-// is for one of the two (include/umbra/contract/metric/device_kind.h). When
+// is for one of the two (include/umbra/shared/metric/device_kind.h). When
 // they differ, the render node takes no part: it says so, opens no scene, and
 // waits for the next run. A machine offers both kinds with two `umbra join` at
 // once, one with --devices=all,cpu and one with --devices=all,gpu.

@@ -24,7 +24,6 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/zone_passes.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
@@ -33,6 +32,7 @@
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -117,7 +117,7 @@ class ToPassTest : public testing::Test {
     auto stored = checkpoint::ReadCheckpoint(file);
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
     stored->frame.products.front().passes =
-        contract::film::ZonePasses(scripted::kZone, passes);
+        shared::film::ZonePasses(scripted::kZone, passes);
     ASSERT_TRUE(
         checkpoint::WriteCheckpoint(file, stored->identity, stored->frame)
             .has_value());

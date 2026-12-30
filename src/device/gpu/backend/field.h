@@ -16,7 +16,7 @@
 //
 // The field's buffers count under the guiding field's own kind of memory, as
 // a CPU device counts its copy
-// (include/umbra/contract/metric/commit_figures.h).
+// (include/umbra/shared/metric/commit_figures.h).
 
 #pragma once
 

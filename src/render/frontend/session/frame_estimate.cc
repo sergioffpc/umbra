@@ -46,13 +46,6 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/prim/prototype.h"
-#include "umbra/contract/product/buffer_layout.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/device/pipeline/memory_tree.h"
@@ -62,6 +55,13 @@
 #include "umbra/render/frontend/delegate/render_pass.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/prim/prototype.h"
+#include "umbra/shared/product/buffer_layout.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -73,18 +73,18 @@ using ::umbra::base::core::ErrorCode;
 struct EstimatedProducts {
   // The vars of each product. A var's pixels are empty, since no device
   // renders into them.
-  std::vector<std::vector<contract::product::FilmVar>> vars;
+  std::vector<std::vector<shared::product::FilmVar>> vars;
   // Each product's frame parameters, which view `vars`.
-  std::vector<contract::product::FrameParameters> frames;
+  std::vector<shared::product::FrameParameters> frames;
 };
 
 // The vars of `product` that a device renders, with no pixels.
-std::vector<contract::product::FilmVar> RenderedVarsOf(
+std::vector<shared::product::FilmVar> RenderedVarsOf(
     const delegate::RenderProduct& product) {
-  std::vector<contract::product::FilmVar> rendered;
-  for (const contract::product::BufferSlot& slot :
-       contract::product::LayoutOf(product).slots) {
-    if (const std::optional<contract::product::VarSource> source =
+  std::vector<shared::product::FilmVar> rendered;
+  for (const shared::product::BufferSlot& slot :
+       shared::product::LayoutOf(product).slots) {
+    if (const std::optional<shared::product::VarSource> source =
             delegate::RenderedSourceOf(delegate::AovName(slot.source))) {
       rendered.push_back({
           .source = *source,
@@ -105,14 +105,14 @@ EstimatedProducts ProductsOf(const FrameInProgress& frame) {
   for (const delegate::RenderProduct& product : products) {
     estimated.vars.push_back(RenderedVarsOf(product));
   }
-  const contract::product::FrameParameters& parameters = frame.parameters();
+  const shared::product::FrameParameters& parameters = frame.parameters();
   for (const auto& [product, rendered] :
        std::views::zip(products, estimated.vars)) {
     estimated.frames.push_back({
         .number = parameters.number,
         .shutter = parameters.shutter,
         .camera = product.camera,
-        .image = contract::product::ImageOf(product),
+        .image = shared::product::ImageOf(product),
         .image_tile_order = parameters.image_tile_order,
         .motion_blur = product.motion_blur,
         .depth_of_field = product.depth_of_field,
@@ -169,14 +169,14 @@ device::pipeline::Places PlacesOf(const pxr::HdSceneIndexBase& chain,
 // The stage's paths for the memory tree of `changes`: its default prim, and
 // the places of the prototypes that `meshes` says an instancer places.
 device::pipeline::StagePaths StagePathsOf(
-    const Session::State& state, const contract::prim::ChangeSet& changes,
+    const Session::State& state, const shared::prim::ChangeSet& changes,
     const EstimatedMeshes& meshes) {
   device::pipeline::StagePaths stage;
   if (const pxr::UsdPrim prim = state.stage->GetDefaultPrim(); prim) {
     stage.default_prim = prim.GetPath().GetString();
   }
-  std::map<std::string_view, contract::prim::PrototypeId> ids;
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  std::map<std::string_view, shared::prim::PrototypeId> ids;
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     ids.emplace(prototype.path, prototype.id);
   }
   for (const auto& [mesh, instancer] : meshes.instanced) {
@@ -212,8 +212,7 @@ void ForgetHydra(Session::State& state) {
 std::vector<std::expected<device::pipeline::MemoryEstimate, Error>> EstimatesOf(
     const Session::State& state, const FrameInProgress& frame) {
   std::vector<std::expected<device::pipeline::MemoryEstimate, Error>> estimates;
-  const contract::prim::ChangeSet* const UMBRA_NULLABLE changes =
-      frame.changes();
+  const shared::prim::ChangeSet* const UMBRA_NULLABLE changes = frame.changes();
   const EstimatedProducts products = ProductsOf(frame);
   base::diagnostic::ProgressPhase phase(
       "Estimating memory", "devices",

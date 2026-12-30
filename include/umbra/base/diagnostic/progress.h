@@ -60,7 +60,7 @@
 // difference is its time. The phase reports that time to the sink, with a few
 // sizes that say how much work it was. It also returns the same time to its
 // caller, which keeps it in the frame statistics
-// (include/umbra/contract/metric/frame_statistics.h). Nobody measures the phase
+// (include/umbra/shared/metric/frame_statistics.h). Nobody measures the phase
 // a second time. So the user's view, the summaries and the report of the run
 // all show the same time.
 //

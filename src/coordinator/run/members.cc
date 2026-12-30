@@ -82,13 +82,13 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -538,7 +538,7 @@ MemberEvent Members::Join(std::size_t position,
   member.figures.load_time = ready.load_time;
   member.origin = ready.origin;
   EndCompile(member, ready.compile_time);
-  if (auto differs = contract::stage_identity::IdentityDifference(
+  if (auto differs = shared::stage_identity::IdentityDifference(
           identity_, ready.identity)) {
     Refuse(position, *std::move(differs));
     return {};

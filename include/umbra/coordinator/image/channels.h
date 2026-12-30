@@ -4,7 +4,7 @@
 // The names of the channels of a render var. A render var is one quantity that
 // an image holds for every pixel, such as the color. A channel is one of the
 // numbers that the quantity takes, such as the red
-// (include/umbra/contract/product/render_vars.h).
+// (include/umbra/shared/product/render_vars.h).
 //
 // The problem. In an OpenEXR file, a channel is found by its name, and a
 // program tells from the name what the channel is. The red of the var "color"
@@ -26,7 +26,7 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -41,9 +41,9 @@ namespace umbra::coordinator::image {
 // The names stay valid for the life of the process. A var with more channels
 // than its set has names gets no name for the extra ones. No var of a product
 // has that many: a depth has 1 channel, and any other var at most 4
-// (kMaxChannels in include/umbra/contract/product/render_vars.h).
+// (kMaxChannels in include/umbra/shared/product/render_vars.h).
 [[nodiscard]] std::span<const std::string_view> ChannelNames(
-    contract::product::RenderVarSource source,
+    shared::product::RenderVarSource source,
     base::quantity::ChannelCount channels);
 
 }  // namespace umbra::coordinator::image

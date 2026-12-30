@@ -36,12 +36,12 @@
 #include <vector>
 
 #include "umbra/base/diagnostic/plural.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/light.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::commit {
 namespace {
@@ -172,7 +172,7 @@ void Lights::Count(const pxr::SdfPath& path, const delegate::LightPrim& light) {
 
 void Lights::AssignPortals(const pxr::SdfPath& path,
                            delegate::LightPrim& light) {
-  std::vector<contract::prim::LightId> ids;
+  std::vector<shared::prim::LightId> ids;
   std::optional<pxr::SdfPath> ignored;
   for (const pxr::SdfPath& target : light.portals()) {
     const auto portal = prims_->lights.find(target);

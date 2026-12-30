@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the devices of a render node take part in a frame's learning phase
-// (include/umbra/contract/pass/learning.h explains the phase), between their
+// (include/umbra/shared/pass/learning.h explains the phase), between their
 // commit of the frame and its first product.
 //
 // The problem. A round of the learning phase traces a small image through
@@ -57,11 +57,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -78,7 +78,7 @@ class LearningRender {
  public:
   // The phase of the frame whose products `renders` describe, as `guidance`
   // directs it. Both outlive it.
-  LearningRender(contract::pass::FrameGuidance& guidance
+  LearningRender(shared::pass::FrameGuidance& guidance
                      UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::span<const device::pipeline::ProductRender> renders
                      UMBRA_LIFETIME_CAPTURE_BY_THIS)
@@ -101,7 +101,7 @@ class LearningRender {
     // What the device traces: the small image, with the band as its data
     // window. It has the color as its one var in a round for a display, and
     // no var otherwise.
-    contract::product::FrameParameters frame;
+    shared::product::FrameParameters frame;
     // The pass, within the round.
     base::quantity::PassIndex pass;
     // The product whose camera the small image is of.
@@ -111,7 +111,7 @@ class LearningRender {
   // The colors of one camera's small image, added up over the passes traced.
   struct SmallImage {
     // The small image's data window.
-    contract::product::PixelWindow window;
+    shared::product::PixelWindow window;
     // The sum of each pixel's colors over the passes, kSmallImageChannels
     // floats per pixel of the window, row by row.
     std::vector<float> sums;
@@ -133,43 +133,43 @@ class LearningRender {
 
   // Traces units of the round of `step` on `device` until none is left.
   [[nodiscard]] std::expected<void, base::core::Error> Trace(
-      device::pipeline::Device& device,
-      const contract::pass::GuidanceStep& step) UMBRA_EXCLUDES(mutex_);
+      device::pipeline::Device& device, const shared::pass::GuidanceStep& step)
+      UMBRA_EXCLUDES(mutex_);
   // Traces `unit` of `round` on `device`, and sends its samples. Adds its
   // colors to the small image of its camera, in a round for a display. Says
   // that the round is traced when the unit is the last one traced.
   [[nodiscard]] std::expected<void, base::core::Error> TraceUnit(
-      device::pipeline::Device& device,
-      const contract::pass::GuidanceStep& step, Round& round, const Unit& unit);
+      device::pipeline::Device& device, const shared::pass::GuidanceStep& step,
+      Round& round, const Unit& unit);
   // Has `device` trace `unit` of the round of `step`, and returns its
   // samples. Adds the colors of the unit's band to the small image of its
   // camera, when the unit has a var.
-  [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>,
+  [[nodiscard]] std::expected<std::vector<shared::pass::LightSample>,
                               base::core::Error>
   TraceAndAdd(device::pipeline::Device& device,
-              const contract::pass::GuidanceStep& step, const Unit& unit)
+              const shared::pass::GuidanceStep& step, const Unit& unit)
       UMBRA_EXCLUDES(mutex_);
   // Sends the small image of each product of `step`, in a round for a
   // display, once every unit of the round is traced.
-  void SendImages(const contract::pass::GuidanceStep& step)
+  void SendImages(const shared::pass::GuidanceStep& step)
       UMBRA_EXCLUDES(mutex_);
   // The mean colors of the small image of `product`'s camera, once a round
   // has added kLearningPasses passes to it.
   [[nodiscard]] std::vector<float> MeansAfterRound(
       base::quantity::ProductIndex product) UMBRA_EXCLUDES(mutex_);
   // The round of `step`, made if no device has made it yet.
-  [[nodiscard]] Round& RoundOf(const contract::pass::GuidanceStep& step)
+  [[nodiscard]] Round& RoundOf(const shared::pass::GuidanceStep& step)
       UMBRA_EXCLUDES(mutex_);
   // The units of the round of `step`: for each of its products, the bands of
   // the small image of the product's camera, kLearningPasses passes of each.
   // Makes the small image of each product that has none yet, in a round for
   // a display.
   [[nodiscard]] std::unique_ptr<Round> MakeRound(
-      const contract::pass::GuidanceStep& step) UMBRA_REQUIRES(mutex_);
+      const shared::pass::GuidanceStep& step) UMBRA_REQUIRES(mutex_);
   // Adds a unit of `frame`, a band of the small image of `product`'s camera,
   // for each pass of a round.
   static void AddPasses(Round& round,
-                        const contract::product::FrameParameters& frame,
+                        const shared::product::FrameParameters& frame,
                         base::quantity::ProductIndex product);
   // Hands `device` the field that `field` holds, or none, unless it holds
   // it already: `held`, the bytes of the field it was last handed, if any.
@@ -187,7 +187,7 @@ class LearningRender {
       device::pipeline::Device& device, std::span<const std::byte> bytes);
 
   // See the constructor.
-  contract::pass::FrameGuidance* guidance_;
+  shared::pass::FrameGuidance* guidance_;
   std::span<const device::pipeline::ProductRender> renders_;
   // Guards everything below.
   std::mutex mutex_;

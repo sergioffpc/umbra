@@ -9,7 +9,7 @@
 //
 // The cluster. A frame can take a machine hours. Several machines finish it
 // sooner when they share its sample passes
-// (include/umbra/contract/pass/image_tile_counter.h). Such a group is a
+// (include/umbra/shared/pass/image_tile_counter.h). Such a group is a
 // cluster. It has one coordinator node, the process that hands out the work and
 // writes the images. The others are its render nodes, the processes that
 // render.

@@ -40,7 +40,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::subdivision {
 namespace {
@@ -56,9 +56,8 @@ std::uint32_t PointAt(std::uint32_t column, std::uint32_t row) {
 }
 
 // See PointAt.
-contract::prim::PointIndex PointIndexAt(std::uint32_t column,
-                                        std::uint32_t row) {
-  return contract::prim::PointIndex(PointAt(column, row));
+shared::prim::PointIndex PointIndexAt(std::uint32_t column, std::uint32_t row) {
+  return shared::prim::PointIndex(PointAt(column, row));
 }
 
 // The arrays a Surface views, which outlive it. The spans of Cage,
@@ -76,10 +75,10 @@ struct CageArrays {
   std::vector<Corner> corners;
   // The points at the frame, in meters, and at the second motion sample,
   // 1 cm along x.
-  std::vector<contract::prim::Float3> frame;
-  std::vector<contract::prim::Float3> later;
+  std::vector<shared::prim::Float3> frame;
+  std::vector<shared::prim::Float3> later;
   // The two motion samples, viewing `frame` and `later`.
-  std::vector<std::span<const contract::prim::Float3>> motion;
+  std::vector<std::span<const shared::prim::Float3>> motion;
   // Three numbers per point, subdivided as the points are.
   std::vector<float> vertex_values;
   // One number per point, interpolated linearly.
@@ -160,19 +159,19 @@ void BuildCage(CageArrays& arrays) {
   arrays.point_values = {
       {
           .values = arrays.vertex_values,
-          .components = contract::prim::ComponentCount(3),
+          .components = shared::prim::ComponentCount(3),
           .smoothness = Smoothness::kSmooth,
       },
       {
           .values = arrays.varying_values,
-          .components = contract::prim::ComponentCount(1),
+          .components = shared::prim::ComponentCount(1),
           .smoothness = Smoothness::kLinear,
       },
   };
   arrays.face_varying = {
       {
           .values = arrays.uvs,
-          .components = contract::prim::ComponentCount(2),
+          .components = shared::prim::ComponentCount(2),
           .indices = arrays.uv_indices,
       },
   };
@@ -199,7 +198,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
           {
               .scale =
                   {
-                      .projection = contract::prim::Projection::kPerspective,
+                      .projection = shared::prim::Projection::kPerspective,
                       .pixels_per_unit = Pixels<double>(200.0),
                       .near = base::quantity::Meters<double>(0.1),
                   },
@@ -226,11 +225,10 @@ std::vector<std::uint32_t> Bits(std::span<const float> values) {
 }
 
 // The bits of the coordinates of `points`, three per point.
-std::vector<std::uint32_t> Bits(
-    std::span<const contract::prim::Float3> points) {
+std::vector<std::uint32_t> Bits(std::span<const shared::prim::Float3> points) {
   std::vector<float> values;
   values.reserve(points.size() * 3);
-  for (const contract::prim::Float3& point : points) {
+  for (const shared::prim::Float3& point : points) {
     values.insert(values.end(),
                   {point.value.x(), point.value.y(), point.value.z()});
   }

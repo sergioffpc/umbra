@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::network::protocol {
 
@@ -21,7 +21,7 @@ base::machine::NamedFigures NamedFiguresOf(
     const NodeDevice& device, const base::machine::LiveFigures& figures) {
   return {
       .device = device.name,
-      .memory = device.kind == contract::metric::DeviceKind::kGpu
+      .memory = device.kind == shared::metric::DeviceKind::kGpu
                     ? base::machine::DeviceMemory::kVram
                     : base::machine::DeviceMemory::kRam,
       .figures = figures,

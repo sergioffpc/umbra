@@ -89,12 +89,12 @@ struct Framing {
   float pixel_aspect_ratio = 1.0F;
   // The aspectRatioConformPolicy token ("expandAperture", "cropAperture",
   // ...), as authored, or the schema's fallback. How the policy fits the
-  // camera's aperture is explained in include/umbra/contract/product/image.h.
+  // camera's aperture is explained in include/umbra/shared/product/image.h.
   std::string aspect_ratio_conform_policy = "expandAperture";
   // The part of the camera's aperture that the image covers: its left, bottom,
   // right and top edges (xmin, ymin, xmax, ymax), as fractions of the
   // aperture's width and height (normalized device coordinates, NDC). The
-  // default is the whole aperture. See include/umbra/contract/product/image.h.
+  // default is the whole aperture. See include/umbra/shared/product/image.h.
   std::array<float, 4> data_window_ndc{0.0F, 0.0F, 1.0F, 1.0F};
   // Whether what moves is blurred.
   MotionBlur motion_blur = MotionBlur::kEnabled;

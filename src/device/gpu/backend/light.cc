@@ -40,11 +40,11 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -106,7 +106,7 @@ Result<void> BuildLightGas(const base::math::Boxf<base::math::Light>& bounds,
   // BuildAccel waits for the build.
   auto uploaded = DeviceBuffer::UploadOf(
       std::span<const OptixAabb>(boxes),
-      AccountOf(contract::metric::MemoryKind::kStructures), gpu.stream);
+      AccountOf(shared::metric::MemoryKind::kStructures), gpu.stream);
   if (!uploaded.has_value()) {
     return std::unexpected(uploaded.error());
   }
@@ -118,9 +118,9 @@ Result<void> BuildLightGas(const base::math::Boxf<base::math::Light>& bounds,
 // Builds the GAS of `held` from the shape's bounds, and the records of its
 // instances, when the light has a shape that rays meet. A distant light, a
 // dome and a portal have none. A portal only marks an opening that a dome
-// shines through (include/umbra/contract/prim/light.h). It emits nothing, so
+// shines through (include/umbra/shared/prim/light.h). It emits nothing, so
 // rays never hit it.
-Result<void> BuildShape(const contract::prim::Light& light, GpuLight& held,
+Result<void> BuildShape(const shared::prim::Light& light, GpuLight& held,
                         const Gpu& gpu) {
   if (!held.shape.has_value()) {
     return {};
@@ -128,7 +128,7 @@ Result<void> BuildShape(const contract::prim::Light& light, GpuLight& held,
   const OrderedInstances<base::math::Light> ordered = Order(light.instances);
   held.record_instances.clear();
   for (const auto& instances : {ordered.still, ordered.moving}) {
-    for (const contract::prim::LightInstance* const instance : instances) {
+    for (const shared::prim::LightInstance* const instance : instances) {
       held.record_instances.push_back(
           static_cast<std::uint32_t>(instance - light.instances.data()));
     }
@@ -147,15 +147,14 @@ Result<void> BuildShape(const contract::prim::Light& light, GpuLight& held,
         Log(base::diagnostic::LogLevel::kTrace,
             "{}: built the GAS of light {}: a {}, {} instances ({} moving)",
             gpu.name, held.path,
-            contract::prim::kLightShapeNames.at(light.shape.index()),
+            shared::prim::kLightShapeNames.at(light.shape.index()),
             CountOf(held.instances), held.instances.moving_count);
       });
 }
 
 }  // namespace
 
-Result<GpuLight> UploadLight(const contract::prim::Light& light,
-                             const Gpu& gpu) {
+Result<GpuLight> UploadLight(const shared::prim::Light& light, const Gpu& gpu) {
   const std::array records = {RecordOf(light)};
   GpuLight held;
   held.id = light.id;
@@ -163,7 +162,7 @@ Result<GpuLight> UploadLight(const contract::prim::Light& light,
   held.shape = render::backend::light::ShapeOf(light.shape);
   held.color = light.color;
   render::backend::light::AddEmitters(light, held.emitters);
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   return Replace(held.record, std::span<const LightRecord>(records),
                  AccountOf(kLights), gpu.stream)
       .and_then([&] {
@@ -183,15 +182,15 @@ Result<GpuLight> UploadLight(const contract::prim::Light& light,
       .transform([&] { return std::move(held); });
 }
 
-Result<contract::metric::RangeByKind> EstimateLight(
-    const contract::prim::Light& light, OptixDeviceContext context) {
-  using enum contract::metric::MemoryKind;
-  contract::metric::HeldByKind kinds;
+Result<shared::metric::RangeByKind> EstimateLight(
+    const shared::prim::Light& light, OptixDeviceContext context) {
+  using enum shared::metric::MemoryKind;
+  shared::metric::HeldByKind kinds;
   kinds.at(kLights) = base::quantity::BytesOf<LightRecord>(1) +
                       base::quantity::BytesOf<float>(light.tilt_factors.size());
   kinds.at(kInstances) = PlacementsBytes<base::math::Light>(light.instances);
   if (!render::backend::light::ShapeOf(light.shape).has_value()) {
-    return contract::metric::RangeByKind::Exactly(kinds);
+    return shared::metric::RangeByKind::Exactly(kinds);
   }
   kinds.at(kInstances) += RecordsBytes(Order(light.instances));
   // OptiX sizes the GAS from the count of boxes alone, so the input points
@@ -203,21 +202,20 @@ Result<contract::metric::RangeByKind> EstimateLight(
              light.path)
       .transform([&](const base::bridge::optix::AccelMemory& sizes) {
         kinds.at(kStructures) = sizes.output;
-        return contract::metric::RangeByKind::Exactly(kinds);
+        return shared::metric::RangeByKind::Exactly(kinds);
       });
 }
 
-contract::metric::RangeByKind EstimateCamera(
-    const contract::prim::Camera& camera) {
+shared::metric::RangeByKind EstimateCamera(const shared::prim::Camera& camera) {
   const std::array placement = {
-      contract::prim::Placement<base::math::Camera>{
+      shared::prim::Placement<base::math::Camera>{
           .to_world = camera.camera_to_world,
           .primvars = {},
       },
   };
-  contract::metric::RangeByKind kinds;
-  kinds.at(contract::metric::MemoryKind::kCameras) =
-      contract::metric::ByteRange::Exactly(
+  shared::metric::RangeByKind kinds;
+  kinds.at(shared::metric::MemoryKind::kCameras) =
+      shared::metric::ByteRange::Exactly(
           base::quantity::BytesOf<CameraRecord>(1) +
           PlacementsBytes<base::math::Camera>(placement));
   return kinds;
@@ -240,7 +238,7 @@ Result<void> UploadEmitters(const render::backend::light::EmitterArrays& arrays,
   using render::backend::light::Emitter;
   using render::backend::light::Placement;
   const base::bridge::cuda::BufferAccount lights =
-      AccountOf(contract::metric::MemoryKind::kLights);
+      AccountOf(shared::metric::MemoryKind::kLights);
   return Replace(held.emitters, std::span<const Emitter>(arrays.emitters),
                  lights, stream)
       .and_then([&] {
@@ -277,7 +275,7 @@ Result<void> UploadEmitters(const render::backend::light::EmitterArrays& arrays,
       });
 }
 
-Result<GpuCamera> UploadCamera(const contract::prim::Camera& camera,
+Result<GpuCamera> UploadCamera(const shared::prim::Camera& camera,
                                cudaStream_t stream) {
   const std::array records = {
       CameraRecord{
@@ -292,7 +290,7 @@ Result<GpuCamera> UploadCamera(const contract::prim::Camera& camera,
       },
   };
   const std::array placement = {
-      contract::prim::Placement<base::math::Camera>{
+      shared::prim::Placement<base::math::Camera>{
           .to_world = camera.camera_to_world,
           .primvars = {},
       },
@@ -304,7 +302,7 @@ Result<GpuCamera> UploadCamera(const contract::prim::Camera& camera,
   held.camera_to_world.assign(camera.camera_to_world.begin(),
                               camera.camera_to_world.end());
   const base::bridge::cuda::BufferAccount cameras =
-      AccountOf(contract::metric::MemoryKind::kCameras);
+      AccountOf(shared::metric::MemoryKind::kCameras);
   return Replace(held.record, std::span<const CameraRecord>(records), cameras,
                  stream)
       .and_then([&] {
@@ -316,8 +314,8 @@ Result<GpuCamera> UploadCamera(const contract::prim::Camera& camera,
       });
 }
 
-contract::prim::Camera ViewOf(const GpuCamera& held) {
-  contract::prim::Camera camera = held.parameters;
+shared::prim::Camera ViewOf(const GpuCamera& held) {
+  shared::prim::Camera camera = held.parameters;
   camera.camera_to_world = held.camera_to_world;
   return camera;
 }

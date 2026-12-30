@@ -37,21 +37,21 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::network::service {
 namespace {
@@ -69,7 +69,7 @@ protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
 }
 
 // The batch of the passes from `first` up to, and not including, `end`.
-contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::PassIndex(first),
       .end = base::quantity::PassIndex(end),
@@ -101,12 +101,12 @@ class SteppedClock {
 // renders it at once, until the feed ends.
 class TakingStage final : public NodeStage {
  public:
-  explicit TakingStage(contract::pass::ProductPasses& passes)
+  explicit TakingStage(shared::pass::ProductPasses& passes)
       : passes_(&passes) {}
 
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::stage_identity::StageIdentity{};
+    return shared::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -126,15 +126,15 @@ class TakingStage final : public NodeStage {
       return std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no feed"));
     }
-    contract::pass::ImageTileCounter counter(
-        base::quantity::SampleCount(kPasses), *feed_);
+    shared::pass::ImageTileCounter counter(base::quantity::SampleCount(kPasses),
+                                           *feed_);
     // The image is one image tile.
-    const contract::product::Zone image{
+    const shared::product::Zone image{
         .first = base::quantity::ImageTileIndex(0),
         .end = base::quantity::ImageTileIndex(1),
     };
     NoIdle idle;
-    for (contract::pass::TakenZone zone = counter.TakeZone(image, {}, idle);
+    for (shared::pass::TakenZone zone = counter.TakeZone(image, {}, idle);
          !zone.IsEmpty(); zone = counter.TakeZone(image, {}, idle)) {
       counter.Rendered(zone, image.size());
     }
@@ -143,32 +143,32 @@ class TakingStage final : public NodeStage {
 
  private:
   // A device that hands nothing over before it waits.
-  class NoIdle final : public contract::pass::FeedIdle {
+  class NoIdle final : public shared::pass::FeedIdle {
    public:
     void BeforeWait() override {}
   };
 
-  contract::pass::ProductPasses* passes_;
+  shared::pass::ProductPasses* passes_;
   // The feed of the product synced last; null before the first sync.
-  contract::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  shared::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
 };
 
 // A TakingStage whose devices compile their programs before the first frame.
 // The compile waits for the test, and then says it took 8.125 s.
 class CompilingStage final : public NodeStage {
  public:
-  CompilingStage(contract::pass::ProductPasses& passes,
+  CompilingStage(shared::pass::ProductPasses& passes,
                  std::shared_future<void> compiled)
       : taking_(passes), compiled_(std::move(compiled)) {}
 
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
     return taking_.Identity();
   }
 
-  std::optional<contract::metric::PhaseTime> CompilePrograms() override {
+  std::optional<shared::metric::PhaseTime> CompilePrograms() override {
     compiled_.wait();
-    return contract::metric::PhaseTime(8.125);
+    return shared::metric::PhaseTime(8.125);
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -229,10 +229,10 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
     end = ServeRun(
         link,
         {.devices = {{.name = "cpu0",
-                      .kind = contract::metric::DeviceKind::kCpu,
+                      .kind = shared::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
         [&open](const protocol::RunMessage& /*run*/,
-                contract::pass::ProductPasses& passes)
+                shared::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           open.get_future().wait();
           return std::make_unique<TakingStage>(passes);
@@ -292,22 +292,22 @@ TEST(RenderNodeHeartbeatTest, SaysHowLongItsDevicesHaveCompiled) {
     static_cast<void>(ServeRun(
         link,
         {.devices = {{.name = "gpu0",
-                      .kind = contract::metric::DeviceKind::kGpu,
+                      .kind = shared::metric::DeviceKind::kGpu,
                       .memory_bytes = base::quantity::Bytes()}}},
         [&compiled](const protocol::RunMessage& /*run*/,
-                    contract::pass::ProductPasses& passes)
+                    shared::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<CompilingStage>(passes, compiled);
         },
         clock.AsClock()));
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  EXPECT_TRUE(protocol::Send(coordinator_node,
-                             protocol::RunMessage{
-                                 .scene = "scene.usda",
-                                 .settings = "/Render/final",
-                                 .kind = contract::metric::DeviceKind::kGpu,
-                                 .time_codes = {std::nullopt}})
+  EXPECT_TRUE(protocol::Send(
+                  coordinator_node,
+                  protocol::RunMessage{.scene = "scene.usda",
+                                       .settings = "/Render/final",
+                                       .kind = shared::metric::DeviceKind::kGpu,
+                                       .time_codes = {std::nullopt}})
                   .has_value());
 
   std::vector<std::chrono::nanoseconds> compiling;
@@ -358,10 +358,10 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
     end = ServeRun(
         link,
         {.devices = {{.name = "cpu0",
-                      .kind = contract::metric::DeviceKind::kCpu,
+                      .kind = shared::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
         [](const protocol::RunMessage& /*run*/,
-           contract::pass::ProductPasses& passes)
+           shared::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<TakingStage>(passes);
         },

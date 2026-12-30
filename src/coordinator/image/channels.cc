@@ -17,12 +17,12 @@
 #include <string_view>
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::image {
 
 std::span<const std::string_view> ChannelNames(
-    contract::product::RenderVarSource source,
+    shared::product::RenderVarSource source,
     base::quantity::ChannelCount channels) {
   static constexpr std::array<std::string_view, 4> kColor{"R", "G", "B", "A"};
   static constexpr std::array<std::string_view, 1> kDepth{"Z"};
@@ -30,17 +30,17 @@ std::span<const std::string_view> ChannelNames(
   // A source without a case of its own below takes the vector names.
   std::span<const std::string_view> names = kVector;
   switch (source) {
-    case contract::product::RenderVarSource::kColor:
-    case contract::product::RenderVarSource::kAlbedo:
-    case contract::product::RenderVarSource::kLpe:
+    case shared::product::RenderVarSource::kColor:
+    case shared::product::RenderVarSource::kAlbedo:
+    case shared::product::RenderVarSource::kLpe:
       names = kColor;
       break;
-    case contract::product::RenderVarSource::kDepth:
+    case shared::product::RenderVarSource::kDepth:
       names = kDepth;
       break;
-    case contract::product::RenderVarSource::kNormal:
-    case contract::product::RenderVarSource::kGuiding:
-    case contract::product::RenderVarSource::kPrimvar:
+    case shared::product::RenderVarSource::kNormal:
+    case shared::product::RenderVarSource::kGuiding:
+    case shared::product::RenderVarSource::kPrimvar:
       break;
   }
   // A var may have fewer channels than its set has names: a normal has 3, of

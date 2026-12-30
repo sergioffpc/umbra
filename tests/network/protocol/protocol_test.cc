@@ -54,21 +54,21 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::network::protocol {
 namespace {
@@ -104,7 +104,7 @@ static_assert(
 static_assert(std::is_same_v<decltype(NodeHeartbeat::finished),
                              std::vector<ImageTilePassTotal>>);
 static_assert(
-    std::is_same_v<decltype(contract::film::PassBatch::first), PassIndex>);
+    std::is_same_v<decltype(shared::film::PassBatch::first), PassIndex>);
 
 // The bytes of `values`, in order.
 std::vector<std::byte> BytesOf(std::initializer_list<std::uint8_t> values) {
@@ -121,12 +121,12 @@ ProductFrame At(std::uint32_t frame, std::uint32_t product) {
 }
 
 // The passes [first, end).
-contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
 
 // The zone of the image tiles [first, end).
-contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
+shared::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
   return {.first = base::quantity::ImageTileIndex(first),
           .end = base::quantity::ImageTileIndex(end)};
 }
@@ -150,7 +150,7 @@ std::vector<std::byte> Next(transport::Connection& connection,
 // A loss of a zone of no pass is malformed.
 TEST(ProtocolTest, LostPassesReadBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  contract::film::ZonePasses passes(ZoneOf(0, 3), PassCount(5));
+  shared::film::ZonePasses passes(ZoneOf(0, 3), PassCount(5));
   passes.Add(ZoneOf(5, 6), PassCount(1));
   const PassesLost sent{
       .product = At(3, 1),
@@ -175,7 +175,7 @@ TEST(ProtocolTest, LostPassesReadBackAsSent) {
 
 // A zone as LostPayloadOf writes it, and its count of passes.
 struct ZoneOnTheWire {
-  contract::product::Zone zone;
+  shared::product::Zone zone;
   std::uint64_t passes = 0;
 };
 
@@ -208,7 +208,7 @@ TEST(ProtocolTest, ZonesOutOfOrderOverlappingOrEmptyAreMalformed) {
       ReadPassesLost(LostPayloadOf({{.zone = ZoneOf(0, 2), .passes = 1},
                                     {.zone = ZoneOf(2, 4), .passes = 2}}));
   ASSERT_TRUE(apart.has_value()) << apart.error().message();
-  contract::film::ZonePasses expected(ZoneOf(0, 2), PassCount(1));
+  shared::film::ZonePasses expected(ZoneOf(0, 2), PassCount(1));
   expected.Add(ZoneOf(2, 4), PassCount(2));
   EXPECT_EQ(apart->passes, expected);
   EXPECT_FALSE(
@@ -242,11 +242,11 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   const RunMessage sent{
       .scene = "/shots/010/scene.usda",
       .settings = "/Render/final",
-      .kind = contract::metric::DeviceKind::kGpu,
-      .image_tile_order = contract::product::ImageTileOrder::kSpiral,
+      .kind = shared::metric::DeviceKind::kGpu,
+      .image_tile_order = shared::product::ImageTileOrder::kSpiral,
       .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
                      base::quantity::TimeCode(1001.5)},
-      .crop = contract::product::Crop{.size = {37, 21}, .offset = {-13, 7}},
+      .crop = shared::product::Crop{.size = {37, 21}, .offset = {-13, 7}},
   };
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
 
@@ -254,8 +254,8 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   ASSERT_TRUE(run.has_value()) << run.error().message();
   EXPECT_EQ(run->scene, sent.scene);
   EXPECT_EQ(run->settings, sent.settings);
-  EXPECT_EQ(run->kind, contract::metric::DeviceKind::kGpu);
-  EXPECT_EQ(run->image_tile_order, contract::product::ImageTileOrder::kSpiral);
+  EXPECT_EQ(run->kind, shared::metric::DeviceKind::kGpu);
+  EXPECT_EQ(run->image_tile_order, shared::product::ImageTileOrder::kSpiral);
   EXPECT_EQ(run->time_codes, sent.time_codes);
   EXPECT_EQ(run->crop, sent.crop);
 }
@@ -283,10 +283,10 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
       Send(*pair.render_node,
            NodeReady{
                .devices = {{.name = "gpu0",
-                            .kind = contract::metric::DeviceKind::kGpu,
+                            .kind = shared::metric::DeviceKind::kGpu,
                             .memory_bytes = base::quantity::Bytes(64)},
                            {.name = "gpu1",
-                            .kind = contract::metric::DeviceKind::kGpu,
+                            .kind = shared::metric::DeviceKind::kGpu,
                             .memory_bytes = base::quantity::Bytes(24)}},
                .identity =
                    {.layers = {{.identifier = "/shots/a.usda", .sha1 = "aaaa"},
@@ -303,7 +303,7 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   ASSERT_TRUE(join.has_value()) << join.error().message();
   ASSERT_EQ(join->devices.size(), 2U);
   EXPECT_EQ(join->devices.at(1).name, "gpu1");
-  EXPECT_EQ(join->devices.at(1).kind, contract::metric::DeviceKind::kGpu);
+  EXPECT_EQ(join->devices.at(1).kind, shared::metric::DeviceKind::kGpu);
   EXPECT_EQ(join->devices.at(1).memory_bytes, base::quantity::Bytes(24));
   ASSERT_EQ(join->identity.layers.size(), 2U);
   EXPECT_EQ(join->identity.layers.at(1).identifier, "anon:0x1");
@@ -364,34 +364,34 @@ TEST(ProtocolTest, ARoundToLearnReadsBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const LearnRound sent{
       .frame = FrameIndex(5),
-      .round = contract::pass::RoundIndex(1),
+      .round = shared::pass::RoundIndex(1),
       .products = {ProductIndex(0), ProductIndex(2)},
-      .images = contract::pass::ImageUse::kDisplay,
+      .images = shared::pass::ImageUse::kDisplay,
   };
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
   ASSERT_TRUE(Send(*pair.coordinator_node,
                    LearnRound{.frame = FrameIndex(5),
-                              .round = contract::pass::RoundIndex(0),
+                              .round = shared::pass::RoundIndex(0),
                               .products = {}})
                   .has_value());
   ASSERT_TRUE(Send(*pair.coordinator_node,
                    LearnRound{.frame = FrameIndex(5),
-                              .round = contract::pass::RoundIndex(0),
+                              .round = shared::pass::RoundIndex(0),
                               .products = {ProductIndex(1), ProductIndex(1)}})
                   .has_value());
   ASSERT_TRUE(Send(*pair.coordinator_node,
                    LearnRound{.frame = FrameIndex(5),
-                              .round = contract::pass::RoundIndex(
-                                  contract::pass::kLearningRounds.Value()),
+                              .round = shared::pass::RoundIndex(
+                                  shared::pass::kLearningRounds.Value()),
                               .products = {ProductIndex(0)}})
                   .has_value());
 
   const auto round = ReadLearn(Next(*pair.render_node, MessageKind::kLearn));
   ASSERT_TRUE(round.has_value()) << round.error().message();
   EXPECT_EQ(round->frame, FrameIndex(5));
-  EXPECT_EQ(round->round, contract::pass::RoundIndex(1));
+  EXPECT_EQ(round->round, shared::pass::RoundIndex(1));
   EXPECT_EQ(round->products, sent.products);
-  EXPECT_EQ(round->images, contract::pass::ImageUse::kDisplay);
+  EXPECT_EQ(round->images, shared::pass::ImageUse::kDisplay);
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
   EXPECT_FALSE(ReadLearn(Next(*pair.render_node, MessageKind::kLearn)));
@@ -470,39 +470,39 @@ TEST(ProtocolTest, AFieldsAssemblyRefusesWhatDoesNotMakeAField) {
 // malformed: here, one of negative light.
 TEST(ProtocolTest, LightSamplesReadBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  const contract::pass::LightSample near{
+  const shared::pass::LightSample near{
       .position = base::math::Pointf<base::math::World>(1.0F, 2.0F, 3.0F),
       .direction = base::math::Vectorf<base::math::World>(0.0F, 0.0F, 1.0F),
       .light = 0.75F,
       .density = 0.5F,
       .distance = base::quantity::Meters<float>(2.5F),
   };
-  contract::pass::LightSample far = near;
+  shared::pass::LightSample far = near;
   far.distance =
       base::quantity::Meters<float>(std::numeric_limits<float>::infinity());
   const SampleChunk sent{
       .frame = FrameIndex(1),
-      .round = contract::pass::RoundIndex(1),
+      .round = shared::pass::RoundIndex(1),
       .traced = PassCount(12),
       .part = ChunkPart::kLast,
       .samples = {near, far},
   };
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
-  contract::pass::LightSample negative = near;
+  shared::pass::LightSample negative = near;
   negative.light = -1.0F;
-  ASSERT_TRUE(Send(*pair.render_node,
-                   SampleChunk{.frame = FrameIndex(1),
-                               .round = contract::pass::RoundIndex(0),
-                               .traced = PassCount(1),
-                               .part = ChunkPart::kMore,
-                               .samples = {negative}})
-                  .has_value());
+  ASSERT_TRUE(
+      Send(*pair.render_node, SampleChunk{.frame = FrameIndex(1),
+                                          .round = shared::pass::RoundIndex(0),
+                                          .traced = PassCount(1),
+                                          .part = ChunkPart::kMore,
+                                          .samples = {negative}})
+          .has_value());
 
   const auto chunk =
       ReadSamples(Next(*pair.coordinator_node, MessageKind::kSamples));
   ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
   EXPECT_EQ(chunk->frame, FrameIndex(1));
-  EXPECT_EQ(chunk->round, contract::pass::RoundIndex(1));
+  EXPECT_EQ(chunk->round, shared::pass::RoundIndex(1));
   EXPECT_EQ(chunk->traced, PassCount(12));
   EXPECT_EQ(chunk->part, ChunkPart::kLast);
   EXPECT_EQ(chunk->samples, sent.samples);
@@ -517,7 +517,7 @@ TEST(ProtocolTest, LightSamplesReadBackAsSent) {
 TEST(ProtocolTest, ASmallImageCrossesInSmallChunksAndIsPutBackTogether) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   SmallImageMessage sent{.frame = FrameIndex(3),
-                         .round = contract::pass::RoundIndex(1),
+                         .round = shared::pass::RoundIndex(1),
                          .product = ProductIndex(2),
                          .pixels = {}};
   sent.pixels.resize(std::size_t{1} << 18U);
@@ -546,7 +546,7 @@ TEST(ProtocolTest, ASmallImageCrossesInSmallChunksAndIsPutBackTogether) {
   }
   ASSERT_TRUE(image.has_value());
   EXPECT_EQ(image->frame, FrameIndex(3));
-  EXPECT_EQ(image->round, contract::pass::RoundIndex(1));
+  EXPECT_EQ(image->round, shared::pass::RoundIndex(1));
   EXPECT_EQ(image->product, ProductIndex(2));
   EXPECT_EQ(image->pixels, sent.pixels);
   EXPECT_FALSE(
@@ -558,7 +558,7 @@ TEST(ProtocolTest, ASmallImageCrossesInSmallChunksAndIsPutBackTogether) {
 TEST(ProtocolTest, ASmallImagesAssemblyRefusesAChunkOfAnotherImage) {
   SmallImageAssembly assembly;
   const auto first = assembly.Add({.frame = FrameIndex(1),
-                                   .round = contract::pass::RoundIndex(0),
+                                   .round = shared::pass::RoundIndex(0),
                                    .product = ProductIndex(0),
                                    .part = ChunkPart::kMore,
                                    .pixels = {1.0F}});
@@ -566,7 +566,7 @@ TEST(ProtocolTest, ASmallImagesAssemblyRefusesAChunkOfAnotherImage) {
   EXPECT_FALSE(first->has_value());
   EXPECT_FALSE(assembly
                    .Add({.frame = FrameIndex(1),
-                         .round = contract::pass::RoundIndex(0),
+                         .round = shared::pass::RoundIndex(0),
                          .product = ProductIndex(1),
                          .part = ChunkPart::kLast,
                          .pixels = {2.0F}})
@@ -663,11 +663,11 @@ TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
 TEST(ProtocolTest, ACommitCarriesWhatASatOutDeviceHeldAndTheFramesChanges) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   constexpr base::quantity::Bytes kMiB(std::uint64_t{1} << 20U);
-  using enum contract::metric::MemoryKind;
-  contract::metric::HeldByKind held;
+  using enum shared::metric::MemoryKind;
+  shared::metric::HeldByKind held;
   held.at(kTextures) = kMiB * 3U;
   held.at(kPoints) = kMiB;
-  contract::metric::HeldByKind changes;
+  shared::metric::HeldByKind changes;
   changes.at(kPoints) = kMiB * 2U;
   changes.at(kCameras) = base::quantity::Bytes(512);
   const CommittedFrame sent{
@@ -854,10 +854,10 @@ TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
 RenderNodeFigures SomeFigures() {
   RenderNodeFigures figures;
   figures.frame = FrameIndex(3);
-  contract::metric::LoadStatistics load;
+  shared::metric::LoadStatistics load;
   load.time = std::chrono::duration<double>(1.5);
-  load.layers = contract::metric::LayerCount(4);
-  load.prims = contract::metric::PrimCount(1204);
+  load.layers = shared::metric::LayerCount(4);
+  load.prims = shared::metric::PrimCount(1204);
   load.io.blocked = std::chrono::duration<double>(0.25);
   load.io.read_bytes = base::quantity::Bytes(4096);
   load.io.network_read_bytes = base::quantity::Bytes(1'288'490'188);
@@ -867,14 +867,14 @@ RenderNodeFigures SomeFigures() {
   figures.load = load;
   figures.compile = std::chrono::duration<double>(8.125);
   figures.sync.time = std::chrono::duration<double>(2.25);
-  figures.sync.prims = contract::metric::PrimCount(1180);
+  figures.sync.prims = shared::metric::PrimCount(1180);
   figures.sync.host_copies.cameras = base::quantity::Bytes(77);
-  figures.sync.prim_types.at(2).prims = contract::metric::PrimCount(9);
-  figures.sync.dicing.triangles = contract::metric::TriangleCount(18'400'000);
+  figures.sync.prim_types.at(2).prims = shared::metric::PrimCount(9);
+  figures.sync.dicing.triangles = shared::metric::TriangleCount(18'400'000);
   figures.commit = std::chrono::duration<double>(0.5);
   DeviceFigures cpu{
       .name = "cpu0",
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = PassCount(12),
                     .batches = base::quantity::BatchCount(5),
@@ -882,10 +882,10 @@ RenderNodeFigures SomeFigures() {
                     .time = std::chrono::duration<double>(3.0),
                     .waiting = std::chrono::duration<double>(0.125),
                     .dropped_samples = base::quantity::SampleTotal(37),
-                    .rays = {.camera = contract::pass::RayCount(1'000),
-                             .bounce = contract::pass::RayCount(2'500),
+                    .rays = {.camera = shared::pass::RayCount(1'000),
+                             .bounce = shared::pass::RayCount(2'500),
                              .shadow =
-                                 contract::pass::RayCount(4'000'000'000'000)}},
+                                 shared::pass::RayCount(4'000'000'000'000)}},
                    {.passes = PassCount(4),
                     .batches = base::quantity::BatchCount(1),
                     .batch_time = std::chrono::duration<double>(1.0),
@@ -895,14 +895,14 @@ RenderNodeFigures SomeFigures() {
                     .rays = {}}},
       .waiting = std::chrono::duration<double>(0.375)};
   cpu.commit.held_bytes = base::quantity::Bytes(1'288'490'188);
-  cpu.commit.held_by_kind.at(contract::metric::MemoryKind::kPoints) =
+  cpu.commit.held_by_kind.at(shared::metric::MemoryKind::kPoints) =
       base::quantity::Bytes(1'000'000'000);
-  cpu.commit.held_by_kind.at(contract::metric::MemoryKind::kPaths) =
+  cpu.commit.held_by_kind.at(shared::metric::MemoryKind::kPaths) =
       base::quantity::Bytes(288'490'188);
   cpu.commit.tlas_time = std::chrono::duration<double>(0.004);
   figures.devices = {cpu,
                      DeviceFigures{.name = "gpu0",
-                                   .fit = contract::metric::CommitFit::kSatOut,
+                                   .fit = shared::metric::CommitFit::kSatOut,
                                    .commit = {},
                                    .products = {},
                                    .waiting = {}}};
@@ -951,7 +951,7 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   ASSERT_EQ(read.devices.size(), 2U);
   const DeviceFigures& cpu = read.devices.at(0);
   EXPECT_EQ(cpu.name, "cpu0");
-  EXPECT_EQ(cpu.fit, contract::metric::CommitFit::kFits);
+  EXPECT_EQ(cpu.fit, shared::metric::CommitFit::kFits);
   EXPECT_EQ(cpu.commit.held_bytes, base::quantity::Bytes(1'288'490'188));
   EXPECT_EQ(cpu.commit.held_by_kind.bytes,
             sent.devices.at(0).commit.held_by_kind.bytes);
@@ -965,11 +965,11 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
             sent.devices.at(0).products.at(0).waiting);
   EXPECT_EQ(cpu.products.at(0).dropped_samples.Value(), 37U);
   EXPECT_EQ(cpu.products.at(0).rays, sent.devices.at(0).products.at(0).rays);
-  EXPECT_EQ(cpu.products.at(1).rays, contract::pass::RayCounts{});
+  EXPECT_EQ(cpu.products.at(1).rays, shared::pass::RayCounts{});
   EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
   EXPECT_EQ(cpu.waiting, sent.devices.at(0).waiting);
   EXPECT_EQ(read.devices.at(1).name, "gpu0");
-  EXPECT_EQ(read.devices.at(1).fit, contract::metric::CommitFit::kSatOut);
+  EXPECT_EQ(read.devices.at(1).fit, shared::metric::CommitFit::kSatOut);
   EXPECT_EQ(read.film_wait, sent.film_wait);
   EXPECT_EQ(read.send_buffer_ceiling, base::quantity::Bytes(212'992));
   EXPECT_EQ(read.time, sent.time);
@@ -1019,7 +1019,7 @@ TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
 }
 
 // A time of a whole count of nanoseconds, as the figures hold a time.
-contract::metric::PhaseTime Nanoseconds(std::int64_t count) {
+shared::metric::PhaseTime Nanoseconds(std::int64_t count) {
   return std::chrono::nanoseconds(count);
 }
 
@@ -1033,7 +1033,7 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
     return Nanoseconds(count);
   };
   RenderNodeFigures figures;
-  contract::metric::LoadStatistics load;
+  shared::metric::LoadStatistics load;
   load.time = next();
   load.io.blocked = next();
   load.io.sampled_disk_blocked = next();
@@ -1041,7 +1041,7 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
   figures.load = load;
   figures.compile = next();
   figures.sync.time = next();
-  for (contract::metric::PrimSyncStatistics& type : figures.sync.prim_types) {
+  for (shared::metric::PrimSyncStatistics& type : figures.sync.prim_types) {
     type.work = next();
   }
   figures.sync.dicing.work = next();
@@ -1050,7 +1050,7 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
   figures.commit = next();
   DeviceFigures device{
       .name = "cpu0",
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = PassCount(1),
                     .batches = base::quantity::BatchCount(1),
@@ -1074,9 +1074,9 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
 }
 
 // The durations of `figures`, in the order FiguresOfDurations sets them.
-std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
+std::vector<std::optional<shared::metric::PhaseTime>> DurationsOf(
     const RenderNodeFigures& figures) {
-  std::vector<std::optional<contract::metric::PhaseTime>> durations;
+  std::vector<std::optional<shared::metric::PhaseTime>> durations;
   if (figures.load.has_value()) {
     durations.emplace_back(figures.load->time);
     durations.push_back(figures.load->io.blocked);
@@ -1085,7 +1085,7 @@ std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
   }
   durations.push_back(figures.compile);
   durations.emplace_back(figures.sync.time);
-  for (const contract::metric::PrimSyncStatistics& type :
+  for (const shared::metric::PrimSyncStatistics& type :
        figures.sync.prim_types) {
     durations.emplace_back(type.work);
   }
@@ -1127,7 +1127,7 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
 
   const auto durations = DurationsOf(*figures);
   // The figures hold 23 durations beside one per prim type.
-  ASSERT_EQ(durations.size(), 23U + contract::metric::kPrimTypes);
+  ASSERT_EQ(durations.size(), 23U + shared::metric::kPrimTypes);
   for (std::size_t index = 0; index < durations.size(); ++index) {
     ASSERT_TRUE(durations.at(index).has_value()) << index;
     EXPECT_EQ(
@@ -1197,9 +1197,9 @@ TEST(ProtocolTest, FiguresWhoseDurationWouldNotCrossAgainAreRefused) {
 // second, and 0.4 ns under it too.
 TEST(ProtocolTest, ADurationRoundsToTheNearestNanosecond) {
   RenderNodeFigures sent;
-  sent.time = contract::metric::PhaseTime(1.0000000004);
-  sent.film_wait = contract::metric::PhaseTime(0.9999999996);
-  sent.system.cpu_usage = contract::metric::PhaseTime(1.0000000004);
+  sent.time = shared::metric::PhaseTime(1.0000000004);
+  sent.film_wait = shared::metric::PhaseTime(0.9999999996);
+  sent.system.cpu_usage = shared::metric::PhaseTime(1.0000000004);
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   ASSERT_TRUE(Send(*pair.render_node, sent).has_value());
   const auto figures =
@@ -1235,9 +1235,9 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   // color pixel. The first chunk must not carry that part.
   constexpr std::size_t kPixels = (kFilmChunkBytes / 16) + 3;
   // Nine image tiles in a row: eight of 2048 pixels, and one of 3.
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {static_cast<std::int32_t>(kPixels), 1}},
-      {2048, 1}, contract::product::ImageTileOrder::kScanline);
+      {2048, 1}, shared::product::ImageTileOrder::kScanline);
   ASSERT_EQ(tiles.size(), base::quantity::ImageTileCount(9));
   std::vector<float> counts(kPixels);
   std::vector<float> color(kPixels * 4);
@@ -1251,15 +1251,15 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   for (std::size_t index = 0; index < depth.size(); ++index) {
     depth.at(index) = -static_cast<float>(index + 1);
   }
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kColor,
        .pixels = color,
        .channels = base::quantity::ChannelCount(4)},
-      {.source = contract::product::VarSource::kDepth,
+      {.source = shared::product::VarSource::kDepth,
        .pixels = depth,
        .channels = base::quantity::ChannelCount(1)},
   };
-  contract::film::ZonePasses passes(ZoneOf(0, 4), PassCount(3));
+  shared::film::ZonePasses passes(ZoneOf(0, 4), PassCount(3));
   passes.Add(ZoneOf(4, 9), PassCount(1));
   const ProductFrame product = At(3, 1);
   ASSERT_TRUE(SendFilm(*pair.render_node, product, passes, tiles,
@@ -1271,7 +1271,7 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->product, product);
   EXPECT_EQ(head->passes, passes);
-  EXPECT_EQ(head->floats, contract::film::FilmFloatCount(
+  EXPECT_EQ(head->floats, shared::film::FilmFloatCount(
                               counts.size() + color.size() + depth.size()));
   std::vector<float> arrived;
   while (arrived.size() < head->floats.Value()) {
@@ -1314,9 +1314,9 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
 // zone and image tile by image tile, then their colors in the same order.
 TEST(ProtocolTest, AFilmCarriesOnlyThePixelsOfItsZones) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {6, 4}}, {2, 2},
-      contract::product::ImageTileOrder::kScanline);
+      shared::product::ImageTileOrder::kScanline);
   // A pixel's count is its index, and its color is 100 + its index, then
   // the negative of that.
   std::vector<float> counts(24);
@@ -1326,11 +1326,11 @@ TEST(ProtocolTest, AFilmCarriesOnlyThePixelsOfItsZones) {
     color.at(pixel * 2) = 100.0F + static_cast<float>(pixel);
     color.at((pixel * 2) + 1) = -100.0F - static_cast<float>(pixel);
   }
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kColor,
        .pixels = color,
        .channels = base::quantity::ChannelCount(2)}};
-  contract::film::ZonePasses passes(ZoneOf(1, 2), PassCount(2));
+  shared::film::ZonePasses passes(ZoneOf(1, 2), PassCount(2));
   passes.Add(ZoneOf(4, 6), PassCount(5));
   ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), passes, tiles,
                        {.counts = counts, .vars = planes})
@@ -1340,7 +1340,7 @@ TEST(ProtocolTest, AFilmCarriesOnlyThePixelsOfItsZones) {
       ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->passes, passes);
-  EXPECT_EQ(head->floats, contract::film::FilmFloatCount(12 * 3));
+  EXPECT_EQ(head->floats, shared::film::FilmFloatCount(12 * 3));
   const std::vector<std::byte> payload =
       Next(*pair.coordinator_node, MessageKind::kFilmChunk);
   const auto chunk = ReadFilmChunk(payload);
@@ -1372,9 +1372,9 @@ TEST(ProtocolTest, AFilmOfSomeZonesFoldsIntoThePixelsOfItsZones) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   constexpr std::size_t kPixels = 24;
   constexpr base::identity::RenderNodeId kSender{1};
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {6, 4}}, {2, 2},
-      contract::product::ImageTileOrder::kScanline);
+      shared::product::ImageTileOrder::kScanline);
   // A pixel's count is 1 to 3, and its color is 100 + its index, then the
   // negative of that.
   std::vector<float> counts(kPixels);
@@ -1384,31 +1384,31 @@ TEST(ProtocolTest, AFilmOfSomeZonesFoldsIntoThePixelsOfItsZones) {
     color.at(pixel * 2) = 100.0F + static_cast<float>(pixel);
     color.at((pixel * 2) + 1) = -100.0F - static_cast<float>(pixel);
   }
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kColor,
        .pixels = color,
        .channels = base::quantity::ChannelCount(2)}};
-  contract::film::ZonePasses passes(ZoneOf(1, 2), PassCount(3));
+  shared::film::ZonePasses passes(ZoneOf(1, 2), PassCount(3));
   passes.Add(ZoneOf(4, 6), PassCount(3));
   ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), passes, tiles,
                        {.counts = counts, .vars = planes})
                   .has_value());
 
   // The product film of that image: the count plane, then the color.
-  contract::film::FilmLayout layout;
+  shared::film::FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = contract::film::FilmFloatIndex(kPixels),
+      .offset = shared::film::FilmFloatIndex(kPixels),
       .channels = base::quantity::ChannelCount(2),
-      .source = contract::product::VarSource::kColor,
+      .source = shared::product::VarSource::kColor,
   };
-  layout.count = contract::film::PlaneCount(1);
+  layout.count = shared::film::PlaneCount(1);
   layout.pixels = base::quantity::PixelCount(kPixels);
-  layout.floats = contract::film::FilmFloatCount(kPixels * 3);
-  auto product_film = contract::film::ProductFilm::Reserve(layout.floats);
+  layout.floats = shared::film::FilmFloatCount(kPixels * 3);
+  auto product_film = shared::film::ProductFilm::Reserve(layout.floats);
   ASSERT_TRUE(product_film.has_value()) << product_film.error().message();
   ASSERT_TRUE(product_film->Start(layout, tiles).has_value());
   ASSERT_EQ(product_film->Ready(kSender),
-            contract::film::ProductFilm::Answer::kSend);
+            shared::film::ProductFilm::Answer::kSend);
 
   const auto head =
       ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
@@ -1444,17 +1444,17 @@ TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
   // One var of two pixels, each of more floats than a chunk holds. Each
   // pixel is an image tile.
   constexpr std::uint32_t kChannels = (kFilmChunkBytes / sizeof(float)) + 1;
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {2, 1}}, {1, 1},
-      contract::product::ImageTileOrder::kScanline);
+      shared::product::ImageTileOrder::kScanline);
   std::vector<float> counts(2, 1.0F);
   std::vector<float> wide(2 * std::size_t{kChannels}, 0.5F);
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kColor,
        .pixels = wide,
        .channels = base::quantity::ChannelCount(kChannels)}};
   ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0),
-                       contract::film::ZonePasses(ZoneOf(0, 2), PassCount(1)),
+                       shared::film::ZonePasses(ZoneOf(0, 2), PassCount(1)),
                        tiles, {.counts = counts, .vars = planes})
                   .has_value());
   ASSERT_TRUE(

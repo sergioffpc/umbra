@@ -48,10 +48,10 @@ GROUPS = (
     ("render", "backend"),
     ("render", "frontend"),
     ("base",),
-    ("contract",),
     ("coordinator",),
     ("device",),
     ("network",),
+    ("shared",),
 )
 # Comments, string and character literals, and preprocessor lines. The
 # validator blanks them out before it reads the namespaces and braces.

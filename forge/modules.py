@@ -29,12 +29,12 @@ uses. The modules and their arrows form a graph. Two rules hold it:
            │               │          │
            └───────┬───────┘          │
                    ▼                  │
-               contract               │
+                shared                │
                    │                  │
                    └─────▶ base ◀─────┘
 
 A group reaches every group along its arrows. So device reaches
-render/backend, contract and base. It reaches neither coordinator nor
+render/backend, shared and base. It reaches neither coordinator nor
 network. GROUPS and BELOW hold the groups and their order, and
 docs/architecture.md (Level 1) explains them.
 
@@ -171,7 +171,7 @@ BRIDGES = ("umbra_base_bridge_*",)
 # src/render/backend/sampler builds umbra_render_backend_sampler.
 GROUPS: dict[str, str] = {
     "base": "umbra_base_*",
-    "contract": "umbra_contract_*",
+    "shared": "umbra_shared_*",
     "network": "umbra_network_*",
     "coordinator": "umbra_coordinator_*",
     "render/backend": "umbra_render_backend_*",
@@ -186,14 +186,14 @@ GROUPS: dict[str, str] = {
 # reaches the other.
 BELOW: dict[str, tuple[str, ...]] = {
     "base": (),
-    "contract": ("base",),
-    "network": ("contract", "base"),
-    "coordinator": ("network", "contract", "base"),
-    "render/backend": ("contract", "base"),
-    "device": ("render/backend", "contract", "base"),
-    "render/frontend": ("device", "render/backend", "contract", "base"),
+    "shared": ("base",),
+    "network": ("shared", "base"),
+    "coordinator": ("network", "shared", "base"),
+    "render/backend": ("shared", "base"),
+    "device": ("render/backend", "shared", "base"),
+    "render/frontend": ("device", "render/backend", "shared", "base"),
     "movie": ("base",),
-    "denoise": ("coordinator", "contract", "base"),
+    "denoise": ("coordinator", "shared", "base"),
 }
 
 # What a module of base other than a bridge must not reach: OpenUSD and
@@ -214,7 +214,7 @@ APART: dict[str, tuple[str, ...]] = {
     # OpenUSD is under the render frontend, the bridge to it, and the run of
     # a coordinator node, which reads the stage's render settings. BASE_APART
     # holds what the other modules of base stay apart from.
-    "umbra_contract_*": OPENUSD,
+    "umbra_shared_*": OPENUSD,
     "umbra_network_*": OPENUSD,
     "umbra_coordinator_checkpoint": OPENUSD,
     "umbra_coordinator_directory": OPENUSD,
@@ -226,14 +226,14 @@ APART: dict[str, tuple[str, ...]] = {
     # The render backend stands on no bridge. Both clang and nvcc compile
     # its code.
     "umbra_render_backend_*": OPENUSD + BRIDGES,
-    # What a device's code reads of the contract stands on no bridge, and
+    # What a device's code reads of shared stands on no bridge, and
     # neither do a device's check and its memory. The stage identity's values
     # stand on none either: the network carries them without computing them.
-    "umbra_contract_film": BRIDGES,
-    "umbra_contract_pass": BRIDGES,
-    "umbra_contract_prim": BRIDGES,
-    "umbra_contract_product": BRIDGES,
-    "umbra_contract_stage_identity": BRIDGES,
+    "umbra_shared_film": BRIDGES,
+    "umbra_shared_pass": BRIDGES,
+    "umbra_shared_prim": BRIDGES,
+    "umbra_shared_product": BRIDGES,
+    "umbra_shared_stage_identity": BRIDGES,
     "umbra_device_memory": BRIDGES,
     "umbra_device_validation": BRIDGES,
 }

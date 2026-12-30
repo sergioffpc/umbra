@@ -6,7 +6,7 @@
 //
 // A scene may hold many cameras, and a render looks through one or a few. The
 // render settings name a camera, and so does each render product, which is one
-// image file (include/umbra/contract/product/render_vars.h). The devices get
+// image file (include/umbra/shared/product/render_vars.h). The devices get
 // those cameras, and no other camera of the scene.
 //
 // Placing a camera. A camera may move while its shutter is open, which blurs
@@ -44,11 +44,11 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/commit/views.h"
 #include "umbra/render/frontend/delegate/hydra.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -82,7 +82,7 @@ class Cameras {
 
   // The id of the camera at `path`. `owner` names who sees through it, for
   // the error. Fails when there is no camera, or it is not a Camera.
-  std::expected<contract::prim::CameraId, base::core::Error> Index(
+  std::expected<shared::prim::CameraId, base::core::Error> Index(
       const pxr::SdfPath& path, std::string_view owner);
 
   // Removes the held cameras that are no longer seen through. The commit
@@ -116,7 +116,7 @@ class Cameras {
   ShutterChange shutter_;
   // The cameras this commit sees through, with their ids. A camera that
   // several products share is placed and committed once.
-  std::map<pxr::SdfPath, contract::prim::CameraId> seen_;
+  std::map<pxr::SdfPath, shared::prim::CameraId> seen_;
   // The warning of each camera indexed whose exposure scale is ignored.
   std::vector<std::string> exposure_faults_;
 };

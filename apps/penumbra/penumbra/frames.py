@@ -26,7 +26,7 @@ number back: 1, 2.5, -5. It is never written with an exponent, as in 1e20.
 A stats file holds the figures of one frame, and is named after it:
 ``stats.0001.json`` for frame 1. The whole part of the number has at least 4
 characters. So the files of frames 0 to 9999, sorted by name, are also in the
-order of the frames (include/umbra/contract/product/outputs.h). umbra writes
+order of the frames (include/umbra/shared/product/outputs.h). umbra writes
 the file once every image of the frame is written. So the file says that its
 frame is complete (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
 """

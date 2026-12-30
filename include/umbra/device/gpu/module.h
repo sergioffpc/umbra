@@ -27,7 +27,7 @@
 // drives both alike (include/umbra/device/pipeline/device.h). It copies
 // the scene into the GPU's memory at a commit. It then renders sample passes,
 // which it takes from the counter that all devices share
-// (include/umbra/contract/pass/image_tile_counter.h). How a GPU traces rays and
+// (include/umbra/shared/pass/image_tile_counter.h). How a GPU traces rays and
 // renders is in src/device/gpu/backend/pipeline.h and
 // src/device/gpu/backend/paths.h.
 //
@@ -125,7 +125,7 @@ class UMBRA_OWNER Module {
   // (src/device/gpu/zone_steps.h). A step runs over the pixels of its zone, in
   // waves of paths (src/device/gpu/backend/paths.h). The device copies its
   // film into host memory once the counter is exhausted. It also copies after
-  // a step when a copy request asks (contract::product::CopyRequest). Fails
+  // a step when a copy request asks (shared::product::CopyRequest). Fails
   // with kUnavailable, and the cause, when the GPU cannot be used.
   [[nodiscard]] std::expected<std::unique_ptr<pipeline::Device>,
                               base::core::Error>

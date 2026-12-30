@@ -9,7 +9,7 @@
 // mesh, light, material, camera and texture. When the scene changes, the render
 // delegate does not send the whole scene again. It sends a change set, which
 // lists only the prims added, updated and removed
-// (include/umbra/contract/prim/change_set.h). A change set names a prim by an
+// (include/umbra/shared/prim/change_set.h). A change set names a prim by an
 // id, a small number that a new prim may take once the old one is gone.
 //
 // So each change set is right only if it fits the ones before it. For example,
@@ -53,7 +53,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/contract/prim/change_set.h"
+#include "umbra/shared/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -90,10 +90,10 @@ struct ChangeSetTag {
 //    triangle of a mesh of 4 points names only the points 0 to 3. The arrays of
 //    an updated prototype must also agree with the arrays that it keeps.
 // 4. Updates. An updated prototype gives only the members that its change flags
-//    name (include/umbra/contract/prim/change_set.h).
+//    name (include/umbra/shared/prim/change_set.h).
 // 5. Alignment. Every array of numbers starts at an address that is a multiple
 //    of kBufferAlignment, where the ray-tracing libraries can read it in place
-//    (include/umbra/contract/prim/render_data.h).
+//    (include/umbra/shared/prim/render_data.h).
 //
 // The check logs at debug level, as the device component. For each change set,
 // it logs the prims updated and removed, and then what it holds, with
@@ -113,7 +113,7 @@ class ChangeSetCheck final {
   // Check fails with kInternal, and the message names the first rule broken and
   // the prim that breaks it. The check then holds what it held before.
   [[nodiscard]] std::expected<void, base::core::Error> Check(
-      const contract::prim::ChangeSet& changes);
+      const shared::prim::ChangeSet& changes);
 
   // A digest of all the prims that the check holds, whatever their ids. Two
   // checks that hold the same prims, with the same values, give the same

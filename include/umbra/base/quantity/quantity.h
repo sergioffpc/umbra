@@ -264,7 +264,7 @@ using Nits = Quantity<Nit, Rep>;
 // one way. It counts the light within one unit of solid angle around a
 // direction (include/umbra/render/backend/density/density.h). An IES profile, a
 // file that describes a real lamp, measures the lamp in candelas
-// (include/umbra/contract/prim/light.h).
+// (include/umbra/shared/prim/light.h).
 struct Candela {
   static constexpr UnitScaling kScaling = UnitScaling::kSi;
   static constexpr std::string_view kSymbol = "cd";

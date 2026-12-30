@@ -37,10 +37,10 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -70,11 +70,10 @@ constexpr float kStride = 0.01F;
 // Returns the change set that adds `scene` without its light. A light's shape
 // has a structure of its own, and these cases time the prototype's alone. The
 // change set is valid while the scene lives.
-contract::prim::ChangeSet WithoutLight(const fixtures::Scene& scene) {
-  contract::prim::ChangeSet changes;
-  changes.ids.prototypes =
-      contract::prim::IdCount<contract::prim::PrototypeId>(1);
-  changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+shared::prim::ChangeSet WithoutLight(const fixtures::Scene& scene) {
+  shared::prim::ChangeSet changes;
+  changes.ids.prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(1);
+  changes.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
   changes.prototypes.added = scene.changes().prototypes.added;
   changes.cameras.added = scene.changes().cameras.added;
   return changes;
@@ -89,17 +88,17 @@ class MovedPoints {
   MovedPoints(const fixtures::Scene& scene, float offset)
       : points_(scene.points().begin(), scene.points().end()),
         samples_{points_} {
-    for (contract::prim::Float3& point : points_) {
+    for (shared::prim::Float3& point : points_) {
       point.value = point.value +
                     base::math::Vectorf<base::math::Object>(offset, 0.0F, 0.0F);
     }
-    const contract::prim::Prototype& added =
+    const shared::prim::Prototype& added =
         scene.changes().prototypes.added.front();
-    contract::prim::UpdatedPrototype& update = updates_.at(0);
+    shared::prim::UpdatedPrototype& update = updates_.at(0);
     update.prototype.id = added.id;
     update.prototype.path = added.path;
     update.prototype.points = samples_;
-    update.changes = contract::prim::ChangeFlags::kPoints;
+    update.changes = shared::prim::ChangeFlags::kPoints;
     changes_.ids = WithoutLight(scene).ids;
     changes_.prototypes.updated = updates_;
   }
@@ -110,19 +109,19 @@ class MovedPoints {
   ~MovedPoints() = default;
 
   // The change set to commit, valid while this object lives.
-  [[nodiscard]] const contract::prim::ChangeSet& changes() const {
+  [[nodiscard]] const shared::prim::ChangeSet& changes() const {
     return changes_;
   }
 
  private:
   // The moved points, one motion sample.
-  std::vector<contract::prim::Float3> points_;
+  std::vector<shared::prim::Float3> points_;
   // A view of points_.
-  std::array<std::span<const contract::prim::Float3>, 1> samples_;
+  std::array<std::span<const shared::prim::Float3>, 1> samples_;
   // The one update, of prototype 0.
-  std::array<contract::prim::UpdatedPrototype, 1> updates_;
+  std::array<shared::prim::UpdatedPrototype, 1> updates_;
   // Views of the members above.
-  contract::prim::ChangeSet changes_;
+  shared::prim::ChangeSet changes_;
 };
 
 // The scene of the copy case: `count` prototypes and the scene's camera. Each
@@ -133,19 +132,19 @@ class MovedPoints {
 class ManyPrototypes {
  public:
   ManyPrototypes(const fixtures::Scene& scene, std::uint32_t count) {
-    const contract::prim::Prototype& prototype =
+    const shared::prim::Prototype& prototype =
         scene.changes().prototypes.added.front();
     paths_.reserve(count);
     prototypes_.reserve(count);
     for (std::uint32_t index = 0; index < count; ++index) {
       paths_.push_back("/Bench/Mesh" + std::to_string(index));
-      contract::prim::Prototype& added = prototypes_.emplace_back(prototype);
-      added.id = contract::prim::PrototypeId{index};
+      shared::prim::Prototype& added = prototypes_.emplace_back(prototype);
+      added.id = shared::prim::PrototypeId{index};
       added.path = paths_.back();
     }
     changes_.ids.prototypes =
-        contract::prim::IdCount<contract::prim::PrototypeId>(count);
-    changes_.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+        shared::prim::IdCount<shared::prim::PrototypeId>(count);
+    changes_.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
     changes_.prototypes.added = prototypes_;
     changes_.cameras.added = scene.changes().cameras.added;
   }
@@ -156,7 +155,7 @@ class ManyPrototypes {
   ~ManyPrototypes() = default;
 
   // The change set to commit, valid while this object and the scene live.
-  [[nodiscard]] const contract::prim::ChangeSet& changes() const {
+  [[nodiscard]] const shared::prim::ChangeSet& changes() const {
     return changes_;
   }
 
@@ -164,9 +163,9 @@ class ManyPrototypes {
   // The path of each prototype.
   std::vector<std::string> paths_;
   // The prototypes. Their paths are views of paths_.
-  std::vector<contract::prim::Prototype> prototypes_;
+  std::vector<shared::prim::Prototype> prototypes_;
   // Views of the members above and of the scene's camera.
-  contract::prim::ChangeSet changes_;
+  shared::prim::ChangeSet changes_;
 };
 
 // Builds the scene of `kind` at the sizes of `state`'s arguments.
@@ -180,7 +179,7 @@ fixtures::Scene MakeScene(const benchmark::State& state, SceneKind kind) {
 
 // Whether a commit did to its BLAS what `step` names. `figures` are those of
 // a commit of a scene of one prototype.
-bool DidStep(const contract::metric::CommitFigures& figures, Step step) {
+bool DidStep(const shared::metric::CommitFigures& figures, Step step) {
   if (step == Step::kRefit) {
     return figures.structures_refit.Value() == 1 &&
            figures.structures_rebuilt.Value() == 0;
@@ -190,10 +189,10 @@ bool DidStep(const contract::metric::CommitFigures& figures, Step step) {
 }
 
 // The commits of `step` in order: the untimed ones before it, then itself.
-std::vector<const contract::prim::ChangeSet*> CommitsUpTo(
-    Step step, const contract::prim::ChangeSet& build,
-    const contract::prim::ChangeSet& rebuild,
-    const contract::prim::ChangeSet& refit) {
+std::vector<const shared::prim::ChangeSet*> CommitsUpTo(
+    Step step, const shared::prim::ChangeSet& build,
+    const shared::prim::ChangeSet& rebuild,
+    const shared::prim::ChangeSet& refit) {
   switch (step) {
     case Step::kBuild:
       return {&build};
@@ -210,7 +209,7 @@ std::vector<const contract::prim::ChangeSet*> CommitsUpTo(
 // fails.
 std::unique_ptr<Device> MakeAndCommit(
     benchmark::State& state, const DeviceMaker& make,
-    std::span<const contract::prim::ChangeSet* const> commits) {
+    std::span<const shared::prim::ChangeSet* const> commits) {
   auto device = make();
   if (!device.has_value()) {
     // A machine without such a device has nothing to time, so the case is
@@ -222,7 +221,7 @@ std::unique_ptr<Device> MakeAndCommit(
     }
     return nullptr;
   }
-  for (const contract::prim::ChangeSet* changes : commits) {
+  for (const shared::prim::ChangeSet* changes : commits) {
     const std::expected<void, base::core::Error> committed =
         (*device)->Commit(*changes);
     if (!committed.has_value()) {
@@ -238,12 +237,12 @@ std::unique_ptr<Device> MakeAndCommit(
 void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
                    SceneKind kind, Step step) {
   const fixtures::Scene scene = MakeScene(state, kind);
-  const contract::prim::ChangeSet build = WithoutLight(scene);
+  const shared::prim::ChangeSet build = WithoutLight(scene);
   const MovedPoints moved(scene, kStride);
   const MovedPoints moved_again(scene, 2.0F * kStride);
-  const std::vector<const contract::prim::ChangeSet*> warm_up =
+  const std::vector<const shared::prim::ChangeSet*> warm_up =
       CommitsUpTo(Step::kRefit, build, moved.changes(), moved_again.changes());
-  const std::vector<const contract::prim::ChangeSet*> commits =
+  const std::vector<const shared::prim::ChangeSet*> commits =
       CommitsUpTo(step, build, moved.changes(), moved_again.changes());
 
   if (MakeAndCommit(state, make, warm_up) == nullptr) {
@@ -270,7 +269,7 @@ void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
       state.SkipWithError(std::string(committed.error().message()));
       return;
     }
-    const contract::metric::CommitFigures figures = device->last_commit();
+    const shared::metric::CommitFigures figures = device->last_commit();
     if (!DidStep(figures, step)) {
       state.SkipWithError(
           "the commit did not build, rebuild or refit as named");
@@ -304,7 +303,7 @@ void RunCopyCase(benchmark::State& state, const DeviceMaker& make) {
   const fixtures::Scene scene =
       fixtures::Cloud(static_cast<std::uint32_t>(state.range(1)));
   const ManyPrototypes prototypes(scene, count);
-  const std::array<const contract::prim::ChangeSet*, 1> commit = {
+  const std::array<const shared::prim::ChangeSet*, 1> commit = {
       &prototypes.changes()};
 
   if (MakeAndCommit(state, make, commit) == nullptr) {
@@ -327,7 +326,7 @@ void RunCopyCase(benchmark::State& state, const DeviceMaker& make) {
       state.SkipWithError(std::string(committed.error().message()));
       return;
     }
-    const contract::metric::CommitFigures figures = device->last_commit();
+    const shared::metric::CommitFigures figures = device->last_commit();
     if (figures.structures_rebuilt.Value() != count) {
       state.SkipWithError("the commit did not build every prototype");
       return;

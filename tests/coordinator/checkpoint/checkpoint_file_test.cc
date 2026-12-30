@@ -61,16 +61,16 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
@@ -80,7 +80,7 @@ using ::umbra::base::quantity::PassCount;
 using ::umbra::base::core::ErrorCode;
 
 // The zone of the image tiles [first, end).
-contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
+shared::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::ImageTileIndex(first),
       .end = base::quantity::ImageTileIndex(end),
@@ -89,7 +89,7 @@ contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
 
 // `passes` passes in the one image tile of an image of at most 16 × 16
 // pixels.
-contract::film::ZonePasses InOneImageTile(std::uint32_t passes) {
+shared::film::ZonePasses InOneImageTile(std::uint32_t passes) {
   return {ZoneOf(0, 1), PassCount(passes)};
 }
 
@@ -102,7 +102,7 @@ CheckpointVar VarOf(std::string name, std::uint32_t channels,
   CheckpointVar var{
       .name = std::move(name),
       .channels = base::quantity::ChannelCount(channels),
-      .value = contract::product::FilmValue::kAsShown,
+      .value = shared::product::FilmValue::kAsShown,
       .means = std::vector<float>(pixels * channels),
   };
   for (std::size_t index = 0; index < var.means.size(); ++index) {
@@ -124,7 +124,7 @@ CheckpointIdentity RunIdentity() {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
-      .kind = contract::metric::DeviceKind::kGpu,
+      .kind = shared::metric::DeviceKind::kGpu,
       .layers =
           {
               {.identifier = "/shots/shot010.usda",
@@ -180,7 +180,7 @@ CheckpointFrame AFrame() {
   // A pixel that took fewer samples than the others keeps its own count.
   beauty.samples.at(5) = 3.0F;
   beauty.vars.push_back(VarOf("color", 4, PixelsOf(beauty.data_size), 0.5F));
-  beauty.vars.back().value = contract::product::FilmValue::kXyz;
+  beauty.vars.back().value = shared::product::FilmValue::kXyz;
   beauty.vars.push_back(VarOf("albedo", 3, PixelsOf(beauty.data_size), 7.0F));
   CheckpointProduct depth{
       .file = "depth.1001.exr",
@@ -387,7 +387,7 @@ TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
 TEST(CheckpointFileTest, AProductOfZonesReadsBackWithThePassesOfEach) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  contract::film::ZonePasses passes(ZoneOf(0, 3), PassCount(6));
+  shared::film::ZonePasses passes(ZoneOf(0, 3), PassCount(6));
   passes.Add(ZoneOf(3, 5), PassCount(2));
   CheckpointProduct zoned{
       .file = "zoned.1001.exr",
@@ -700,7 +700,7 @@ TEST(CheckpointFileTest, ReadsACheckpointWithoutAColorConfiguration) {
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   EXPECT_EQ(stored->identity.build.version, "1.4.0");
   EXPECT_EQ(stored->identity.color_config,
-            contract::stage_identity::ColorConfig());
+            shared::stage_identity::ColorConfig());
 }
 
 // The text of a color configuration must give the digest before the source. A
@@ -749,9 +749,8 @@ TEST(CheckpointFileTest, RefusesAnUnknownKindOfDevice) {
 TEST(CheckpointFileTest, ReadsTheKindOfDeviceWithoutThePixels) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  for (const contract::metric::DeviceKind kind :
-       {contract::metric::DeviceKind::kCpu,
-        contract::metric::DeviceKind::kGpu}) {
+  for (const shared::metric::DeviceKind kind :
+       {shared::metric::DeviceKind::kCpu, shared::metric::DeviceKind::kGpu}) {
     CheckpointIdentity identity = RunIdentity();
     identity.kind = kind;
     ASSERT_TRUE(WriteCheckpoint(path, identity, AFrame()).has_value());

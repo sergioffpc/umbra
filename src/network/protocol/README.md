@@ -37,7 +37,7 @@ all machines of a cluster run one build of umbra
 The module depends on these modules:
 
 - `transport`, of `network`;
-- `film`, `pass`, `product`, `metric` and `stage_identity`, of `contract`;
+- `film`, `pass`, `product`, `metric` and `stage_identity`, of `shared`;
 - `core`, `quantity`, `identity`, `machine` and `math`, of `base`.
 
 It holds no Hydra, and includes nothing of `render` or `device`.
@@ -71,10 +71,10 @@ Public headers (`include/umbra/network/protocol/`):
 - `film_sender.h`: `FilmSender`, which sends a partial film a message at a
   time, a header and then chunks, so that other messages go in between. The
   chunks carry the pixels of the image tiles of the film's zones, and no other
-  (`include/umbra/contract/film/zone_pixels.h`). So a film's bytes follow what
+  (`include/umbra/shared/film/zone_pixels.h`). So a film's bytes follow what
   its render node rendered, not the size of the image.
 - `learning_messages.h`: the messages of a guided frame's learning phase
-  (`include/umbra/contract/pass/learning.h`). The coordinator node asks its own
+  (`include/umbra/shared/pass/learning.h`). The coordinator node asks its own
   render node for a round (`kLearn`); the render node sends the round's light
   samples (`kSamples`); and the coordinator node sends a field, for the next
   round or for the render (`kField`). In a run with a display, the render node

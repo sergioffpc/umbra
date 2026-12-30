@@ -44,11 +44,11 @@ target_link_libraries(umbra_app_stats PUBLIC
                       umbra::base::diagnostic
                       umbra::base::identity
                       umbra::base::quantity
-                      umbra::contract::metric
                       umbra::coordinator::directory
                       umbra::coordinator::run
                       umbra::denoise
-                      umbra::movie)
+                      umbra::movie
+                      umbra::shared::metric)
 umbra_apply_settings(umbra_app_stats)
 
 # What the machine has for a render, and how umbra lists it: the hardware
@@ -66,10 +66,10 @@ target_link_libraries(umbra_app_devices PUBLIC
                       umbra::base::identity
                       umbra::base::machine
                       umbra::base::quantity
-                      umbra::contract::metric
                       umbra::device::cpu
                       umbra::device::gpu
-                      umbra::device::pipeline)
+                      umbra::device::pipeline
+                      umbra::shared::metric)
 umbra_apply_settings(umbra_app_devices)
 
 umbra_add_executable(umbra
@@ -95,10 +95,10 @@ umbra_add_executable(umbra
                              base::bridge::sodium base::bridge::usd base::core
                              base::diagnostic base::identity base::machine
                              base::math base::quantity base::thread
-                             contract::metric
-                             contract::pass
-                             contract::product contract::stage_digest
-                             contract::stage_identity
+                             shared::metric
+                             shared::pass
+                             shared::product shared::stage_digest
+                             shared::stage_identity
                              coordinator::checkpoint coordinator::directory
                              coordinator::image coordinator::run denoise
                              device::cpu

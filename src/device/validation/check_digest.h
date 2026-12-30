@@ -45,7 +45,7 @@
 // also holds the address of each array, and not the array. So the digest walks
 // the members one by one, and the type of a member says how to take it. The
 // walk reads the list of members that each struct gives
-// (include/umbra/contract/prim/members.h). So this file names no member, and a
+// (include/umbra/shared/prim/members.h). So this file names no member, and a
 // member added to a prim's list reaches the digest by itself.
 //
 // Ids. The ids of the prims may differ between two renders of one scene, so the
@@ -86,8 +86,8 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/wrapping.h"
-#include "umbra/contract/prim/members.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/members.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -148,10 +148,9 @@ class Hasher {
 
 // An id that a digest met: the id of the prim itself, or of a prim that it
 // refers to.
-using Reference =
-    std::variant<contract::prim::PrototypeId, contract::prim::LightId,
-                 contract::prim::MaterialId, contract::prim::CameraId,
-                 contract::prim::TextureId>;
+using Reference = std::variant<shared::prim::PrototypeId, shared::prim::LightId,
+                               shared::prim::MaterialId, shared::prim::CameraId,
+                               shared::prim::TextureId>;
 
 // What the check keeps of a value: its digest, and the ids that the digest left
 // out. StateDigest turns those ids into the names of their prims
@@ -181,7 +180,7 @@ class Digester {
   // A number, a boolean or an enum, as its bytes.
   template <typename T>
     requires(std::is_arithmetic_v<T> ||
-             (std::is_enum_v<T> && !contract::prim::PrimId<T>))
+             (std::is_enum_v<T> && !shared::prim::PrimId<T>))
   void Hash(T value) {
     hasher_.Value(value);
   }
@@ -206,7 +205,7 @@ class Digester {
   }
 
   // An id, as the number of ids met before it. The digester keeps the id.
-  template <contract::prim::PrimId T>
+  template <shared::prim::PrimId T>
   void Hash(T prim) {
     hasher_.Value(references_.size());
     references_.emplace_back(prim);
@@ -220,7 +219,7 @@ class Digester {
   template <typename T>
   void Hash(std::span<const T> items) {
     if constexpr (std::is_arithmetic_v<T> ||
-                  (std::is_enum_v<T> && !contract::prim::PrimId<T>)) {
+                  (std::is_enum_v<T> && !shared::prim::PrimId<T>)) {
       hasher_.Span(items);
     } else {
       hasher_.Value(items.size());
@@ -270,9 +269,9 @@ class Digester {
   }
 
   // A struct, member by member in the order of its member list.
-  template <contract::prim::HasMembers T>
+  template <shared::prim::HasMembers T>
   void Hash(const T& value) {
-    contract::prim::ForEachMember(
+    shared::prim::ForEachMember(
         value, [this](const auto& member) { this->Hash(member); });
   }
 

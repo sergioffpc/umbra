@@ -14,9 +14,9 @@ umbra_add_test(
   DEPENDS
   base::math
   base::quantity
-  contract::prim
   render::backend::density
   render::backend::light
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::prim)
 target_link_libraries(umbra_render_backend_light_tests PRIVATE
                       umbra_render_backend_integrator_test_support)

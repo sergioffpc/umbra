@@ -188,7 +188,7 @@ class UMBRA_OWNER Field {
   explicit Field(void* field) : handle_(field) {}
 
   // Open PGL's field, whose type only the bridge's sources see.
-  core::HandleOwner<void* UMBRA_NULLABLE, &Field::Release> handle_;
+  core::HandleOwner<void * UMBRA_NULLABLE, &Field::Release> handle_;
   // How far the field has learned.
   State state_ = State::kUntrained;
 };

@@ -51,26 +51,26 @@
 #include "paths.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
 
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::BytesOf;
-using ::umbra::contract::metric::ByteRange;
-using ::umbra::contract::metric::RangeByKind;
-using enum ::umbra::contract::metric::MemoryKind;
+using ::umbra::shared::metric::ByteRange;
+using ::umbra::shared::metric::RangeByKind;
+using enum ::umbra::shared::metric::MemoryKind;
 
 // The ranges of Embree's bytes (see the top of this file).
 inline constexpr Bytes kLeastPerTriangle(16);
@@ -89,13 +89,12 @@ ByteRange GrownList(std::uint64_t entries, Bytes entry) {
 
 // The range of the bytes that `instances` take in the TLAS.
 template <typename Space>
-ByteRange TlasRange(
-    std::span<const contract::prim::Placement<Space>> instances) {
+ByteRange TlasRange(std::span<const shared::prim::Placement<Space>> instances) {
   ByteRange range{
       .minimum = instances.size() * kLeastPerInstance,
       .maximum = instances.size() * kMostPerInstance,
   };
-  for (const contract::prim::Placement<Space>& instance : instances) {
+  for (const shared::prim::Placement<Space>& instance : instances) {
     range.maximum += instance.to_world.size() * kMostPerMotionSample;
   }
   return range;
@@ -119,7 +118,7 @@ PrototypeCopy MeasuringCopy() {
 
 // The bytes that `prototype` would take: its record and its copy, its BVH,
 // and its instances in the TLAS.
-RangeByKind PrototypeRange(const contract::prim::Prototype& prototype) {
+RangeByKind PrototypeRange(const shared::prim::Prototype& prototype) {
   PrototypeCopy copy = MeasuringCopy();
   static_cast<void>(CopyPrototype(prototype, copy));
   RangeByKind kinds = RangeByKind::Exactly(PrototypeBytes(copy));
@@ -135,7 +134,7 @@ RangeByKind PrototypeRange(const contract::prim::Prototype& prototype) {
 
 // The bytes that `light` would take: its record and its copy and, when rays
 // can meet it, the BVH of its shape and its instances in the TLAS.
-RangeByKind LightRange(const contract::prim::Light& light) {
+RangeByKind LightRange(const shared::prim::Light& light) {
   Storage storage(Storage::Mode::kMeasure);
   static_cast<void>(CopyOf(light, storage));
   RangeByKind kinds = RangeByKind::Exactly(LightBytes(light, storage.bytes()));
@@ -149,7 +148,7 @@ RangeByKind LightRange(const contract::prim::Light& light) {
 // The bytes of the record of `view`, a prim copied whole, and of its copy,
 // under `kind`.
 template <typename View>
-RangeByKind WholeRange(const View& view, contract::metric::MemoryKind kind) {
+RangeByKind WholeRange(const View& view, shared::metric::MemoryKind kind) {
   Storage storage(Storage::Mode::kMeasure);
   static_cast<void>(CopyOf(view, storage));
   RangeByKind kinds;
@@ -159,19 +158,19 @@ RangeByKind WholeRange(const View& view, contract::metric::MemoryKind kind) {
 
 // The bytes of the records of the TLAS's instances, and of the lights'
 // emitters, which every commit makes anew from all the prims.
-RangeByKind ListRanges(const contract::prim::ChangeSet& changes) {
+RangeByKind ListRanges(const shared::prim::ChangeSet& changes) {
   std::uint64_t instances = 0;
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     instances += prototype.instances.size();
   }
   std::uint64_t emitters = 0;
   std::uint64_t placements = 0;
-  for (const contract::prim::Light& light : changes.lights.added) {
+  for (const shared::prim::Light& light : changes.lights.added) {
     if (render::backend::light::ShapeOf(light.shape).has_value()) {
       instances += light.instances.size();
     }
     emitters += light.instances.size();
-    for (const contract::prim::LightInstance& instance : light.instances) {
+    for (const shared::prim::LightInstance& instance : light.instances) {
       placements += instance.to_world.size();
     }
   }
@@ -194,8 +193,8 @@ RangeByKind ListRanges(const contract::prim::ChangeSet& changes) {
 // The bytes of no prim: the tables by id, the lists, the TLAS itself, and
 // what `products` render with on `threads` threads.
 RangeByKind UnownedRange(
-    const contract::prim::ChangeSet& changes,
-    std::span<const contract::product::FrameParameters> products,
+    const shared::prim::ChangeSet& changes,
+    std::span<const shared::product::FrameParameters> products,
     ArenaThreadCount threads) {
   RangeByKind kinds = ListRanges(changes);
   kinds.at(kMaterials) += ByteRange::Exactly(
@@ -209,8 +208,8 @@ RangeByKind UnownedRange(
   // The film is as large as the largest product's. A product with more vars
   // than a film holds does not render.
   std::uint64_t floats = 0;
-  for (const contract::product::FrameParameters& product : products) {
-    if (const auto layout = contract::film::PlanFilm(product);
+  for (const shared::product::FrameParameters& product : products) {
+    if (const auto layout = shared::film::PlanFilm(product);
         layout.has_value()) {
       floats = std::max<std::uint64_t>(floats, layout->floats.Value());
     }
@@ -238,8 +237,8 @@ std::size_t FillEach(std::span<const View> views, const RangeOf& range_of,
 
 }  // namespace
 
-void EstimateHeld(const contract::prim::ChangeSet& changes,
-                  std::span<const contract::product::FrameParameters> products,
+void EstimateHeld(const shared::prim::ChangeSet& changes,
+                  std::span<const shared::product::FrameParameters> products,
                   ArenaThreadCount threads,
                   pipeline::MemoryEstimate& estimate) {
   const std::span<pipeline::PrimEstimate> prims(estimate.prims);
@@ -250,19 +249,19 @@ void EstimateHeld(const contract::prim::ChangeSet& changes,
   next = FillEach(changes.lights.added, LightRange, prims, next);
   next = FillEach(
       changes.materials.added,
-      [](const contract::prim::MaterialNetwork& material) {
+      [](const shared::prim::MaterialNetwork& material) {
         return WholeRange(material, kMaterials);
       },
       prims, next);
   next = FillEach(
       changes.cameras.added,
-      [](const contract::prim::Camera& camera) {
+      [](const shared::prim::Camera& camera) {
         return WholeRange(camera, kCameras);
       },
       prims, next);
   static_cast<void>(FillEach(
       changes.textures.added,
-      [](const contract::prim::Texture& texture) {
+      [](const shared::prim::Texture& texture) {
         return WholeRange(texture, kTextures);
       },
       prims, next));

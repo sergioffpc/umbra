@@ -48,10 +48,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/product/image_tiles.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -60,15 +60,15 @@ namespace {
 
 // The zone of `zones`, sorted and apart, that holds the image tile `tile`;
 // none when no zone does.
-std::optional<contract::product::Zone> ZoneHolding(
-    std::span<const contract::product::Zone> zones,
+std::optional<shared::product::Zone> ZoneHolding(
+    std::span<const shared::product::Zone> zones,
     base::quantity::ImageTileIndex tile) {
   const auto found =
-      std::ranges::find_if(zones, [tile](contract::product::Zone zone) {
+      std::ranges::find_if(zones, [tile](shared::product::Zone zone) {
         return zone.first <= tile && tile < zone.end;
       });
   return found == zones.end() ? std::nullopt
-                              : std::optional<contract::product::Zone>(*found);
+                              : std::optional<shared::product::Zone>(*found);
 }
 
 // Cuts from `from` a zone of the image tiles that `work` covers with the
@@ -76,16 +76,15 @@ std::optional<contract::product::Zone> ZoneHolding(
 // `from`. The passes are the last ones of the `samples_per_pixel`. The zone
 // ends where the zone of `from` ends, and where the zone of `zones` that holds
 // its first image tile ends. Empty when `from` holds none.
-contract::pass::TakenZone CutZone(
-    contract::film::ZonePasses& from,
-    std::span<const contract::product::Zone> zones,
-    base::quantity::PassCount samples_per_pixel,
-    base::quantity::ImageTilePassTotal work) {
+shared::pass::TakenZone CutZone(shared::film::ZonePasses& from,
+                                std::span<const shared::product::Zone> zones,
+                                base::quantity::PassCount samples_per_pixel,
+                                base::quantity::ImageTilePassTotal work) {
   if (from.IsEmpty()) {
     return {};
   }
-  const contract::film::ZoneCount& front = from.zones().front();
-  const std::optional<contract::product::Zone> cut =
+  const shared::film::ZoneCount& front = from.zones().front();
+  const std::optional<shared::product::Zone> cut =
       ZoneHolding(zones, front.zone.first);
   UMBRA_ASSERT(cut.has_value(),
                "the ledger holds passes only of the zones it was made with");
@@ -95,7 +94,7 @@ contract::pass::TakenZone CutZone(
       (std::min(front.zone.end, cut->end) - front.zone.first).Value();
   const base::quantity::PassIndex first =
       base::quantity::PassIndex(0) + (samples_per_pixel - front.passes);
-  const contract::pass::TakenZone taken{
+  const shared::pass::TakenZone taken{
       .zone =
           {
               .first = front.zone.first,
@@ -105,92 +104,92 @@ contract::pass::TakenZone CutZone(
           },
       .passes = {.first = first, .end = first + front.passes},
   };
-  from = contract::film::Without(
-      from, contract::film::ZonePasses(taken.zone, front.passes));
+  from = shared::film::Without(
+      from, shared::film::ZonePasses(taken.zone, front.passes));
   return taken;
 }
 
 }  // namespace
 
 PassLedger::PassLedger(base::quantity::SampleCount samples_per_pixel,
-                       std::span<const contract::product::Zone> zones,
-                       const contract::film::ZonePasses& folded)
+                       std::span<const shared::product::Zone> zones,
+                       const shared::film::ZonePasses& folded)
     : samples_per_pixel_(base::quantity::PassesOf(samples_per_pixel)),
       zones_(zones.begin(), zones.end()) {
-  std::ranges::sort(zones_, {}, &contract::product::Zone::first);
-  contract::film::ZonePasses all;
-  for (const contract::product::Zone zone : zones) {
+  std::ranges::sort(zones_, {}, &shared::product::Zone::first);
+  shared::film::ZonePasses all;
+  for (const shared::product::Zone zone : zones) {
     all.Add(zone, samples_per_pixel_);
   }
-  left_ = contract::film::Without(all, folded);
+  left_ = shared::film::Without(all, folded);
 }
 
-contract::film::ZonePasses PassLedger::Held() const {
-  contract::film::ZonePasses all;
+shared::film::ZonePasses PassLedger::Held() const {
+  shared::film::ZonePasses all;
   for (const auto& [render_node, held] : held_) {
     all.Add(held);
   }
   return all;
 }
 
-contract::film::ZonePasses PassLedger::Free() const {
-  return contract::film::OutsideOf(returned_, Held());
+shared::film::ZonePasses PassLedger::Free() const {
+  return shared::film::OutsideOf(returned_, Held());
 }
 
-contract::pass::TakenZone PassLedger::TakeZone(
+shared::pass::TakenZone PassLedger::TakeZone(
     base::identity::RenderNodeId render_node,
     base::quantity::ImageTilePassTotal work) {
-  contract::film::ZonePasses free = Free();
-  const contract::pass::TakenZone taken =
+  shared::film::ZonePasses free = Free();
+  const shared::pass::TakenZone taken =
       free.IsEmpty() ? CutZone(left_, zones_, samples_per_pixel_, work)
                      : CutZone(free, zones_, samples_per_pixel_, work);
   if (taken.IsEmpty()) {
     return taken;
   }
-  const contract::film::ZonePasses passes(taken.zone, taken.passes.size());
-  UMBRA_ASSERT(contract::film::OutsideOf(passes, Held()) == passes,
+  const shared::film::ZonePasses passes(taken.zone, taken.passes.size());
+  UMBRA_ASSERT(shared::film::OutsideOf(passes, Held()) == passes,
                "a pass is in one place at a time: no render node holds a "
                "pass of an image tile handed out");
-  returned_ = contract::film::Without(returned_, passes);
+  returned_ = shared::film::Without(returned_, passes);
   held_[render_node].Add(passes);
   return taken;
 }
 
 void PassLedger::Folded(base::identity::RenderNodeId render_node,
-                        const contract::film::ZonePasses& passes) {
+                        const shared::film::ZonePasses& passes) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
     return;
   }
-  found->second = contract::film::Without(found->second, passes);
+  found->second = shared::film::Without(found->second, passes);
   if (found->second.IsEmpty()) {
     held_.erase(found);
   }
 }
 
-contract::film::ZonePasses PassLedger::Return(
+shared::film::ZonePasses PassLedger::Return(
     base::identity::RenderNodeId render_node) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
     return {};
   }
-  contract::film::ZonePasses returned = std::move(found->second);
+  shared::film::ZonePasses returned = std::move(found->second);
   held_.erase(found);
   returned_.Add(returned);
   return returned;
 }
 
-contract::film::ZonePasses PassLedger::Return(
+shared::film::ZonePasses PassLedger::Return(
     base::identity::RenderNodeId render_node,
-    const contract::film::ZonePasses& lost) {
+    const shared::film::ZonePasses& lost) {
   const auto found = held_.find(render_node);
   if (found == held_.end()) {
     return {};
   }
   // The passes of `lost` that the render node holds.
-  contract::film::ZonePasses returned = contract::film::Without(
-      lost, contract::film::Without(lost, found->second));
-  found->second = contract::film::Without(found->second, returned);
+  shared::film::ZonePasses returned =
+      shared::film::Without(lost, shared::film::Without(lost, found->second));
+  found->second = shared::film::Without(found->second, returned);
   if (found->second.IsEmpty()) {
     held_.erase(found);
   }
@@ -199,22 +198,22 @@ contract::film::ZonePasses PassLedger::Return(
 }
 
 bool PassLedger::IsHolding(base::identity::RenderNodeId render_node,
-                           const contract::film::ZonePasses& passes) const {
+                           const shared::film::ZonePasses& passes) const {
   const auto found = held_.find(render_node);
   return found == held_.end() ? passes.IsEmpty()
-                              : contract::film::Contains(found->second, passes);
+                              : shared::film::Contains(found->second, passes);
 }
 
 base::quantity::PassCount PassLedger::NextPasses() const {
-  const contract::film::ZonePasses free = Free();
-  const contract::film::ZonePasses& next = free.IsEmpty() ? left_ : free;
+  const shared::film::ZonePasses free = Free();
+  const shared::film::ZonePasses& next = free.IsEmpty() ? left_ : free;
   return next.IsEmpty() ? base::quantity::PassCount()
                         : next.zones().front().passes;
 }
 
 base::quantity::ImageTilePassTotal PassLedger::PassesLeft() const {
-  return contract::film::ImageTilePasses(returned_) +
-         contract::film::ImageTilePasses(left_);
+  return shared::film::ImageTilePasses(returned_) +
+         shared::film::ImageTilePasses(left_);
 }
 
 }  // namespace umbra::coordinator::run

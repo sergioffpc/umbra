@@ -28,17 +28,17 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           # fails a commit with.
           "${PROJECT_SOURCE_DIR}/src/render/backend/camera/camera_rays.cc"
           "${PROJECT_SOURCE_DIR}/src/device/memory/accel_update.cc"
-          "${PROJECT_SOURCE_DIR}/src/contract/film/film_layout.cc"
+          "${PROJECT_SOURCE_DIR}/src/shared/film/film_layout.cc"
           "${PROJECT_SOURCE_DIR}/src/device/memory/held_prims.cc"
-          "${PROJECT_SOURCE_DIR}/src/contract/product/image.cc"
-          "${PROJECT_SOURCE_DIR}/src/contract/product/image_tiles.cc"
+          "${PROJECT_SOURCE_DIR}/src/shared/product/image.cc"
+          "${PROJECT_SOURCE_DIR}/src/shared/product/image_tiles.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/light/emitter.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/material/base_color.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/blackbody.cc"
           "${PROJECT_SOURCE_DIR}/src/render/backend/spectrum/spectral_tables.cc"
   HEADERS base/colorimetry base/core base/diagnostic base/identity
-          base/machine base/math base/quantity contract/film contract/metric
-          contract/pass contract/prim contract/product device/gpu device/memory
+          base/machine base/math base/quantity shared/film shared/metric
+          shared/pass shared/prim shared/product device/gpu device/memory
           device/pipeline render/backend/camera render/backend/density
           render/backend/guiding render/backend/integrator render/backend/light
           render/backend/material render/backend/pixel render/backend/sampler

@@ -54,17 +54,17 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/id_table.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -111,13 +111,13 @@ class ModuleDevice {
   // apply, with the message a CPU device gives
   // (include/umbra/device/memory/held_prims.h). Fails, too, at the first upload
   // or build that fails. Counts the commit's figures as it goes
-  // (include/umbra/contract/metric/commit_figures.h):
+  // (include/umbra/shared/metric/commit_figures.h):
   // - the bytes of the CUDA memory it allocated, as the CUDA bridge counts
   //   them for its GPU;
   // - the bytes it uploaded, counted the same way;
   // - its GAS builds and refits.
   [[nodiscard]] backend::Result<void> Commit(
-      const contract::prim::ChangeSet& changes);
+      const shared::prim::ChangeSet& changes);
 
   // Estimates the bytes a commit of `changes`, a whole change set, would
   // hold, and a render of `products` after it, without a commit. It writes
@@ -127,10 +127,10 @@ class ModuleDevice {
   // (estimate.cc). Fails when `prims` has not an entry per prim added, or
   // when OptiX cannot size a structure.
   [[nodiscard]] backend::Result<void> EstimateMemory(
-      const contract::prim::ChangeSet& changes,
-      std::span<const contract::product::FrameParameters> products,
-      std::span<contract::metric::RangeByKind> prims,
-      contract::metric::RangeByKind& unowned);
+      const shared::prim::ChangeSet& changes,
+      std::span<const shared::product::FrameParameters> products,
+      std::span<shared::metric::RangeByKind> prims,
+      shared::metric::RangeByKind& unowned);
 
   // The GPU's CUDA ordinal.
   [[nodiscard]] base::identity::CudaOrdinal ordinal() const { return ordinal_; }
@@ -143,7 +143,7 @@ class ModuleDevice {
   // The figures of the last commit. A commit that failed has the figures
   // of the work it did before it failed, and the bytes the GPU held as it
   // failed: the device drops nothing when it runs out of memory.
-  [[nodiscard]] const contract::metric::CommitFigures& last_commit() const
+  [[nodiscard]] const shared::metric::CommitFigures& last_commit() const
       UMBRA_LIFETIMEBOUND {
     return last_commit_;
   }
@@ -161,7 +161,7 @@ class ModuleDevice {
   // the product's image tiles. Fails when the frame's camera is not held, or
   // when the device film or the table cannot be laid out or allocated.
   [[nodiscard]] backend::Result<void> PrepareRender(
-      const contract::product::FrameParameters& frame);
+      const shared::product::FrameParameters& frame);
 
   // Holds `field`, the guiding field of the frame committed last, or no field
   // when `field` is null. It copies the field's arrays into the GPU's memory
@@ -177,15 +177,15 @@ class ModuleDevice {
   // samples of its paths into `samples` (backend/learning.h). Gives how many
   // it kept, and what it counted.
   [[nodiscard]] backend::Result<LearnedBatch> Learn(
-      const contract::film::PassBatch& batch,
-      std::span<contract::pass::LightSample> samples);
+      const shared::film::PassBatch& batch,
+      std::span<shared::pass::LightSample> samples);
 
   // Renders the passes `passes` of the pixels of `zone` in waves of paths,
   // and waits for them once. The samples go into the device film of the
   // product prepared. Gives the samples dropped as not finite, and the rays
   // traced.
   [[nodiscard]] backend::Result<RenderedStep> RenderStep(
-      contract::product::Zone zone, const contract::film::PassBatch& passes);
+      shared::product::Zone zone, const shared::film::PassBatch& passes);
 
   // Sets the device film of the product prepared to zero, and waits for it.
   [[nodiscard]] backend::Result<void> ClearFilm();
@@ -204,8 +204,8 @@ class ModuleDevice {
   // refits or rebuilds its GAS, as include/umbra/device/memory/accel_update.h
   // decides.
   [[nodiscard]] backend::Result<void> ApplyPrototypes(
-      const contract::prim::PrototypeChanges& changes,
-      contract::prim::IdCount<contract::prim::PrototypeId> count);
+      const shared::prim::PrototypeChanges& changes,
+      shared::prim::IdCount<shared::prim::PrototypeId> count);
   // Applies the prims of `changes`, kind after kind:
   // 1. the prototypes;
   // 2. the lights and cameras, uploaded whole;
@@ -214,7 +214,7 @@ class ModuleDevice {
   // Fails at the first id that does not apply, or at the first upload or
   // build that fails.
   [[nodiscard]] backend::Result<void> ApplyPrims(
-      const contract::prim::ChangeSet& changes);
+      const shared::prim::ChangeSet& changes);
   // Rebuilds the IAS from the instance records of every prototype, then of
   // every light with a shape, and keeps the box around them all. Empties the
   // IAS when there are none. Counts the IAS's instances into the last commit's
@@ -226,7 +226,7 @@ class ModuleDevice {
   // the stream before it returns, whether or not it fails. No queued copy
   // then reads `changes` after it returns.
   [[nodiscard]] backend::Result<void> UploadAndBuild(
-      const contract::prim::ChangeSet& changes);
+      const shared::prim::ChangeSet& changes);
   // Joins the emitters of every light, finishes them with the sphere around
   // the IAS's box, and uploads them. Uploads the emitter of each record of
   // the IAS too. The closest-hit program of the lights' shapes reads it by
@@ -235,12 +235,12 @@ class ModuleDevice {
   // Uploads the shape of each light, by light id, for `lights` ids. The
   // intersection program reads the shapes by instance id.
   [[nodiscard]] backend::Result<void> UploadLightShapes(
-      contract::prim::IdCount<contract::prim::LightId> lights);
+      shared::prim::IdCount<shared::prim::LightId> lights);
   // Uploads what the stages read of a hit, by id, for the counts of `ids`.
   // That is each light's color, each prototype's materials and box, and
   // each material's base color.
   [[nodiscard]] backend::Result<void> UploadTables(
-      const contract::prim::IdCounts& ids);
+      const shared::prim::IdCounts& ids);
   // Counts the bytes that the device's GPU holds now, and by kind, into the
   // last commit's figures.
   void CountHeld();
@@ -258,20 +258,19 @@ class ModuleDevice {
   // The OptiX context that owns the pipeline and acceleration structures.
   base::bridge::optix::DeviceContext context_;
   // What the device holds of each prototype, light and camera, by id.
-  memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>
-      prototypes_;
-  memory::IdTable<backend::GpuLight, contract::prim::LightId> lights_;
-  memory::IdTable<backend::GpuCamera, contract::prim::CameraId> cameras_;
+  memory::IdTable<backend::GpuPrototype, shared::prim::PrototypeId> prototypes_;
+  memory::IdTable<backend::GpuLight, shared::prim::LightId> lights_;
+  memory::IdTable<backend::GpuCamera, shared::prim::CameraId> cameras_;
   // The base color of each material, by id, resolved as it is committed:
   // linear RGB in ACEScg.
-  memory::IdTable<base::colorimetry::Color, contract::prim::MaterialId>
+  memory::IdTable<base::colorimetry::Color, shared::prim::MaterialId>
       materials_;
   // The ids of the textures, each holding nothing. The path tracer reads no
   // texture. A light's record names its texture by id
   // (src/device/gpu/backend/light.h). The device applies the ids as every
   // device does. A texture id that does not apply thus fails the commit here
   // as it does on a CPU.
-  memory::IdTable<std::monostate, contract::prim::TextureId> textures_;
+  memory::IdTable<std::monostate, shared::prim::TextureId> textures_;
   // The root of the traversable graph, rebuilt at every commit. Its handle
   // is 0 when there is nothing to trace.
   backend::AccelStructure ias_;
@@ -301,7 +300,7 @@ class ModuleDevice {
   // The GAS builds and refits of the commit running.
   backend::BuildTally tally_;
   // See last_commit().
-  contract::metric::CommitFigures last_commit_;
+  shared::metric::CommitFigures last_commit_;
   // See meter().
   backend::NvmlMeter meter_{static_cast<unsigned int>(getpid())};
 };

@@ -77,9 +77,9 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra {
 namespace {
@@ -286,7 +286,7 @@ std::string Endpoint(const TevAddress& address) {
 
 // How many channels of `var` have a name and are shown. They are the var's
 // first channels.
-std::size_t ShownChannels(const contract::product::RenderedVar& var) {
+std::size_t ShownChannels(const shared::product::RenderedVar& var) {
   return coordinator::image::ChannelNames(var.var->source, var.var->channels)
       .size();
 }
@@ -417,12 +417,12 @@ void TevDisplay::Close() {
   connection_ = Connection::kClosed;
 }
 
-void TevDisplay::Begin(const contract::product::RenderProduct& product,
-                       std::span<const contract::product::RenderedVar> vars) {
+void TevDisplay::Begin(const shared::product::RenderProduct& product,
+                       std::span<const shared::product::RenderedVar> vars) {
   product_ = &product;
   vars_ = vars;
   channels_.clear();
-  for (const contract::product::RenderedVar& var : vars) {
+  for (const shared::product::RenderedVar& var : vars) {
     for (const std::string_view channel :
          coordinator::image::ChannelNames(var.var->source, var.var->channels)) {
       channels_.push_back(std::format("{}.{}", var.var->name, channel));
@@ -444,7 +444,7 @@ void TevDisplay::Begin(const contract::product::RenderProduct& product,
   Send();
 }
 
-void TevDisplay::Update(const contract::product::PixelWindow& region) {
+void TevDisplay::Update(const shared::product::PixelWindow& region) {
   if (product_ == nullptr || connection_ != Connection::kOpen ||
       channels_.empty()) {
     return;
@@ -458,7 +458,7 @@ void TevDisplay::Update(const contract::product::PixelWindow& region) {
   }
   // tev's image is the data window, so the region goes relative to the
   // window's top left pixel.
-  const contract::product::PixelWindow& window = product_->window;
+  const shared::product::PixelWindow& window = product_->window;
   const base::math::Vector2i<base::math::Raster> offset =
       region.first - window.first;
   packet_.Put(offset.x());
@@ -470,17 +470,17 @@ void TevDisplay::Update(const contract::product::PixelWindow& region) {
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t values = 0;
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     values += count * var.var->channels.Value();
   }
   packet_.Reserve(values * sizeof(float));
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     PutPixels(var, region);
   }
   Send();
 }
 
-void TevDisplay::PutLayout(const contract::product::PixelWindow& region) {
+void TevDisplay::PutLayout(const shared::product::PixelWindow& region) {
   // Each var's pixels follow the previous var's, row by row, as its render
   // buffer holds them, with the channels interleaved. Take a var whose values
   // start at value o. Its channel c has its first value at o + c, and the
@@ -489,27 +489,27 @@ void TevDisplay::PutLayout(const contract::product::PixelWindow& region) {
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t first_value = 0;
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(first_value + channel));
     }
     first_value += count * var.var->channels.Value();
   }
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(var.var->channels.Value()));
     }
   }
 }
 
-void TevDisplay::PutPixels(const contract::product::RenderedVar& var,
-                           const contract::product::PixelWindow& region) {
-  const contract::product::PixelWindow& window = product_->window;
+void TevDisplay::PutPixels(const shared::product::RenderedVar& var,
+                           const shared::product::PixelWindow& region) {
+  const shared::product::PixelWindow& window = product_->window;
   const auto window_width = static_cast<std::size_t>(window.width());
   const std::size_t channels = var.var->channels.Value();
   const std::size_t values =
       static_cast<std::size_t>(region.width()) * channels;
-  const bool is_half = var.var->type == contract::product::ChannelType::kHalf;
+  const bool is_half = var.var->type == shared::product::ChannelType::kHalf;
   // The render buffer covers the whole data window. So each row of the
   // region is a contiguous run of `values` floats. The row's and the
   // region's offsets in the window locate it.

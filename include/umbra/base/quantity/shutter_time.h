@@ -8,7 +8,7 @@
 // Times within a frame. A camera takes a picture while its shutter is open.
 // What moves in that time leaves a blur. umbra renders the blur the same way: a
 // frame has a shutter, an interval of time
-// (include/umbra/contract/product/frame_parameters.h). Each ray of light is
+// (include/umbra/shared/product/frame_parameters.h). Each ray of light is
 // cast at some instant within it, and meets the scene as it is at that instant.
 //
 // Two ways to name an instant. Each suits one use:

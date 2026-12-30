@@ -19,9 +19,9 @@
 //       gives it the passes;
 //    c. one host film and one run for each device. A host film is the memory
 //       that a device hands its film over into
-//       (include/umbra/contract/film/host_film.h). It reuses the memory of the
+//       (include/umbra/shared/film/host_film.h). It reuses the memory of the
 //       same product in the frame before, once that frame is done with it
-//       (contract::film::FilmCarry);
+//       (shared::film::FilmCarry);
 //    d. the copy request. A partial film raises it to ask the devices for their
 //       films. Each device hands its film over between two batches when asked,
 //       and after its last batch.
@@ -83,21 +83,21 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/film/film_carry.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/film_schedule.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/film/film_carry.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/film_schedule.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -110,16 +110,15 @@ using ::umbra::base::core::ErrorCode;
 // films over through `copies`. The frame's parameters are per settings. The
 // product's own camera, image, motion blur, depth of field and samples replace
 // them.
-contract::product::FrameParameters FrameOf(
-    const RenderProduct& product,
-    const contract::product::FrameParameters& frame,
-    std::span<const contract::product::FilmVar> vars,
-    const contract::product::CopyRequest& copies) {
+shared::product::FrameParameters FrameOf(
+    const RenderProduct& product, const shared::product::FrameParameters& frame,
+    std::span<const shared::product::FilmVar> vars,
+    const shared::product::CopyRequest& copies) {
   return {
       .number = frame.number,
       .shutter = frame.shutter,
       .camera = product.camera,
-      .image = contract::product::ImageOf(product),
+      .image = shared::product::ImageOf(product),
       .image_tile_order = frame.image_tile_order,
       .motion_blur = product.motion_blur,
       .depth_of_field = product.depth_of_field,
@@ -155,19 +154,19 @@ bool ShouldRecordBatches() {
 
 // The passes of a product that `devices` rendered.
 base::quantity::PassCount RenderedPasses(
-    std::span<const contract::metric::DeviceRenderStatistics> devices) {
+    std::span<const shared::metric::DeviceRenderStatistics> devices) {
   base::quantity::PassCount rendered;
-  for (const contract::metric::DeviceRenderStatistics& device : devices) {
+  for (const shared::metric::DeviceRenderStatistics& device : devices) {
     rendered += device.passes;
   }
   return rendered;
 }
 
 // The mean time of a batch of `log`. It is zero without any batch.
-contract::metric::PhaseTime MeanBatchTime(const contract::pass::BatchLog& log) {
+shared::metric::PhaseTime MeanBatchTime(const shared::pass::BatchLog& log) {
   return log.batches() > base::quantity::BatchCount()
-             ? contract::metric::PhaseTime(log.time()) / log.batches().Value()
-             : contract::metric::PhaseTime{};
+             ? shared::metric::PhaseTime(log.time()) / log.batches().Value()
+             : shared::metric::PhaseTime{};
 }
 
 // The part of `render`'s product that each of `devices` rendered, in the
@@ -176,11 +175,11 @@ contract::metric::PhaseTime MeanBatchTime(const contract::pass::BatchLog& log) {
 // emptied them as it went. Each device's part is logged at debug, with its
 // share of the product's passes. Then each batch it recorded is logged at
 // trace.
-std::vector<contract::metric::DeviceRenderStatistics> DevicesOf(
+std::vector<shared::metric::DeviceRenderStatistics> DevicesOf(
     std::span<device::pipeline::Device* const> devices,
     const device::pipeline::ProductRender& render,
     const RenderProduct& product) {
-  std::vector<contract::metric::DeviceRenderStatistics> counted;
+  std::vector<shared::metric::DeviceRenderStatistics> counted;
   counted.reserve(devices.size());
   std::vector<std::uint64_t> passes;
   passes.reserve(devices.size());
@@ -201,14 +200,14 @@ std::vector<contract::metric::DeviceRenderStatistics> DevicesOf(
   const std::vector<std::uint64_t> hundredths = base::quantity::Apportion(
       passes, RenderedPasses(counted).Value(), base::quantity::kHundredths);
   for (std::size_t index = 0; index < counted.size(); ++index) {
-    const contract::metric::DeviceRenderStatistics& device =
+    const shared::metric::DeviceRenderStatistics& device =
         At(std::span(counted), index);
     UMBRA_LOG_DEBUG(
         kDevice, "render {} {}: {} passes ({:.0}) in {}", product.file,
         device.name, base::diagnostic::FormatCount(device.passes.Value()),
         base::quantity::FromHundredths(At(std::span(hundredths), index)),
         base::diagnostic::FormatDuration(device.time));
-    for (const contract::pass::BatchRecord& batch :
+    for (const shared::pass::BatchRecord& batch :
          At(render.runs, index).batches.records()) {
       UMBRA_LOG_TRACE(
           kDevice, "render {} {}: batch from pass {}, {} {} in {}",
@@ -235,7 +234,7 @@ std::vector<device::pipeline::DeviceRun> RunsOf(
     if (ShouldRecordBatches()) {
       // A batch holds at least one pass.
       run.batches =
-          contract::pass::BatchLog(base::quantity::BatchCount(passes.Value()));
+          shared::pass::BatchLog(base::quantity::BatchCount(passes.Value()));
     }
     run.batches.CountWaitsIn(devices.subspan(index).front()->waits());
   }
@@ -244,28 +243,28 @@ std::vector<device::pipeline::DeviceRun> RunsOf(
 
 // How the plane of a var whose devices render `source` folds. kRenderVars
 // gives it.
-contract::product::FoldKind FoldOf(contract::product::VarSource source) {
-  for (const contract::product::RenderVarTraits& var :
-       contract::product::kRenderVars) {
+shared::product::FoldKind FoldOf(shared::product::VarSource source) {
+  for (const shared::product::RenderVarTraits& var :
+       shared::product::kRenderVars) {
     if (var.rendered == source) {
       return var.fold;
     }
   }
-  return contract::product::FoldKind::kMean;
+  return shared::product::FoldKind::kMean;
 }
 
 // The vars among `bindings` that a product's devices render, each with its
 // buffer's pixels and its fold kind. They are the product's vars that a device
 // renders.
-std::vector<contract::product::FilmVar> RenderedVarsOf(
+std::vector<shared::product::FilmVar> RenderedVarsOf(
     const pxr::HdRenderPassAovBindingVector& bindings) {
-  std::vector<contract::product::FilmVar> rendered;
+  std::vector<shared::product::FilmVar> rendered;
   for (const pxr::HdRenderPassAovBinding& binding : bindings) {
     auto* const buffer = dynamic_cast<RenderBuffer*>(binding.renderBuffer);
     if (buffer == nullptr) {
       continue;
     }
-    if (const std::optional<contract::product::VarSource> source =
+    if (const std::optional<shared::product::VarSource> source =
             RenderedSourceOf(binding.aovName)) {
       rendered.push_back({
           .source = *source,
@@ -337,10 +336,10 @@ void RenderBuffer::_Deallocate() {
   format_ = pxr::HdFormatInvalid;
 }
 
-std::optional<contract::product::VarSource> RenderedSourceOf(
+std::optional<shared::product::VarSource> RenderedSourceOf(
     const pxr::TfToken& name) {
-  for (const contract::product::RenderVarTraits& var :
-       contract::product::kRenderVars) {
+  for (const shared::product::RenderVarTraits& var :
+       shared::product::kRenderVars) {
     if (AovName(var.source) == name) {
       return var.rendered;
     }
@@ -367,9 +366,9 @@ pxr::HdFormat FloatFormat(base::quantity::ChannelCount channels) {
 pxr::TfToken AovName(RenderVarSource source) {
   static const std::vector<pxr::TfToken> kNames = [] {
     std::vector<pxr::TfToken> names;
-    names.reserve(contract::product::kRenderVars.size());
-    for (const contract::product::RenderVarTraits& var :
-         contract::product::kRenderVars) {
+    names.reserve(shared::product::kRenderVars.size());
+    for (const shared::product::RenderVarTraits& var :
+         shared::product::kRenderVars) {
       names.emplace_back(std::string(var.name));
     }
     return names;
@@ -405,8 +404,8 @@ struct RenderPass::Prepared {
         partial(render.films, layout, tiles, rendered, copies),
         // The devices plan the same layout. Without one, for too many vars,
         // they all fail, and no film goes.
-        layout(contract::film::PlanFilm(frame).value_or(
-            contract::film::FilmLayout())),
+        layout(
+            shared::film::PlanFilm(frame).value_or(shared::film::FilmLayout())),
         tiles(frame.image.window, frame.image_tile_order) {
     // The devices swap and zero into their host films. The films go as
     // partial films to whoever handed out the passes.
@@ -435,47 +434,47 @@ struct RenderPass::Prepared {
   // image tiles. Those are read only once the product renders.
   //
   // The counter that the devices take the passes from, fed by the feed.
-  contract::pass::ImageTileCounter passes;
+  shared::pass::ImageTileCounter passes;
   // Where the product's partial films go, and the product's index there.
-  contract::pass::ProductPasses* product_passes;
+  shared::pass::ProductPasses* product_passes;
   // What carries the host films' memory to the next frame of the product.
-  contract::film::FilmCarry* carry;
+  shared::film::FilmCarry* carry;
   base::quantity::ProductIndex index;
   // The vars that the devices render, over their buffers.
-  std::vector<contract::product::FilmVar> rendered;
+  std::vector<shared::product::FilmVar> rendered;
   // The request through which the partial films ask the devices to hand
   // their films over. No device hands its film over between two batches
   // unless the request is raised.
-  contract::product::CopyRequest copies;
+  shared::product::CopyRequest copies;
   // One host film and one run per device, in the devices' order.
-  std::vector<contract::film::HostFilm> films;
+  std::vector<shared::film::HostFilm> films;
   std::vector<device::pipeline::DeviceRun> runs;
   // What the devices render.
   device::pipeline::ProductRender render;
   // The product's frame parameters.
-  contract::product::FrameParameters frame;
+  shared::product::FrameParameters frame;
   // The partial films made of the device films.
-  contract::pass::PartialFilms partial;
+  shared::pass::PartialFilms partial;
   // The render's phase, from the product's start on its first device.
   std::optional<base::diagnostic::ProgressPhase> phase;
   // How the films lay out the vars.
-  contract::film::FilmLayout layout;
+  shared::film::FilmLayout layout;
   // The product's image tiles, as the coordinator node numbers them. A
   // partial film goes as the pixels of the image tiles of its zones.
-  contract::film::FilmImageTiles tiles;
+  shared::film::FilmImageTiles tiles;
 };
 
 RenderPass::RenderPass(pxr::HdRenderIndex* index,
                        const pxr::HdRprimCollection& collection,
                        std::span<device::pipeline::Device* const> devices,
-                       contract::film::FilmCarry& carry)
+                       shared::film::FilmCarry& carry)
     : pxr::HdRenderPass(index, collection), devices_(devices), carry_(&carry) {}
 
 RenderPass::~RenderPass() = default;
 
 void RenderPass::SetProduct(const RenderProduct& product,
-                            const contract::product::FrameParameters& frame,
-                            contract::metric::ProductStatistics& statistics,
+                            const shared::product::FrameParameters& frame,
+                            shared::metric::ProductStatistics& statistics,
                             ProductSource source) {
   product_ = &product;
   frame_ = &frame;
@@ -552,7 +551,7 @@ void RenderPass::Conclude(Prepared& prepared, device::pipeline::ProductEnd end,
     return;
   }
   const std::uint64_t pixels = PixelsOf(product);
-  std::vector<contract::metric::DeviceRenderStatistics> devices =
+  std::vector<shared::metric::DeviceRenderStatistics> devices =
       DevicesOf(devices_, render, product);
   base::diagnostic::ProgressPhase& phase = *prepared.phase;
   // A product that a failure stopped ends at the passes its devices

@@ -10,7 +10,7 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md). Between two frames,
 // a few prims change. The render delegate, the part of umbra that reads the
 // scene, then hands every device a change set: the prims added, updated and
-// removed (include/umbra/contract/prim/change_set.h). A device has to find each
+// removed (include/umbra/shared/prim/change_set.h). A device has to find each
 // of them among those it holds. If it changed the wrong one, it would render a
 // wrong image, and nothing would say so.
 //
@@ -80,9 +80,9 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -157,7 +157,7 @@ class IdTable {
 
   // Makes room for every id below `count`. It never shrinks. Every value
   // held stays at its address.
-  void Reserve(contract::prim::IdCount<Id> count) {
+  void Reserve(shared::prim::IdCount<Id> count) {
     if (count.Value() > slots_.size()) {
       slots_.resize(count.Value());
     }
@@ -220,7 +220,7 @@ class IdTable {
   // check calls it after ApplyIds, to find a prim that is held although the
   // kind's id count says that it is gone
   // (include/umbra/device/validation/change_set_check.h).
-  [[nodiscard]] IdStatus Shrink(contract::prim::IdCount<Id> count) {
+  [[nodiscard]] IdStatus Shrink(shared::prim::IdCount<Id> count) {
     for (std::size_t index = count.Value(); index < slots_.size(); ++index) {
       if (slots_.at(index) != nullptr) {
         return std::unexpected(IdError{
@@ -264,8 +264,8 @@ template <typename View>
   return view.id;
 }
 // See the overload above.
-[[nodiscard]] constexpr contract::prim::PrototypeId IdOf(
-    const contract::prim::UpdatedPrototype& updated) {
+[[nodiscard]] constexpr shared::prim::PrototypeId IdOf(
+    const shared::prim::UpdatedPrototype& updated) {
   return updated.prototype.id;
 }
 
@@ -275,7 +275,7 @@ namespace internal {
 // its kind. The table checks only its own size, which Reserve never
 // shrinks. So the count is checked apart.
 template <typename Id>
-IdStatus CheckBelow(Id key, contract::prim::IdCount<Id> count) {
+IdStatus CheckBelow(Id key, shared::prim::IdCount<Id> count) {
   const auto index = std::to_underlying(key);
   if (index >= count.Value()) {
     return std::unexpected(IdError{.fault = IdFault::kOutOfRange, .id = index});
@@ -286,8 +286,8 @@ IdStatus CheckBelow(Id key, contract::prim::IdCount<Id> count) {
 // Drops the ids `removed` from `table`. The table must hold them, and each
 // must be below `count`. This is step 1 of ApplyIds.
 template <typename T, typename Id>
-IdStatus RemoveIds(std::span<const Id> removed,
-                   contract::prim::IdCount<Id> count, IdTable<T, Id>& table) {
+IdStatus RemoveIds(std::span<const Id> removed, shared::prim::IdCount<Id> count,
+                   IdTable<T, Id>& table) {
   for (const Id key : removed) {
     if (auto done =
             CheckBelow(key, count).and_then([&] { return table.Remove(key); });
@@ -303,7 +303,7 @@ IdStatus RemoveIds(std::span<const Id> removed,
 // since the device fills the values of the updated ids itself.
 template <typename View, typename T, typename Id>
 IdStatus CheckUpdated(std::span<const View> updated,
-                      contract::prim::IdCount<Id> count,
+                      shared::prim::IdCount<Id> count,
                       const IdTable<T, Id>& table) {
   std::vector<std::uint32_t> ids;
   ids.reserve(updated.size());
@@ -332,7 +332,7 @@ IdStatus CheckUpdated(std::span<const View> updated,
 // table must not hold the id yet, and each id must be below `count`. This
 // is step 3 of ApplyIds.
 template <typename View, typename T, typename Id>
-IdStatus AddIds(std::span<const View> added, contract::prim::IdCount<Id> count,
+IdStatus AddIds(std::span<const View> added, shared::prim::IdCount<Id> count,
                 IdTable<T, Id>& table) {
   for (const View& view : added) {
     const Id key = IdOf(view);
@@ -363,7 +363,7 @@ IdStatus AddIds(std::span<const View> added, contract::prim::IdCount<Id> count,
 // not keep a partial change set applies it to a copy of its table.
 template <typename Changes, typename T, typename Id>
 [[nodiscard]] IdStatus ApplyIds(const Changes& changes,
-                                contract::prim::IdCount<Id> count,
+                                shared::prim::IdCount<Id> count,
                                 IdTable<T, Id>& table) {
   table.Reserve(count);
   return internal::RemoveIds(changes.removed, count, table)

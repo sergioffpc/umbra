@@ -18,7 +18,7 @@ the module includes no OpenUSD header, and is built without exceptions and
 RTTI.
 
 The module depends on `prim`, which owns the layout of a host copy
-(`include/umbra/contract/prim/render_data.h`). It depends on `ies`, for the
+(`include/umbra/shared/prim/render_data.h`). It depends on `ies`, for the
 TILT data of a light's profile. It also depends on `product` and `metric`, and
 on `math`, `quantity` and `core`.
 
@@ -28,4 +28,4 @@ Public headers (`include/umbra/render/frontend/scene/`):
   its IES profile, of a camera, and of a material network. The file owns what
   a host copy is: its layout, the views of it that devices get, and its
   lifetime. `AddBytes` counts the bytes a host copy holds, by kind, for the
-  frame's statistics (`include/umbra/contract/metric/frame_statistics.h`).
+  frame's statistics (`include/umbra/shared/metric/frame_statistics.h`).

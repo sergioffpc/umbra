@@ -64,11 +64,6 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
@@ -85,6 +80,11 @@
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -93,16 +93,16 @@ namespace {
 // order of PixelOf.
 struct Block {
   // The image tile the pixels belong to.
-  contract::product::PixelWindow image_tile;
+  shared::product::PixelWindow image_tile;
   // The first pixel, counted in the image tile's order.
   std::uint32_t first = 0;
   // How many pixels there are, at most kPixelsPerBlock.
   std::uint32_t pixels = 0;
   // The passes the pixels render.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // The samples each pixel holds in the device film before the passes, and
   // the samples of the passes.
-  contract::film::PassCounts counts;
+  shared::film::PassCounts counts;
 };
 
 // The passes one wave renders, over the pixels of a block.
@@ -180,7 +180,7 @@ const render::backend::spectrum::SpectralTables& TablesOf(
 
 // What the pixels of `passes` are sampled with.
 render::backend::integrator::PixelSampling SamplingOf(
-    const RenderState& state, const contract::film::PassBatch& passes)
+    const RenderState& state, const shared::film::PassBatch& passes)
     [[clang::nonblocking]] {
   return {
       .camera = &state.inputs.camera,
@@ -359,13 +359,13 @@ void KeepSamples(const Wave& wave, PathBuffer& paths) [[clang::nonblocking]] {
             At(records->bounces, path))
             .first(At(records->recorded, path));
     UMBRA_DEBUG_ASSERT(
-        records->free.size() >= contract::pass::kMostSampledBounces,
+        records->free.size() >= shared::pass::kMostSampledBounces,
         "a thread's places have the room of LightSampleRoom for the paths of "
         "its image tiles, and a path keeps at most kMostSampledBounces "
         "samples");
     const std::uint32_t kept = render::backend::integrator::KeepLightSamples(
         bounces, At(paths.light, path),
-        records->free.first<contract::pass::kMostSampledBounces>());
+        records->free.first<shared::pass::kMostSampledBounces>());
     records->free = records->free.subspan(kept);
   }
 }
@@ -397,7 +397,7 @@ void IntersectCameraRays(const RenderState& state, PathBuffer& paths)
       ++path;
     }
   }
-  paths.traced.camera += contract::pass::RayCount(started);
+  paths.traced.camera += shared::pass::RayCount(started);
 }
 
 // Stage 2, after `bounces` bounces, at least one: traces the ray of each path
@@ -414,7 +414,7 @@ void IntersectBounceRays(const RenderState& state, PathBuffer& paths,
     EndRecordOf(paths, path, bounces, hit);
     RecordMet(state, paths, path, bounces, hit);
   }
-  paths.traced.bounce += contract::pass::RayCount(going);
+  paths.traced.bounce += shared::pass::RayCount(going);
 }
 
 // Stage 2: traces the ray of each path that goes on, after `bounces`
@@ -519,7 +519,7 @@ void ShadeHits(const RenderState& state, PathBuffer& paths,
   for (std::uint32_t entry = 0; entry < paths.hits.size; ++entry) {
     const std::uint32_t path = At(paths.hits.paths, entry);
     const Hit& hit = At(paths.hits.entries, entry);
-    if (std::holds_alternative<contract::prim::LightId>(hit.prim)) {
+    if (std::holds_alternative<shared::prim::LightId>(hit.prim)) {
       render::backend::spectrum::SampledSpectrum& light = At(paths.light, path);
       light = light + LightOfEmitter(state, paths, path, hit, bounces);
     } else if (ShadeSurface(state, paths, path, hit, bounces) ==
@@ -546,7 +546,7 @@ void TraceShadowRays(const RenderState& state, PathBuffer& paths)
       light = light + pending.light;
     }
   }
-  paths.traced.shadow += contract::pass::RayCount(paths.pending.size);
+  paths.traced.shadow += shared::pass::RayCount(paths.pending.size);
 }
 
 // Stage 5: adds the sample of each path of `wave` to its pixel's sums: its
@@ -575,7 +575,7 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
         render::backend::pixel::Exposed(sums.Mean(),
                                         inputs.camera.exposure_scale),
         {.before = block.counts.before, .batch = sums.samples()},
-        contract::film::PixelIndexOf(
+        shared::film::PixelIndexOf(
             inputs.window,
             base::math::Point2i<base::math::Raster>(pixel.column, pixel.row)),
         inputs.layout, film);
@@ -588,7 +588,7 @@ void AccumulateBlock(const RenderState& state, PathBuffer& paths,
 void RenderBlock(const RenderState& state, PathBuffer& paths,
                  const Block& block, std::span<float> film)
     [[clang::nonblocking]] {
-  const contract::film::PassBatch& batch = block.passes;
+  const shared::film::PassBatch& batch = block.passes;
   std::ranges::fill(std::span(paths.sums).first(block.pixels),
                     render::backend::integrator::PixelSums());
   const base::quantity::PassCount passes(kPathsPerWave / block.pixels);
@@ -619,7 +619,7 @@ void RenderBlock(const RenderState& state, PathBuffer& paths,
 void RenderImageTile(const RenderState& state, PathBuffer& paths,
                      const ImageTileStep& step, std::span<float> film)
     [[clang::nonblocking]] {
-  const contract::product::PixelWindow& image_tile = step.image_tile;
+  const shared::product::PixelWindow& image_tile = step.image_tile;
   const std::uint32_t pixels = static_cast<std::uint32_t>(image_tile.width()) *
                                static_cast<std::uint32_t>(image_tile.height());
   for (std::uint32_t first = 0; first < pixels; first += kPixelsPerBlock) {

@@ -17,4 +17,4 @@ umbra_add_module(
   base::diagnostic
   base::math
   base::quantity
-  contract::product)
+  shared::product)

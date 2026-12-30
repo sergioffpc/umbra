@@ -17,12 +17,12 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -38,10 +38,10 @@ struct ProductFrameFigures {
   base::quantity::ProductIndex product;
   // The passes folded, in each zone. They are every pass of the product,
   // unless the run stopped the frame at an earlier one.
-  contract::film::ZonePasses folded;
+  shared::film::ZonePasses folded;
   // The fewest passes that a pixel holds in `folded`.
   base::quantity::PassCount passes_folded;
-  contract::film::PartialFilmCount films;  // The partial films folded.
+  shared::film::PartialFilmCount films;  // The partial films folded.
 };
 
 // What the coordinator node keeps of a render node that took part in the run.
@@ -100,7 +100,7 @@ struct RunFigures {
   // cancelled.
   checkpoint::RunStop stopped = checkpoint::RunStop::kNone;
   // The checkpoints written.
-  contract::metric::CheckpointStatistics checkpoints;
+  shared::metric::CheckpointStatistics checkpoints;
 };
 
 }  // namespace umbra::coordinator::run

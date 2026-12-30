@@ -9,7 +9,7 @@
 // file. It renders nothing, so it has no Hydra, OpenUSD's interface to
 // renderers. A render node finds the settings prim and the stage's time codes
 // with this file too. Its render delegate then reads the values through Hydra
-// (include/umbra/contract/product/settings_products.h). See
+// (include/umbra/shared/product/settings_products.h). See
 // include/umbra/base/bridge/usd/stage.h for what a stage is.
 //
 // The prims. Three kinds of prim describe a render:
@@ -24,9 +24,9 @@
 // - A RenderSettings prim names the render's camera and its render products.
 // - A RenderProduct prim is one image file. It has a file name, a camera, and a
 //   framing: the image's size, and how the camera's view fits it
-//   (include/umbra/contract/product/image.h).
+//   (include/umbra/shared/product/image.h).
 // - A RenderVar prim is one quantity that every pixel of the image holds, such
-//   as a color or a depth. include/umbra/contract/product/render_vars.h
+//   as a color or a depth. include/umbra/shared/product/render_vars.h
 //   explains render products and render vars.
 //
 // Inheritance. Most images of a render share their size and their camera. So a

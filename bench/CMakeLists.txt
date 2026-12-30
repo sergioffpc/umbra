@@ -30,10 +30,10 @@ target_link_libraries(umbra_benchmark_support PUBLIC benchmark::benchmark
                       umbra::base::math
                       umbra::base::quantity
                       umbra::base::thread
-                      umbra::contract::film
-                      umbra::contract::prim
-                      umbra::contract::product
-                      umbra::device::pipeline)
+                      umbra::device::pipeline
+                      umbra::shared::film
+                      umbra::shared::prim
+                      umbra::shared::product)
 # The directory the cases that write files write into, whose file system
 # the context of every run names (main.cc).
 target_compile_definitions(

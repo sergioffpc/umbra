@@ -40,13 +40,13 @@ _Owner:_ `include/umbra/device/pipeline/device.h`
 A device is of one of two kinds, CPU or GPU. A run renders on one kind, and so
 does a render node
 (docs/adr/0096-a-run-uses-one-kind-of-device.md).
-_Owner:_ `include/umbra/contract/metric/device_kind.h`
+_Owner:_ `include/umbra/shared/metric/device_kind.h`
 
 **Render data**:
 Render data is what a device builds and renders from, in its own memory. It
 holds the device's acceleration structures and the buffers it shades from
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
-_Owner:_ `include/umbra/contract/prim/render_data.h`
+_Owner:_ `include/umbra/shared/prim/render_data.h`
 _Avoid:_ scene
 
 **Render delegate**: The render delegate is umbra's Hydra render delegate,
@@ -100,7 +100,7 @@ _Avoid:_ backend alone
 A change set lists the prims added, updated and removed since the last
 commit. It names each prim by id, with what changed in it
 (docs/adr/0013-devices-render-from-their-own-memory.md).
-_Owner:_ `include/umbra/contract/prim/change_set.h`
+_Owner:_ `include/umbra/shared/prim/change_set.h`
 
 **Commit**:
 A commit hands a frame's change set to a device. The device applies the
@@ -128,7 +128,7 @@ A range of bytes is what an estimate knows of a size: the fewest bytes and the
 most bytes that it may take. A size known to the byte is a range of one number.
 Ranges add up, kind by kind, so the ranges of the prims make the range of a
 frame.
-_Owner:_ `include/umbra/contract/metric/byte_range.h`
+_Owner:_ `include/umbra/shared/metric/byte_range.h`
 
 **Memory estimate**:
 A memory estimate is what a device says a frame would take of its memory,
@@ -178,7 +178,7 @@ the image: its resolution, data window and pixel aspect ratio, and how the
 aperture conforms to it. They say whether the device renders motion blur and
 depth of field. They give the samples per pixel and the render buffers to
 fill.
-_Owner:_ `include/umbra/contract/product/frame_parameters.h`
+_Owner:_ `include/umbra/shared/product/frame_parameters.h`
 
 **Sample pass**:
 A sample pass is one sample of every pixel of a render product's data window.
@@ -187,13 +187,13 @@ the unit of work of the devices. While a product renders, the devices take
 zones of its image tiles, with every pass left of them, from a counter they
 share. They stop once every image tile is taken
 (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-_Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
+_Owner:_ `include/umbra/shared/pass/image_tile_counter.h`
 
 **Batch**:
 A batch is what a device's log records of one render of a product: the passes
 of image tiles it rendered, counted as passes of the whole image, and their
 time.
-_Owner:_ `include/umbra/contract/pass/batch_log.h`
+_Owner:_ `include/umbra/shared/pass/batch_log.h`
 _Avoid:_ image tile; step, which is the passes a device renders of a zone or
 an image tile at a time
 
@@ -204,7 +204,7 @@ then takes another. The image tiles of a window are numbered along the image
 tile order. The devices share the image tiles of a product, a zone each at a
 time. A GPU renders all the image tiles of its zone at once
 (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-_Owner:_ `include/umbra/contract/product/image_tiles.h`
+_Owner:_ `include/umbra/shared/product/image_tiles.h`
 _Avoid:_ tile alone, which may be a texture tile or a UDIM tile; bucket; image
 tile for a batch
 
@@ -216,7 +216,7 @@ Between two steps the device may hand its film over, or stop when the run
 stops. A GPU waits once per step, and a step of a whole zone of a GPU fills one
 wave
 (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-_Owner:_ `include/umbra/contract/pass/pass_feed.h`
+_Owner:_ `include/umbra/shared/pass/pass_feed.h`
 _Avoid:_ batch, which is what a device's log records of one render of a
 product
 
@@ -228,7 +228,7 @@ consecutive numbers, and each thread renders its run in order. The stage chooses
 settings. The coordinator node reads it, and each render node gets it with the
 run. The image is the same in every order, up to rounding
 (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-_Owner:_ `include/umbra/contract/product/image_tiles.h`
+_Owner:_ `include/umbra/shared/product/image_tiles.h`
 _Avoid:_ tile order, bucket order, scan order
 
 **Zone**:
@@ -244,7 +244,7 @@ holds, each its share by rate. A GPU takes at most 256 image tiles, so that 16
 passes of its pixels fill its wave. The render node asks for the next zone
 before its devices run out (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-_Owner:_ `include/umbra/contract/product/image_tiles.h`
+_Owner:_ `include/umbra/shared/product/image_tiles.h`
 _Avoid:_ region, which is a region of a guiding field; bucket; block, which
 is 8 × 8 pixels of adaptive sampling
 
@@ -356,34 +356,34 @@ by pixel. umbra has three films: the device film, the partial film and the
 product film. Every film holds, in float32, the mean of the samples of every
 render var over the product's data window. It holds each pixel's count of
 those samples too. A film layout sets out its planes
-(include/umbra/contract/film/film_layout.h). A film holds light as CIE XYZ.
+(include/umbra/shared/film/film_layout.h). A film holds light as CIE XYZ.
 The light becomes ACEScg once the product film is folded
 (include/umbra/coordinator/image/film_color.h). Films merge and fold each
 pixel weighted by its counts. Each render var folds as its fold kind says
 (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md,
 docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). Say which
 of the three films is meant whenever it matters.
-_Owner:_ `include/umbra/contract/film/film_layout.h`
+_Owner:_ `include/umbra/shared/film/film_layout.h`
 
 **Device film**:
 A device film holds the samples that one device has rendered of a render
 product since its last hand-over. It records how many passes it holds in each
 zone.
 The device film lives in the device's own memory, and the host holds a copy of
-it (`film::HostFilm`, include/umbra/contract/film/host_film.h).
-_Owner:_ `include/umbra/contract/film/host_film.h`
+it (`film::HostFilm`, include/umbra/shared/film/host_film.h).
+_Owner:_ `include/umbra/shared/film/host_film.h`
 _Avoid:_ the device's film, local film
 
 **Partial film**:
 A partial film is the device films of one render node, merged with each pixel
 weighted by its counts. The render node sends one to its coordinator node
 every film interval T (`pass::PartialFilms`,
-include/umbra/contract/pass/product_passes.h). The render node first says that a
+include/umbra/shared/pass/product_passes.h). The render node first says that a
 partial film is ready. It sends the partial film once the coordinator node
 grants it (`kFilmSend`). The coordinator node grants one partial film of a
 product frame at a time, and only once the product film is started. A partial
 film crosses the network as a film of zones.
-_Owner:_ `include/umbra/contract/pass/product_passes.h`
+_Owner:_ `include/umbra/shared/pass/product_passes.h`
 _Avoid:_ let a film go
 
 **Film of zones**:
@@ -394,15 +394,15 @@ zones, so both ends of a connection know which pixels it holds. A partial film
 crosses the network as one, so its bytes follow what its render node rendered,
 not the size of the image. A pixel run is the pixels of one row of an image
 tile, which lie side by side in the whole film too.
-_Owner:_ `include/umbra/contract/film/zone_pixels.h`
+_Owner:_ `include/umbra/shared/film/zone_pixels.h`
 _Avoid:_ packed film, cropped film
 
 **Product film**:
 The product film is the fold of every partial film of one product frame. A
 fold reads and writes the image tiles of the partial film's zones alone. The
 coordinator node holds it and writes it
-(`film::ProductFilm`, include/umbra/contract/film/product_film.h).
-_Owner:_ `include/umbra/contract/film/product_film.h`
+(`film::ProductFilm`, include/umbra/shared/film/product_film.h).
+_Owner:_ `include/umbra/shared/film/product_film.h`
 _Avoid:_ the product's film, global film, coordinator film
 
 **Fold kind**:
@@ -412,7 +412,7 @@ umbra renders is of this kind. Ranked entries combine a pixel's K keys and their
 means by key, and keep the K highest, but no film holds a plane of this kind.
 Each var of a product's layout declares its fold kind. No fold splits a pixel
 (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
-_Owner:_ `include/umbra/contract/film/film_layout.h`
+_Owner:_ `include/umbra/shared/film/film_layout.h`
 
 **Zone passes**:
 Zone passes say how many sample passes a film holds in each zone of its image:
@@ -423,7 +423,7 @@ tile, and passes added to a part of a zone split it, so a film may hold more
 passes in some image tiles of a zone than in others. Partial films, losses, the
 product film and checkpoints carry them. A pixel in no zone holds no sample,
 and the fewest passes that a pixel holds is an image's `umbra:passes`.
-_Owner:_ `include/umbra/contract/film/zone_passes.h`
+_Owner:_ `include/umbra/shared/film/zone_passes.h`
 
 **Display**:
 The display shows the render products while they render: tev, with
@@ -437,19 +437,19 @@ that no device has taken. The devices of one process share it, and each takes
 a zone from it, the next image tiles with every pass left of them. On a render
 node, a feed of the zones that the coordinator node hands out stands in for
 its number.
-_Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
+_Owner:_ `include/umbra/shared/pass/image_tile_counter.h`
 _Avoid:_ pass counter, shared pass counter
 
 **Smoothed average**:
 A smoothed average moves only part of the way to each new measure, so one odd
 measure changes it little.
-_Owner:_ `include/umbra/contract/pass/zone_size.h`
+_Owner:_ `include/umbra/shared/pass/zone_size.h`
 
 **Taker**:
 A taker takes a part of some work, renders it, and comes back for more. The
 render nodes of a run are the takers of a product frame's zones, and the
 devices of a render node are the takers of the zones that it holds.
-_Owner:_ `include/umbra/contract/pass/share_by_rate.h`
+_Owner:_ `include/umbra/shared/pass/share_by_rate.h`
 
 **Share by rate**:
 The share by rate is how much of the work left a taker takes next: half of its
@@ -457,38 +457,38 @@ part by its rate among the rates of all the takers. The faster takes more, and
 the slower takes less. Until every taker has a rate, it is one part in 2N of
 the work left, for N takers. A share is at least one pass of an image tile,
 and a zone cut from it holds at least one image tile.
-_Owner:_ `include/umbra/contract/pass/share_by_rate.h`
+_Owner:_ `include/umbra/shared/pass/share_by_rate.h`
 _Avoid:_ rate share, weighted share
 
 **Seat**:
 A seat is a place in memory where a device shows the other devices of its
 render node its time per pass of an image tile, without a lock. Each product
 has 63 of them.
-_Owner:_ `include/umbra/contract/pass/takers.h`
+_Owner:_ `include/umbra/shared/pass/takers.h`
 
 **Tail of a product**:
 The tail is the end of a render product, when takers without image tiles wait
 for the last zones.
-_Owner:_ `include/umbra/contract/pass/share_by_rate.h`
+_Owner:_ `include/umbra/shared/pass/share_by_rate.h`
 
 **Swap and zero**:
 A device hands over its device film whole, and starts another at zero passes.
-_Owner:_ `include/umbra/contract/film/host_film.h`
+_Owner:_ `include/umbra/shared/film/host_film.h`
 
 **Film carry**:
 A film carry gives the memory of a finished frame's film to the next frame of
 the same product.
-_Owner:_ `include/umbra/contract/film/film_carry.h`
+_Owner:_ `include/umbra/shared/film/film_carry.h`
 
 **Film schedule**:
 The film schedule says when a partial film falls due. Each device then hands
 its film over after its current step.
-_Owner:_ `include/umbra/contract/product/film_schedule.h`
+_Owner:_ `include/umbra/shared/product/film_schedule.h`
 
 **Double-buffered fold**:
 A partial film folds into a second buffer, in the image tiles of its zones.
 Those image tiles reach the first buffer only when the partial film is whole.
-_Owner:_ `include/umbra/contract/film/product_film.h`
+_Owner:_ `include/umbra/shared/film/product_film.h`
 
 **Frame pipeline**:
 In the frame pipeline, each device goes on to the next product of the frame as
@@ -614,7 +614,7 @@ render node's stage has the coordinator node's own identity. A checkpoint
 records it too, and a run resumes only under the same one
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
-_Owner:_ `include/umbra/contract/stage_identity/stage_identity.h`
+_Owner:_ `include/umbra/shared/stage_identity/stage_identity.h`
 
 **Film interval**:
 The film interval, T, is how often a render node sends a partial film of each
@@ -948,7 +948,7 @@ _Owner:_ `src/render/frontend/subdivision/subdivision_tessellation.cc`
 **Portal**:
 A portal is a rectangle that marks an opening through which a dome light
 shines.
-_Owner:_ `include/umbra/contract/prim/light.h`
+_Owner:_ `include/umbra/shared/prim/light.h`
 
 **IES profile**:
 An IES profile is a measured table of how bright a lamp is in each direction.
@@ -977,12 +977,12 @@ _Owner:_ `include/umbra/render/frontend/delegate/render_settings_prim.h`
 **Render product**:
 A render product is an image file that a render writes. It holds render vars
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
-_Owner:_ `include/umbra/contract/product/render_vars.h`
+_Owner:_ `include/umbra/shared/product/render_vars.h`
 
 **Render var**:
 A render var is one quantity per pixel that a render product holds, such as
 the color (`color`) (docs/adr/0012-umbra-is-a-hydra-renderer.md).
-_Owner:_ `include/umbra/contract/product/render_vars.h`
+_Owner:_ `include/umbra/shared/product/render_vars.h`
 _Avoid:_ AOV
 
 **Denoised color**:
@@ -1033,7 +1033,7 @@ The shutter is the interval of time that a frame integrates. It runs from the
 camera's `shutter:open` to its `shutter:close`, relative to the frame. A frame
 has no shutter when the render settings disable motion blur
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
-_Owner:_ `include/umbra/contract/product/frame_parameters.h`
+_Owner:_ `include/umbra/shared/product/frame_parameters.h`
 
 **Frame offset**:
 A frame offset is a time relative to a frame, in frames. The frame itself is
@@ -1159,7 +1159,7 @@ passes than devices. A hint says what was
 measured, what explains it, and the remedy: what to change, with the value to
 give it or the commands that measure one
 (docs/adr/0025-a-run-ends-with-measured-hints.md).
-_Owner:_ `include/umbra/contract/metric/hints.h`
+_Owner:_ `include/umbra/shared/metric/hints.h`
 _Avoid:_ suggestion, tip, recommendation
 
 **Wait sampler**:
@@ -1191,7 +1191,7 @@ A reserved var name starts with `umbra` and an uppercase letter, as
 `umbraDenoise` does. umbra keeps such names for the layers that it adds to a
 frame's file, and a run refuses a render var so named as it starts. `umbrella`
 is not one (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
-_Owner:_ `include/umbra/contract/product/render_vars.h`
+_Owner:_ `include/umbra/shared/product/render_vars.h`
 
 **Denoise (the command)**:
 `umbra denoise` denoises the frames that a scene's runs have rendered, on
@@ -1367,13 +1367,13 @@ the coordinator node trains the frame's guiding field on their light samples.
 Every render node then renders the frame with that field. A display shows the
 small images, enlarged, until the frame's own pixels replace them
 (docs/adr/0095-path-guiding-learns-before-the-image-renders.md).
-_Owner:_ `include/umbra/contract/pass/learning.h`
+_Owner:_ `include/umbra/shared/pass/learning.h`
 
 **Light sample**:
 A light sample is what a bounce of a learning phase's path keeps: where the
 bounce was, the direction it went in, the light that came back from there, the
 density it was drawn with, and how far the light came from.
-_Owner:_ `include/umbra/contract/pass/learning.h`
+_Owner:_ `include/umbra/shared/pass/learning.h`
 
 **Bounce record**:
 A bounce record is what a path of a learning phase keeps of one of its first
@@ -1508,32 +1508,32 @@ _Owner:_ `include/umbra/render/backend/pixel/pixel_filter.h`
 **Running mean**:
 A running mean is kept up to date as samples arrive, with only the mean and
 their count.
-_Owner:_ `include/umbra/contract/film/film_layout.h`
+_Owner:_ `include/umbra/shared/film/film_layout.h`
 
 **Alpha**:
 Alpha is the share of a pixel that is covered by what the camera sees.
-_Owner:_ `include/umbra/contract/product/render_vars.h`
+_Owner:_ `include/umbra/shared/product/render_vars.h`
 
 **Light path expression**:
 A light path expression picks the light of the paths whose events match a
 pattern.
-_Owner:_ `include/umbra/contract/product/render_vars.h`
+_Owner:_ `include/umbra/shared/product/render_vars.h`
 
 **Data window**:
 The data window is the rectangle of pixels that is rendered, inside the image
 or beyond its edges.
-_Owner:_ `include/umbra/contract/product/image.h`
+_Owner:_ `include/umbra/shared/product/image.h`
 
 **Crop**:
 A crop is a rectangle of pixels that one run renders, chosen on the command
 line. Each product renders the part that its data window and the crop both
 cover.
-_Owner:_ `include/umbra/contract/product/crop.h`
+_Owner:_ `include/umbra/shared/product/crop.h`
 _Avoid:_ render region, border
 
 **Aspect ratio conform**:
 Conforming fits the camera's aperture to an image of another shape.
-_Owner:_ `include/umbra/contract/product/image.h`
+_Owner:_ `include/umbra/shared/product/image.h`
 
 **Denoising**:
 Denoising replaces each pixel by a blend of similar pixels near it.
@@ -2371,7 +2371,7 @@ measurement documents (src/render/frontend/delegate/ies_profile.h).
 **LPE**:
 Light path expression: a regular expression over the events of a light path.
 It is the source of a render var whose `sourceType` is `lpe`
-(include/umbra/contract/product/render_vars.h).
+(include/umbra/shared/product/render_vars.h).
 See **Light path expression**.
 
 **LTO**:
@@ -2566,7 +2566,7 @@ luminance, up to a paper white of about 100 cd/m².
 
 **SHA-1**:
 Secure Hash Algorithm 1, with a 160-bit digest: the hash of each layer in a
-stage identity (include/umbra/contract/stage_identity/stage_identity.h).
+stage identity (include/umbra/shared/stage_identity/stage_identity.h).
 
 **SHA-256**:
 Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a download.

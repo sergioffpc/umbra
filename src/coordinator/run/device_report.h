@@ -26,7 +26,7 @@ namespace umbra::coordinator::run {
 // What a device did of one product: its passes; the batches it took them in,
 // with their mean time; its time, and the part of it that the device waited for
 // passes; and its rays, by kind. The kinds are in
-// include/umbra/contract/pass/ray_counts.h.
+// include/umbra/shared/pass/ray_counts.h.
 [[nodiscard]] base::bridge::json::Value DeviceProductOf(
     const network::protocol::DeviceProductFigures& product);
 

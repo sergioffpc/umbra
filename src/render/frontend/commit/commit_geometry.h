@@ -20,7 +20,7 @@
 //
 // Updates. An update carries change flags, which name what changed: the
 // instances, the points, the triangles, and so on
-// (include/umbra/contract/prim/change_set.h). The devices get only what the
+// (include/umbra/shared/prim/change_set.h). The devices get only what the
 // flags name. For example, a car that moves gives its new instances, and not
 // its points. A device then rebuilds only what depends on them
 // (include/umbra/device/memory/accel_update.h).
@@ -96,7 +96,7 @@ class Geometry {
   // Whether `mesh` is a prototype: converted, with one instance or more.
   [[nodiscard]] static bool IsPlaced(const delegate::MeshPrim& mesh) {
     return mesh.state() == delegate::MeshState::kConverted &&
-           mesh.instance_count() > contract::prim::InstanceCount();
+           mesh.instance_count() > shared::prim::InstanceCount();
   }
 
   // The ledger, whose held prototypes this updates.

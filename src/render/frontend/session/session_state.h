@@ -33,8 +33,6 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/commit/commit.h"
 #include "umbra/render/frontend/commit/ledger.h"
@@ -43,6 +41,8 @@
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/session/session.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/product_passes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -88,7 +88,7 @@ struct Session::State {
   std::span<device::pipeline::Device* const> devices;
   // Where the products' passes come from and their films go: see
   // LoadOptions::passes. OpenSession sets it.
-  contract::pass::ProductPasses* UMBRA_NULLABLE passes = nullptr;
+  shared::pass::ProductPasses* UMBRA_NULLABLE passes = nullptr;
   // What the prims count their syncs into: the phase of the frame that
   // syncs.
   delegate::SyncCounter counter;
@@ -101,7 +101,7 @@ struct Session::State {
   // with the prims it synced. Empty outside a frame's sync.
   std::function<void(const delegate::SyncedPrims&)> end_sync;
   // See Session::load_statistics.
-  contract::metric::LoadStatistics load;
+  shared::metric::LoadStatistics load;
   // umbra's render delegate. Null until the first frame.
   std::unique_ptr<delegate::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
@@ -113,7 +113,7 @@ struct Session::State {
   FramesInProgress in_progress;
   // The figures of the frame finished last, kept once its frame in progress
   // is destroyed. The render node reports them. See Session::statistics.
-  contract::metric::FrameStatistics ended_statistics;
+  shared::metric::FrameStatistics ended_statistics;
   // The settings synced() gives with no frame in progress. They are empty.
   delegate::RenderSettings no_settings;
   // What runs a frame's sync, commit and tasks.

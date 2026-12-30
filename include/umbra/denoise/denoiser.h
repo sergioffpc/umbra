@@ -182,7 +182,7 @@ struct DenoiseDevice {
 struct DenoiseImages {
   // The width and the height in pixels, each above 0. They are those of the
   // product's data window, the pixels that the frame's file holds
-  // (include/umbra/contract/product/image.h).
+  // (include/umbra/shared/product/image.h).
   base::math::Vector2i<base::math::Raster> size;
   // The noisy color, four floats per pixel. The first three are the light in
   // ACEScg, with no upper bound. The fourth is the alpha, the share of the

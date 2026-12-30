@@ -36,10 +36,10 @@
 
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/zone_feed.h"
-#include "umbra/contract/product/image_tiles.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/pass/zone_feed.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -48,9 +48,9 @@ using ::umbra::base::identity::RenderNodeId;
 using ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::SampleCount;
-using ::umbra::contract::film::ZonePasses;
-using ::umbra::contract::pass::TakenZone;
-using ::umbra::contract::product::Zone;
+using ::umbra::shared::film::ZonePasses;
+using ::umbra::shared::pass::TakenZone;
+using ::umbra::shared::product::Zone;
 
 // The zone of image tiles [first, end).
 constexpr Zone ZoneOf(std::uint32_t first, std::uint32_t end) {

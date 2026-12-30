@@ -19,6 +19,6 @@ umbra_add_module(
   base::math
   base::quantity
   base::thread
-  contract::metric
-  contract::product
-  coordinator::directory)
+  coordinator::directory
+  shared::metric
+  shared::product)

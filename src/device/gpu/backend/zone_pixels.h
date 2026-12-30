@@ -3,7 +3,7 @@
 //
 // How a GPU finds the pixels of a zone. A zone is a run of image tiles with
 // consecutive numbers in the image tile order
-// (include/umbra/contract/product/image_tiles.h). This file owns the table of
+// (include/umbra/shared/product/image_tiles.h). This file owns the table of
 // image tiles that a GPU reads, and how a wave's threads find their pixels in
 // it.
 //
@@ -44,8 +44,8 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -54,7 +54,7 @@ namespace umbra::device::gpu::backend {
 // One image tile, as a GPU reads it from its table.
 struct ImageTileSpan {
   // The image tile's pixels.
-  contract::product::PixelWindow window;
+  shared::product::PixelWindow window;
   // Where its first pixel lies when the image's pixels are counted image tile
   // after image tile, in the image tile order: the pixels of the image tiles
   // numbered before it.
@@ -65,15 +65,15 @@ static_assert(sizeof(ImageTileSpan) == 24,
               "four 32-bit numbers, then a 64-bit one");
 
 // The table of `image_tiles`, the image tiles of a window numbered in its
-// image tile order (contract::product::NumberImageTiles). Host code: it
+// image tile order (shared::product::NumberImageTiles). Host code: it
 // allocates.
 [[nodiscard]] std::vector<ImageTileSpan> SpansOf(
-    const std::vector<contract::product::PixelWindow>& image_tiles);
+    const std::vector<shared::product::PixelWindow>& image_tiles);
 
 // The pixels of the image tiles of `zone`, which lie in `spans`.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t ZonePixelCount(
     std::span<const ImageTileSpan> spans,
-    contract::product::Zone zone) UMBRA_NONBLOCKING {
+    shared::product::Zone zone) UMBRA_NONBLOCKING {
   if (zone.end.Value() <= zone.first.Value()) {
     return 0;
   }
@@ -91,7 +91,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t ZonePixelCount(
 // along the rows of each, as the file description says. `position` is below
 // ZonePixelCount.
 UMBRA_HOST_DEVICE [[nodiscard]] inline base::math::Point2i<base::math::Raster>
-ZonePixelAt(std::span<const ImageTileSpan> spans, contract::product::Zone zone,
+ZonePixelAt(std::span<const ImageTileSpan> spans, shared::product::Zone zone,
             std::uint64_t position) UMBRA_NONBLOCKING {
   const std::uint64_t pixel =
       spans.subspan(zone.first.Position(), 1).front().first_pixel.Value() +

@@ -52,9 +52,6 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/validation/change_set_check.h"
 #include "umbra/render/frontend/commit/commit_cameras.h"
 #include "umbra/render/frontend/commit/commit_products.h"
@@ -63,6 +60,9 @@
 #include "umbra/render/frontend/commit/views.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 namespace umbra::render::frontend::commit {
 namespace {
@@ -72,9 +72,9 @@ using ::umbra::base::core::ErrorCode;
 using ::umbra::base::diagnostic::IsLogEnabled;
 using ::umbra::base::diagnostic::LogComponent;
 using ::umbra::base::diagnostic::LogLevel;
-using ::umbra::contract::prim::ChangeSet;
 using ::umbra::render::frontend::delegate::Committed;
 using ::umbra::render::frontend::delegate::SyncedPrims;
+using ::umbra::shared::prim::ChangeSet;
 
 // One commit. It builds the change set from the synced prims and the
 // ledger, and reports the warnings.
@@ -168,9 +168,9 @@ std::expected<void, Error> CheckDicingRate(
 // `inputs` commits, seen through `camera` over `shutter`. Each product replaces
 // its image, motion blur and depth of field
 // (include/umbra/render/frontend/delegate/render_pass.h).
-contract::product::FrameParameters SettingsFrame(
-    const CommitInputs& inputs, const contract::product::Shutter& shutter,
-    contract::prim::CameraId camera) {
+shared::product::FrameParameters SettingsFrame(
+    const CommitInputs& inputs, const shared::product::Shutter& shutter,
+    shared::prim::CameraId camera) {
   return {
       .number = inputs.number,
       .shutter = shutter,

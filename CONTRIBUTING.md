@@ -770,7 +770,7 @@ rules.
   - `umbra-unit-time` fails in `src/`, `include/umbra/` and `apps/`;
   - `umbra-unit-identity` fails on a raw integer named for a frame, a pass,
     a product, the samples per pixel, an index, an ordinal, a session, a
-    render node or a NUMA node. It does so in the `contract` modules but
+    render node or a NUMA node. It does so in the `shared` modules but
     `stage_identity` and `stage_digest`, the `coordinator` modules, the devices,
     and the `network` modules but `discovery`.
 
@@ -1080,13 +1080,13 @@ it is different: `#pragma once` below.
   (docs/adr/0075-modules-are-grouped-by-component.md).
 - The module graph is acyclic. A module reaches its own group and the
   groups under it: `render/frontend` over `device` over `render/backend`,
-  `coordinator` over `network`, and all over `contract` over `base`. No
+  `coordinator` over `network`, and all over `shared` over `base`. No
   module reaches a target that the rules of `docs/architecture.md`
   (*Level 1*) keep it apart from:
   - no Hydra but in `delegate`, `commit` and `session`;
   - no OpenUSD under the render frontend, but in `bridge::usd` and `run`;
   - no bridge under the render backend, `validation`, `memory`, or what a
-    device reads of `contract`;
+    device reads of `shared`;
   - nothing of `render` or `device` under `network` and `coordinator`.
 - `python3 -m forge lint --only modules` checks all of these, and CI runs
   it. Its tables are `BELOW`, the order of the groups, and `APART`, in
@@ -1447,7 +1447,7 @@ say what the code used to do.
     // - its commit, and each device's commit with its fit;
     // - each product's render, with the passes, the time and the waits of
     //   each device.
-    virtual contract::metric::FrameStatistics FrameFigures() const;
+    virtual shared::metric::FrameStatistics FrameFigures() const;
   ```
 - **Sub-steps.** Letter the sub-steps of a numbered step: a, b, c. Other
   comments can then cite "step 2b". When a step's number changes, every

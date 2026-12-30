@@ -21,11 +21,11 @@ umbra_add_benchmark(
   base::diagnostic
   base::identity
   base::quantity
-  contract::film
-  contract::pass
   device::cpu
   device::pipeline
-  render::frontend::session)
+  render::frontend::session
+  shared::film
+  shared::pass)
 target_compile_definitions(
   umbra_render_frontend_session_benchmarks
   PRIVATE UMBRA_BENCH_SCENES_DIR="${PROJECT_SOURCE_DIR}/build/bench/scenes")

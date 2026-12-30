@@ -57,7 +57,7 @@
 // counterclockwise. USD says of each mesh whether its back is to be seen too
 // (doubleSided). The devices hold the answer, and none reads it as it renders.
 // So every mesh is seen from both sides
-// (include/umbra/contract/prim/prototype.h).
+// (include/umbra/shared/prim/prototype.h).
 //
 // The normal of a triangle is the direction straight out of its front. The
 // cross product of two edges points that way
@@ -69,7 +69,7 @@
 // or the position in an image that each point takes its texture from. USD calls
 // each one a primvar. Its interpolation says how many values it has, and what
 // lies between them. umbra turns it into the rate that devices read
-// (include/umbra/contract/prim/primvar.h):
+// (include/umbra/shared/prim/primvar.h):
 //
 //   interpolation   values                          rate
 //   constant        one for the whole mesh          kConstant
@@ -241,26 +241,25 @@ struct Polygons {
 
 // The count of `points`, a mesh's points at one time. Fails for more points
 // than 32 bits count, 2³² − 1.
-[[nodiscard]] std::expected<contract::prim::PointCount, std::string>
-CountPoints(std::span<const scene::Float3> points);
+[[nodiscard]] std::expected<shared::prim::PointCount, std::string> CountPoints(
+    std::span<const scene::Float3> points);
 
 // The count of the faces whose vertices `face_vertex_counts` counts, one
 // each. CheckTopology has checked that they fit 32 bits.
-[[nodiscard]] contract::prim::FaceCount FacesOf(
+[[nodiscard]] shared::prim::FaceCount FacesOf(
     std::span<const std::uint32_t> face_vertex_counts);
 
 // Checks the topology of a mesh of `point_count` points. It checks the
 // counts, and that the count of face-vertices fits the uint32 indices
 // devices take. It checks that every face-vertex index names a point.
 [[nodiscard]] std::expected<Polygons, std::string> CheckTopology(
-    const pxr::HdMeshTopology& topology,
-    contract::prim::PointCount point_count);
+    const pxr::HdMeshTopology& topology, shared::prim::PointCount point_count);
 
 // The faces of a mesh of `face_count` faces that are holes: those of `holes`
 // in range, in their order. Indices out of range are ignored, and do not
 // fail the mesh.
 [[nodiscard]] std::vector<std::uint32_t> HolesOf(
-    const pxr::VtIntArray& holes, contract::prim::FaceCount face_count);
+    const pxr::VtIntArray& holes, shared::prim::FaceCount face_count);
 
 // The points of a mesh at the frame, in meters. Fails unless they are
 // point3f[], the type UsdGeomMesh gives them.

@@ -27,43 +27,43 @@
 
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::render::backend::pixel {
 namespace {
 
 // The counts of an update: the film holds `before` passes, and the pixel
 // kept `batch` samples of the batch.
-contract::film::PassCounts Counts(std::uint32_t before, std::uint32_t batch) {
+shared::film::PassCounts Counts(std::uint32_t before, std::uint32_t batch) {
   return {.before = base::quantity::SampleCount(before),
           .batch = base::quantity::SampleCount(batch)};
 }
 
 // A var of `source` and `channels`, with no render buffer.
-contract::product::FilmVar VarOf(contract::product::VarSource source,
-                                 std::uint32_t channels) {
+shared::product::FilmVar VarOf(shared::product::VarSource source,
+                               std::uint32_t channels) {
   return {.source = source,
           .pixels = {},
           .channels = base::quantity::ChannelCount(channels)};
 }
 
 // The frame of a product over `window`, with `vars`.
-contract::product::FrameParameters FrameOf(
-    const contract::product::PixelWindow& window,
-    std::span<const contract::product::FilmVar> vars) {
-  contract::product::FrameParameters frame;
+shared::product::FrameParameters FrameOf(
+    const shared::product::PixelWindow& window,
+    std::span<const shared::product::FilmVar> vars) {
+  shared::product::FrameParameters frame;
   frame.image.window = window;
   frame.vars = vars;
   return frame;
 }
 
 // The film layout for `frame`. Fails the test when there is none.
-contract::film::FilmLayout Planned(
-    const contract::product::FrameParameters& frame) {
-  const std::optional<contract::film::FilmLayout> layout =
-      contract::film::PlanFilm(frame);
+shared::film::FilmLayout Planned(
+    const shared::product::FrameParameters& frame) {
+  const std::optional<shared::film::FilmLayout> layout =
+      shared::film::PlanFilm(frame);
   if (!layout.has_value()) {
     ADD_FAILURE() << "no layout for " << frame.vars.size() << " vars";
     return {};
@@ -76,14 +76,14 @@ contract::film::FilmLayout Planned(
 TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   const std::array vars = {
       // Color into three channels: the plane drops alpha.
-      VarOf(contract::product::VarSource::kColor, 3),
+      VarOf(shared::product::VarSource::kColor, 3),
       // Depth into two: the second is 0.
-      VarOf(contract::product::VarSource::kDepth, 2),
-      VarOf(contract::product::VarSource::kNormal, 3),
-      VarOf(contract::product::VarSource::kAlbedo, 3),
-      VarOf(contract::product::VarSource::kGuiding, 3),
+      VarOf(shared::product::VarSource::kDepth, 2),
+      VarOf(shared::product::VarSource::kNormal, 3),
+      VarOf(shared::product::VarSource::kAlbedo, 3),
+      VarOf(shared::product::VarSource::kGuiding, 3),
   };
-  const contract::film::FilmLayout layout =
+  const shared::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {2, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), -1.0F);
   const PixelValue value{
@@ -112,8 +112,8 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
 // A later batch enters by the running mean. A second batch as large as the
 // first moves the mean halfway to its value: depths 2 and 4 give 3.
 TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
-  const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
-  const contract::film::FilmLayout layout =
+  const std::array vars = {VarOf(shared::product::VarSource::kDepth, 1)};
+  const shared::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), 0.0F);
   AccumulatePixel({.color = {},
@@ -136,8 +136,8 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
 // The film takes the infinite depth of a ray that meets nothing. The mean
 // becomes infinite, and stays infinite after a finite batch.
 TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
-  const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
-  const contract::film::FilmLayout layout =
+  const std::array vars = {VarOf(shared::product::VarSource::kDepth, 1)};
+  const shared::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), 0.0F);
   constexpr float kInfinity = std::numeric_limits<float>::infinity();
@@ -165,8 +165,8 @@ TEST(AccumulatePixelTest, TakesTheInfiniteDepthOfARayThatMeetsNothing) {
 // abort.
 TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
-  const std::array vars = {VarOf(contract::product::VarSource::kColor, 4)};
-  const contract::film::FilmLayout layout =
+  const std::array vars = {VarOf(shared::product::VarSource::kColor, 4)};
+  const shared::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film(layout.floats.Value(), 0.0F);
   PixelValue infinite_color;
@@ -188,8 +188,8 @@ TEST(AccumulatePixelDeathTest, AbortsOnAValueThatIsNotFinite) {
 // passes. A pixel of 1 sample of depth 4 takes a batch of 3 samples of 0 to
 // a mean of 1.
 TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
-  const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
-  const contract::film::FilmLayout layout =
+  const std::array vars = {VarOf(shared::product::VarSource::kDepth, 1)};
+  const shared::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   std::vector<float> film = {1.0F, 4.0F};
   AccumulatePixel({.color = {},
@@ -206,8 +206,8 @@ TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
 // holds passes, it keeps what it holds. In a film that holds none, it takes
 // the depth 0 of no sample, so that nothing of an earlier product is left.
 TEST(AccumulatePixelTest, TakesNothingFromAPixelThatKeptNoSample) {
-  const std::array vars = {VarOf(contract::product::VarSource::kDepth, 1)};
-  const contract::film::FilmLayout layout =
+  const std::array vars = {VarOf(shared::product::VarSource::kDepth, 1)};
+  const shared::film::FilmLayout layout =
       Planned(FrameOf({.first = {}, .end = {1, 1}}, vars));
   const PixelValue none{.color = {},
                         .alpha = 1.0F,

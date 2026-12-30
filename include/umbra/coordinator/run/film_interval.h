@@ -61,7 +61,7 @@
 //
 // So 60 s holds even when the films then take more than a tenth of the time.
 // The run ends with a hint that says so, film-interval
-// (include/umbra/contract/metric/hints.h). For a run of several frames, it
+// (include/umbra/shared/metric/hints.h). For a run of several frames, it
 // advises a render farm, which gives the frames to separate runs. For a run of
 // one frame, it advises fewer render nodes.
 //

@@ -21,7 +21,7 @@
 //
 // A guided frame shows the small image of its learning phase first, enlarged,
 // in the pixels that no partial film has reached yet
-// (include/umbra/contract/pass/learning.h).
+// (include/umbra/shared/pass/learning.h).
 
 #include "umbra/coordinator/image/display.h"
 
@@ -51,19 +51,19 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -80,7 +80,7 @@ network::protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
 }
 
 // The batch of the passes from `first` up to, and not including, `end`.
-contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::PassIndex(first),
       .end = base::quantity::PassIndex(end),
@@ -147,7 +147,7 @@ constexpr std::uint64_t kBeautyFloats = kPixels * 4;
 constexpr std::uint64_t kAuxFloats = kPixels;
 // The zone of every product: its whole image, the one image tile that it fits
 // in.
-constexpr contract::product::Zone kZone{
+constexpr shared::product::Zone kZone{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
 };
@@ -156,13 +156,13 @@ constexpr contract::product::Zone kZone{
 // float of the first render var, as the display shows it.
 class RecordingDisplay final : public image::Display {
  public:
-  void Begin(const contract::product::RenderProduct& product,
-             std::span<const contract::product::RenderedVar> vars) override {
+  void Begin(const shared::product::RenderProduct& product,
+             std::span<const shared::product::RenderedVar> vars) override {
     calls.push_back("Begin " +
                     product.file.substr(product.file.rfind('/') + 1));
     vars_ = vars;
   }
-  void Update(const contract::product::PixelWindow& /*region*/) override {
+  void Update(const shared::product::PixelWindow& /*region*/) override {
     calls.emplace_back("Update");
     shown.push_back(vars_.empty() || vars_.front().pixels.empty()
                         ? -1.0F
@@ -189,7 +189,7 @@ class RecordingDisplay final : public image::Display {
  private:
   // The render vars of the product shown, as Begin gave them. Empty between End
   // and the next Begin.
-  std::span<const contract::product::RenderedVar> vars_;
+  std::span<const shared::product::RenderedVar> vars_;
 };
 
 // Returns the payload of the next message of `kind` on `connection`. It
@@ -237,10 +237,10 @@ void TakePasses(network::transport::Connection& connection,
 
 // The image tiles of a product of `width` × `height` pixels, whose data
 // window is its whole image.
-contract::film::FilmImageTiles ImageTilesOf(std::int32_t width,
-                                            std::int32_t height) {
+shared::film::FilmImageTiles ImageTilesOf(std::int32_t width,
+                                          std::int32_t height) {
   return {{.first = {0, 0}, .end = {width, height}},
-          contract::product::ImageTileOrder::kHilbert};
+          shared::product::ImageTileOrder::kHilbert};
 }
 
 // Sends a partial film of `product` once the coordinator node grants it. Each
@@ -248,7 +248,7 @@ contract::film::FilmImageTiles ImageTilesOf(std::int32_t width,
 // floats of the var plane is `value`.
 void SendFilm(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
-              contract::film::PassBatch passes, std::uint64_t floats,
+              shared::film::PassBatch passes, std::uint64_t floats,
               float value) {
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = product})
@@ -258,14 +258,14 @@ void SendFilm(network::transport::Connection& connection,
   // stream, however the partial film cuts it.
   std::vector<float> counts(kPixels, static_cast<float>(passes.size().Value()));
   std::vector<float> means(floats, value);
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(
            static_cast<std::uint32_t>(floats / kPixels))}};
   ASSERT_TRUE(network::protocol::SendFilm(
                   connection, product,
-                  contract::film::ZonePasses(kZone, passes.size()),
+                  shared::film::ZonePasses(kZone, passes.size()),
                   ImageTilesOf(4, 2), {.counts = counts, .vars = planes})
                   .has_value());
 }
@@ -314,7 +314,7 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -384,20 +384,20 @@ constexpr std::size_t kWidePixels = 8 * 4;
 // floats is `value`.
 void SendWideFilm(network::transport::Connection& connection,
                   network::protocol::ProductFrame product,
-                  contract::film::PassBatch passes, std::vector<float> counts,
+                  shared::film::PassBatch passes, std::vector<float> counts,
                   std::uint32_t channels, float value) {
   ASSERT_TRUE(network::protocol::Send(
                   connection, network::protocol::FilmReady{.product = product})
                   .has_value());
   Expect(connection, network::transport::MessageKind::kFilmSend);
   std::vector<float> means(counts.size() * channels, value);
-  const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
+  const std::vector<shared::product::FilmVar> planes{
+      {.source = shared::product::VarSource::kColor,
        .pixels = means,
        .channels = base::quantity::ChannelCount(channels)}};
   ASSERT_TRUE(network::protocol::SendFilm(
                   connection, product,
-                  contract::film::ZonePasses(kZone, passes.size()),
+                  shared::film::ZonePasses(kZone, passes.size()),
                   ImageTilesOf(8, 4), {.counts = counts, .vars = planes})
                   .has_value());
 }
@@ -445,7 +445,7 @@ TEST_F(CoordinatorNodeDisplayTest, AGuidedFrameShowsItsSmallImageFirst) {
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -467,12 +467,12 @@ TEST_F(CoordinatorNodeDisplayTest, AGuidedFrameShowsItsSmallImageFirst) {
   const auto round = network::protocol::ReadLearn(
       Expect(connection, network::transport::MessageKind::kLearn));
   ASSERT_TRUE(round.has_value());
-  EXPECT_EQ(round->images, contract::pass::ImageUse::kDisplay);
+  EXPECT_EQ(round->images, shared::pass::ImageUse::kDisplay);
   EXPECT_EQ(round->products, std::vector{base::quantity::ProductIndex(0)});
   for (const network::protocol::SmallImageChunk& chunk :
        network::protocol::ChunksOf(network::protocol::SmallImageMessage{
            .frame = base::quantity::FrameIndex(0),
-           .round = contract::pass::RoundIndex(0),
+           .round = shared::pass::RoundIndex(0),
            .product = base::quantity::ProductIndex(0),
            .pixels = {5.0F, 5.0F, 5.0F, 1.0F, 6.0F, 6.0F, 6.0F, 1.0F},
        })) {
@@ -482,7 +482,7 @@ TEST_F(CoordinatorNodeDisplayTest, AGuidedFrameShowsItsSmallImageFirst) {
       network::protocol::Send(connection,
                               network::protocol::SampleChunk{
                                   .frame = base::quantity::FrameIndex(0),
-                                  .round = contract::pass::RoundIndex(0),
+                                  .round = shared::pass::RoundIndex(0),
                                   .traced = base::quantity::PassCount(4),
                                   .part = network::protocol::ChunkPart::kLast,
                                   .samples = {}})

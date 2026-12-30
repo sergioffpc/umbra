@@ -23,12 +23,12 @@
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/hints.h"
 #include "umbra/device/pipeline/memory_check.h"
 #include "umbra/device/pipeline/memory_tree.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/hints.h"
 
 namespace umbra::commands {
 namespace {
@@ -73,11 +73,11 @@ std::string_view VerdictName(Verdict verdict) {
 // The bytes of each kind of `node` that holds any, as [minimum, maximum].
 json::Object KindsOf(const MemoryNode& node) {
   json::Object kinds;
-  for (std::size_t kind = 0; kind < contract::metric::kMemoryKinds; ++kind) {
-    const contract::metric::ByteRange& range = node.bytes.ranges.at(kind);
+  for (std::size_t kind = 0; kind < shared::metric::kMemoryKinds; ++kind) {
+    const shared::metric::ByteRange& range = node.bytes.ranges.at(kind);
     if (range.maximum.Value() > 0) {
       kinds.push_back({
-          .name = std::string(contract::metric::kMemoryKindNames.at(kind)),
+          .name = std::string(shared::metric::kMemoryKindNames.at(kind)),
           .value = json::Array{range.minimum, range.maximum},
       });
     }
@@ -87,7 +87,7 @@ json::Object KindsOf(const MemoryNode& node) {
 
 // The members of `node`, besides its children.
 json::Object NodeOf(const MemoryNode& node) {
-  const contract::metric::ByteRange total = node.bytes.total();
+  const shared::metric::ByteRange total = node.bytes.total();
   return {
       {.name = "name", .value = device::pipeline::NameOf(node)},
       {.name = "kind", .value = KindName(node.kind)},
@@ -131,11 +131,11 @@ json::Value GroupOf(const DeviceGroup& group) {
   const MemoryTree cut = device::pipeline::CutForDisplay(group.tree);
   json::Object not_of_a_prim = NodeOf(cut.not_of_a_prim);
   not_of_a_prim.push_back({.name = "children", .value = json::Array{}});
-  const std::optional<contract::metric::MemoryKind> deciding =
+  const std::optional<shared::metric::MemoryKind> deciding =
       group.judgment.deciding;
   return json::Object{
       {.name = "devices", .value = std::move(devices)},
-      {.name = "kind", .value = contract::metric::DeviceKindName(group.kind)},
+      {.name = "kind", .value = shared::metric::DeviceKindName(group.kind)},
       {
           .name = "capacity_bytes",
           .value = group.capacity.has_value() ? json::Value(*group.capacity)
@@ -149,7 +149,7 @@ json::Value GroupOf(const DeviceGroup& group) {
       {
           .name = "deciding_kind",
           .value = deciding.has_value()
-                       ? json::Value(contract::metric::kMemoryKindNames.at(
+                       ? json::Value(shared::metric::kMemoryKindNames.at(
                              static_cast<std::size_t>(*deciding)))
                        : json::Value(nullptr),
       },
@@ -159,9 +159,9 @@ json::Value GroupOf(const DeviceGroup& group) {
 }
 
 // `hint` as JSON.
-json::Value HintOf(const contract::metric::Hint& hint) {
+json::Value HintOf(const shared::metric::Hint& hint) {
   json::Object figures;
-  for (const contract::metric::HintFigure& figure : hint.figures) {
+  for (const shared::metric::HintFigure& figure : hint.figures) {
     figures.push_back({.name = figure.name, .value = figure.value});
   }
   return json::Object{
@@ -186,7 +186,7 @@ json::Value LineOf(const CheckReport& report) {
     groups.push_back(GroupOf(group));
   }
   json::Array hints;
-  for (const contract::metric::Hint& hint : report.hints) {
+  for (const shared::metric::Hint& hint : report.hints) {
     hints.push_back(HintOf(hint));
   }
   return json::Object{
@@ -218,8 +218,8 @@ int PrintCheck(const CheckReport& report, CheckOutput output) {
   if (!report.hints.empty()) {
     text += '\n';
   }
-  for (const contract::metric::Hint& hint : report.hints) {
-    text += contract::metric::HintLine(hint) + "\n";
+  for (const shared::metric::Hint& hint : report.hints) {
+    text += shared::metric::HintLine(hint) + "\n";
   }
   std::print(stdout, "{}", text);
   return kExitSuccess;

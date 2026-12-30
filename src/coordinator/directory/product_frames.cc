@@ -49,10 +49,10 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for std::format.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/outputs.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/product/outputs.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::directory {
 namespace {
@@ -314,8 +314,8 @@ std::string FrameFileName(const FramedProduct& product,
                           std::string_view pattern,
                           std::optional<base::quantity::TimeCode> time_code) {
   return product.scene.has_value()
-             ? contract::product::ImplicitProductFile(*product.scene, time_code)
-             : contract::product::ExpandFrame(pattern, time_code);
+             ? shared::product::ImplicitProductFile(*product.scene, time_code)
+             : shared::product::ExpandFrame(pattern, time_code);
 }
 
 // The files of `product` in `run` that `pieces` match, in `frames`. For a
@@ -523,7 +523,7 @@ std::expected<Gathered, Error> GatherAndCheck(
 }  // namespace
 
 std::optional<FramedProduct> FramedProductOf(
-    const contract::product::PlannedProduct& product) {
+    const shared::product::PlannedProduct& product) {
   if (!product.name.contains("$F")) {
     return std::nullopt;
   }
@@ -586,7 +586,7 @@ std::expected<ProductFrames, Error> FindProductFrames(
 }
 
 FramedProduct SearchedProductOf(
-    const contract::product::PlannedProduct& product) {
+    const shared::product::PlannedProduct& product) {
   return {
       .name = product.path,
       .pattern =

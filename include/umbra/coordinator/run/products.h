@@ -14,7 +14,7 @@
 // describes the products, without Hydra
 // (include/umbra/base/bridge/usd/render_settings.h). It gives what it read to
 // the same rules that the render nodes use
-// (include/umbra/contract/product/settings_products.h). So both sides end up
+// (include/umbra/shared/product/settings_products.h). So both sides end up
 // with the same products. Then the coordinator node works out where each file
 // goes.
 //
@@ -45,10 +45,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/settings_products.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/settings_products.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -65,8 +65,8 @@ struct ProductPlace {
   // None means the default time.
   std::optional<base::quantity::TimeCode> time_code;
   // The rectangle of the image that the run renders, if it has one
-  // (include/umbra/contract/product/crop.h).
-  std::optional<contract::product::Crop> crop = std::nullopt;
+  // (include/umbra/shared/product/crop.h).
+  std::optional<shared::product::Crop> crop = std::nullopt;
 };
 
 // The products of `settings`, at the frame and in the directory that `place`
@@ -76,10 +76,10 @@ struct ProductPlace {
 // leaves without a pixel is named in outside_crop, and its file is not
 // prepared.
 //
-// Fails as contract::product::ProductsOf does. Fails with kInvalidArgument when
-// a file leads out of the directory (contract::product::CheckInRunDirectory) or
+// Fails as shared::product::ProductsOf does. Fails with kInvalidArgument when
+// a file leads out of the directory (shared::product::CheckInRunDirectory) or
 // is not .exr, and with kUnavailable when a file cannot be written.
-[[nodiscard]] std::expected<contract::product::SettingsProducts,
+[[nodiscard]] std::expected<shared::product::SettingsProducts,
                             base::core::Error>
 ProductsOf(const base::bridge::usd::SettingsPrim& settings,
            const ProductPlace& place);
@@ -87,11 +87,11 @@ ProductsOf(const base::bridge::usd::SettingsPrim& settings,
 // Checks that `crop` leaves a pixel to some product of `settings`, read at
 // `time_code`, as a run with that crop needs. `scene` is the scene's file,
 // which names the implicit product. It prepares no file, so that `umbra render
-// --dry-run` can check a crop. Fails as contract::product::ProductsOf does.
+// --dry-run` can check a crop. Fails as shared::product::ProductsOf does.
 [[nodiscard]] std::expected<void, base::core::Error> CheckCrop(
     const base::bridge::usd::SettingsPrim& settings, std::string_view scene,
     std::optional<base::quantity::TimeCode> time_code,
-    const contract::product::Crop& crop);
+    const shared::product::Crop& crop);
 
 // One warning per product of `frames` that `umbra denoise` cannot denoise: a
 // product that has a color var and lacks an albedo var, a normal var or both.
@@ -105,20 +105,19 @@ ProductsOf(const base::bridge::usd::SettingsPrim& settings,
 //
 // A product without a color var gives none, since it has nothing to denoise.
 [[nodiscard]] std::vector<std::string> DenoiseWarnings(
-    std::span<const std::vector<contract::product::RenderProduct>> frames,
+    std::span<const std::vector<shared::product::RenderProduct>> frames,
     std::string_view settings);
 
 // Whether the frame of `settings` is guided, as their umbra:pathGuiding says.
-// Fails as contract::product::PathGuidingOf does.
-[[nodiscard]] std::expected<contract::product::PathGuiding, base::core::Error>
+// Fails as shared::product::PathGuidingOf does.
+[[nodiscard]] std::expected<shared::product::PathGuiding, base::core::Error>
 PathGuidingOf(const base::bridge::usd::SettingsPrim& settings);
 
 // The image tile order that `settings` choose with umbra:imageTileOrder
-// (include/umbra/contract/product/image_tiles.h). The coordinator node reads it
+// (include/umbra/shared/product/image_tiles.h). The coordinator node reads it
 // once for the run, and sends it to every render node with the run. Fails as
-// contract::product::ImageTileOrderOf does.
-[[nodiscard]] std::expected<contract::product::ImageTileOrder,
-                            base::core::Error>
+// shared::product::ImageTileOrderOf does.
+[[nodiscard]] std::expected<shared::product::ImageTileOrder, base::core::Error>
 ImageTileOrderOf(const base::bridge::usd::SettingsPrim& settings);
 
 }  // namespace umbra::coordinator::run

@@ -13,13 +13,13 @@
 //
 // The solution. The device takes zones: runs of consecutive image tiles, with
 // the passes each of them renders
-// (include/umbra/contract/pass/zone_feed.h). Each thread takes the next image
+// (include/umbra/shared/pass/zone_feed.h). Each thread takes the next image
 // tile of the zones the device holds, and renders it from its first pass to
 // its last. Then it takes the next one. A thread never waits for another while
 // there is an image tile to take.
 //
 // Steps. A thread renders an image tile in steps of kStepPasses passes
-// (include/umbra/contract/pass/pass_feed.h). A step ends at a multiple of
+// (include/umbra/shared/pass/pass_feed.h). A step ends at a multiple of
 // kStepPasses, or at the image tile's last pass. Between two steps, the thread
 // looks at what the device has to do besides:
 //
@@ -36,11 +36,11 @@
 //                                    ↑ copy asked: both pause here
 //
 // Zone sizes. The device takes zones from those it holds, as many image
-// tiles at a time as contract::pass::ZoneSize says. Its first zone of a run
+// tiles at a time as shared::pass::ZoneSize says. Its first zone of a run
 // holds an image tile for each thread. From then on, the device knows its time
 // per pass of an image tile, which its steps measure, and takes its share by
 // rate of the work at hand: a device twice as fast as another takes twice as
-// many image tiles (include/umbra/contract/pass/share_by_rate.h,
+// many image tiles (include/umbra/shared/pass/share_by_rate.h,
 // docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). A zone
 // holds at least one image tile. A device alone takes every image tile at
 // hand.
@@ -55,7 +55,7 @@
 // What the film holds. Each image tile's pixels hold the mean of the passes
 // the thread rendered of it since the film last went to the host. The film
 // goes with those passes, image tile by image tile
-// (contract::film::ZonePasses). Once it went by swap and zero, each pixel's
+// (shared::film::ZonePasses). Once it went by swap and zero, each pixel's
 // count is 0, and the next step of an image tile restarts its mean.
 
 #pragma once
@@ -67,9 +67,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -87,12 +87,12 @@ inline constexpr std::int32_t kPartSize = 8;
 // How many parts an image tile of the pixels of `image_tile` splits into:
 // those of kPartSize a side, the last column and row of them cut at its edge.
 [[nodiscard]] base::quantity::ImageTileCount SplitParts(
-    const contract::product::PixelWindow& image_tile);
+    const shared::product::PixelWindow& image_tile);
 
 // The pixels of part number `part` of `image_tile`, counted row by row from
 // its top left. `part` is less than SplitParts.
-[[nodiscard]] contract::product::PixelWindow SplitPart(
-    const contract::product::PixelWindow& image_tile,
+[[nodiscard]] shared::product::PixelWindow SplitPart(
+    const shared::product::PixelWindow& image_tile,
     base::quantity::ImageTileCount part);
 
 // Renders the zones it takes from `passes`' counter into the device film of
@@ -100,15 +100,15 @@ inline constexpr std::int32_t kPartSize = 8;
 // or stops. It runs on the device's arena, after StartProduct has readied
 // `state` for `frame`. The device's image tiles are numbered as the zones of
 // the zones handed out number them: of kImageTileSize, on a render node.
-// - It gives the film to `host` when contract::film::FilmHandOff says so.
+// - It gives the film to `host` when shared::film::FilmHandOff says so.
 // - It records the product's render in `passes`' log as one batch.
 //
 // Fails when the film fails to go. The passes that the device took and that
 // `host` does not hold are then lost, and it tells the counter which they are
 // (ImageTileCounter::Lose).
 [[nodiscard]] std::expected<void, base::core::Error> RenderZones(
-    RenderState& state, const contract::product::FrameParameters& frame,
-    const BatchSource& passes, contract::film::HostFilm& host);
+    RenderState& state, const shared::product::FrameParameters& frame,
+    const BatchSource& passes, shared::film::HostFilm& host);
 
 }  // namespace umbra::device::cpu::internal
 

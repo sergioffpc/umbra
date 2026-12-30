@@ -17,12 +17,12 @@ umbra_add_benchmark(
   base::identity
   base::machine
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::stage_identity
   coordinator::run
   network::protocol
   network::service
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_identity)

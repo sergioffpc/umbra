@@ -40,8 +40,8 @@
 #include "stages.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/product/image.h"
 #include "zone_render.h"
 #include "zone_work.h"
 
@@ -156,7 +156,7 @@ void ZoneRender::OpenStep(Slot& slot, std::size_t split) {
   Split& open = splits_.at(split);
   open.step = {
       .first = open.reached,
-      .end = contract::pass::StepEnd(open.reached, open.passes.end),
+      .end = shared::pass::StepEnd(open.reached, open.passes.end),
   };
   open.next = 1;
   open.running = 1;
@@ -249,7 +249,7 @@ void ZoneRender::FreeSplit(Split& split) {
 }
 
 base::quantity::ImageTileCount SplitParts(
-    const contract::product::PixelWindow& image_tile) {
+    const shared::product::PixelWindow& image_tile) {
   const std::int32_t side = kPartSize;
   const auto across = static_cast<std::uint32_t>(
       (std::max(image_tile.width(), 0) + side - 1) / side);
@@ -258,8 +258,8 @@ base::quantity::ImageTileCount SplitParts(
   return base::quantity::ImageTileCount(across * down);
 }
 
-contract::product::PixelWindow SplitPart(
-    const contract::product::PixelWindow& image_tile,
+shared::product::PixelWindow SplitPart(
+    const shared::product::PixelWindow& image_tile,
     base::quantity::ImageTileCount part) {
   const std::int32_t side = kPartSize;
   const std::int32_t across =

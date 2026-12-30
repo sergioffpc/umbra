@@ -97,7 +97,7 @@
 //   picture, its pole, always lies along +Y. The scene may call another axis
 //   up. So the dome has an orientation, a transform that carries dome space
 //   into the dome's light space, and aligns the pole with the scene's up axis
-//   when the scene asks for it (include/umbra/contract/prim/light.h).
+//   when the scene asks for it (include/umbra/shared/prim/light.h).
 // - Shading space is the frame of one point of a surface. One of its axes lies
 //   along the normal, which points straight away from the surface
 //   (include/umbra/base/math/values.h). A BSDF, the rule for how a surface

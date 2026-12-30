@@ -26,32 +26,32 @@
 #include <cstdint>
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prototype.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prototype.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::memory {
 
-AccelPoints AccelPointsOf(const contract::prim::Prototype& prototype) {
+AccelPoints AccelPointsOf(const shared::prim::Prototype& prototype) {
   // Every motion sample has as many points as the first
-  // (include/umbra/contract/prim/prototype.h).
+  // (include/umbra/shared/prim/prototype.h).
   return {
       .motion_samples = base::quantity::MotionSampleCount(
           static_cast<std::uint32_t>(prototype.points.size())),
-      .count = contract::prim::PointCount(static_cast<std::uint32_t>(
+      .count = shared::prim::PointCount(static_cast<std::uint32_t>(
           prototype.points.empty() ? 0 : prototype.points.front().size())),
   };
 }
 
 AccelUpdate PlanAccelUpdate(const HeldAccel& held,
-                            contract::prim::ChangeFlags changes,
+                            shared::prim::ChangeFlags changes,
                             const AccelPoints& points) {
   // The topology comes before the points. New triangles come with new
   // points too, and no refit can follow new triangles.
-  if (contract::prim::HasAny(changes, contract::prim::ChangeFlags::kTopology)) {
+  if (shared::prim::HasAny(changes, shared::prim::ChangeFlags::kTopology)) {
     return AccelUpdate::kRebuildTopology;
   }
-  if (!contract::prim::HasAny(changes, contract::prim::ChangeFlags::kPoints)) {
+  if (!shared::prim::HasAny(changes, shared::prim::ChangeFlags::kPoints)) {
     return AccelUpdate::kKeep;
   }
   if (held.kind == AccelKind::kStatic) {

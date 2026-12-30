@@ -60,18 +60,18 @@
 //
 // Zones. A product frame is one image file, or render product, of one frame.
 // Its work is cut into zones: runs of the image's image tiles, each with the
-// passes left of them (include/umbra/contract/pass/zone_feed.h). A partial
+// passes left of them (include/umbra/shared/pass/zone_feed.h). A partial
 // film and the passes that a device lost count their passes in each zone
-// (include/umbra/contract/film/zone_passes.h). An empty zone says that every
+// (include/umbra/shared/film/zone_passes.h). An empty zone says that every
 // pass of the product frame is in the image, so nothing is left to render. Each
 // zone also brings T, the film interval: about how often the render node sends
 // a film (include/umbra/coordinator/run/film_interval.h). The T of the last
 // zone received counts, and kFirstFilmInterval before the first.
 //
 // Chunks. A partial film holds what a render node rendered of a product frame
-// since its last one (include/umbra/contract/pass/product_passes.h). It
+// since its last one (include/umbra/shared/pass/product_passes.h). It
 // crosses as the film of its zones, the pixels of the image tiles of the zones
-// that its header names (include/umbra/contract/film/zone_pixels.h). So its
+// that its header names (include/umbra/shared/film/zone_pixels.h). So its
 // size follows what the render node rendered, not the size of the image. It
 // is still large. Take half the image tiles of 1920 × 1080 pixels, with a
 // color and a depth: with the count of samples, that is 6 numbers of 4 bytes
@@ -82,13 +82,13 @@
 //   header │ chunk 1 │ chunk 2 │ kZoneRequest │ chunk 3 │ ...
 //
 // The chunks carry the planes of the film of zones, float32 numbers in the
-// order of include/umbra/contract/film/film_layout.h: the counts, then each
+// order of include/umbra/shared/film/film_layout.h: the counts, then each
 // var. In each plane, the pixels go zone by zone, image tile by image tile,
 // and row by row. Each chunk ends at the end of a pixel, because some planes
 // fold all the numbers of a pixel together.
 //
 // The film grant. The coordinator node folds one film of a product at a time
-// (include/umbra/contract/film/product_film.h). If two render nodes sent theirs
+// (include/umbra/shared/film/product_film.h). If two render nodes sent theirs
 // at once, it would have to keep one of them whole in its memory. So a render
 // node first says that it has a film (kFilmReady), and sends it only once the
 // coordinator node grants it (kFilmSend). Its devices render on meanwhile.
@@ -117,18 +117,18 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -166,15 +166,15 @@ struct RunMessage {
   std::string settings;
   // The kind of device that the run renders on. A render node of the other kind
   // leaves (LeaveCause::kOtherKind).
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // The image tile order that the settings choose (see ImageTileOrder).
-  contract::product::ImageTileOrder image_tile_order =
-      contract::product::ImageTileOrder::kHilbert;
+  shared::product::ImageTileOrder image_tile_order =
+      shared::product::ImageTileOrder::kHilbert;
   // The time code of each frame of the run, in order: the moment of the scene
   // that the frame shows. None stands for the default time.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
-  // The run's crop, if any (include/umbra/contract/product/crop.h).
-  std::optional<contract::product::Crop> crop = std::nullopt;
+  // The run's crop, if any (include/umbra/shared/product/crop.h).
+  std::optional<shared::product::Crop> crop = std::nullopt;
 };
 
 // A device of a render node, as the render node reports it in kReady.
@@ -182,7 +182,7 @@ struct NodeDevice {
   // The device's name on the render node ("cpu0", "gpu1").
   std::string name;
   // What the device is.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // The device's memory; 0 when unknown.
   base::quantity::Bytes memory_bytes{0};
 };
@@ -193,7 +193,7 @@ enum class NodeOrigin : std::uint8_t {
   kJoined,
   // The coordinator node's own command started it on its machine (`umbra
   // render`). It traces the learning phase of each guided frame
-  // (include/umbra/contract/pass/learning.h).
+  // (include/umbra/shared/pass/learning.h).
   kForked,
 };
 
@@ -204,8 +204,8 @@ struct NodeReady {
   std::vector<NodeDevice> devices;
   // The digests of the files the render node read for the stage, which must
   // equal the coordinator node's
-  // (include/umbra/contract/stage_identity/stage_identity.h).
-  contract::stage_identity::StageIdentity identity;
+  // (include/umbra/shared/stage_identity/stage_identity.h).
+  shared::stage_identity::StageIdentity identity;
   // How long the render node took to open the stage.
   std::chrono::nanoseconds load_time{};
   // How long its devices compiled their programs, after the stage opened, or
@@ -222,7 +222,7 @@ struct Refusal {
 };
 
 // Whether a frame's products render guided by a field that a learning phase
-// trains (include/umbra/contract/pass/learning.h). The messages of the
+// trains (include/umbra/shared/pass/learning.h). The messages of the
 // learning phase are in include/umbra/network/protocol/learning_messages.h.
 enum class FrameGuiding : std::uint8_t {
   // The devices render at once, with no field.
@@ -263,8 +263,8 @@ struct DeviceCommit {
   // The bytes the device holds after the commit; 0 when unknown. For a
   // device that sat out, those it held as it ran out of memory.
   base::quantity::Bytes held_bytes{0};
-  // held_bytes by kind (include/umbra/contract/metric/commit_figures.h).
-  contract::metric::HeldByKind held_by_kind;
+  // held_bytes by kind (include/umbra/shared/metric/commit_figures.h).
+  shared::metric::HeldByKind held_by_kind;
 };
 
 // kCommitted: the render node's devices have committed the frame.
@@ -277,9 +277,9 @@ struct CommittedFrame {
   // for a render node whose stage gives none.
   std::vector<ProductView> views;
   // The bytes of the frame's changes, the host copies of its sync, under the
-  // kinds of the same names (contract::metric::KindsOf). When no device has
+  // kinds of the same names (shared::metric::KindsOf). When no device has
   // room for the frame, the coordinator node's error names them.
-  contract::metric::HeldByKind host_copies;
+  shared::metric::HeldByKind host_copies;
 };
 
 // kZoneRequest: the render node asks for passes of the current frame.
@@ -295,10 +295,10 @@ struct HandedZone {
   // The product frame.
   ProductFrame product;
   // The image tiles of the zone
-  // (include/umbra/contract/product/image_tiles.h); empty for none left.
-  contract::product::Zone zone{};
+  // (include/umbra/shared/product/image_tiles.h); empty for none left.
+  shared::product::Zone zone{};
   // The zone's passes, [first, end); empty for none left.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // T, the render node's film interval, above 0. From now on, the render node
   // sends a partial film of each product frame about every T. T is in whole
   // nanoseconds, as on the wire, so a zone that is read and sent again
@@ -365,12 +365,12 @@ struct FilmHead {
   // The product frame.
   ProductFrame product;
   // The passes the film holds, in each zone
-  // (include/umbra/contract/film/zone_passes.h).
-  contract::film::ZonePasses passes;
+  // (include/umbra/shared/film/zone_passes.h).
+  shared::film::ZonePasses passes;
   // How many floats the count plane and the vars' planes hold together, for
   // the pixels of the zones of `passes`. The chunks that follow carry them, so
   // the last chunk is the one that reaches this number.
-  contract::film::FilmFloatCount floats;
+  shared::film::FilmFloatCount floats;
 };
 
 // kFilmChunk: the next bytes of a partial film's planes.
@@ -388,7 +388,7 @@ struct PassesLost {
   // The product frame.
   ProductFrame product;
   // The passes lost, in each zone.
-  contract::film::ZonePasses passes;
+  shared::film::ZonePasses passes;
   // How many of the lost passes the device had finished, as passes of image
   // tiles. The heartbeats counted them, so the coordinator node takes them off
   // the progress.

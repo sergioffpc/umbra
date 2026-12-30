@@ -39,7 +39,7 @@
 //       call before it renders.
 //    c. The device renders until its counter gives it no pass. If the product
 //       is over, the device leaves it.
-//    d. If the product is not over (contract::pass::ImageTileCounter::IsOver),
+//    d. If the product is not over (shared::pass::ImageTileCounter::IsOver),
 //    its
 //       feed has no pass for now. The device does not leave it. It keeps it on
 //       a list, to go back to.
@@ -111,9 +111,9 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/device_threads.h"
+#include "umbra/shared/pass/image_tile_counter.h"
 
 namespace umbra::device::pipeline {
 namespace {

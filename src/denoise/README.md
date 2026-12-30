@@ -61,7 +61,7 @@ It depends on these modules:
   frames and adds the layer;
 - `umbra::base::bridge::oidn`, the bridge to Open Image Denoise, which
   denoises them;
-- `metric` and `product` of `contract`: the kinds of device and their names,
+- `metric` and `product` of `shared`: the kinds of device and their names,
   the JSON of a time code, and the render products;
 - `directory` of `coordinator`, which finds the frames.
 

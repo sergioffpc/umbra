@@ -65,9 +65,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/outputs.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/outputs.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::directory {
 namespace {
@@ -203,7 +203,7 @@ std::optional<SharedName> FindSharedName(
 // two or more, each give it a file name of its own. CheckFrameTokens says how
 // it fails.
 std::expected<void, Error> CheckProduct(
-    const contract::product::PlannedProduct& product,
+    const shared::product::PlannedProduct& product,
     std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
   if (!product.name.contains("$F")) {
     return std::unexpected(
@@ -217,7 +217,7 @@ std::expected<void, Error> CheckProduct(
   const auto shared = FindSharedName(
       time_codes,
       [&product](std::optional<base::quantity::TimeCode> time_code) {
-        return contract::product::ExpandFrame(product.name, time_code);
+        return shared::product::ExpandFrame(product.name, time_code);
       });
   if (shared.has_value()) {
     return std::unexpected(Error(
@@ -240,7 +240,7 @@ std::expected<void, Error> CheckImplicitProduct(
     std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
   const auto shared = FindSharedName(
       time_codes, [scene](std::optional<base::quantity::TimeCode> time_code) {
-        return contract::product::ImplicitProductFile(scene, time_code);
+        return shared::product::ImplicitProductFile(scene, time_code);
       });
   if (shared.has_value()) {
     return std::unexpected(Error(
@@ -261,7 +261,7 @@ std::string CheckpointFileName(
     std::optional<base::quantity::TimeCode> time_code) {
   return time_code.has_value()
              ? std::format("{}.{}", kCheckpoint,
-                           contract::product::FrameNumber(*time_code))
+                           shared::product::FrameNumber(*time_code))
              : std::string(kCheckpoint);
 }
 
@@ -340,19 +340,19 @@ std::filesystem::path SettingsDirectory(std::string_view root,
 std::filesystem::path RunDirectory(
     std::string_view root, std::string_view scene, std::string_view settings,
     const std::optional<RunFrames>& frames,
-    const std::optional<contract::product::Crop>& crop) {
+    const std::optional<shared::product::Crop>& crop) {
   std::string name = FramesName(frames);
   if (crop.has_value()) {
-    name += std::format(".crop-{}", contract::product::CropText(*crop));
+    name += std::format(".crop-{}", shared::product::CropText(*crop));
   }
   return SettingsDirectory(root, scene, settings) / name;
 }
 
 std::expected<void, Error> CheckProductFiles(
-    std::span<const contract::product::PlannedProduct> products) {
-  for (const contract::product::PlannedProduct& product : products) {
+    std::span<const shared::product::PlannedProduct> products) {
+  for (const shared::product::PlannedProduct& product : products) {
     if (auto checked =
-            contract::product::CheckInRunDirectory(product.path, product.name);
+            shared::product::CheckInRunDirectory(product.path, product.name);
         !checked.has_value()) {
       return checked;
     }
@@ -361,7 +361,7 @@ std::expected<void, Error> CheckProductFiles(
 }
 
 std::expected<void, Error> CheckFrameTokens(
-    std::span<const contract::product::PlannedProduct> products,
+    std::span<const shared::product::PlannedProduct> products,
     std::string_view scene,
     std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
   if (time_codes.size() < 2) {
@@ -370,7 +370,7 @@ std::expected<void, Error> CheckFrameTokens(
   if (products.empty()) {
     return CheckImplicitProduct(scene, time_codes);
   }
-  for (const contract::product::PlannedProduct& product : products) {
+  for (const shared::product::PlannedProduct& product : products) {
     if (auto checked = CheckProduct(product, time_codes);
         !checked.has_value()) {
       return checked;

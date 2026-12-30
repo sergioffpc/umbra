@@ -6,7 +6,7 @@
 // include/umbra/coordinator/run/frame_report.h.
 //
 // 1. The hints. The rules read figures in the types of
-//    include/umbra/contract/metric/, so this file puts the figures into them:
+//    include/umbra/shared/metric/, so this file puts the figures into them:
 //    a. of the coordinator node: its peak RSS, the frame's time and the write
 //       of each product, with the state of its machine and the checkpoints that
 //       it wrote;
@@ -24,7 +24,7 @@
 //       CPUs left idle.
 // 2. The summary. It takes the largest of each figure over the render nodes
 //    that sent theirs, and names the render node.
-// 3. The object for programs. include/umbra/contract/metric/report_json.h
+// 3. The object for programs. include/umbra/shared/metric/report_json.h
 //    writes the parts that belong to frame_statistics.h. This file writes the
 //    rest, and src/coordinator/run/device_report.h what a device rendered.
 
@@ -53,14 +53,14 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/metric/report_json.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/tcp_transport.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/metric/report_json.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -72,20 +72,20 @@ using ::umbra::base::bridge::json::Value;
 using ::umbra::base::diagnostic::FormatCount;
 using ::umbra::base::diagnostic::FormatDuration;
 using ::umbra::base::diagnostic::Plural;
-using ::umbra::contract::metric::SecondsOf;
 using ::umbra::network::protocol::RenderNodeFigures;
+using ::umbra::shared::metric::SecondsOf;
 
 // The figures of the coordinator node in `report`, as the rules about its own
 // machine read them: the frame's time, the peak RSS, and the write of each
 // product.
-contract::metric::FrameStatistics CoordinatorNodeStatisticsOf(
+shared::metric::FrameStatistics CoordinatorNodeStatisticsOf(
     const FrameReport& report) {
-  contract::metric::FrameStatistics frame;
+  shared::metric::FrameStatistics frame;
   frame.time_code = report.time_code;
   frame.time = report.time;
   frame.peak_rss_bytes = report.peak_rss_bytes;
   for (const ProductReport& product : report.products) {
-    contract::metric::ProductStatistics& statistics =
+    shared::metric::ProductStatistics& statistics =
         frame.products.emplace_back();
     statistics.file = product.file;
     statistics.write = product.write;
@@ -95,9 +95,9 @@ contract::metric::FrameStatistics CoordinatorNodeStatisticsOf(
 
 // The `figures` of a render node, as the rules about its machine read them: the
 // time that they cover, the peak RSS, the sync and the commit.
-contract::metric::FrameStatistics NodeStatisticsOf(
+shared::metric::FrameStatistics NodeStatisticsOf(
     const RenderNodeFigures& figures) {
-  contract::metric::FrameStatistics frame;
+  shared::metric::FrameStatistics frame;
   frame.time = figures.time;
   frame.peak_rss_bytes = figures.peak_rss_bytes;
   frame.sync = figures.sync;
@@ -106,9 +106,9 @@ contract::metric::FrameStatistics NodeStatisticsOf(
 }
 
 // The time `device` spent rendering the frame, summed over its products.
-contract::metric::PhaseTime RenderingOf(
+shared::metric::PhaseTime RenderingOf(
     const network::protocol::DeviceFigures& device) {
-  contract::metric::PhaseTime rendering{};
+  shared::metric::PhaseTime rendering{};
   for (const network::protocol::DeviceProductFigures& product :
        device.products) {
     rendering += product.time;
@@ -117,8 +117,8 @@ contract::metric::PhaseTime RenderingOf(
 }
 
 // The render node's devices' time rendering the frame, summed.
-contract::metric::PhaseTime RenderingOf(const RenderNodeFigures& figures) {
-  contract::metric::PhaseTime rendering{};
+shared::metric::PhaseTime RenderingOf(const RenderNodeFigures& figures) {
+  shared::metric::PhaseTime rendering{};
   for (const network::protocol::DeviceFigures& device : figures.devices) {
     rendering += RenderingOf(device);
   }
@@ -140,8 +140,8 @@ std::optional<base::quantity::Bytes> SmallerOf(
 
 // The connection of `node` as the network hints read it. `node` sent
 // `figures`.
-contract::metric::NodeLink LinkOf(const RenderNodeFrame& node,
-                                  const RenderNodeFigures& figures) {
+shared::metric::NodeLink LinkOf(const RenderNodeFrame& node,
+                                const RenderNodeFigures& figures) {
   return {
       .render_node = node.host,
       .rendering = RenderingOf(figures),
@@ -166,15 +166,15 @@ const DeviceSlowdowns* UMBRA_NULLABLE SlowdownsOf(const RenderNodeFrame& node,
 
 // The device-throttled hints of the devices of `node`, which sent
 // `figures`, in the order of the devices.
-std::vector<contract::metric::Hint> ThrottledHintsOf(
+std::vector<shared::metric::Hint> ThrottledHintsOf(
     const RenderNodeFrame& node, const RenderNodeFigures& figures) {
-  std::vector<contract::metric::Hint> hints;
+  std::vector<shared::metric::Hint> hints;
   for (const network::protocol::DeviceFigures& device : figures.devices) {
     const DeviceSlowdowns* const slowdowns = SlowdownsOf(node, device.name);
     if (slowdowns == nullptr) {
       continue;
     }
-    if (auto hint = contract::metric::DeviceThrottledHint({
+    if (auto hint = shared::metric::DeviceThrottledHint({
             .render_node = node.host,
             .device = device.name,
             .rendering = RenderingOf(device),
@@ -189,13 +189,13 @@ std::vector<contract::metric::Hint> ThrottledHintsOf(
 
 // The hints about the machine of `node`, its devices and its connection.
 // Each hint names the render node.
-std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
-  std::vector<contract::metric::Hint> hints;
+std::vector<shared::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
+  std::vector<shared::metric::Hint> hints;
   if (!node.figures.has_value()) {
     return hints;
   }
   const RenderNodeFigures& figures = *node.figures;
-  const contract::metric::HintContext context{
+  const shared::metric::HintContext context{
       .system = figures.system,
       .load = figures.load,
       .scene_file_system = figures.scene_file_system,
@@ -203,18 +203,18 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
       .checkpoints = {},
       .checkpoint_file_system = {},
   };
-  for (contract::metric::Hint& hint :
-       contract::metric::HintsOf(NodeStatisticsOf(figures), context)) {
+  for (shared::metric::Hint& hint :
+       shared::metric::HintsOf(NodeStatisticsOf(figures), context)) {
     hint.render_node = node.host;
     hints.push_back(std::move(hint));
   }
   std::ranges::move(ThrottledHintsOf(node, figures), std::back_inserter(hints));
   if (auto compiled =
-          contract::metric::GpuCompileHint(node.host, figures.compile)) {
+          shared::metric::GpuCompileHint(node.host, figures.compile)) {
     hints.push_back(*std::move(compiled));
   }
-  for (contract::metric::Hint& hint :
-       contract::metric::LinkHintsOf(LinkOf(node, figures))) {
+  for (shared::metric::Hint& hint :
+       shared::metric::LinkHintsOf(LinkOf(node, figures))) {
     hints.push_back(std::move(hint));
   }
   return hints;
@@ -222,7 +222,7 @@ std::vector<contract::metric::Hint> NodeHintsOf(const RenderNodeFrame& node) {
 
 // The film-interval hint of `node`, in a run of `frames` frames. None unless
 // the rule for the render node's T asked for more than the longest T.
-std::optional<contract::metric::Hint> FilmIntervalHintOf(
+std::optional<shared::metric::Hint> FilmIntervalHintOf(
     const RenderNodeFrame& node, base::quantity::FrameCount frames) {
   const NodeMeasures& measures = node.measures;
   if (!measures.film_interval_held.has_value() ||
@@ -230,10 +230,10 @@ std::optional<contract::metric::Hint> FilmIntervalHintOf(
     return std::nullopt;
   }
   const FilmInterval& held = *measures.film_interval_held;
-  return contract::metric::FilmIntervalHint({
+  return shared::metric::FilmIntervalHint({
       .render_node = node.host,
       .film = *measures.film_cost,
-      .fold = measures.folding_cost.value_or(contract::metric::PhaseTime()),
+      .fold = measures.folding_cost.value_or(shared::metric::PhaseTime()),
       .wanted = held.wanted,
       .render_nodes = held.render_nodes,
       .longest = kLongestFilmInterval,
@@ -255,7 +255,7 @@ std::optional<base::quantity::DeviceCount> DevicesFitOf(
   }
   return base::quantity::DeviceCount(
       static_cast<std::uint32_t>(std::ranges::count(
-          node.figures->devices, contract::metric::CommitFit::kFits,
+          node.figures->devices, shared::metric::CommitFit::kFits,
           &network::protocol::DeviceFigures::fit)));
 }
 
@@ -263,8 +263,8 @@ std::optional<base::quantity::DeviceCount> DevicesFitOf(
 // render node that committed it. A render node may still be committing when
 // another renders the last pass. Its devices count too, since there was no pass
 // for them either.
-contract::metric::PassSpread SpreadOf(const FrameReport& report) {
-  contract::metric::PassSpread spread{
+shared::metric::PassSpread SpreadOf(const FrameReport& report) {
+  shared::metric::PassSpread spread{
       .passes = {},
       .devices = base::quantity::DeviceCount(),
       .render = report.render,
@@ -284,8 +284,8 @@ contract::metric::PassSpread SpreadOf(const FrameReport& report) {
 }
 
 // The name of `fit` in the report.
-std::string_view FitName(contract::metric::CommitFit fit) {
-  return fit == contract::metric::CommitFit::kFits ? "fits" : "sat_out";
+std::string_view FitName(shared::metric::CommitFit fit) {
+  return fit == shared::metric::CommitFit::kFits ? "fits" : "sat_out";
 }
 
 // The time `slowdowns`' device was slowed down, in seconds. Null when its
@@ -303,9 +303,8 @@ Value ThrottleReasonOf(const DeviceSlowdowns* UMBRA_NULLABLE slowdowns) {
   if (slowdowns == nullptr) {
     return {};
   }
-  return contract::metric::TextOrNull(
-      std::string(contract::metric::ThrottleReasonOf(slowdowns->thermal,
-                                                     slowdowns->power)));
+  return shared::metric::TextOrNull(std::string(
+      shared::metric::ThrottleReasonOf(slowdowns->thermal, slowdowns->power)));
 }
 
 // A device's part of the frame on a render node. It holds the device's name
@@ -332,12 +331,12 @@ Value DeviceOf(const network::protocol::DeviceFigures& device,
           .name = "kind",
           .value = found == joined.end()
                        ? Value()
-                       : Value(contract::metric::DeviceKindName(found->kind)),
+                       : Value(shared::metric::DeviceKindName(found->kind)),
       },
       {.name = "fit", .value = FitName(device.fit)},
       {
           .name = "commit",
-          .value = contract::metric::DeviceCommitOf({
+          .value = shared::metric::DeviceCommitOf({
               .name = device.name,
               .figures = device.commit,
               .fit = device.fit,
@@ -357,7 +356,7 @@ Value DeviceOf(const network::protocol::DeviceFigures& device,
 // null when they cannot be read.
 Value PeriodsOf(
     const base::machine::SystemFigures& system,
-    base::machine::QuotaPeriodCount base::machine::QuotaPeriods::* count) {
+    base::machine::QuotaPeriodCount base::machine::QuotaPeriods::*count) {
   return system.quota_periods.has_value()
              ? Value((*system.quota_periods).*count)
              : Value();
@@ -465,7 +464,7 @@ Value ProductOf(const ProductReport& product) {
                   {.name = "films", .value = product.films},
               },
       },
-      {.name = "write", .value = contract::metric::WriteOf(product.write)},
+      {.name = "write", .value = shared::metric::WriteOf(product.write)},
   };
 }
 
@@ -571,7 +570,7 @@ std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
 Value MountTypeOf(const base::machine::FileSystem& file_system) {
   return file_system.kind == base::machine::FileSystemKind::kLocalDisk
              ? Value()
-             : contract::metric::TextOrNull(file_system.type);
+             : shared::metric::TextOrNull(file_system.type);
 }
 
 // Returns the name of a mount's kind in the report, "network" or "other",
@@ -594,7 +593,7 @@ Object FirstFrameOf(const RenderNodeFigures& figures) {
   Object members;
   if (figures.load.has_value()) {
     members.push_back(
-        {.name = "load", .value = contract::metric::LoadOf(*figures.load)});
+        {.name = "load", .value = shared::metric::LoadOf(*figures.load)});
   }
   if (figures.compile.has_value()) {
     members.push_back(
@@ -619,7 +618,7 @@ Object FiguresOf(const RenderNodeFigures& figures,
            {.name = "peak_rss_bytes", .value = figures.peak_rss_bytes},
            {.name = "rss_bytes", .value = figures.rss_bytes},
            {.name = "uncounted_bytes", .value = figures.uncounted_bytes},
-           {.name = "sync", .value = contract::metric::SyncOf(figures.sync)},
+           {.name = "sync", .value = shared::metric::SyncOf(figures.sync)},
            {.name = "commit_seconds", .value = SecondsOf(figures.commit)},
            {.name = "devices", .value = std::move(devices)},
            {.name = "film_wait_seconds", .value = SecondsOf(figures.film_wait)},
@@ -644,8 +643,8 @@ std::string RenderNodeFrame::Name() const {
   return std::format("render node {} ({})", number, host);
 }
 
-std::vector<contract::metric::Hint> ReportHints(const FrameReport& report) {
-  std::vector<contract::metric::Hint> hints = contract::metric::HintsOf(
+std::vector<shared::metric::Hint> ReportHints(const FrameReport& report) {
+  std::vector<shared::metric::Hint> hints = shared::metric::HintsOf(
       CoordinatorNodeStatisticsOf(report),
       {
           .system = report.system,
@@ -661,10 +660,10 @@ std::vector<contract::metric::Hint> ReportHints(const FrameReport& report) {
       hints.push_back(*std::move(held));
     }
   }
-  if (auto too_few = contract::metric::TooFewPassesHint(SpreadOf(report))) {
+  if (auto too_few = shared::metric::TooFewPassesHint(SpreadOf(report))) {
     hints.push_back(*std::move(too_few));
   }
-  if (auto idle = contract::metric::IdleGpuHint(report.idle_gpus)) {
+  if (auto idle = shared::metric::IdleGpuHint(report.idle_gpus)) {
     hints.push_back(*std::move(idle));
   }
   return hints;
@@ -679,7 +678,7 @@ std::string SummaryLine(const FrameReport& report) {
   }
   const std::vector<Sent> sent = SentOf(report.render_nodes);
   const std::uint64_t devices = DevicesThatRendered(sent);
-  const auto duration = [](contract::metric::PhaseTime time) {
+  const auto duration = [](shared::metric::PhaseTime time) {
     return FormatDuration(time);
   };
   return std::format(
@@ -740,7 +739,7 @@ Object FrameLineOf(const FrameReport& report) {
   Object members{
       {
           .name = "frame",
-          .value = contract::metric::TimeCodeOf(report.time_code),
+          .value = shared::metric::TimeCodeOf(report.time_code),
       },
       {.name = "seconds", .value = SecondsOf(report.time)},
       {.name = "end_seconds", .value = SecondsOf(report.end)},
@@ -749,16 +748,16 @@ Object FrameLineOf(const FrameReport& report) {
       {.name = "system", .value = SystemOf(report.system)},
       {
           .name = "products",
-          .value = contract::metric::ArrayOf(report.products, ProductOf),
+          .value = shared::metric::ArrayOf(report.products, ProductOf),
       },
       {
           .name = "checkpoints",
-          .value = contract::metric::ArrayOf(report.checkpoints,
-                                             contract::metric::CheckpointOf),
+          .value = shared::metric::ArrayOf(report.checkpoints,
+                                           shared::metric::CheckpointOf),
       },
       {
           .name = "render_nodes",
-          .value = contract::metric::ArrayOf(report.render_nodes, RenderNodeOf),
+          .value = shared::metric::ArrayOf(report.render_nodes, RenderNodeOf),
       },
   };
   members.push_back({
@@ -768,8 +767,7 @@ Object FrameLineOf(const FrameReport& report) {
   if (!report.hints.empty()) {
     members.push_back({
         .name = "hints",
-        .value =
-            contract::metric::ArrayOf(report.hints, contract::metric::HintOf),
+        .value = shared::metric::ArrayOf(report.hints, shared::metric::HintOf),
     });
   }
   return members;

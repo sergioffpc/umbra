@@ -35,7 +35,7 @@
 // 3. The render. The devices render the frame's render products. A render
 //    product is one image file. It holds render vars, each one quantity per
 //    pixel, such as the color or the depth
-//    (include/umbra/contract/product/render_vars.h).
+//    (include/umbra/shared/product/render_vars.h).
 // 4. The finish. Once every device is done, the session keeps the frame's
 //    figures and drops the rest of the frame.
 //
@@ -61,7 +61,7 @@
 // What leaves the session. The coordinator node also hands out the work. Each
 // product takes its sample passes, one sample of every pixel each, from the
 // ProductPasses that the session is given. The images go back the same way, as
-// partial films (include/umbra/contract/pass/product_passes.h). The coordinator
+// partial films (include/umbra/shared/pass/product_passes.h). The coordinator
 // node adds up the partial films of all render nodes and writes the files. The
 // session does none of that (docs/adr/0035-only-the-render-node-renders.md).
 //
@@ -92,15 +92,15 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/session/frame_estimate.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -114,20 +114,20 @@ struct LoadOptions {
   // that the stage itself names, in its renderSettingsPrimPath.
   std::string settings;
   // Where the products' sample passes come from, and where their partial
-  // films go (include/umbra/contract/pass/product_passes.h). The render node
+  // films go (include/umbra/shared/pass/product_passes.h). The render node
   // owns this object, which outlives the session. Its coordinator node hands
   // the passes out. Null for a session that only estimates (EstimateFrame).
-  contract::pass::ProductPasses* UMBRA_NULLABLE passes;
+  shared::pass::ProductPasses* UMBRA_NULLABLE passes;
   // The path along which the devices number the image tiles of every product
-  // (include/umbra/contract/product/image_tiles.h). The render node gets it
+  // (include/umbra/shared/product/image_tiles.h). The render node gets it
   // with the run, from the coordinator node, which read it from the
   // RenderSettings prim.
-  contract::product::ImageTileOrder image_tile_order =
-      contract::product::ImageTileOrder::kHilbert;
+  shared::product::ImageTileOrder image_tile_order =
+      shared::product::ImageTileOrder::kHilbert;
   // The rectangle of the image that the run renders, if it has one
-  // (include/umbra/contract/product/crop.h). The render node gets it from the
+  // (include/umbra/shared/product/crop.h). The render node gets it from the
   // coordinator node with the run, beside the image tile order.
-  std::optional<contract::product::Crop> crop = std::nullopt;
+  std::optional<shared::product::Crop> crop = std::nullopt;
 };
 
 // The time codes a stage's animation spans, both included.
@@ -140,8 +140,8 @@ struct TimeCodes {
 
 // A render var and a render product as authored. `product` owns the types;
 // they are named here as the render plan gives them.
-using contract::product::PlannedProduct;
-using contract::product::PlannedVar;
+using shared::product::PlannedProduct;
+using shared::product::PlannedVar;
 
 // The render plan: which files a render of the stage writes, and which time
 // codes the stage spans. It is read before the stage is loaded. The product's
@@ -164,8 +164,8 @@ struct RenderPlan {
 
 // A layer of the stage, as a digest of its contents reads it. `stage_identity`
 // owns the type; it is named here as the session gives it
-// (include/umbra/contract/stage_identity/stage_identity.h).
-using contract::stage_identity::LayerSource;
+// (include/umbra/shared/stage_identity/stage_identity.h).
+using shared::stage_identity::LayerSource;
 
 // A stage, open for rendering, and what umbra made of it. Its prims stay
 // synced from frame to frame. It holds two frames in progress at most: the one
@@ -191,16 +191,16 @@ class Session {
 
   // The figures of the frame finished last: its sync, its commit and each
   // product's render. Empty before the first frame finishes.
-  [[nodiscard]] const contract::metric::FrameStatistics& statistics() const
+  [[nodiscard]] const shared::metric::FrameStatistics& statistics() const
       UMBRA_LIFETIMEBOUND;
 
   // The figures of loading the stage. A session loads its stage once.
-  [[nodiscard]] const contract::metric::LoadStatistics& load_statistics() const
+  [[nodiscard]] const shared::metric::LoadStatistics& load_statistics() const
       UMBRA_LIFETIMEBOUND;
 
   // Starts the run's frame `number`, from 0, at `time_code`, or at the
   // default time for none. The devices draw the frame's samples by its
-  // number (include/umbra/contract/product/frame_parameters.h). StartFrame
+  // number (include/umbra/shared/product/frame_parameters.h). StartFrame
   // syncs the frame through Hydra. It holds the frame from the devices until
   // CommitFrame hands it to them. Meanwhile the devices may still render the
   // frame before.
@@ -238,7 +238,7 @@ class Session {
   // - Render vars. The lpe and primvar render vars are read with their
   //   expression or primvar's name, unchecked, and rendered as 0. The
   //   intrinsic render vars, and the raw ones umbra does not know, are left
-  //   out (include/umbra/contract/product/render_vars.h).
+  //   out (include/umbra/shared/product/render_vars.h).
   // - Cameras: those the settings and their products see through.
   // - Meshes. Each visible mesh becomes a prototype, held once, and one
   //   instance for each place where the stage puts it
@@ -357,7 +357,7 @@ class Session {
   //   that is not a Camera, or one whose transform cannot be inverted. Or a
   //   product has no orderedVars, or none that umbra renders, or a var named
   //   as umbra names its own layers (IsReservedVarName in
-  //   include/umbra/contract/product/render_vars.h), or its file is not .exr.
+  //   include/umbra/shared/product/render_vars.h), or its file is not .exr.
   //   Or its dataWindowNDC holds no pixel. Or umbra:samplesPerPixel is not an
   //   int above 0. Or the settings' umbra:dicingRate is not a float above 0. Or
   //   a material reads a texture or shader, or a light a texture, inside a
@@ -380,7 +380,7 @@ class Session {
   // empty when a device failed the commit, which FinishFrame then reports.
   // Call it once the frame before, if any, is finished. Fails with kInternal
   // when no frame was started.
-  [[nodiscard]] std::expected<contract::metric::CommitStatistics,
+  [[nodiscard]] std::expected<shared::metric::CommitStatistics,
                               base::core::Error>
   CommitFrame();
 
@@ -406,7 +406,7 @@ class Session {
 
   // The bytes of the host copies of the frame started last, by kind, once
   // synced: the frame's changes. Zeros before.
-  [[nodiscard]] contract::metric::HostCopyStatistics synced_host_copies() const;
+  [[nodiscard]] shared::metric::HostCopyStatistics synced_host_copies() const;
 
   // The layers of the stage, the files it is made of. The render node digests
   // them into its stage identity, by which the coordinator node checks that
@@ -446,7 +446,7 @@ using ChosenSettings = std::expected<std::string, base::core::Error>;
 // choice chooses no prim:
 // - no RenderSettings prim has the name, or several have it;
 // - neither the name nor the stage names settings
-//   (contract::product::kNoSettingsMessage).
+//   (shared::product::kNoSettingsMessage).
 [[nodiscard]] std::expected<ChosenSettings, base::core::Error>
 FindRenderSettings(std::string_view path, std::string_view name);
 

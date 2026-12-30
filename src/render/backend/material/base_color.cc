@@ -30,7 +30,7 @@
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::backend::material {
 namespace {
@@ -109,9 +109,9 @@ constexpr std::string_view kSurface = "ND_surface";
 constexpr std::string_view kSurfaceBsdf = "bsdf";
 
 // The node of `material` at `index`. Null when the index is out of range.
-const contract::prim::MaterialNode* UMBRA_NULLABLE
-NodeAt(const contract::prim::MaterialNetwork& material,
-       contract::prim::NodeIndex index) {
+const shared::prim::MaterialNode* UMBRA_NULLABLE
+NodeAt(const shared::prim::MaterialNetwork& material,
+       shared::prim::NodeIndex index) {
   return index.Position() < material.nodes.size()
              ? &material.nodes.subspan(index.Position(), 1).front()
              : nullptr;
@@ -120,35 +120,35 @@ NodeAt(const contract::prim::MaterialNetwork& material,
 // The node that holds the base color of `material`. That node is the
 // surface, or the BSDF that an ND_surface surface connects to. Null when
 // the surface is out of range, or when an ND_surface connects no BSDF.
-const contract::prim::MaterialNode* UMBRA_NULLABLE
-ShadingNodeOf(const contract::prim::MaterialNetwork& material) {
-  const contract::prim::MaterialNode* UMBRA_NULLABLE const surface =
+const shared::prim::MaterialNode* UMBRA_NULLABLE
+ShadingNodeOf(const shared::prim::MaterialNetwork& material) {
+  const shared::prim::MaterialNode* UMBRA_NULLABLE const surface =
       NodeAt(material, material.surface.node);
   if (surface == nullptr ||
-      surface->kind != contract::prim::ShaderKind::kMaterialX ||
+      surface->kind != shared::prim::ShaderKind::kMaterialX ||
       surface->shader != kSurface) {
     return surface;
   }
   const auto bsdf = std::ranges::find(surface->connections, kSurfaceBsdf,
-                                      &contract::prim::Connection::input);
+                                      &shared::prim::Connection::input);
   return bsdf == surface->connections.end() ? nullptr
                                             : NodeAt(material, bsdf->node);
 }
 
 // Whether `node` connects its input `input` to another node. A connected
 // input varies over the surface, so it has no single value.
-bool IsConnected(const contract::prim::MaterialNode& node,
+bool IsConnected(const shared::prim::MaterialNode& node,
                  std::string_view input) {
   return std::ranges::contains(node.connections, input,
-                               &contract::prim::Connection::input);
+                               &shared::prim::Connection::input);
 }
 
 // The value that `node` gives its input `input`. Null when the node gives
 // none.
-const contract::prim::ParameterValue* UMBRA_NULLABLE
-ValueOf(const contract::prim::MaterialNode& node, std::string_view input) {
-  const auto parameter = std::ranges::find(node.parameters, input,
-                                           &contract::prim::Parameter::name);
+const shared::prim::ParameterValue* UMBRA_NULLABLE
+ValueOf(const shared::prim::MaterialNode& node, std::string_view input) {
+  const auto parameter =
+      std::ranges::find(node.parameters, input, &shared::prim::Parameter::name);
   return parameter == node.parameters.end() ? nullptr : &parameter->value;
 }
 
@@ -156,12 +156,12 @@ ValueOf(const contract::prim::MaterialNode& node, std::string_view input) {
 // node gives no value. None when the input is connected, or when its value
 // is not a color.
 std::optional<base::colorimetry::Color> ColorInput(
-    const contract::prim::MaterialNode& node, std::string_view input,
+    const shared::prim::MaterialNode& node, std::string_view input,
     const base::colorimetry::Color& fallback) {
   if (IsConnected(node, input)) {
     return std::nullopt;
   }
-  const contract::prim::ParameterValue* UMBRA_NULLABLE const value =
+  const shared::prim::ParameterValue* UMBRA_NULLABLE const value =
       ValueOf(node, input);
   if (value == nullptr) {
     return fallback;
@@ -179,7 +179,7 @@ std::optional<base::colorimetry::Color> ColorInput(
 // node gives no value, or when `input` is empty because the node has no
 // weight input. None when the input is connected, or when its value is not
 // a float.
-std::optional<float> WeightInput(const contract::prim::MaterialNode& node,
+std::optional<float> WeightInput(const shared::prim::MaterialNode& node,
                                  std::string_view input, float fallback) {
   if (input.empty()) {
     return fallback;
@@ -187,7 +187,7 @@ std::optional<float> WeightInput(const contract::prim::MaterialNode& node,
   if (IsConnected(node, input)) {
     return std::nullopt;
   }
-  const contract::prim::ParameterValue* UMBRA_NULLABLE const value =
+  const shared::prim::ParameterValue* UMBRA_NULLABLE const value =
       ValueOf(node, input);
   if (value == nullptr) {
     return fallback;
@@ -199,10 +199,10 @@ std::optional<float> WeightInput(const contract::prim::MaterialNode& node,
 }  // namespace
 
 base::colorimetry::Color BaseColorOf(
-    const contract::prim::MaterialNetwork& material) {
-  const contract::prim::MaterialNode* UMBRA_NULLABLE const node =
+    const shared::prim::MaterialNetwork& material) {
+  const shared::prim::MaterialNode* UMBRA_NULLABLE const node =
       ShadingNodeOf(material);
-  if (node == nullptr || node->kind != contract::prim::ShaderKind::kMaterialX) {
+  if (node == nullptr || node->kind != shared::prim::ShaderKind::kMaterialX) {
     return kFallbackColor;
   }
   const auto* const inputs =

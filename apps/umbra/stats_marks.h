@@ -34,7 +34,7 @@
 //    a device that the frame did not fit, a device that heat or a power cap
 //    slowed down, or passes that were returned.
 // 3. A hint names it, whatever its share. A hint is umbra's advice on what held
-//    the render back (include/umbra/contract/metric/hints.h). This table gives
+//    the render back (include/umbra/shared/metric/hints.h). This table gives
 //    the figure of each rule:
 //
 //      load-io, write-io   the time that the load or the write was blocked

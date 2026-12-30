@@ -30,11 +30,11 @@
 #include "paths.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/light/emitter.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -43,10 +43,10 @@ namespace umbra::device::gpu::backend {
 // Where the materials of a prototype lie in the GPU's memory. The
 // closest-hit program of triangles reads them by the prototype's id. It finds
 // there the material of the triangle that a ray meets. See
-// contract::prim::Prototype (include/umbra/contract/prim/prototype.h) for what
+// shared::prim::Prototype (include/umbra/shared/prim/prototype.h) for what
 // each array holds.
 struct PrototypeMaterials {
-  // Its materials, a contract::prim::MaterialId each.
+  // Its materials, a shared::prim::MaterialId each.
   CUdeviceptr materials = 0;
   std::uint32_t material_count = 0;
   // The index into `materials` of each triangle's material, a std::uint32_t
@@ -131,23 +131,23 @@ struct LaunchParams {
   // floats. Each plane is laid out as its render buffer.
   CUdeviceptr film = 0;
   // Where each render var's plane lies in the device film, and its channels
-  // (include/umbra/contract/film/film_layout.h).
-  contract::film::FilmLayout layout;
+  // (include/umbra/shared/film/film_layout.h).
+  shared::film::FilmLayout layout;
   // The data window, which the device film covers.
-  contract::product::PixelWindow window;
+  shared::product::PixelWindow window;
   // The table of the product's image tiles, an ImageTileSpan each, in the
   // image tile order (zone_pixels.h).
   CUdeviceptr image_tiles = 0;
   std::uint32_t image_tile_count = 0;
   // The frame's number in the run. The samples are drawn by it
-  // (contract::product::FrameParameters).
+  // (shared::product::FrameParameters).
   base::quantity::FrameIndex frame;
   // The zone of the step, whose image tiles lie in `image_tiles`, and the
   // pixels of those image tiles.
-  contract::product::Zone zone;
+  shared::product::Zone zone;
   std::uint64_t zone_pixels = 0;
   // The passes of the step. Each pixel of the zone draws one sample per pass.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // The paths and their queues.
   PathArrays paths;
   // Where a learning render keeps its records and its light samples, or

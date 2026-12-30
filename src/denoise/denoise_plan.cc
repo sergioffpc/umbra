@@ -43,27 +43,27 @@
 #include "umbra/base/diagnostic/word_list.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/product_frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/denoise/denoise.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::denoise {
 namespace {
 
 // No var of a run takes the layer's name, since a run refuses such names.
-static_assert(contract::product::IsReservedVarName(kDenoiseLayer));
+static_assert(shared::product::IsReservedVarName(kDenoiseLayer));
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::quantity::FrameCount;
 using ::umbra::base::quantity::TimeCode;
-using ::umbra::contract::metric::DeviceKind;
-using ::umbra::contract::product::RenderVarSource;
 using ::umbra::coordinator::directory::FramedProduct;
+using ::umbra::shared::metric::DeviceKind;
+using ::umbra::shared::product::RenderVarSource;
 
 // The layers of a product's vars that a denoise reads, each none when the
 // product has no such var.
@@ -88,15 +88,15 @@ struct Product {
 };
 
 // The layers of `vars`: the first of each source that a denoise reads.
-VarLayers LayersOf(std::span<const contract::product::PlannedVar> vars) {
+VarLayers LayersOf(std::span<const shared::product::PlannedVar> vars) {
   VarLayers layers;
   const auto take = [](std::optional<std::string>& layer,
-                       const contract::product::PlannedVar& var) {
+                       const shared::product::PlannedVar& var) {
     if (!layer.has_value()) {
       layer = var.name;
     }
   };
-  for (const contract::product::PlannedVar& var : vars) {
+  for (const shared::product::PlannedVar& var : vars) {
     if (var.source == RenderVarSource::kColor) {
       take(layers.color, var);
     } else if (var.source == RenderVarSource::kAlbedo) {
@@ -119,7 +119,7 @@ std::vector<Product> ProductsOf(const DenoiseRequest& request) {
         .layers = {.color = "color", .albedo = {}, .normal = {}},
     });
   }
-  for (const contract::product::PlannedProduct& product : request.products) {
+  for (const shared::product::PlannedProduct& product : request.products) {
     products.push_back({
         .framed = coordinator::directory::SearchedProductOf(product),
         .exclusion = product.name,
@@ -399,7 +399,7 @@ std::optional<DeviceKind> DenoisedKindOf(
   }
   const auto* const name = std::get_if<std::string>(&attribute->value);
   return name == nullptr ? std::nullopt
-                         : contract::metric::DeviceKindOfName(*name);
+                         : shared::metric::DeviceKindOfName(*name);
 }
 
 // The usage error for the products `mixed`, which the plan would leave with
@@ -413,10 +413,10 @@ Error Mixed(std::span<const MixedProduct> mixed, DeviceKind device) {
         "{}, with --overwrite and without a --frames that leaves some out",
         products.empty() ? "" : "; ", product.product, product.frames.Value(),
         product.frames == FrameCount(1) ? "frame" : "frames",
-        contract::metric::DeviceKindLabel(product.kind), product.first.string(),
-        contract::metric::DeviceKindLabel(product.kind),
-        contract::metric::DeviceKindName(product.kind),
-        contract::metric::DeviceKindLabel(device));
+        shared::metric::DeviceKindLabel(product.kind), product.first.string(),
+        shared::metric::DeviceKindLabel(product.kind),
+        shared::metric::DeviceKindName(product.kind),
+        shared::metric::DeviceKindLabel(device));
   }
   return {ErrorCode::kInvalidArgument,
           std::format("denoise: the CPU and the GPU need not denoise a frame "

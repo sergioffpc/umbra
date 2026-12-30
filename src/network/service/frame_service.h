@@ -53,7 +53,6 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
@@ -62,6 +61,7 @@
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -166,7 +166,7 @@ class FrameService {
                NodeStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
                FrameFeeds& feeds UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
-               std::optional<contract::metric::PhaseTime> compile,
+               std::optional<shared::metric::PhaseTime> compile,
                std::stop_token leave)
       : connection_(&connection),
         outbox_(&outbox),
@@ -277,9 +277,8 @@ class FrameService {
   // - for a device that fit, its render of each product;
   // - for a device that fit, its waits summed, `tail` included.
   [[nodiscard]] protocol::DeviceFigures DeviceFiguresOf(
-      const contract::metric::FrameStatistics& stage,
-      base::quantity::DeviceIndex index,
-      contract::metric::PhaseTime tail) const;
+      const shared::metric::FrameStatistics& stage,
+      base::quantity::DeviceIndex index, shared::metric::PhaseTime tail) const;
 
   // Sends `figures` through the outbox, after what the outbox holds.
   void PostFigures(protocol::RenderNodeFigures figures);
@@ -373,7 +372,7 @@ class FrameService {
   protocol::SilenceWatch silence_;
   // The time the devices took to compile their programs, which goes with the
   // load, or none when they compiled none.
-  std::optional<contract::metric::PhaseTime> compile_;
+  std::optional<shared::metric::PhaseTime> compile_;
   // Requested when the render node is to leave the run.
   std::stop_token leave_;
   // When the calling thread found that the render node had left, its

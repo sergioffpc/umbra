@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // How a GPU device keeps the light samples of a learning phase
-// (include/umbra/contract/pass/learning.h) as it traces the paths of a small
+// (include/umbra/shared/pass/learning.h) as it traces the paths of a small
 // image.
 //
 // Each path keeps a record of each of its first
-// contract::pass::kMostSampledBounces bounces, and its light samples come from
+// shared::pass::kMostSampledBounces bounces, and its light samples come from
 // the records once it has ended
 // (include/umbra/render/backend/integrator/light_samples.h explains how). The
 // stages of the wavefront (paths.h) do the steps of that file as they go:
@@ -38,8 +38,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/single_source.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/integrator/light_samples.h"
+#include "umbra/shared/pass/learning.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -53,7 +53,7 @@ struct LearningArrays {
   // How many records each path of the wave holds.
   std::uint32_t* UMBRA_NULLABLE recorded = nullptr;
   // The light samples of the batch, as stage 7 keeps them.
-  contract::pass::LightSample* UMBRA_NULLABLE samples = nullptr;
+  shared::pass::LightSample* UMBRA_NULLABLE samples = nullptr;
   // How many samples `samples` has room for.
   std::uint64_t room = 0;
 };

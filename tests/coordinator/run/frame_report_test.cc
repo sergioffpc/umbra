@@ -7,7 +7,7 @@
 // that its case needs. The tests check three things:
 //
 // 1. The hints. A hint is advice on what slowed the frame down
-//    (include/umbra/contract/metric/hints.h). Each hint names its rule, and the
+//    (include/umbra/shared/metric/hints.h). Each hint names its rule, and the
 //    render node or the device that it is about.
 // 2. The summary line, and the warning of dropped samples, which the log shows.
 // 3. The frame's line of the report, which is JSON. Each render node's entry
@@ -34,22 +34,22 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
 using base::quantity::kGiB;
 using base::quantity::kKiB;
-using contract::metric::PhaseTime;
+using shared::metric::PhaseTime;
 
 // Returns a healthy render node's entry, with the figures it sent. The
 // render node is number `number` on host `host`, with `devices` CPU devices.
@@ -71,14 +71,14 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   figures.uncounted_bytes = 256U * base::quantity::kMiB;
   figures.system.cpus = base::machine::CpuCount(32);
   for (std::uint32_t index = 0; index < devices; ++index) {
-    const std::string name = contract::metric::DeviceName(
+    const std::string name = shared::metric::DeviceName(
         base::identity::NumaNode{static_cast<std::int32_t>(index)});
     node.devices.push_back({.name = name,
-                            .kind = contract::metric::DeviceKind::kCpu,
+                            .kind = shared::metric::DeviceKind::kCpu,
                             .memory_bytes = base::quantity::Bytes()});
     figures.devices.push_back({
         .name = name,
-        .fit = contract::metric::CommitFit::kFits,
+        .fit = shared::metric::CommitFit::kFits,
         .commit = {},
         .products = {{.passes = base::quantity::PassCount(passes),
                       .batches = base::quantity::BatchCount(4),
@@ -91,7 +91,7 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
     });
   }
   node.measures.passes = base::quantity::PassTotal(passes * devices);
-  node.measures.films = contract::film::PartialFilmCount(3);
+  node.measures.films = shared::film::PartialFilmCount(3);
   node.measures.received_bytes = 3U * 64U * kKiB;
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
   node.measures.film_interval = std::chrono::duration<double>(12.0);
@@ -118,7 +118,7 @@ FrameReport ReportOf(std::uint32_t samples,
        .lit_pixels = base::quantity::PixelCount(3),
        .samples_per_pixel = base::quantity::SampleCount(samples),
        .passes = base::quantity::PassCount(samples),
-       .films = contract::film::PartialFilmCount(6),
+       .films = shared::film::PartialFilmCount(6),
        .write = {}});
   report.render_nodes = std::move(nodes);
   report.peak_rss_bytes = kGiB;
@@ -144,7 +144,7 @@ TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
   const FrameReport report =
       ReportOf(1, {NodeOf(1, "render-01", 2, 1, PhaseTime(2.0)),
                    NodeOf(2, "render-02", 2, 0, PhaseTime(3.0))});
-  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  const std::vector<shared::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "too-few-passes");
   ASSERT_EQ(hints.front().figures.size(), 3U);
@@ -162,7 +162,7 @@ TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
   late.fit = std::nullopt;
   const FrameReport report =
       ReportOf(1, {NodeOf(1, "render-01", 1, 1, PhaseTime(2.0)), late});
-  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  const std::vector<shared::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "too-few-passes");
   ASSERT_EQ(hints.front().figures.size(), 3U);
@@ -180,7 +180,7 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   slow.measures.receive_buffer_ceiling = 208U * kKiB;
   const FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), slow});
-  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  const std::vector<shared::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "network-buffer");
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-02"));
@@ -212,7 +212,7 @@ TEST(FrameReportTest, ARenderNodesMemoryLimitFiresAboutIt) {
   tight.figures->system.memory_limit_reached =
       base::machine::MemoryLimitHitCount(3);
   tight.figures->system.major_faults = base::machine::MajorFaultCount(5000);
-  const std::vector<contract::metric::Hint> hints =
+  const std::vector<shared::metric::Hint> hints =
       ReportHints(ReportOf(64, {tight}));
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "memory-limit");
@@ -267,13 +267,13 @@ TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
       .send = PhaseTime(0.125),
       .render_node = base::identity::RenderNodeId{1},
       .cameras = base::quantity::ProductCount(1),
-      .rounds = contract::pass::RoundCount(2),
+      .rounds = shared::pass::RoundCount(2),
       .passes = base::quantity::PassCount(8),
-      .images = {contract::product::PixelWindow{
+      .images = {shared::product::PixelWindow{
           .first = base::math::Point2i<base::math::Raster>(0, 0),
           .end = base::math::Point2i<base::math::Raster>(960, 402),
       }},
-      .samples = contract::pass::LightSampleCount(4'100'000),
+      .samples = shared::pass::LightSampleCount(4'100'000),
       .regions = base::bridge::openpgl::RegionCount(214),
       .field_bytes = base::quantity::Bytes(629'145),
       .sent_to = base::quantity::RenderNodeCount(3),
@@ -425,15 +425,15 @@ TEST(FrameReportTest, ADeviceHoldsItsRaysPerProductAndSummed) {
   network::protocol::RenderNodeFigures& node =
       *report.render_nodes.at(0).figures;
   network::protocol::DeviceFigures& cpu0 = node.devices.at(0);
-  cpu0.products.front().rays = {.camera = contract::pass::RayCount(100),
-                                .bounce = contract::pass::RayCount(250),
-                                .shadow = contract::pass::RayCount(400)};
+  cpu0.products.front().rays = {.camera = shared::pass::RayCount(100),
+                                .bounce = shared::pass::RayCount(250),
+                                .shadow = shared::pass::RayCount(400)};
   cpu0.products.push_back(cpu0.products.front());
-  cpu0.products.back().rays = {.camera = contract::pass::RayCount(1),
-                               .bounce = contract::pass::RayCount(2),
-                               .shadow = contract::pass::RayCount(3)};
+  cpu0.products.back().rays = {.camera = shared::pass::RayCount(1),
+                               .bounce = shared::pass::RayCount(2),
+                               .shadow = shared::pass::RayCount(3)};
   network::protocol::DeviceFigures& cpu1 = node.devices.at(1);
-  cpu1.fit = contract::metric::CommitFit::kSatOut;
+  cpu1.fit = shared::metric::CommitFit::kSatOut;
   cpu1.products.clear();
   const auto line = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(line.has_value());
@@ -463,7 +463,7 @@ TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
       std::chrono::duration<double>(2.0);
   report.render_nodes.front().measures.film_interval_held =
       FilmIntervalOf(PhaseTime(2.0), base::quantity::RenderNodeCount(4));
-  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  const std::vector<shared::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "film-interval");
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
@@ -482,7 +482,7 @@ TEST(FrameReportTest, ADeviceSlowedDownFiresAboutItAndIsReported) {
       {.device = "cpu1", .thermal = PhaseTime(6.0), .power = PhaseTime(0.0)}};
   FrameReport report = ReportOf(64, {hot});
   report.hints = ReportHints(report);
-  const std::vector<contract::metric::Hint>& hints = report.hints;
+  const std::vector<shared::metric::Hint>& hints = report.hints;
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "device-throttled");
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-01"));
@@ -531,7 +531,7 @@ TEST(FrameReportTest, ARunThatLeftAGpuIdleFires) {
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
   EXPECT_TRUE(ReportHints(report).empty());
   report.idle_gpus = {"gpu0"};
-  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  const std::vector<shared::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "idle-gpu");
   EXPECT_TRUE(hints.front().render_node.IsEmpty());
@@ -546,7 +546,7 @@ TEST(FrameReportTest, ARunThatLeftAGpuIdleFires) {
 TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
-  contract::metric::CheckpointWriteStatistics checkpoint;
+  shared::metric::CheckpointWriteStatistics checkpoint;
   checkpoint.time = PhaseTime(4.0);
   checkpoint.bytes = 64U * kKiB;
   checkpoint.io.blocked = PhaseTime(3.0);
@@ -555,7 +555,7 @@ TEST(FrameReportTest, ACheckpointBlockedOnIoFiresAndIsReported) {
   checkpoint.io.sampled_network_blocked = PhaseTime(0.0);
   report.checkpoints = {checkpoint};
   report.system.cpu_pressure = PhaseTime(0.5);
-  const std::vector<contract::metric::Hint> hints = ReportHints(report);
+  const std::vector<shared::metric::Hint> hints = ReportHints(report);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().rule, "checkpoint-io");
   EXPECT_TRUE(hints.front().render_node.IsEmpty());

@@ -64,7 +64,7 @@
 // The waves. A device renders a step at a time: some sample passes of the
 // pixels of a zone, a run of image tiles (src/device/gpu/zone_steps.h). A pass
 // is one sample of every pixel
-// (include/umbra/contract/pass/image_tile_counter.h). The samples of a step are
+// (include/umbra/shared/pass/image_tile_counter.h). The samples of a step are
 // numbered pass after pass. With P pixels in the zone, sample s is of the
 // zone's pixel s mod P (zone_pixels.h), in the step's pass number s div P.
 // There may be more samples than paths. So the device takes them in waves, each
@@ -338,7 +338,7 @@ struct PathArrays {
   PendingLight* UMBRA_NULLABLE pending = nullptr;
   // The two queues of the paths going on: the first for an even number of
   // bounces made, the second for an odd one.
-  std::array<std::uint32_t* UMBRA_NULLABLE, 2> going{};
+  std::array<std::uint32_t * UMBRA_NULLABLE, 2> going{};
   // The queue of the paths whose ray met something.
   std::uint32_t* UMBRA_NULLABLE hit_queue = nullptr;
   // The queue of the paths that wait for a shadow ray.

@@ -75,9 +75,9 @@
 #include "color_space.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/material_network.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/material_network.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -398,7 +398,7 @@ class Translator {
   // The network being translated, not owned.
   const pxr::HdMaterialNetworkInterface* network_;
   // The index in the host network of each node that the walk gathered.
-  std::map<pxr::TfToken, contract::prim::NodeIndex> indices_;
+  std::map<pxr::TfToken, shared::prim::NodeIndex> indices_;
   // See TranslatedMaterial::unresolved.
   std::vector<UnresolvedTexture> unresolved_;
   // The first error that stops the render, if any.
@@ -407,7 +407,7 @@ class Translator {
 
 std::expected<TranslatedMaterial, Error> Translator::Translate() {
   const pxr::TfTokenVector names = SurfaceNodes();
-  contract::prim::NodeIndex index;
+  shared::prim::NodeIndex index;
   for (const pxr::TfToken& name : names) {
     indices_.emplace(name, index++);
   }

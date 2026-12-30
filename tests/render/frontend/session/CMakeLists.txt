@@ -25,19 +25,19 @@ umbra_add_test(
   base::diagnostic
   base::identity
   base::quantity
-  contract::film
-  contract::pass
-  contract::prim
-  contract::product
-  contract::stage_digest
-  contract::stage_identity
   coordinator::run
   device::cpu
   device::pipeline
   render::backend::spectrum
   render::frontend::delegate
   render::frontend::session
-  render::frontend::subdivision)
+  render::frontend::subdivision
+  shared::film
+  shared::pass
+  shared::prim
+  shared::product
+  shared::stage_digest
+  shared::stage_identity)
 target_link_libraries(umbra_render_frontend_session_tests PRIVATE
                       umbra_base_diagnostic_test_support
                       umbra_render_backend_integrator_test_support)
@@ -72,16 +72,16 @@ if(UMBRA_GPU_ENABLED)
     base::core
     base::identity
     base::quantity
-    contract::film
-    contract::pass
-    contract::product
-    contract::stage_digest
-    contract::stage_identity
     device::cpu
     device::gpu
     device::pipeline
     render::frontend::delegate
     render::frontend::session
+    shared::film
+    shared::pass
+    shared::product
+    shared::stage_digest
+    shared::stage_identity
     LABELS
     gpu)
   target_link_libraries(umbra_render_frontend_session_gpu_tests PRIVATE

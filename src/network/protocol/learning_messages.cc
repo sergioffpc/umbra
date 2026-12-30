@@ -5,7 +5,7 @@
 // (include/umbra/network/protocol/learning_messages.h). src/network/protocol/
 // protocol.cc says how a message is written and read. A light sample crosses
 // as its nine float32 numbers, and its decoder refuses a sample that breaks
-// the rules of contract::pass::LightSample, since the coordinator node trains
+// the rules of shared::pass::LightSample, since the coordinator node trains
 // on it as it comes. A field and a small image are cut into chunks, and put
 // back together, by the chunked transfer of
 // include/umbra/network/protocol/chunks.h.
@@ -31,10 +31,10 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/pass/learning.h"
 #include "wire.h"
 
 namespace umbra::network::protocol {
@@ -53,8 +53,7 @@ constexpr std::uint64_t kProductIndexBytes = 4;
 
 // A light sample: its position, its direction, its light, its density and
 // its distance, as nine float32 numbers.
-void PutLightSample(WireWriter& out,
-                    const contract::pass::LightSample& sample) {
+void PutLightSample(WireWriter& out, const shared::pass::LightSample& sample) {
   out.Put(sample.position.x());
   out.Put(sample.position.y());
   out.Put(sample.position.z());
@@ -67,7 +66,7 @@ void PutLightSample(WireWriter& out,
 }
 
 // The light sample PutLightSample wrote. Nothing checks its rules here.
-contract::pass::LightSample GetLightSample(WireReader& wire) {
+shared::pass::LightSample GetLightSample(WireReader& wire) {
   const auto across = wire.Get<float>();
   const auto upward = wire.Get<float>();
   const auto deep = wire.Get<float>();
@@ -164,7 +163,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   out.PutPasses(chunk.traced);
   out.Put(chunk.part);
   out.Put<std::uint64_t>(chunk.samples.size());
-  for (const contract::pass::LightSample& sample : chunk.samples) {
+  for (const shared::pass::LightSample& sample : chunk.samples) {
     PutLightSample(out, sample);
   }
   return SendWritten(connection, MessageKind::kSamples, out);
@@ -221,19 +220,19 @@ std::expected<LearnRound, Error> ReadLearn(std::span<const std::byte> payload) {
   WireReader wire(payload);
   LearnRound round;
   round.frame = wire.Get<base::quantity::FrameIndex>();
-  round.round = wire.Get<contract::pass::RoundIndex>();
+  round.round = wire.Get<shared::pass::RoundIndex>();
   const std::uint64_t products = wire.GetCount(kProductIndexBytes);
   for (std::uint64_t index = 0; index < products && !wire.HasFailed();
        ++index) {
     round.products.push_back(wire.Get<base::quantity::ProductIndex>());
   }
-  round.images = wire.GetEnum(contract::pass::ImageUse::kDisplay);
+  round.images = wire.GetEnum(shared::pass::ImageUse::kDisplay);
   // A round traces each camera once, so each product once, and through one
   // camera at least. Two rounds at most.
   std::vector<base::quantity::ProductIndex> sorted = round.products;
   std::ranges::sort(sorted);
   if (sorted.empty() || std::ranges::adjacent_find(sorted) != sorted.end() ||
-      round.round.Value() >= contract::pass::kLearningRounds.Value()) {
+      round.round.Value() >= shared::pass::kLearningRounds.Value()) {
     wire.Fail();
   }
   return Whole(wire, std::move(round), MessageKind::kLearn);
@@ -259,18 +258,18 @@ std::expected<SampleChunk, Error> ReadSamples(
   WireReader wire(payload);
   SampleChunk chunk;
   chunk.frame = wire.Get<base::quantity::FrameIndex>();
-  chunk.round = wire.Get<contract::pass::RoundIndex>();
+  chunk.round = wire.Get<shared::pass::RoundIndex>();
   chunk.traced = wire.GetPasses();
   chunk.part = wire.GetEnum(ChunkPart::kLast);
   const std::uint64_t samples = wire.GetCount(kLightSampleBytes);
   chunk.samples.reserve(samples);
   for (std::uint64_t index = 0; index < samples && !wire.HasFailed(); ++index) {
     chunk.samples.push_back(GetLightSample(wire));
-    if (!contract::pass::IsLightSample(chunk.samples.back())) {
+    if (!shared::pass::IsLightSample(chunk.samples.back())) {
       wire.Fail();
     }
   }
-  if (chunk.round.Value() >= contract::pass::kLearningRounds.Value()) {
+  if (chunk.round.Value() >= shared::pass::kLearningRounds.Value()) {
     wire.Fail();
   }
   return Whole(wire, std::move(chunk), MessageKind::kSamples);
@@ -281,12 +280,12 @@ std::expected<SmallImageChunk, Error> ReadSmallImage(
   WireReader wire(payload);
   SmallImageChunk chunk;
   chunk.frame = wire.Get<base::quantity::FrameIndex>();
-  chunk.round = wire.Get<contract::pass::RoundIndex>();
+  chunk.round = wire.Get<shared::pass::RoundIndex>();
   chunk.product = wire.Get<base::quantity::ProductIndex>();
   chunk.part = wire.GetEnum(ChunkPart::kLast);
   const std::uint64_t floats = wire.GetCount(sizeof(float));
   if (floats > kSmallImageChunkFloats ||
-      chunk.round.Value() >= contract::pass::kLearningRounds.Value()) {
+      chunk.round.Value() >= shared::pass::kLearningRounds.Value()) {
     wire.Fail();
   }
   chunk.pixels.reserve(wire.HasFailed() ? 0 : floats);

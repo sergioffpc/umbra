@@ -42,20 +42,20 @@ namespace umbra::render::frontend::session {
 namespace pxr = PXR_NS;
 
 // The path `found` holds. Fails with kInvalidArgument and
-// contract::product::kNoSettingsMessage when it holds none.
+// shared::product::kNoSettingsMessage when it holds none.
 inline std::expected<pxr::SdfPath, base::core::Error> RequiredSettings(
     const std::optional<std::string>& found) {
   if (!found.has_value()) {
     return std::unexpected(
         base::core::Error(base::core::ErrorCode::kInvalidArgument,
-                          std::string(contract::product::kNoSettingsMessage)));
+                          std::string(shared::product::kNoSettingsMessage)));
   }
   return pxr::SdfPath(*found);
 }
 
 // The RenderSettings prim the render uses: see
 // base::bridge::usd::SettingsPathOf. Fails with kInvalidArgument and
-// contract::product::kNoSettingsMessage when neither `given` nor the stage
+// shared::product::kNoSettingsMessage when neither `given` nor the stage
 // names one.
 inline std::expected<pxr::SdfPath, base::core::Error> SettingsPath(
     const pxr::UsdStage& stage, std::string_view given) {

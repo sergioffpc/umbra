@@ -97,25 +97,25 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_hand_off.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_hand_off.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::network::service {
 namespace {
@@ -129,8 +129,8 @@ using Milliseconds = std::chrono::duration<double, std::milli>;
 
 // The film of the stage's one product: its window, its pixels, and the
 // channels of its one var. Each pixel also has a count, so it holds 5 floats.
-constexpr contract::product::PixelWindow kWindow{.first = {0, 0},
-                                                 .end = {1920, 1080}};
+constexpr shared::product::PixelWindow kWindow{.first = {0, 0},
+                                               .end = {1920, 1080}};
 constexpr std::size_t kPixels = std::size_t{1920} * 1080;
 constexpr std::size_t kChannels = 4;
 constexpr std::size_t kFloats = kPixels * (1 + kChannels);
@@ -142,7 +142,7 @@ constexpr std::string_view kProductPath = "/Render/product";
 constexpr std::uint32_t kZonePasses = 64;
 constexpr base::quantity::PassCount kStep{4};
 // The product's image: one image tile, that every zone holds.
-constexpr contract::product::Zone kImage{
+constexpr shared::product::Zone kImage{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
 };
@@ -159,16 +159,16 @@ constexpr std::chrono::seconds kFullSession{20};
 
 // The layout of the product's film: the count plane, then the var's
 // channels.
-contract::film::FilmLayout LayoutOfFilm() {
-  contract::film::FilmLayout layout;
+shared::film::FilmLayout LayoutOfFilm() {
+  shared::film::FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = contract::film::FilmFloatIndex(kPixels),
+      .offset = shared::film::FilmFloatIndex(kPixels),
       .channels = base::quantity::ChannelCount(kChannels),
-      .source = contract::product::VarSource::kColor,
+      .source = shared::product::VarSource::kColor,
   };
-  layout.count = contract::film::PlaneCount(1);
+  layout.count = shared::film::PlaneCount(1);
   layout.pixels = base::quantity::PixelCount(kPixels);
-  layout.floats = contract::film::FilmFloatCount(kFloats);
+  layout.floats = shared::film::FilmFloatCount(kFloats);
   return layout;
 }
 
@@ -178,28 +178,28 @@ contract::film::FilmLayout LayoutOfFilm() {
 // as the render delegate prepares a product's render pass.
 struct ProductRender {
   ProductRender()
-      : vars{contract::product::FilmVar{
-            .source = contract::product::VarSource::kColor,
+      : vars{shared::product::FilmVar{
+            .source = shared::product::VarSource::kColor,
             .pixels = buffer,
             .channels = base::quantity::ChannelCount(kChannels),
         }},
         partial(hosts, layout, tiles, vars, requests) {}
 
-  contract::film::FilmLayout layout = LayoutOfFilm();
+  shared::film::FilmLayout layout = LayoutOfFilm();
   // The image tiles of the film: the one of kImage, which holds every pixel.
   // So each film crosses whole.
-  contract::film::FilmImageTiles tiles{
-      kWindow, kWindow.size(), contract::product::ImageTileOrder::kScanline};
+  shared::film::FilmImageTiles tiles{
+      kWindow, kWindow.size(), shared::product::ImageTileOrder::kScanline};
   std::vector<float> buffer = std::vector<float>(kPixels * kChannels, 0.0F);
-  std::array<contract::product::FilmVar, 1> vars;
-  contract::product::CopyRequest requests;
-  std::array<contract::film::HostFilm, 1> hosts;
-  contract::pass::PartialFilms partial;
+  std::array<shared::product::FilmVar, 1> vars;
+  shared::product::CopyRequest requests;
+  std::array<shared::film::HostFilm, 1> hosts;
+  shared::pass::PartialFilms partial;
 };
 
 // What the device does before its feed makes it wait: it hands its film over
 // with `hand_over`. A failure stays, and the device takes nothing more.
-class HandOverIdle final : public contract::pass::FeedIdle {
+class HandOverIdle final : public shared::pass::FeedIdle {
  public:
   explicit HandOverIdle(std::function<std::expected<void, Error>()> hand_over)
       : hand_over_(std::move(hand_over)) {}
@@ -224,16 +224,16 @@ class HandOverIdle final : public contract::pass::FeedIdle {
 // sleep of kPassTime, and tells `counter` each step rendered, as a device
 // does.
 template <typename Copier>
-std::expected<void, Error> RenderZone(contract::pass::ImageTileCounter& counter,
-                                      const contract::pass::TakenZone& zone,
-                                      contract::film::FilmHandOff& hand_off,
+std::expected<void, Error> RenderZone(shared::pass::ImageTileCounter& counter,
+                                      const shared::pass::TakenZone& zone,
+                                      shared::film::FilmHandOff& hand_off,
                                       const Copier& copy) {
   for (base::quantity::PassIndex first = zone.passes.first;
        first < zone.passes.end;) {
-    const contract::film::PassBatch step{
+    const shared::film::PassBatch step{
         .first = first, .end = std::min(zone.passes.end, first + kStep)};
     std::this_thread::sleep_for(kPassTime * step.size().Value());
-    hand_off.Add(contract::film::ZonePasses(zone.zone, step.size()));
+    hand_off.Add(shared::film::ZonePasses(zone.zone, step.size()));
     hand_off.Schedule();
     if (hand_off.IsAsked()) {
       if (auto handed = hand_off.Answer(copy); !handed.has_value()) {
@@ -250,10 +250,10 @@ std::expected<void, Error> RenderZone(contract::pass::ImageTileCounter& counter,
 // until the feed ends. Each pass sleeps kPassTime. When asked, the device
 // hands over a film whose counts are its passes, and whose means are 0.
 std::expected<void, Error> RenderOn(
-    contract::pass::ImageTileCounter& counter,
-    const contract::product::FrameParameters& frame, ProductRender& render) {
-  contract::film::FilmHandOff hand_off(frame, render.layout,
-                                       render.hosts.front());
+    shared::pass::ImageTileCounter& counter,
+    const shared::product::FrameParameters& frame, ProductRender& render) {
+  shared::film::FilmHandOff hand_off(frame, render.layout,
+                                     render.hosts.front());
   const auto copy = [&hand_off](std::span<float> into) {
     std::ranges::fill(into.first(kPixels),
                       static_cast<float>(hand_off.held().In(kImage).Value()));
@@ -263,14 +263,13 @@ std::expected<void, Error> RenderOn(
   HandOverIdle idle([&] { return hand_off.BeforeWait(copy); });
   std::expected<void, Error> rendered;
   while (rendered.has_value()) {
-    const contract::pass::TakenZone zone = counter.TakeZone(kImage, {}, idle);
+    const shared::pass::TakenZone zone = counter.TakeZone(kImage, {}, idle);
     if (!idle.handed().has_value()) {
       rendered = idle.handed();
     } else if (zone.IsEmpty()) {
       break;
     } else {
-      hand_off.Taking(
-          contract::film::ZonePasses(zone.zone, zone.passes.size()));
+      hand_off.Taking(shared::film::ZonePasses(zone.zone, zone.passes.size()));
       rendered = RenderZone(counter, zone, hand_off, copy);
     }
   }
@@ -286,12 +285,11 @@ class FilmStage final : public NodeStage {
  public:
   // A stage that takes its product's passes from `passes`, which outlives
   // it.
-  explicit FilmStage(contract::pass::ProductPasses& passes)
-      : passes_(&passes) {}
+  explicit FilmStage(shared::pass::ProductPasses& passes) : passes_(&passes) {}
 
-  std::expected<contract::stage_identity::StageIdentity, Error> Identity()
+  std::expected<shared::stage_identity::StageIdentity, Error> Identity()
       const override {
-    return contract::stage_identity::StageIdentity{};
+    return shared::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, Error> SyncFrame(
@@ -315,13 +313,13 @@ class FilmStage final : public NodeStage {
         committed_.schedule == nullptr) {
       return std::unexpected(Error(ErrorCode::kInvalidArgument, "no product"));
     }
-    contract::product::FrameParameters frame;
+    shared::product::FrameParameters frame;
     // A window of one image tile, the image of kImage.
     frame.image.window = {.first = {0, 0}, .end = {1, 1}};
     frame.samples_per_pixel = kSamples;
     frame.copies = &committed_.render->requests;
     frame.partial_films = committed_.schedule;
-    contract::pass::ImageTileCounter counter(kSamples, *committed_.feed);
+    shared::pass::ImageTileCounter counter(kSamples, *committed_.feed);
     auto rendered = RenderOn(counter, frame, *committed_.render);
     passes_->Finished(kProduct);
     return rendered;
@@ -338,13 +336,13 @@ class FilmStage final : public NodeStage {
   }
 
  private:
-  contract::pass::ProductPasses* passes_;
+  shared::pass::ProductPasses* passes_;
   // A frame's product: its feed, what it renders into, and its partial
   // films' schedule. Each is null before the frame's sync.
   struct Frame {
-    contract::pass::PassFeed* UMBRA_NULLABLE feed = nullptr;
+    shared::pass::PassFeed* UMBRA_NULLABLE feed = nullptr;
     std::unique_ptr<ProductRender> render;
-    contract::product::FilmSchedule* UMBRA_NULLABLE schedule = nullptr;
+    shared::product::FilmSchedule* UMBRA_NULLABLE schedule = nullptr;
   };
   // The frame synced last and not yet committed, and the frame committed
   // last.
@@ -608,12 +606,11 @@ std::expected<Session, Error> RunSession(LinkShape shape,
   }
   std::atomic<bool> ended{false};
   std::jthread render_node([&ends, &ended] {
-    const RenderNode node{
-        .devices = {{.name = "cpu0",
-                     .kind = contract::metric::DeviceKind::kCpu,
-                     .memory_bytes = {}}}};
+    const RenderNode node{.devices = {{.name = "cpu0",
+                                       .kind = shared::metric::DeviceKind::kCpu,
+                                       .memory_bytes = {}}}};
     const StageOpener open = [](const protocol::RunMessage&,
-                                contract::pass::ProductPasses& passes)
+                                shared::pass::ProductPasses& passes)
         -> std::expected<std::unique_ptr<NodeStage>, Error> {
       return std::make_unique<FilmStage>(passes);
     };

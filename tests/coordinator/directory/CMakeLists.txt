@@ -13,7 +13,7 @@ umbra_add_test(
   DEPENDS
   base::core
   base::quantity
-  contract::metric
-  contract::product
   coordinator::checkpoint
-  coordinator::directory)
+  coordinator::directory
+  shared::metric
+  shared::product)

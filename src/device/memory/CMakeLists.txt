@@ -9,6 +9,6 @@ umbra_add_module(
   DEPENDS
   base::core
   base::quantity
-  contract::prim
-  contract::product
-  render::backend::camera)
+  render::backend::camera
+  shared::prim
+  shared::product)

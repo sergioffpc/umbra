@@ -52,17 +52,17 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/stage_digest/stage_digest.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/image/product_file.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/stage_digest/stage_digest.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -135,7 +135,7 @@ bool AwaitWarning(const base::diagnostic::testing::LogCapture& logged,
 }
 
 // The zone of the image tiles [first, end).
-contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
+shared::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::ImageTileIndex(first),
       .end = base::quantity::ImageTileIndex(end),
@@ -145,7 +145,7 @@ contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
 // Returns the passes of `zone` of the one product of the checkpoint at
 // `path`.
 PassCount PassesIn(const std::filesystem::path& path,
-                   contract::product::Zone zone = scripted::kZone) {
+                   shared::product::Zone zone = scripted::kZone) {
   const auto stored = checkpoint::ReadCheckpoint(path.string());
   EXPECT_TRUE(stored.has_value()) << stored.error().message();
   if (!stored.has_value() || stored->frame.products.size() != 1) {
@@ -187,14 +187,14 @@ TEST_F(CheckpointsTest,
   node.Beat(0);
   ASSERT_TRUE(AwaitFile(checkpoint));
   EXPECT_TRUE(node.StaysQuiet());
-  const contract::product::Zone held{
+  const shared::product::Zone held{
       .first = base::quantity::ImageTileIndex(0),
       .end = base::quantity::ImageTileIndex(64),
   };
   EXPECT_EQ(PassesIn(checkpoint, held), PassCount(1));
 
   // The run completes, and the coordinator node deletes its checkpoint.
-  contract::film::ZonePasses rest = scripted::TilePasses(0, 64, 1, 8);
+  shared::film::ZonePasses rest = scripted::TilePasses(0, 64, 1, 8);
   rest.Add(scripted::TilePasses(64, 65, 0, 8));
   node.SendZonesFilm(0, rest, 8.0F);
   EXPECT_TRUE(node.NextZone().IsEmpty());
@@ -557,7 +557,7 @@ TEST_F(CheckpointsTest, ASuspendGoesOnWithoutTheImagesItCannotWrite) {
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ASSERT_EQ(stored->frame.products.size(), 2U);
   EXPECT_EQ(stored->frame.products.front().passes,
-            contract::film::ZonePasses(scripted::kZone, PassCount(1)));
+            shared::film::ZonePasses(scripted::kZone, PassCount(1)));
   EXPECT_TRUE(stored->frame.products.back().passes.IsEmpty());
   EXPECT_FALSE(std::filesystem::exists(directory / "second.exr"));
 }
@@ -700,25 +700,25 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
           {.build = {.version = "another", .commit = {}},
            .scene = "shot.usda",
            .settings = "/Render/final",
-           .kind = contract::metric::DeviceKind::kCpu,
+           .kind = shared::metric::DeviceKind::kCpu,
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}},
            .color_config = {}},
           checkpoint::CheckpointFrame{
               .time_code = base::quantity::TimeCode(1.0),
-              .products =
-                  {{.file = "beauty.exr",
-                    .resolution = {2, 2},
-                    .data_origin = {0, 0},
-                    .data_size = {2, 2},
-                    .samples_per_pixel = base::quantity::SampleCount(8),
-                    .passes = contract::film::ZonePasses(scripted::kZone,
-                                                         PassCount(1)),
-                    .view = {},
-                    .samples = std::vector<float>(4, 1.0F),
-                    .vars = {{.name = "color",
-                              .channels = base::quantity::ChannelCount(4),
-                              .value = contract::product::FilmValue::kXyz,
-                              .means = std::vector<float>(16, 0.5F)}}}},
+              .products = {{.file = "beauty.exr",
+                            .resolution = {2, 2},
+                            .data_origin = {0, 0},
+                            .data_size = {2, 2},
+                            .samples_per_pixel = base::quantity::SampleCount(8),
+                            .passes = shared::film::ZonePasses(scripted::kZone,
+                                                               PassCount(1)),
+                            .view = {},
+                            .samples = std::vector<float>(4, 1.0F),
+                            .vars = {{.name = "color",
+                                      .channels =
+                                          base::quantity::ChannelCount(4),
+                                      .value = shared::product::FilmValue::kXyz,
+                                      .means = std::vector<float>(16, 0.5F)}}}},
               .files = {},
           })
           .has_value());
@@ -762,7 +762,7 @@ TEST_F(CheckpointsTest, RefusesToResumeUnderAnotherColorConfiguration) {
   }
   auto stored = checkpoint::ReadCheckpoint(checkpoint);
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
-  const auto config = contract::stage_digest::ThisColorConfig();
+  const auto config = shared::stage_digest::ThisColorConfig();
   ASSERT_TRUE(config.has_value()) << config.error().message();
   EXPECT_EQ(stored->identity.color_config, *config);
   stored->identity.color_config.sha1 =
@@ -815,8 +815,8 @@ TEST_F(CheckpointsTest, RefusesToResumeFilmsOfRgb) {
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   checkpoint::CheckpointVar& color =
       stored->frame.products.front().vars.front();
-  EXPECT_EQ(color.value, contract::product::FilmValue::kXyz);
-  color.value = contract::product::FilmValue::kAsShown;
+  EXPECT_EQ(color.value, shared::product::FilmValue::kXyz);
+  color.value = shared::product::FilmValue::kAsShown;
   ASSERT_TRUE(
       checkpoint::WriteCheckpoint(checkpoint, stored->identity, stored->frame)
           .has_value());

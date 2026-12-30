@@ -179,9 +179,9 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -274,8 +274,8 @@ enum class Orientation : std::uint8_t {
 // A sharp edge of a cage, between two of its points.
 struct Crease {
   // The edge's ends, among the cage's points. Their order does not matter.
-  contract::prim::PointIndex from;
-  contract::prim::PointIndex to;
+  shared::prim::PointIndex from;
+  shared::prim::PointIndex to;
   // s, the number of steps for which the edge stays sharp. It may have a
   // fraction. 0 is smooth, and 10 or more is infinitely sharp.
   float sharpness = 0.0F;
@@ -284,7 +284,7 @@ struct Crease {
 // A sharp point of a cage.
 struct Corner {
   // The point, among the cage's points.
-  contract::prim::PointIndex point;
+  shared::prim::PointIndex point;
   // s, as a crease's. 0 is smooth, and 10 or more is infinitely sharp. An
   // infinitely sharp corner lies on the surface.
   float sharpness = 0.0F;
@@ -320,10 +320,10 @@ struct Cage {
   std::span<const Corner> corners;
   // The cage's points at the frame. Edges are measured on screen from them,
   // and the normals are evaluated from them.
-  std::span<const contract::prim::Float3> points;
+  std::span<const shared::prim::Float3> points;
   // The cage's points at each motion sample, each as many as `points`.
   // Empty when the points do not move within the shutter.
-  std::span<const std::span<const contract::prim::Float3>> point_motion;
+  std::span<const std::span<const shared::prim::Float3>> point_motion;
 };
 
 // How values given per point vary between the points.
@@ -342,7 +342,7 @@ struct PointValues {
   // components × the cage's point count numbers, point by point.
   std::span<const float> values;
   // From 1 (a float) to 16 (a 4 × 4 matrix).
-  contract::prim::ComponentCount components{1};
+  shared::prim::ComponentCount components{1};
   // Whether the values are subdivided as the points are, or linearly.
   Smoothness smoothness = Smoothness::kSmooth;
 };
@@ -355,7 +355,7 @@ struct FaceVaryingValues {
   // and that makes the seam.
   std::span<const float> values;
   // From 1 to 16.
-  contract::prim::ComponentCount components{1};
+  shared::prim::ComponentCount components{1};
   // The value of each face-vertex, as an index into `values`.
   std::span<const std::uint32_t> indices;
 };
@@ -398,11 +398,11 @@ using RoundCount = base::quantity::Count<Round>;
 // What a refinement took: the cage's size, and how finely it was cut.
 struct RefineStatistics {
   // The faces of the cage, holes included.
-  contract::prim::FaceCount faces;
+  shared::prim::FaceCount faces;
   // The cage's triangles. Each face but the holes fans into n − 2. The
   // frame's statistics sum it
-  // (include/umbra/contract/metric/frame_statistics.h).
-  contract::metric::TriangleCount cage_triangles;
+  // (include/umbra/shared/metric/frame_statistics.h).
+  shared::metric::TriangleCount cage_triangles;
   // The least and the most segments any edge of the cage is cut into, from 1
   // to kMaxEdgeRate.
   SegmentCount min_edge_rate{1};
@@ -422,9 +422,9 @@ struct RefineStatistics {
 struct Refinement {
   // The positions of the points, one array per motion sample. Without
   // motion, the frame's array alone.
-  std::vector<std::vector<contract::prim::Float3>> points;
+  std::vector<std::vector<shared::prim::Float3>> points;
   // Indices into each array of `points`, counterclockwise.
-  std::vector<contract::prim::Triangle> triangles;
+  std::vector<shared::prim::Triangle> triangles;
   // The face of the cage each triangle comes from: its source face.
   std::vector<std::uint32_t> source_faces;
   // Three per triangle, in the triangle's order: the corner of each point.

@@ -14,13 +14,13 @@
 // - the paths of its wavefront and their queues, of a fixed size;
 // - a device film, in float32: the mean of the samples that it has rendered,
 //   for each pixel of the data window and each render var of the product
-//   (include/umbra/contract/film/film_layout.h);
+//   (include/umbra/shared/film/film_layout.h);
 // - the table of the product's image tiles, which says where the pixels of a
 //   zone lie (zone_pixels.h).
 //
 // A step. The host thread of the device takes zones from a counter that all
 // devices share, each with the passes it renders of them
-// (include/umbra/contract/pass/image_tile_counter.h). It renders each zone in
+// (include/umbra/shared/pass/image_tile_counter.h). It renders each zone in
 // steps of 16 passes (src/device/gpu/zone_steps.h). The host queues all of a
 // step at once, and then waits once:
 //
@@ -56,12 +56,12 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 #include "zone_pixels.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -122,8 +122,8 @@ class Renderer {
   // image tiles of the largest product; under kPaths the paths, their
   // control, the SBT's records and the launch's parameters. None for no
   // product. A learning phase's buffers are left out.
-  [[nodiscard]] static contract::metric::HeldByKind HeldFor(
-      std::span<const contract::product::FrameParameters> products);
+  [[nodiscard]] static shared::metric::HeldByKind HeldFor(
+      std::span<const shared::product::FrameParameters> products);
 
   // Prepares the render of the product that `frame` describes, of `scene`.
   // It initializes the renderer first, as Initialize does, when nothing did.
@@ -131,7 +131,7 @@ class Renderer {
   // It numbers the image tiles of the data window in the frame's image tile
   // order, and uploads their table.
   [[nodiscard]] Result<void> Prepare(
-      const contract::product::FrameParameters& frame, const Scene& scene,
+      const shared::product::FrameParameters& frame, const Scene& scene,
       OptixDeviceContext context, cudaStream_t stream);
 
   // Renders the passes `passes` of the pixels of `zone` into the device film,
@@ -141,7 +141,7 @@ class Renderer {
   // the rays it traced. Fails when no product is prepared, or when `zone`
   // lies outside its image.
   [[nodiscard]] Result<RenderedStep> RenderStep(
-      contract::product::Zone zone, const contract::film::PassBatch& passes,
+      shared::product::Zone zone, const shared::film::PassBatch& passes,
       cudaStream_t stream);
 
   // Sets every float of the device film to 0, and waits for it. Fails when
@@ -150,7 +150,7 @@ class Renderer {
 
   // Traces the passes of `batch` as RenderStep renders them, over a zone of
   // every image tile, into a device film that it sets to zero first, and keeps
-  // a light sample of each of the first contract::pass::kMostSampledBounces
+  // a light sample of each of the first shared::pass::kMostSampledBounces
   // bounces of each path (learning.h). It copies the samples into `samples`,
   // which has room for LearningRoom of the batch's samples, and gives how many
   // it kept, with the batch's counts. Before the batch, it makes room in the
@@ -158,8 +158,8 @@ class Renderer {
   // already. Fails when no product is prepared, or when `samples` has too
   // little room.
   [[nodiscard]] Result<LearnedBatch> Learn(
-      const contract::film::PassBatch& batch,
-      std::span<contract::pass::LightSample> samples, cudaStream_t stream);
+      const shared::film::PassBatch& batch,
+      std::span<shared::pass::LightSample> samples, cudaStream_t stream);
 
   // Copies the device film into `film`, in host memory, plane after plane,
   // and waits for the copies. Fails when no product is prepared, or when
@@ -171,13 +171,13 @@ class Renderer {
   // The parameters of the launches of `frame`'s product, of `scene`, into
   // a device film of `layout`, before any step.
   [[nodiscard]] LaunchParams ParamsOf(
-      const contract::product::FrameParameters& frame, const Scene& scene,
-      const contract::film::FilmLayout& layout) const;
+      const shared::product::FrameParameters& frame, const Scene& scene,
+      const shared::film::FilmLayout& layout) const;
   // Queues the launches of the passes `passes` of the pixels of `zone`, as
   // RenderStep does, and the copy of their counts into `queued`, without a
   // wait. `queued` must live until the stream has run the step.
-  [[nodiscard]] Result<void> QueueStep(contract::product::Zone zone,
-                                       const contract::film::PassBatch& passes,
+  [[nodiscard]] Result<void> QueueStep(shared::product::Zone zone,
+                                       const shared::film::PassBatch& passes,
                                        QueuedStep& queued, cudaStream_t stream);
   // Makes room for the records and the light samples of a learning render
   // of `total` samples, and points launch_ at them.
@@ -186,7 +186,7 @@ class Renderer {
   // samples that it kept into `samples`, and waits again. Returns how many it
   // copied: those that the batch kept, up to the room that launch_ gives them.
   [[nodiscard]] Result<std::uint64_t> CopySamples(
-      const QueuedStep& queued, std::span<contract::pass::LightSample> samples,
+      const QueuedStep& queued, std::span<shared::pass::LightSample> samples,
       cudaStream_t stream);
   // Queues the launches of one wave of `samples` samples, over `pixels`
   // pixels of the zone, on `stream`.

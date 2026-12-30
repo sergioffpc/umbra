@@ -102,10 +102,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/validation/change_set_check.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -130,7 +130,7 @@ class IdPool {
       return taken;
     }
     const auto taken = static_cast<Id>(count_.Value());
-    count_ += contract::prim::IdCount<Id>(1);
+    count_ += shared::prim::IdCount<Id>(1);
     return taken;
   }
 
@@ -144,11 +144,11 @@ class IdPool {
   }
 
   // The number of ids. Every id taken is below it.
-  [[nodiscard]] contract::prim::IdCount<Id> count() const { return count_; }
+  [[nodiscard]] shared::prim::IdCount<Id> count() const { return count_; }
 
  private:
   // One more than the highest id ever taken.
-  contract::prim::IdCount<Id> count_;
+  shared::prim::IdCount<Id> count_;
   // The ids freed by earlier commits. Take reuses them, last freed first.
   std::vector<Id> free_;
   // The ids freed by this commit. Take does not reuse them until Recycle.
@@ -162,7 +162,7 @@ class IdPool {
 template <typename Key, typename Held>
 class HeldTable {
  public:
-  // The id type of this kind of prim (contract::prim::PrototypeId, ...).
+  // The id type of this kind of prim (shared::prim::PrototypeId, ...).
   using Id = decltype(Held::id);
   // A prim held, with its key.
   using Entry = std::pair<const Key, Held>;
@@ -242,7 +242,7 @@ class HeldTable {
   [[nodiscard]] auto end() const UMBRA_LIFETIMEBOUND { return held_.end(); }
 
   // The number of ids. Every id taken is below it.
-  [[nodiscard]] contract::prim::IdCount<Id> id_count() const {
+  [[nodiscard]] shared::prim::IdCount<Id> id_count() const {
     return ids_.count();
   }
 
@@ -269,12 +269,12 @@ using ReaderCount = base::quantity::Count<Reader>;
 // A camera that the devices hold. A camera reads nothing, so the commit
 // keeps only its id.
 struct HeldCamera {
-  contract::prim::CameraId id{};
+  shared::prim::CameraId id{};
 };
 
 // A texture that the devices hold: its id, and the count of its readers.
 struct HeldTexture {
-  contract::prim::TextureId id{};
+  shared::prim::TextureId id{};
   // The number of reads of the texture that materials and lights hold. The
   // commit removes the texture at 0.
   ReaderCount readers;
@@ -282,7 +282,7 @@ struct HeldTexture {
 
 // A prototype that the devices hold: its id, and the keys of its materials.
 struct HeldPrototype {
-  contract::prim::PrototypeId id{};
+  shared::prim::PrototypeId id{};
   // The keys in the ledger's materials of the materials that the prototype
   // reads, in the order of scene::Mesh::materials. The prototype stops
   // reading them when it changes material or is removed.
@@ -292,7 +292,7 @@ struct HeldPrototype {
 // A material that the devices hold: its id, the textures it reads, and the
 // count of prototypes that read it.
 struct HeldMaterial {
-  contract::prim::MaterialId id{};
+  shared::prim::MaterialId id{};
   // The textures that the material reads. Each read counts in that
   // texture's readers.
   std::vector<scene::Texture> textures;
@@ -305,7 +305,7 @@ struct HeldMaterial {
 
 // A light that the devices hold: its id, and the textures it reads.
 struct HeldLight {
-  contract::prim::LightId id{};
+  shared::prim::LightId id{};
   // The textures that the light reads. Each read counts in that texture's
   // readers.
   std::vector<scene::Texture> textures;
@@ -349,7 +349,7 @@ struct Ledger {
           : nullptr;
 
   // The number of ids of each kind, which sizes each device's tables.
-  [[nodiscard]] contract::prim::IdCounts id_counts() const {
+  [[nodiscard]] shared::prim::IdCounts id_counts() const {
     return {
         .prototypes = prototypes.id_count(),
         .lights = lights.id_count(),

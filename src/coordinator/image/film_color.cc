@@ -20,7 +20,7 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/colorimetry/colorimetry.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/product/film_value.h"
+#include "umbra/shared/product/film_value.h"
 
 namespace umbra::coordinator::image {
 namespace {
@@ -30,11 +30,11 @@ constexpr std::size_t kLightChannels = 4;
 
 }  // namespace
 
-void ShowPlane(contract::product::FilmValue value, std::span<const float> plane,
+void ShowPlane(shared::product::FilmValue value, std::span<const float> plane,
                std::span<float> shown) {
   UMBRA_EXPECTS(plane.size() == shown.size(),
                 "a var shows as many floats as its plane holds");
-  if (value == contract::product::FilmValue::kAsShown) {
+  if (value == shared::product::FilmValue::kAsShown) {
     std::ranges::copy(plane, shown.begin());
     return;
   }

@@ -28,27 +28,27 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::device::memory {
 namespace {
 
 // A table of strings by light id. Any value type will do.
-using Table = IdTable<std::string, contract::prim::LightId>;
+using Table = IdTable<std::string, shared::prim::LightId>;
 // A count of light ids.
-using LightIds = contract::prim::IdCount<contract::prim::LightId>;
+using LightIds = shared::prim::IdCount<shared::prim::LightId>;
 // A count of prototype ids.
-using PrototypeIds = contract::prim::IdCount<contract::prim::PrototypeId>;
+using PrototypeIds = shared::prim::IdCount<shared::prim::PrototypeId>;
 // What a table holds, as (id, value) pairs, by id.
 using Entries = std::vector<std::pair<std::uint32_t, std::string>>;
 
 // A light with id `key` and every other member at its default.
-contract::prim::Light LightOf(std::uint32_t key) {
-  contract::prim::Light light;
-  light.id = contract::prim::LightId{key};
+shared::prim::Light LightOf(std::uint32_t key) {
+  shared::prim::Light light;
+  light.id = shared::prim::LightId{key};
   return light;
 }
 
@@ -57,7 +57,7 @@ Table TableOf(std::uint32_t count, const Entries& held) {
   Table table;
   table.Reserve(LightIds(count));
   for (const auto& [key, value] : held) {
-    EXPECT_TRUE(table.Add(contract::prim::LightId{key}, value).has_value());
+    EXPECT_TRUE(table.Add(shared::prim::LightId{key}, value).has_value());
   }
   return table;
 }
@@ -65,7 +65,7 @@ Table TableOf(std::uint32_t count, const Entries& held) {
 // The id and the value of everything `table` holds, by id.
 Entries Held(const Table& table) {
   Entries held;
-  table.ForEach([&](contract::prim::LightId key, const std::string& value) {
+  table.ForEach([&](shared::prim::LightId key, const std::string& value) {
     held.emplace_back(std::to_underlying(key), value);
   });
   return held;
@@ -73,10 +73,10 @@ Entries Held(const Table& table) {
 
 // The changes of lights that add `added`, update `updated` and remove
 // `removed`.
-contract::prim::Changes<contract::prim::Light, contract::prim::LightId>
-LightChanges(std::span<const contract::prim::Light> added,
-             std::span<const contract::prim::Light> updated,
-             std::span<const contract::prim::LightId> removed) {
+shared::prim::Changes<shared::prim::Light, shared::prim::LightId> LightChanges(
+    std::span<const shared::prim::Light> added,
+    std::span<const shared::prim::Light> updated,
+    std::span<const shared::prim::LightId> removed) {
   return {
       .added = added,
       .updated = updated,
@@ -85,7 +85,7 @@ LightChanges(std::span<const contract::prim::Light> added,
 }
 
 // What `table` holds under `key`, or "(none)".
-std::string HeldAt(const Table& table, contract::prim::LightId key) {
+std::string HeldAt(const Table& table, shared::prim::LightId key) {
   const std::string* const held = table.Find(key);
   return held == nullptr ? std::string("(none)") : *held;
 }
@@ -103,11 +103,11 @@ void ExpectFault(const IdStatus& status, IdFault fault, std::uint32_t key) {
 // `count` must.
 void ExpectRoomFor(Table table, std::uint32_t count) {
   if (count > 0) {
-    const IdStatus last = table.Add(contract::prim::LightId{count - 1}, "last");
+    const IdStatus last = table.Add(shared::prim::LightId{count - 1}, "last");
     EXPECT_TRUE(last.has_value() || last.error().fault != IdFault::kOutOfRange)
         << "no room for id " << (count - 1);
   }
-  ExpectFault(table.Add(contract::prim::LightId{count}, "beyond"),
+  ExpectFault(table.Add(shared::prim::LightId{count}, "beyond"),
               IdFault::kOutOfRange, count);
 }
 
@@ -116,10 +116,10 @@ void ExpectRoomFor(Table table, std::uint32_t count) {
 TEST(IdTableTest, HoldsWhatIsAddedUnderItsId) {
   Table table = TableOf(3, {{1, "one"}});
 
-  EXPECT_TRUE(table.Contains(contract::prim::LightId{1}));
-  EXPECT_FALSE(table.Contains(contract::prim::LightId{0}));
-  EXPECT_EQ(HeldAt(table, contract::prim::LightId{1}), "one");
-  EXPECT_EQ(table.Find(contract::prim::LightId{2}), nullptr);
+  EXPECT_TRUE(table.Contains(shared::prim::LightId{1}));
+  EXPECT_FALSE(table.Contains(shared::prim::LightId{0}));
+  EXPECT_EQ(HeldAt(table, shared::prim::LightId{1}), "one");
+  EXPECT_EQ(table.Find(shared::prim::LightId{2}), nullptr);
   ExpectRoomFor(table, 3);
 }
 
@@ -128,8 +128,8 @@ TEST(IdTableTest, HoldsWhatIsAddedUnderItsId) {
 TEST(IdTableTest, FindsNothingOutOfRange) {
   const Table table = TableOf(2, {});
 
-  EXPECT_EQ(table.Find(contract::prim::LightId{7}), nullptr);
-  EXPECT_FALSE(table.Contains(contract::prim::LightId{7}));
+  EXPECT_EQ(table.Find(shared::prim::LightId{7}), nullptr);
+  EXPECT_FALSE(table.Contains(shared::prim::LightId{7}));
 }
 
 // Adding a held id fails with kAddedHeld, and keeps the held value. Adding
@@ -137,9 +137,9 @@ TEST(IdTableTest, FindsNothingOutOfRange) {
 TEST(IdTableTest, RefusesToAddAnIdHeld) {
   Table table = TableOf(2, {{0, "zero"}});
 
-  ExpectFault(table.Add(contract::prim::LightId{0}, "again"),
-              IdFault::kAddedHeld, 0);
-  EXPECT_EQ(HeldAt(table, contract::prim::LightId{0}), "zero");
+  ExpectFault(table.Add(shared::prim::LightId{0}, "again"), IdFault::kAddedHeld,
+              0);
+  EXPECT_EQ(HeldAt(table, shared::prim::LightId{0}), "zero");
 }
 
 // Adding an id the table has no room for fails with kOutOfRange. A table of
@@ -147,8 +147,8 @@ TEST(IdTableTest, RefusesToAddAnIdHeld) {
 TEST(IdTableTest, RefusesToAddAnIdOutOfRange) {
   Table table = TableOf(2, {});
 
-  ExpectFault(table.Add(contract::prim::LightId{2}, "two"),
-              IdFault::kOutOfRange, 2);
+  ExpectFault(table.Add(shared::prim::LightId{2}, "two"), IdFault::kOutOfRange,
+              2);
 }
 
 // Removing a held id frees it. Removing it again fails with
@@ -156,23 +156,22 @@ TEST(IdTableTest, RefusesToAddAnIdOutOfRange) {
 TEST(IdTableTest, RemovesAnIdHeld) {
   Table table = TableOf(2, {{1, "one"}});
 
-  EXPECT_TRUE(table.Remove(contract::prim::LightId{1}).has_value());
-  EXPECT_FALSE(table.Contains(contract::prim::LightId{1}));
-  ExpectFault(table.Remove(contract::prim::LightId{1}),
-              IdFault::kRemovedNotHeld, 1);
-  ExpectFault(table.Remove(contract::prim::LightId{5}), IdFault::kOutOfRange,
-              5);
+  EXPECT_TRUE(table.Remove(shared::prim::LightId{1}).has_value());
+  EXPECT_FALSE(table.Contains(shared::prim::LightId{1}));
+  ExpectFault(table.Remove(shared::prim::LightId{1}), IdFault::kRemovedNotHeld,
+              1);
+  ExpectFault(table.Remove(shared::prim::LightId{5}), IdFault::kOutOfRange, 5);
 }
 
 // A held value keeps its address when the table grows. The address of id 0
 // survives a Reserve to 1000 ids, which reallocates the slots.
 TEST(IdTableTest, KeepsAValueWhereItIsWhenItGrows) {
   Table table = TableOf(1, {{0, "zero"}});
-  const std::string* const before = table.Find(contract::prim::LightId{0});
+  const std::string* const before = table.Find(shared::prim::LightId{0});
 
   table.Reserve(LightIds(1000));
 
-  EXPECT_EQ(table.Find(contract::prim::LightId{0}), before);
+  EXPECT_EQ(table.Find(shared::prim::LightId{0}), before);
   ExpectRoomFor(table, 1000);
 }
 
@@ -184,7 +183,7 @@ TEST(IdTableTest, NeverShrinksWhenItReserves) {
   table.Reserve(LightIds(2));
 
   ExpectRoomFor(table, 4);
-  EXPECT_TRUE(table.Contains(contract::prim::LightId{3}));
+  EXPECT_TRUE(table.Contains(shared::prim::LightId{3}));
 }
 
 // ForEach visits the held ids in increasing order. Ids 3 and 1, added in
@@ -201,12 +200,12 @@ TEST(IdTableTest, CopiesWhatItHolds) {
   const Table table = TableOf(2, {{1, "one"}});
 
   Table copy(table);
-  std::string* const held = copy.Find(contract::prim::LightId{1});
+  std::string* const held = copy.Find(shared::prim::LightId{1});
   if (held != nullptr) {
     *held = "changed";
   }
 
-  EXPECT_EQ(HeldAt(table, contract::prim::LightId{1}), "one");
+  EXPECT_EQ(HeldAt(table, shared::prim::LightId{1}), "one");
   EXPECT_EQ(Held(copy), (Entries{{1, "changed"}}));
 }
 
@@ -217,7 +216,7 @@ TEST(IdTableTest, ShrinksToAnIdCountAboveWhatItHolds) {
 
   EXPECT_TRUE(table.Shrink(LightIds(2)).has_value());
   ExpectRoomFor(table, 2);
-  EXPECT_TRUE(table.Contains(contract::prim::LightId{1}));
+  EXPECT_TRUE(table.Contains(shared::prim::LightId{1}));
 }
 
 // Shrink below a held id fails with kHeldOutOfRange, and keeps the room. A
@@ -235,7 +234,7 @@ TEST(IdTableTest, DropsEverythingWhenCleared) {
 
   table.Clear();
 
-  EXPECT_FALSE(table.Contains(contract::prim::LightId{0}));
+  EXPECT_FALSE(table.Contains(shared::prim::LightId{0}));
   ExpectRoomFor(table, 0);
 }
 
@@ -245,7 +244,7 @@ TEST(ApplyIdsTest, RemovesThenChecksTheUpdatesThenAdds) {
   Table table = TableOf(3, {{0, "zero"}, {1, "one"}});
   const std::array added = {LightOf(0), LightOf(2)};
   const std::array updated = {LightOf(1)};
-  const std::array removed = {contract::prim::LightId{0}};
+  const std::array removed = {shared::prim::LightId{0}};
   EXPECT_TRUE(
       ApplyIds(LightChanges(added, updated, removed), LightIds(3), table)
           .has_value());
@@ -264,7 +263,7 @@ TEST(ApplyIdsTest, GrowsTheTableToTheIdCount) {
       ApplyIds(LightChanges(added, {}, {}), LightIds(5), table).has_value());
 
   ExpectRoomFor(table, 5);
-  EXPECT_TRUE(table.Contains(contract::prim::LightId{4}));
+  EXPECT_TRUE(table.Contains(shared::prim::LightId{4}));
 }
 
 // An id not below the id count fails with kOutOfRange, even when the table
@@ -280,7 +279,7 @@ TEST(ApplyIdsTest, RefusesAnIdNotBelowTheCount) {
 // Removing an id that is not held fails with kRemovedNotHeld, naming id 1.
 TEST(ApplyIdsTest, RefusesToRemoveAnIdNotHeld) {
   Table table = TableOf(2, {});
-  const std::array removed = {contract::prim::LightId{1}};
+  const std::array removed = {shared::prim::LightId{1}};
 
   ExpectFault(ApplyIds(LightChanges({}, {}, removed), LightIds(2), table),
               IdFault::kRemovedNotHeld, 1);
@@ -291,7 +290,7 @@ TEST(ApplyIdsTest, RefusesToRemoveAnIdNotHeld) {
 TEST(ApplyIdsTest, RefusesToUpdateAnIdRemoved) {
   Table table = TableOf(2, {{1, "one"}});
   const std::array updated = {LightOf(1)};
-  const std::array removed = {contract::prim::LightId{1}};
+  const std::array removed = {shared::prim::LightId{1}};
 
   ExpectFault(ApplyIds(LightChanges({}, updated, removed), LightIds(2), table),
               IdFault::kUpdatedNotHeld, 1);
@@ -319,18 +318,18 @@ TEST(ApplyIdsTest, RefusesToAddAnIdHeld) {
 // An updated prototype's id is the id of the prototype it carries. An update
 // of id 0, not held, faults, though id 1 is held.
 TEST(ApplyIdsTest, ReadsTheIdsOfUpdatedPrototypes) {
-  IdTable<int, contract::prim::PrototypeId> table;
+  IdTable<int, shared::prim::PrototypeId> table;
   table.Reserve(PrototypeIds(2));
-  ASSERT_TRUE(table.Add(contract::prim::PrototypeId{1}, 7).has_value());
-  contract::prim::Prototype prototype;
-  prototype.id = contract::prim::PrototypeId{0};
+  ASSERT_TRUE(table.Add(shared::prim::PrototypeId{1}, 7).has_value());
+  shared::prim::Prototype prototype;
+  prototype.id = shared::prim::PrototypeId{0};
   const std::array updated = {
-      contract::prim::UpdatedPrototype{
+      shared::prim::UpdatedPrototype{
           .prototype = prototype,
-          .changes = contract::prim::ChangeFlags::kPoints,
+          .changes = shared::prim::ChangeFlags::kPoints,
       },
   };
-  const contract::prim::PrototypeChanges changes{
+  const shared::prim::PrototypeChanges changes{
       .added = {},
       .updated = updated,
       .removed = {},

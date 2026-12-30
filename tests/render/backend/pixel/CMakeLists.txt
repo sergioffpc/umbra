@@ -14,9 +14,9 @@ umbra_add_test(
   DEPENDS
   base::math
   base::quantity
-  contract::film
-  contract::product
-  render::backend::pixel)
+  render::backend::pixel
+  shared::film
+  shared::product)
 target_link_libraries(umbra_render_backend_pixel_tests PRIVATE
                       umbra_base_math_test_support
                       umbra_render_backend_integrator_test_support)

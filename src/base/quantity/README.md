@@ -42,7 +42,7 @@ Public headers (`include/umbra/base/quantity/`):
     `DeviceCount`, `PassTotal`, `PixelIndex`, `PixelCount`, `ChannelCount`,
     `BatchCount`, `SampleTotal`, `RenderNodeCount`, `SegmentCount`,
     `MotionSampleCount`. A module's own tags live beside the concept they
-    count, as `contract::film::FilmFloatIndex` does.
+    count, as `shared::film::FilmFloatIndex` does.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
     within [0, 1]. `ShareOf` makes the share a part is of its whole.
     `FromHundredths` makes the share of a whole percentage, and

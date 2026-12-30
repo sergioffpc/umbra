@@ -23,10 +23,10 @@
 #include "learning.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
 #include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
+#include "umbra/shared/pass/learning.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -40,13 +40,13 @@ __device__ inline bool IsLearning(const LearningArrays& learning) {
 
 // The kMostSampledBounces records of `path`.
 __device__ inline std::span<render::backend::integrator::BounceRecord,
-                            contract::pass::kMostSampledBounces>
+                            shared::pass::kMostSampledBounces>
 RecordsOf(const LearningArrays& learning, std::uint32_t path) {
   return std::span<render::backend::integrator::BounceRecord,
-                   contract::pass::kMostSampledBounces>(
+                   shared::pass::kMostSampledBounces>(
       learning.records + (static_cast<std::uint64_t>(path) *
-                          contract::pass::kMostSampledBounces),
-      contract::pass::kMostSampledBounces);
+                          shared::pass::kMostSampledBounces),
+      shared::pass::kMostSampledBounces);
 }
 
 // Starts `path` with no record, as its camera ray is made.
@@ -102,8 +102,7 @@ __device__ inline void KeepSamples(
   if (!IsLearning(learning)) {
     return;
   }
-  std::array<contract::pass::LightSample, contract::pass::kMostSampledBounces>
-      kept;
+  std::array<shared::pass::LightSample, shared::pass::kMostSampledBounces> kept;
   const std::uint32_t count = render::backend::integrator::KeepLightSamples(
       std::span<const render::backend::integrator::BounceRecord>(
           RecordsOf(learning, path))

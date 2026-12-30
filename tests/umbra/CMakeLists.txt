@@ -32,7 +32,7 @@ umbra_add_test(umbra_app_tests SOURCES device_listing_test.cc
                stats_movies_test.cc
                DEPENDS base::bridge::json base::core base::diagnostic
                        base::identity base::machine base::quantity
-                       coordinator::directory contract::metric
+                       coordinator::directory shared::metric
                        denoise device::gpu movie)
 target_link_libraries(umbra_app_tests PRIVATE umbra_app_devices
                                               umbra_app_diagnostics

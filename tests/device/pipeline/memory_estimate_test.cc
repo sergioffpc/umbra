@@ -27,11 +27,11 @@
 #include "estimated_scene.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -61,16 +61,15 @@ TEST(ListPrimsTest, ListsEachPrimOnceInTheKindsOrder) {
       ElementsAre("/World/Ground", "/World/Rock", "/World/Lamp", "/World/Sky",
                   "/World/Looks/Ground", "/World/Looks/Rock", "/World/Camera",
                   "/tex/noise.exr"));
-  EXPECT_EQ(estimate->prims.at(1).prim,
-            PrimKey(contract::prim::PrototypeId{1}));
-  EXPECT_EQ(estimate->prims.at(1).instances, contract::prim::InstanceCount(3));
-  EXPECT_EQ(estimate->prims.at(2).instances, contract::prim::InstanceCount(1));
-  EXPECT_EQ(estimate->prims.at(4).instances, contract::prim::InstanceCount());
-  EXPECT_EQ(estimate->prims.at(0).triangles,
-            contract::metric::TriangleCount(
-                testing::EstimatedScene::kGroundTriangles));
+  EXPECT_EQ(estimate->prims.at(1).prim, PrimKey(shared::prim::PrototypeId{1}));
+  EXPECT_EQ(estimate->prims.at(1).instances, shared::prim::InstanceCount(3));
+  EXPECT_EQ(estimate->prims.at(2).instances, shared::prim::InstanceCount(1));
+  EXPECT_EQ(estimate->prims.at(4).instances, shared::prim::InstanceCount());
+  EXPECT_EQ(
+      estimate->prims.at(0).triangles,
+      shared::metric::TriangleCount(testing::EstimatedScene::kGroundTriangles));
   EXPECT_FALSE(estimate->prims.at(4).triangles.has_value());
-  EXPECT_EQ(estimate->ByKind(), contract::metric::RangeByKind());
+  EXPECT_EQ(estimate->ByKind(), shared::metric::RangeByKind());
   EXPECT_FALSE(estimate->capacity.has_value());
 }
 
@@ -85,13 +84,13 @@ TEST(ListPrimsTest, NamesTheUsersOfEachSharedPrim) {
   ASSERT_TRUE(estimate.has_value()) << estimate.error().message();
   const std::vector<PrimEstimate>& prims = estimate->prims;
   EXPECT_THAT(prims.back().users,
-              ElementsAre(PrimKey(contract::prim::MaterialId{0}),
-                          PrimKey(contract::prim::MaterialId{1}),
-                          PrimKey(contract::prim::LightId{1})));
+              ElementsAre(PrimKey(shared::prim::MaterialId{0}),
+                          PrimKey(shared::prim::MaterialId{1}),
+                          PrimKey(shared::prim::LightId{1})));
   EXPECT_THAT(prims.at(4).users,
-              ElementsAre(PrimKey(contract::prim::PrototypeId{0})));
+              ElementsAre(PrimKey(shared::prim::PrototypeId{0})));
   EXPECT_THAT(prims.at(5).users,
-              ElementsAre(PrimKey(contract::prim::PrototypeId{1})));
+              ElementsAre(PrimKey(shared::prim::PrototypeId{1})));
   for (const std::size_t unused : {0U, 1U, 2U, 3U, 6U}) {
     EXPECT_TRUE(prims.at(unused).users.empty()) << prims.at(unused).path;
   }
@@ -99,43 +98,43 @@ TEST(ListPrimsTest, NamesTheUsersOfEachSharedPrim) {
 
 // A portal is used by the dome it lights.
 TEST(ListPrimsTest, NamesTheDomesOfAPortal) {
-  const std::array<contract::prim::LightId, 1> portals = {
-      contract::prim::LightId{1}};
-  std::array<contract::prim::Light, 2> lights{};
-  lights.at(0).id = contract::prim::LightId{0};
+  const std::array<shared::prim::LightId, 1> portals = {
+      shared::prim::LightId{1}};
+  std::array<shared::prim::Light, 2> lights{};
+  lights.at(0).id = shared::prim::LightId{0};
   lights.at(0).path = "/World/Sky";
-  lights.at(0).shape = contract::prim::Light::Dome{
+  lights.at(0).shape = shared::prim::Light::Dome{
       .texture = std::nullopt,
-      .format = contract::prim::DomeTextureFormat::kAutomatic,
+      .format = shared::prim::DomeTextureFormat::kAutomatic,
       .orientation = {},
       .portals = portals,
   };
-  lights.at(1).id = contract::prim::LightId{1};
+  lights.at(1).id = shared::prim::LightId{1};
   lights.at(1).path = "/World/Window";
-  lights.at(1).shape = contract::prim::Light::Portal{};
-  contract::prim::ChangeSet changes;
-  changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(2);
+  lights.at(1).shape = shared::prim::Light::Portal{};
+  shared::prim::ChangeSet changes;
+  changes.ids.lights = shared::prim::IdCount<shared::prim::LightId>(2);
   changes.lights.added = lights;
 
   const auto estimate = ListPrims(changes);
 
   ASSERT_TRUE(estimate.has_value()) << estimate.error().message();
   EXPECT_THAT(estimate->prims.at(1).users,
-              ElementsAre(PrimKey(contract::prim::LightId{0})));
+              ElementsAre(PrimKey(shared::prim::LightId{0})));
 }
 
 // An estimate is of a whole frame: a change set that removes or updates a
 // prim is refused, and so is an id at its kind's count.
 TEST(ListPrimsTest, RefusesAChangeSetThatIsNotWhole) {
   const testing::EstimatedScene scene;
-  const std::array<contract::prim::MaterialId, 1> removed = {
-      contract::prim::MaterialId{0}};
-  contract::prim::ChangeSet removes = scene.changes();
+  const std::array<shared::prim::MaterialId, 1> removed = {
+      shared::prim::MaterialId{0}};
+  shared::prim::ChangeSet removes = scene.changes();
   removes.materials.removed = removed;
-  contract::prim::ChangeSet past = scene.changes();
-  past.ids.textures = contract::prim::IdCount<contract::prim::TextureId>(0);
+  shared::prim::ChangeSet past = scene.changes();
+  past.ids.textures = shared::prim::IdCount<shared::prim::TextureId>(0);
 
-  for (const contract::prim::ChangeSet& changes : {removes, past}) {
+  for (const shared::prim::ChangeSet& changes : {removes, past}) {
     const auto estimate = ListPrims(changes);
     ASSERT_FALSE(estimate.has_value());
     EXPECT_EQ(estimate.error().code(), base::core::ErrorCode::kInvalidArgument);
@@ -144,27 +143,27 @@ TEST(ListPrimsTest, RefusesAChangeSetThatIsNotWhole) {
 
 // The bytes by kind are those of every prim, and those of no prim.
 TEST(MemoryEstimateTest, SumsThePrimsAndTheBytesOfNoPrim) {
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   MemoryEstimate estimate;
   estimate.prims.resize(2);
   estimate.prims.at(0).bytes.at(kPoints) =
-      contract::metric::ByteRange::Exactly(base::quantity::Bytes(100));
+      shared::metric::ByteRange::Exactly(base::quantity::Bytes(100));
   estimate.prims.at(1).bytes.at(kPoints) = {
       .minimum = base::quantity::Bytes(10),
       .maximum = base::quantity::Bytes(30)};
   estimate.unowned.at(kFilms) =
-      contract::metric::ByteRange::Exactly(base::quantity::Bytes(7));
+      shared::metric::ByteRange::Exactly(base::quantity::Bytes(7));
 
-  const contract::metric::RangeByKind kinds = estimate.ByKind();
+  const shared::metric::RangeByKind kinds = estimate.ByKind();
 
-  EXPECT_EQ(kinds.at(kPoints), (contract::metric::ByteRange{
-                                   .minimum = base::quantity::Bytes(110),
-                                   .maximum = base::quantity::Bytes(130)}));
+  EXPECT_EQ(kinds.at(kPoints),
+            (shared::metric::ByteRange{.minimum = base::quantity::Bytes(110),
+                                       .maximum = base::quantity::Bytes(130)}));
   EXPECT_EQ(kinds.at(kFilms),
-            contract::metric::ByteRange::Exactly(base::quantity::Bytes(7)));
-  EXPECT_EQ(kinds.total(), (contract::metric::ByteRange{
-                               .minimum = base::quantity::Bytes(117),
-                               .maximum = base::quantity::Bytes(137)}));
+            shared::metric::ByteRange::Exactly(base::quantity::Bytes(7)));
+  EXPECT_EQ(kinds.total(),
+            (shared::metric::ByteRange{.minimum = base::quantity::Bytes(117),
+                                       .maximum = base::quantity::Bytes(137)}));
 }
 
 }  // namespace

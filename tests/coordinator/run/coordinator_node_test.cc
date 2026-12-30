@@ -88,20 +88,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/stage_digest/stage_digest.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/image/channels.h"
@@ -118,6 +104,20 @@
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_digest/stage_digest.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -307,11 +307,11 @@ class SessionStage final : public network::service::NodeStage {
     session_.reset();
   }
 
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
     return session_->Layers().and_then(
-        [](const std::vector<contract::stage_identity::LayerSource>& layers) {
-          return contract::stage_digest::IdentityOf(layers);
+        [](const std::vector<shared::stage_identity::LayerSource>& layers) {
+          return shared::stage_digest::IdentityOf(layers);
         });
   }
 
@@ -323,7 +323,7 @@ class SessionStage final : public network::service::NodeStage {
       return std::unexpected(started.error());
     }
     std::vector<std::string> paths;
-    for (const contract::product::RenderProduct& product :
+    for (const shared::product::RenderProduct& product :
          session_->synced().products) {
       paths.push_back(product.path);
     }
@@ -332,7 +332,7 @@ class SessionStage final : public network::service::NodeStage {
 
   std::vector<network::protocol::ProductView> Views() const override {
     std::vector<network::protocol::ProductView> views;
-    for (const contract::product::RenderProduct& product :
+    for (const shared::product::RenderProduct& product :
          session_->synced().products) {
       views.push_back({
           .world_to_camera = product.world_to_camera,
@@ -355,10 +355,10 @@ class SessionStage final : public network::service::NodeStage {
       return std::unexpected(committed.error());
     }
     std::vector<network::protocol::DeviceCommit> devices;
-    for (const contract::metric::DeviceCommitStatistics& device :
+    for (const shared::metric::DeviceCommitStatistics& device :
          committed->by_device) {
       devices.push_back({
-          .fit = device.fit == contract::metric::CommitFit::kFits
+          .fit = device.fit == shared::metric::CommitFit::kFits
                      ? network::protocol::DeviceFit::kFits
                      : network::protocol::DeviceFit::kSatOut,
           .held_bytes = device.figures.held_bytes,
@@ -368,19 +368,19 @@ class SessionStage final : public network::service::NodeStage {
     return devices;
   }
 
-  contract::metric::HeldByKind HostCopies() const override {
-    return contract::metric::KindsOf(session_->synced_host_copies());
+  shared::metric::HeldByKind HostCopies() const override {
+    return shared::metric::KindsOf(session_->synced_host_copies());
   }
 
   std::expected<void, base::core::Error> FinishFrame() override {
     return session_->FinishFrame();
   }
 
-  contract::metric::FrameStatistics FrameFigures() const override {
+  shared::metric::FrameStatistics FrameFigures() const override {
     return session_->statistics();
   }
 
-  contract::metric::LoadStatistics LoadFigures() const override {
+  shared::metric::LoadStatistics LoadFigures() const override {
     return session_->load_statistics();
   }
 
@@ -456,13 +456,13 @@ class TestRenderNode {
     network::service::RenderNode node{.devices = {}, .origin = origin_};
     for (const device::pipeline::Device* const device : devices_) {
       node.devices.push_back({.name = std::string(device->name()),
-                              .kind = contract::metric::DeviceKind::kCpu,
+                              .kind = shared::metric::DeviceKind::kCpu,
                               .memory_bytes = base::quantity::Bytes()});
     }
     end_ = network::service::ServeRun(
         *link, node,
         [this, meeting](const network::protocol::RunMessage& run,
-                        contract::pass::ProductPasses& passes)
+                        shared::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<network::service::NodeStage>,
                              base::core::Error> {
           const std::scoped_lock lock(OpenUsdWork());
@@ -508,7 +508,7 @@ class TestRenderNode {
 // render buffer holds them.
 std::vector<float> VarOf(const base::bridge::oiio::ExrReadPart& part,
                          std::string_view var,
-                         contract::product::RenderVarSource source,
+                         shared::product::RenderVarSource source,
                          std::uint32_t channels) {
   std::vector<std::size_t> columns;
   for (const std::string_view name :
@@ -549,7 +549,7 @@ std::vector<float> FloatsOf(const base::bridge::oiio::ExrReadPart& part,
 // ACEScg (include/umbra/base/colorimetry/colorimetry.h).
 std::vector<float> ShownOf(std::span<const float> film) {
   std::vector<float> shown(film.size());
-  image::ShowPlane(contract::product::FilmValue::kXyz, film, shown);
+  image::ShowPlane(shared::product::FilmValue::kXyz, film, shown);
   return shown;
 }
 
@@ -626,9 +626,9 @@ TEST_F(CoordinatorNodeTest, OneRenderNodeRendersTheImagesOfALocalRender) {
       base::bridge::oiio::ReadMultipartExr((out / "beauty.exr").string());
   ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
   ExpectSameImage(VarOf(beauty->at(0), "color",
-                        contract::product::RenderVarSource::kColor, 4),
+                        shared::product::RenderVarSource::kColor, 4),
                   ShownOf((*local)->Pixels("color", 0)), "color");
-  const contract::product::RenderProduct& seen =
+  const shared::product::RenderProduct& seen =
       (*local)->settings().products.at(0);
   EXPECT_EQ(FloatsOf(beauty->at(0), "worldToCamera"),
             FloatsOf(seen.world_to_camera));
@@ -641,11 +641,11 @@ TEST_F(CoordinatorNodeTest, OneRenderNodeRendersTheImagesOfALocalRender) {
       base::bridge::oiio::ReadMultipartExr((out / "aux.exr").string());
   ASSERT_TRUE(aux.has_value()) << aux.error().message();
   ExpectSameImage(
-      VarOf(aux->at(0), "depth", contract::product::RenderVarSource::kDepth, 1),
+      VarOf(aux->at(0), "depth", shared::product::RenderVarSource::kDepth, 1),
       (*local)->Pixels("depth", 1), "depth");
-  ExpectSameImage(VarOf(aux->at(0), "normal",
-                        contract::product::RenderVarSource::kNormal, 3),
-                  (*local)->Pixels("normal", 1), "normal");
+  ExpectSameImage(
+      VarOf(aux->at(0), "normal", shared::product::RenderVarSource::kNormal, 3),
+      (*local)->Pixels("normal", 1), "normal");
 }
 
 // The coordinator node folds every pass of every product frame exactly once.
@@ -827,14 +827,14 @@ void ExpectFrameOf(const std::filesystem::path& out, int frame,
       (out / std::format("beauty.{}.exr", number)).string());
   ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
   ExpectSameImage(VarOf(beauty->at(0), "color",
-                        contract::product::RenderVarSource::kColor, 4),
+                        shared::product::RenderVarSource::kColor, 4),
                   ShownOf(local.Pixels("color", 0)),
                   std::format("color of frame {}", frame));
   const auto aux = base::bridge::oiio::ReadMultipartExr(
       (out / std::format("aux.{}.exr", number)).string());
   ASSERT_TRUE(aux.has_value()) << aux.error().message();
   ExpectSameImage(
-      VarOf(aux->at(0), "depth", contract::product::RenderVarSource::kDepth, 1),
+      VarOf(aux->at(0), "depth", shared::product::RenderVarSource::kDepth, 1),
       local.Pixels("depth", 1), std::format("depth of frame {}", frame));
 }
 
@@ -920,7 +920,7 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   EXPECT_EQ(ended, (std::vector<std::uint32_t>{0, 1}));
   ASSERT_EQ(figures->frames.size(), 2U);
 
-  std::vector<contract::metric::PrimCount> synced;
+  std::vector<shared::metric::PrimCount> synced;
   for (const FrameReport& report : figures->frames) {
     ASSERT_EQ(report.render_nodes.size(), 1U);
     const RenderNodeFrame& part = report.render_nodes.front();
@@ -931,11 +931,11 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     EXPECT_EQ(own.frame, report.frame);
     EXPECT_EQ(own.load.has_value(), report.frame.Value() == 0);
     synced.push_back(own.sync.prims);
-    EXPECT_GT(own.commit, contract::metric::PhaseTime(0.0));
+    EXPECT_GT(own.commit, shared::metric::PhaseTime(0.0));
     ASSERT_EQ(own.devices.size(), 1U);
     const network::protocol::DeviceFigures& cpu = own.devices.front();
     EXPECT_EQ(cpu.name, "cpu0");
-    EXPECT_EQ(cpu.fit, contract::metric::CommitFit::kFits);
+    EXPECT_EQ(cpu.fit, shared::metric::CommitFit::kFits);
     EXPECT_GT(cpu.commit.held_bytes, base::quantity::Bytes());
     // The render node's one device renders every pass of each product: 6
     // of the beauty and 3 of the aux. The coordinator node folds them all from
@@ -949,12 +949,12 @@ TEST_F(CoordinatorNodeTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
     ASSERT_EQ(report.products.size(), 2U);
     EXPECT_EQ(report.products.at(0).samples_per_pixel.Value(), 6U);
     EXPECT_EQ(report.products.at(0).write.files,
-              contract::metric::WrittenFileCount(1));
+              shared::metric::WrittenFileCount(1));
     EXPECT_GT(report.products.at(0).write.bytes, base::quantity::Bytes());
   }
   ASSERT_EQ(synced.size(), 2U);
   EXPECT_GT(synced.at(0), synced.at(1));
-  EXPECT_GT(synced.at(1), contract::metric::PrimCount());
+  EXPECT_GT(synced.at(1), shared::metric::PrimCount());
 }
 
 // A CPU device that runs out of memory at its commit number `runs_out`, counted
@@ -969,12 +969,12 @@ class TightDevice final : public device::pipeline::Device {
   [[nodiscard]] std::string_view name() const override { return "cpu1"; }
 
   std::expected<void, base::core::Error> Commit(
-      const contract::prim::ChangeSet& changes) override {
+      const shared::prim::ChangeSet& changes) override {
     const bool runs_out = renders_.size() == runs_out_;
     renders_.push_back(0);
     if (runs_out) {
-      using enum contract::metric::MemoryKind;
-      full_ = contract::metric::CommitFigures();
+      using enum shared::metric::MemoryKind;
+      full_ = shared::metric::CommitFigures();
       full_->held_by_kind.at(kTextures) = kMiB * 3U;
       full_->held_by_kind.at(kPoints) = kMiB;
       full_->held_bytes = full_->held_by_kind.total();
@@ -986,14 +986,14 @@ class TightDevice final : public device::pipeline::Device {
 
   // Once the device has run out of memory, what it held as it did: textures
   // 3 MiB and points 1 MiB.
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override {
     return full_.value_or(inner_.last_commit());
   }
 
   std::expected<void, base::core::Error> Render(
-      const contract::product::FrameParameters& frame,
-      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-      contract::pass::BatchLog& batches) override {
+      const shared::product::FrameParameters& frame,
+      shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+      shared::pass::BatchLog& batches) override {
     ++renders_.back();
     return inner_.Render(frame, passes, film, batches);
   }
@@ -1008,7 +1008,7 @@ class TightDevice final : public device::pipeline::Device {
   // The number of the commit that fails, counted from 0.
   std::uint32_t runs_out_;
   // See last_commit(). None until the device runs out of memory.
-  std::optional<contract::metric::CommitFigures> full_;
+  std::optional<shared::metric::CommitFigures> full_;
   // See renders().
   std::vector<int> renders_;
 };
@@ -1181,7 +1181,7 @@ TEST_F(CoordinatorNodeTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
 
 // The coordinator node reserves, for each product, the memory of two films of
 // that product's largest frame. The product film has two buffers
-// (include/umbra/contract/film/product_film.h). In this run, the second frame
+// (include/umbra/shared/film/product_film.h). In this run, the second frame
 // is larger than the first. So a size taken from the first frame would be too
 // small.
 TEST_F(CoordinatorNodeTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
@@ -1303,7 +1303,7 @@ void SendChunks(network::transport::Connection& connection,
 
 // The whole image of kStage, the image tiles of each of its zones: its 24 × 16
 // pixels are 2 × 1 image tiles of 16 × 16.
-constexpr contract::product::Zone kImage{
+constexpr shared::product::Zone kImage{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(2),
 };
@@ -1312,7 +1312,7 @@ constexpr contract::product::Zone kImage{
 // the passes of `passes` in kImage, in `floats` floats.
 void SendHead(network::transport::Connection& connection,
               network::protocol::ProductFrame product,
-              contract::film::PassBatch passes, std::uint64_t floats) {
+              shared::film::PassBatch passes, std::uint64_t floats) {
   const std::uint64_t zones = 1;
   std::vector<std::uint32_t> words{product.frame.Value(),
                                    product.product.Value()};
@@ -1380,7 +1380,7 @@ TEST_F(CoordinatorNodeTest,
                          {
                              .scene = (*local)->scene().string(),
                              .settings = {},
-                             .kind = contract::metric::DeviceKind::kCpu,
+                             .kind = shared::metric::DeviceKind::kCpu,
                              .idle_gpus = {},
                              .directory = out.string(),
                              .time_codes = {std::nullopt},
@@ -1403,7 +1403,7 @@ TEST_F(CoordinatorNodeTest,
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -1535,7 +1535,7 @@ TEST_F(CoordinatorNodeTest,
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -1736,8 +1736,8 @@ std::vector<float> BeautyIn(const std::filesystem::path& out) {
     ADD_FAILURE() << beauty.error().message();
     return {};
   }
-  return VarOf(beauty->at(0), "color",
-               contract::product::RenderVarSource::kColor, 4);
+  return VarOf(beauty->at(0), "color", shared::product::RenderVarSource::kColor,
+               4);
 }
 
 // A guided frame renders the same image, up to float rounding, whatever the
@@ -1762,13 +1762,13 @@ TEST_F(CoordinatorNodeTest,
 // A display that keeps every picture of the beauty's color, one per Update.
 class BeautyDisplay final : public image::Display {
  public:
-  void Begin(const contract::product::RenderProduct& product,
-             std::span<const contract::product::RenderedVar> vars) override {
+  void Begin(const shared::product::RenderProduct& product,
+             std::span<const shared::product::RenderedVar> vars) override {
     vars_ = product.file.find("beauty") != std::string::npos
                 ? vars
-                : std::span<const contract::product::RenderedVar>();
+                : std::span<const shared::product::RenderedVar>();
   }
-  void Update(const contract::product::PixelWindow& /*region*/) override {
+  void Update(const shared::product::PixelWindow& /*region*/) override {
     if (!vars_.empty()) {
       pictures.emplace_back(vars_.front().pixels.begin(),
                             vars_.front().pixels.end());
@@ -1781,7 +1781,7 @@ class BeautyDisplay final : public image::Display {
   std::vector<std::vector<float>> pictures;
 
  private:
-  std::span<const contract::product::RenderedVar> vars_;
+  std::span<const shared::product::RenderedVar> vars_;
 };
 
 // A guided run with a display shows the small image of the learning phase
@@ -1844,12 +1844,12 @@ class SuspendingDevice final : public device::pipeline::Device {
   [[nodiscard]] std::string_view name() const override { return inner_.name(); }
 
   std::expected<void, base::core::Error> Commit(
-      const contract::prim::ChangeSet& changes) override {
+      const shared::prim::ChangeSet& changes) override {
     commits_.fetch_add(1);
     return inner_.Commit(changes);
   }
 
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override {
     return inner_.last_commit();
   }
 
@@ -1859,17 +1859,16 @@ class SuspendingDevice final : public device::pipeline::Device {
     return inner_.Guide(field);
   }
 
-  std::expected<std::vector<contract::pass::LightSample>, base::core::Error>
-  Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes,
-        std::span<float> film) override {
+  std::expected<std::vector<shared::pass::LightSample>, base::core::Error>
+  Learn(const shared::product::FrameParameters& frame,
+        const shared::film::PassBatch& passes, std::span<float> film) override {
     return inner_.Learn(frame, passes, film);
   }
 
   std::expected<void, base::core::Error> Render(
-      const contract::product::FrameParameters& frame,
-      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-      contract::pass::BatchLog& batches) override {
+      const shared::product::FrameParameters& frame,
+      shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+      shared::pass::BatchLog& batches) override {
     // The second product, aux, is the one of 3 samples per pixel. The device
     // renders it once the render node stops, so the suspend comes before its
     // last pass, however fast the device is.
@@ -2437,19 +2436,19 @@ class FailingDevice final : public device::pipeline::Device {
   [[nodiscard]] std::string_view name() const override { return "cpu1"; }
 
   std::expected<void, base::core::Error> Commit(
-      const contract::prim::ChangeSet& changes) override {
+      const shared::prim::ChangeSet& changes) override {
     return inner_.Commit(changes);
   }
 
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override {
     return inner_.last_commit();
   }
 
   std::expected<void, base::core::Error> Render(
-      const contract::product::FrameParameters& /*frame*/,
-      contract::pass::ImageTileCounter& /*passes*/,
-      contract::film::HostFilm& /*film*/,
-      contract::pass::BatchLog& /*batches*/) override {
+      const shared::product::FrameParameters& /*frame*/,
+      shared::pass::ImageTileCounter& /*passes*/,
+      shared::film::HostFilm& /*film*/,
+      shared::pass::BatchLog& /*batches*/) override {
     return std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                              "cpu1: an injected failure"));
   }
@@ -2515,7 +2514,7 @@ TEST_F(CoordinatorNodeTest,
       base::bridge::oiio::ReadMultipartExr((out / "beauty.exr").string());
   ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
   ExpectSameImage(VarOf(beauty->at(0), "color",
-                        contract::product::RenderVarSource::kColor, 4),
+                        shared::product::RenderVarSource::kColor, 4),
                   ShownOf((*local)->Pixels("color", 0)), "color");
 }
 
@@ -2560,9 +2559,9 @@ class CoordinatorNodeThread {
 // then goes on with a render node of the same stage, and its figures keep the
 // refusal.
 void ExpectRefused(
-    const std::function<void(contract::stage_identity::StageIdentity&)>& change,
+    const std::function<void(shared::stage_identity::StageIdentity&)>& change,
     const std::function<
-        std::string(const contract::stage_identity::StageIdentity&)>& reason) {
+        std::string(const shared::stage_identity::StageIdentity&)>& reason) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -2583,7 +2582,7 @@ void ExpectRefused(
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *std::move(identity),
                       .load_time = {},
@@ -2638,7 +2637,7 @@ TEST_F(CoordinatorNodeTest, HearsTheHeartbeatsOfARenderNodeThatIsNotReady) {
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -2728,7 +2727,7 @@ TEST_F(CoordinatorNodeTest, PostsTheSampledWaitsOfARenderNodeFromItsRunOn) {
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -2839,7 +2838,7 @@ TEST_F(CoordinatorNodeTest, ShowsTheCompileOfARenderNodesProgramsUntilReady) {
                   connection,
                   network::protocol::NodeReady{
                       .devices = {{.name = "cpu0",
-                                   .kind = contract::metric::DeviceKind::kCpu,
+                                   .kind = shared::metric::DeviceKind::kCpu,
                                    .memory_bytes = base::quantity::Bytes()}},
                       .identity = *(*local)->Identity(),
                       .load_time = {},
@@ -2902,11 +2901,11 @@ TEST_F(CoordinatorNodeTest, TurnsAwayARenderNodeThatCommitsBeforeItIsReady) {
 // the scene's files, and names the file. The digest of the first layer differs.
 TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherLayersDigest) {
   ExpectRefused(
-      [](contract::stage_identity::StageIdentity& identity) {
+      [](shared::stage_identity::StageIdentity& identity) {
         ASSERT_FALSE(identity.layers.empty());
         identity.layers.front().sha1 = std::string(40, '0');
       },
-      [](const contract::stage_identity::StageIdentity& coordinator_node) {
+      [](const shared::stage_identity::StageIdentity& coordinator_node) {
         return "another layers' digest: " +
                coordinator_node.layers.front().identifier + " differs";
       });
@@ -2916,15 +2915,15 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherLayersDigest) {
 // another OpenColorIO config, and names both configs. The same scene would give
 // other colors.
 TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherColorConfiguration) {
-  const auto config = contract::stage_digest::ThisColorConfig();
+  const auto config = shared::stage_digest::ThisColorConfig();
   ASSERT_TRUE(config.has_value()) << config.error().message();
   ExpectRefused(
-      [](contract::stage_identity::StageIdentity& identity) {
+      [](shared::stage_identity::StageIdentity& identity) {
         identity.color_config = {.source = "/studio/config.ocio",
                                  .sha1 = std::string(40, '0')};
       },
       [&config](
-          const contract::stage_identity::StageIdentity& /*coordinator_node*/) {
+          const shared::stage_identity::StageIdentity& /*coordinator_node*/) {
         return "another $OCIO: the coordinator node's is " + config->source +
                ", the render node's /studio/config.ocio";
       });
@@ -2980,9 +2979,9 @@ std::string WithImageTileOrder(std::string usda, std::string_view value) {
 TEST_F(CoordinatorNodeTest, SendsTheImageTileOrderOfTheSettingsWithTheRun) {
   for (const auto& [usda, expected] :
        {std::pair(WithImageTileOrder(scripted::StageOf(2), "spiral"),
-                  contract::product::ImageTileOrder::kSpiral),
+                  shared::product::ImageTileOrder::kSpiral),
         std::pair(scripted::StageOf(2),
-                  contract::product::ImageTileOrder::kHilbert)}) {
+                  shared::product::ImageTileOrder::kHilbert)}) {
     auto stage = StageRender::Open(usda);
     ASSERT_TRUE(stage.has_value()) << stage.error().message();
     CoordinatorNodeRun run(std::shared_ptr<StageRender>(*std::move(stage)), 1,
@@ -3042,9 +3041,9 @@ TEST_F(CoordinatorNodeTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
   const network::service::RunEnd end = network::service::ServeRun(
       *link,
       {.devices = {{.name = "cpu0",
-                    .kind = contract::metric::DeviceKind::kCpu,
+                    .kind = shared::metric::DeviceKind::kCpu,
                     .memory_bytes = base::quantity::Bytes()}}},
-      [](const network::protocol::RunMessage&, contract::pass::ProductPasses&)
+      [](const network::protocol::RunMessage&, shared::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<network::service::NodeStage>,
                            base::core::Error> {
         return std::unexpected(base::core::Error(

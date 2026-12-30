@@ -495,7 +495,7 @@ def steady(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     The occupancy is (9 + 7) / (2 × 10) = 0.8. An occupancy of 1 is a render
     whose devices never wait. They wait while a frame syncs, commits or is
     written, and in its tail, when no passes are left for some of them
-    (include/umbra/contract/pass/batch_size.h).
+    (include/umbra/shared/pass/batch_size.h).
 
     Args:
         prefix: The case's name before ``steady``: "macro/animated/cpu".

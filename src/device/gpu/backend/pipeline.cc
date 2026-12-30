@@ -48,7 +48,7 @@
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/shared/metric/commit_figures.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -288,7 +288,7 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
             // The records launch the paths' stages.
             return DeviceBuffer::UploadOf(
                 std::span<const Record>(records),
-                AccountOf(contract::metric::MemoryKind::kPaths), stream);
+                AccountOf(shared::metric::MemoryKind::kPaths), stream);
           });
   if (!built.has_value()) {
     return std::unexpected(built.error());

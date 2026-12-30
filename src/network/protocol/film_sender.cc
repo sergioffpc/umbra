@@ -10,7 +10,7 @@
 //    whole image.
 // 2. Each later call sends a chunk of at most kFilmChunkBytes. The planes go in
 //    order, the count plane first. Of each plane, the chunk takes the runs of
-//    the film's zones in order (contract::film::FilmImageTiles::Take), and
+//    the film's zones in order (shared::film::FilmImageTiles::Take), and
 //    copies each from the plane of the whole image. A run is at most one row of
 //    an image tile, so the copies are short.
 // 3. A chunk may hold the end of one plane and the start of the next. It ends
@@ -30,12 +30,12 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/product/frame_parameters.h"
 #include "wire.h"
 
 namespace umbra::network::protocol {
@@ -47,10 +47,10 @@ using internal::WireWriter;
 using ::umbra::base::core::Error;
 using ::umbra::network::transport::MessageKind;
 
-FilmSender::FilmSender(ProductFrame product, contract::film::ZonePasses passes,
-                       const contract::film::FilmImageTiles& tiles,
+FilmSender::FilmSender(ProductFrame product, shared::film::ZonePasses passes,
+                       const shared::film::FilmImageTiles& tiles,
                        std::span<const float> counts,
-                       std::span<const contract::product::FilmVar> vars)
+                       std::span<const shared::product::FilmVar> vars)
     : product_(product),
       passes_(std::move(passes)),
       tiles_(&tiles),
@@ -58,7 +58,7 @@ FilmSender::FilmSender(ProductFrame product, contract::film::ZonePasses passes,
       left_(pixels_) {
   planes_.push_back(
       {.floats = counts, .channels = base::quantity::ChannelCount(1)});
-  for (const contract::product::FilmVar& var : vars) {
+  for (const shared::product::FilmVar& var : vars) {
     planes_.push_back({
         .floats = var.pixels,
         .channels = std::max(var.channels, base::quantity::ChannelCount(1)),
@@ -113,7 +113,7 @@ std::expected<void, Error> FilmSender::SendChunk(
     if (fitting == 0 && put > 0) {
       break;
     }
-    const contract::film::PixelRun run = tiles_->Take(
+    const shared::film::PixelRun run = tiles_->Take(
         passes_, walk_,
         base::quantity::PixelCount(std::max<std::uint64_t>(fitting, 1)));
     if (run.IsEmpty()) {
@@ -136,7 +136,7 @@ std::expected<void, Error> FilmSender::SendChunk(
 
 void FilmSender::NextPlane() {
   ++next_;
-  walk_ = contract::film::ZoneWalk();
+  walk_ = shared::film::ZoneWalk();
   left_ = pixels_;
 }
 

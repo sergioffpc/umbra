@@ -19,16 +19,16 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/ray_counts.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
-using ::umbra::contract::pass::RayCount;
 using ::umbra::network::protocol::DeviceFigures;
 using ::umbra::network::protocol::DeviceProductFigures;
+using ::umbra::shared::pass::RayCount;
 
 // The JSON text of `value`.
 std::string TextOf(const base::bridge::json::Value& value) {
@@ -45,9 +45,9 @@ DeviceProductFigures ProductOf(std::uint64_t camera, std::uint64_t bounce,
   return {
       .passes = base::quantity::PassCount(8),
       .batches = base::quantity::BatchCount(2),
-      .batch_time = contract::metric::PhaseTime(1.5),
-      .time = contract::metric::PhaseTime(4.0),
-      .waiting = contract::metric::PhaseTime(1.0),
+      .batch_time = shared::metric::PhaseTime(1.5),
+      .time = shared::metric::PhaseTime(4.0),
+      .waiting = shared::metric::PhaseTime(1.0),
       .dropped_samples = base::quantity::SampleTotal(dropped),
       .rays = {.camera = RayCount(camera),
                .bounce = RayCount(bounce),
@@ -77,7 +77,7 @@ TEST(DeviceReportTest, AProductOfNoBatchHasNoBatchTime) {
 TEST(DeviceReportTest, ADeviceSumsItsProductsRaysAndDroppedSamples) {
   const DeviceFigures device{
       .name = "cpu0",
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {ProductOf(100, 250, 400, 3), ProductOf(1, 2, 3, 4)},
       .waiting = {},
@@ -92,7 +92,7 @@ TEST(DeviceReportTest, ADeviceSumsItsProductsRaysAndDroppedSamples) {
 TEST(DeviceReportTest, ADeviceThatSatOutHasNoRays) {
   const DeviceFigures device{
       .name = "cpu1",
-      .fit = contract::metric::CommitFit::kSatOut,
+      .fit = shared::metric::CommitFit::kSatOut,
       .commit = {},
       .products = {},
       .waiting = {},

@@ -26,18 +26,18 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/zone_size.h"
-#include "umbra/contract/product/film_schedule.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/zone_size.h"
+#include "umbra/shared/product/film_schedule.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu::internal {
 namespace {
@@ -47,15 +47,15 @@ using ::umbra::base::quantity::PassCount;
 using base::quantity::ImageTileIndex;
 using base::quantity::PassIndex;
 using base::quantity::SampleCount;
-using contract::film::PassBatch;
-using contract::film::ZonePasses;
-using contract::pass::TakenZone;
-using contract::product::Zone;
+using shared::film::PassBatch;
+using shared::film::ZonePasses;
+using shared::pass::TakenZone;
+using shared::product::Zone;
 
 // A window of 320 × 256 pixels: 20 × 16 = 320 image tiles. A GPU takes them as
 // a zone of 256 image tiles and one of 64.
-constexpr contract::product::PixelWindow kWindow{.first = {0, 0},
-                                                 .end = {320, 256}};
+constexpr shared::product::PixelWindow kWindow{.first = {0, 0},
+                                               .end = {320, 256}};
 constexpr std::size_t kPixels = 320 * 256;
 
 // The zone of the whole image, and the two zones a GPU takes.
@@ -75,7 +75,7 @@ struct Product {
     frame.image.window = kWindow;
     frame.samples_per_pixel = SampleCount(samples);
     frame.vars = vars;
-    layout = contract::film::PlanFilm(frame).value();
+    layout = shared::film::PlanFilm(frame).value();
   }
   Product(const Product&) = delete;
   Product& operator=(const Product&) = delete;
@@ -84,13 +84,13 @@ struct Product {
   ~Product() = default;
 
   std::vector<float> color = std::vector<float>(kPixels * 4);
-  std::array<contract::product::FilmVar, 1> vars{{{
-      .source = contract::product::VarSource::kColor,
+  std::array<shared::product::FilmVar, 1> vars{{{
+      .source = shared::product::VarSource::kColor,
       .pixels = color,
       .channels = base::quantity::ChannelCount(4),
   }}};
-  contract::product::FrameParameters frame;
-  contract::film::FilmLayout layout;
+  shared::product::FrameParameters frame;
+  shared::film::FilmLayout layout;
 };
 
 // A GPU that adds the passes of each step to the counts of its zone's pixels,
@@ -101,8 +101,8 @@ class FakeGpu final : public GpuSteps {
  public:
   explicit FakeGpu(const Product& product)
       : layout_(product.layout),
-        image_tiles_(contract::product::NumberImageTiles(
-            kWindow, contract::product::kImageTileSize,
+        image_tiles_(shared::product::NumberImageTiles(
+            kWindow, shared::product::kImageTileSize,
             product.frame.image_tile_order)),
         film_(product.layout.floats.Value(), 7.0F) {}
 
@@ -118,13 +118,13 @@ class FakeGpu final : public GpuSteps {
       copies->Raise();
     }
     for (ImageTileIndex tile = step.zone.first; tile < step.zone.end; ++tile) {
-      const contract::product::PixelWindow& window =
+      const shared::product::PixelWindow& window =
           image_tiles_.at(tile.Position());
       for (std::int32_t y = window.first.y(); y < window.end.y(); ++y) {
         for (std::int32_t x = window.first.x(); x < window.end.x(); ++x) {
           const auto pixel = static_cast<std::size_t>((y * 320) + x);
           film_.at(pixel) += static_cast<float>(step.passes.size().Value());
-          for (const contract::film::FilmPlane& plane : layout_.Planes()) {
+          for (const shared::film::FilmPlane& plane : layout_.Planes()) {
             film_.at(plane.offset.Position() + (pixel * 4)) = 1.0F;
           }
         }
@@ -155,18 +155,18 @@ class FakeGpu final : public GpuSteps {
   // See the class description.
   std::optional<std::size_t> fail_at;
   std::optional<std::size_t> copy_at;
-  contract::product::CopyRequest* copies = nullptr;
+  shared::product::CopyRequest* copies = nullptr;
 
  private:
-  contract::film::FilmLayout layout_;
-  std::vector<contract::product::PixelWindow> image_tiles_;
+  shared::film::FilmLayout layout_;
+  std::vector<shared::product::PixelWindow> image_tiles_;
   std::vector<float> film_;
 };
 
 // The passes `host` holds.
-ZonePasses HeldBy(const contract::film::HostFilm& host) {
+ZonePasses HeldBy(const shared::film::HostFilm& host) {
   ZonePasses held;
-  host.Read([&held](const contract::film::FilmView& view) {
+  host.Read([&held](const shared::film::FilmView& view) {
     if (view.zones != nullptr) {
       held = *view.zones;
     }
@@ -175,9 +175,9 @@ ZonePasses HeldBy(const contract::film::HostFilm& host) {
 }
 
 // The count of each pixel of `host`.
-std::vector<float> CountsOf(const contract::film::HostFilm& host) {
+std::vector<float> CountsOf(const shared::film::HostFilm& host) {
   std::vector<float> counts;
-  host.Read([&counts](const contract::film::FilmView& view) {
+  host.Read([&counts](const shared::film::FilmView& view) {
     const std::span<const float> plane = view.means.first(kPixels);
     counts.assign(plane.begin(), plane.end());
   });
@@ -188,17 +188,17 @@ std::vector<float> CountsOf(const contract::film::HostFilm& host) {
 // loses as zones of their own, as a render node's feed has the coordinator
 // node do. The passes lost of a zone are the last ones of the zone that
 // handed it out. It never waits.
-class TakingBackFeed final : public contract::pass::PassFeed {
+class TakingBackFeed final : public shared::pass::PassFeed {
  public:
   explicit TakingBackFeed(std::deque<TakenZone> zones)
       : held_(std::move(zones)) {}
 
-  TakenZone TakeZone(Zone /*image*/, const contract::pass::ZoneLimit& limit,
-                     contract::pass::FeedIdle& /*idle*/) override {
+  TakenZone TakeZone(Zone /*image*/, const shared::pass::ZoneLimit& limit,
+                     shared::pass::FeedIdle& /*idle*/) override {
     return TryTakeZone(limit);
   }
 
-  TakenZone TryTakeZone(const contract::pass::ZoneLimit& /*limit*/) override {
+  TakenZone TryTakeZone(const shared::pass::ZoneLimit& /*limit*/) override {
     if (held_.empty()) {
       return {};
     }
@@ -210,8 +210,8 @@ class TakingBackFeed final : public contract::pass::PassFeed {
 
   [[nodiscard]] bool CanTakeBack() const override { return true; }
 
-  void Lost(const contract::film::LostPasses& lost) override {
-    for (const contract::film::ZoneCount& zone : lost.passes.zones()) {
+  void Lost(const shared::film::LostPasses& lost) override {
+    for (const shared::film::ZoneCount& zone : lost.passes.zones()) {
       const base::quantity::PassIndex end = EndOf(zone.zone);
       const base::quantity::PassIndex first =
           base::quantity::PassIndex() +
@@ -240,9 +240,9 @@ class TakingBackFeed final : public contract::pass::PassFeed {
 // and goes to the host once.
 TEST(ZoneStepsTest, RendersEachZoneInStepsOf16Passes) {
   Product product(40);
-  contract::pass::ImageTileCounter passes(SampleCount(40));
-  contract::film::HostFilm host;
-  contract::pass::BatchLog log{base::quantity::BatchCount(4)};
+  shared::pass::ImageTileCounter passes(SampleCount(40));
+  shared::film::HostFilm host;
+  shared::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
 
   ASSERT_TRUE(RenderZones(gpu, product.frame, passes, host, log).has_value());
@@ -267,9 +267,9 @@ TEST(ZoneStepsTest, RendersEachZoneInStepsOf16Passes) {
 TEST(ZoneStepsTest, StartsTheFilmAtZero) {
   Product product(16);
   TakingBackFeed feed({{.zone = kSecondZone, .passes = Passes(0, 16)}});
-  contract::pass::ImageTileCounter passes(SampleCount(16), feed);
-  contract::film::HostFilm host;
-  contract::pass::BatchLog log{base::quantity::BatchCount(4)};
+  shared::pass::ImageTileCounter passes(SampleCount(16), feed);
+  shared::film::HostFilm host;
+  shared::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
 
   ASSERT_TRUE(RenderZones(gpu, product.frame, passes, host, log).has_value());
@@ -286,11 +286,11 @@ TEST(ZoneStepsTest, StartsTheFilmAtZero) {
 // passes rendered so far. The GPU then goes on with the same zone.
 TEST(ZoneStepsTest, CopiesTheFilmBetweenTwoSteps) {
   Product product(48);
-  contract::product::CopyRequest copies;
+  shared::product::CopyRequest copies;
   product.frame.copies = &copies;
-  contract::pass::ImageTileCounter passes(SampleCount(48));
-  contract::film::HostFilm host;
-  contract::pass::BatchLog log{base::quantity::BatchCount(4)};
+  shared::pass::ImageTileCounter passes(SampleCount(48));
+  shared::film::HostFilm host;
+  shared::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
   gpu.copies = &copies;
   gpu.copy_at = 1;
@@ -305,30 +305,29 @@ TEST(ZoneStepsTest, CopiesTheFilmBetweenTwoSteps) {
 
 // A schedule that asks for a partial film after every step, as a render
 // node's does when films are due often.
-class EveryStep final : public contract::product::FilmSchedule {
+class EveryStep final : public shared::product::FilmSchedule {
  public:
-  explicit EveryStep(contract::product::CopyRequest& copies)
-      : copies_(&copies) {}
+  explicit EveryStep(shared::product::CopyRequest& copies) : copies_(&copies) {}
   void AfterBatch() override { copies_->Raise(); }
   void AfterHandOver() override { ++hand_overs; }
 
   std::size_t hand_overs = 0;
 
  private:
-  contract::product::CopyRequest* copies_;
+  shared::product::CopyRequest* copies_;
 };
 
 // On a render node, each film goes by swap and zero. The GPU sets its film to
 // zero after each hand-over, so the host adds each pass of each pixel once.
 TEST(ZoneStepsTest, CountsEachPassOnceAcrossHandOvers) {
   Product product(40);
-  contract::product::CopyRequest copies;
+  shared::product::CopyRequest copies;
   EveryStep schedule(copies);
   product.frame.copies = &copies;
   product.frame.partial_films = &schedule;
-  contract::pass::ImageTileCounter passes(SampleCount(40));
-  contract::film::HostFilm host;
-  contract::pass::BatchLog log{base::quantity::BatchCount(4)};
+  shared::pass::ImageTileCounter passes(SampleCount(40));
+  shared::film::HostFilm host;
+  shared::pass::BatchLog log{base::quantity::BatchCount(4)};
   FakeGpu gpu(product);
 
   ASSERT_TRUE(RenderZones(gpu, product.frame, passes, host, log).has_value());
@@ -344,14 +343,14 @@ TEST(ZoneStepsTest, CountsEachPassOnceAcrossHandOvers) {
 // the two.
 TEST(ZoneStepsTest, AnotherGpuRendersThePassesOfOneThatFails) {
   Product product(48);
-  contract::product::CopyRequest copies;
+  shared::product::CopyRequest copies;
   product.frame.copies = &copies;
   TakingBackFeed feed({{.zone = kFirstZone, .passes = Passes(0, 48)},
                        {.zone = kSecondZone, .passes = Passes(0, 48)}});
-  contract::pass::ImageTileCounter passes(SampleCount(48), feed);
-  contract::pass::BatchLog log{base::quantity::BatchCount(4)};
+  shared::pass::ImageTileCounter passes(SampleCount(48), feed);
+  shared::pass::BatchLog log{base::quantity::BatchCount(4)};
 
-  contract::film::HostFilm failed_host;
+  shared::film::HostFilm failed_host;
   FakeGpu failing(product);
   failing.copies = &copies;
   failing.copy_at = 0;
@@ -359,7 +358,7 @@ TEST(ZoneStepsTest, AnotherGpuRendersThePassesOfOneThatFails) {
   EXPECT_FALSE(RenderZones(failing, product.frame, passes, failed_host, log)
                    .has_value());
 
-  contract::film::HostFilm host;
+  shared::film::HostFilm host;
   FakeGpu second(product);
   ASSERT_TRUE(
       RenderZones(second, product.frame, passes, host, log).has_value());
@@ -380,12 +379,12 @@ TEST(ZoneStepsTest, AnotherGpuRendersThePassesOfOneThatFails) {
 // host with the steps it rendered.
 TEST(ZoneStepsTest, StopsAfterTheStepItRenders) {
   Product product(64);
-  contract::pass::ImageTileCounter passes(SampleCount(64));
-  contract::film::HostFilm host;
-  contract::pass::BatchLog log{base::quantity::BatchCount(4)};
+  shared::pass::ImageTileCounter passes(SampleCount(64));
+  shared::film::HostFilm host;
+  shared::pass::BatchLog log{base::quantity::BatchCount(4)};
   class StoppingGpu final : public GpuSteps {
    public:
-    StoppingGpu(FakeGpu& inner, contract::pass::ImageTileCounter& passes)
+    StoppingGpu(FakeGpu& inner, shared::pass::ImageTileCounter& passes)
         : inner_(&inner), passes_(&passes) {}
     std::expected<RenderedStep, base::core::Error> RenderStep(
         const TakenZone& step) override {
@@ -402,7 +401,7 @@ TEST(ZoneStepsTest, StopsAfterTheStepItRenders) {
 
    private:
     FakeGpu* inner_;
-    contract::pass::ImageTileCounter* passes_;
+    shared::pass::ImageTileCounter* passes_;
   };
   FakeGpu gpu(product);
   StoppingGpu stopping(gpu, passes);

@@ -4,7 +4,7 @@
 # The OpenUSD bridge's tests, on stages built in memory and on the files of
 # data/. They link OpenUSD's Sdf, Usd, UsdGeom and Work, whose headers need
 # RTTI, and so are built as the bridge is. The clip layers' tests also build
-# the stage's identity on them, through contract/stage_digest.
+# the stage's identity on them, through shared/stage_digest.
 
 find_package(pxr CONFIG REQUIRED)
 
@@ -17,8 +17,8 @@ umbra_add_test(
   DEPENDS
   base::bridge::usd
   base::core
-  contract::stage_digest
-  contract::stage_identity)
+  shared::stage_digest
+  shared::stage_identity)
 target_link_libraries(umbra_base_bridge_usd_tests PRIVATE sdf usd usdGeom work)
 # The directory of the files the tests open.
 target_compile_definitions(

@@ -32,7 +32,7 @@
 // 64 pixels a side, in frames of 1080p and 4K. An image tile is the square of
 // pixels that one thread renders before it takes another
 // (src/device/cpu/render.h). kImageTileSize
-// (include/umbra/contract/product/image_tiles.h) is chosen from these cases
+// (include/umbra/shared/product/image_tiles.h) is chosen from these cases
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). They
 // run in the full suite only. The two scenes show the two sides of the choice:
 //
@@ -77,10 +77,10 @@
 #include "umbra/base/math/direction.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -171,7 +171,7 @@ void RenderOnImageTiles(benchmark::State& state, pipeline::RenderedScene scene,
 // Measures the render throughput of the device of node 0, with image tiles of
 // kImageTileSize, over `scene`.
 void BM_Render(benchmark::State& state, pipeline::RenderedScene scene) {
-  RenderOnImageTiles(state, scene, contract::product::kImageTileSize.x());
+  RenderOnImageTiles(state, scene, shared::product::kImageTileSize.x());
 }
 BENCHMARK_CAPTURE(BM_Render, plane, pipeline::RenderedScene::kPlane)
     ->Apply(pipeline::RenderThroughputCases);
@@ -259,8 +259,7 @@ const MadeDevice& GuidedDevice(pipeline::RenderedScene scene) {
   if (found != devices->end()) {
     return found->second;
   }
-  MadeDevice device =
-      MakeCommitted(scene, contract::product::kImageTileSize.x());
+  MadeDevice device = MakeCommitted(scene, shared::product::kImageTileSize.x());
   if (device.has_value()) {
     auto field = TrainedField();
     if (!field.has_value()) {

@@ -112,8 +112,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/commit/commit.h"
 #include "umbra/render/frontend/delegate/edge.h"
@@ -126,6 +124,8 @@
 #include "umbra/render/frontend/ies/ies_tilt.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/session/frame_estimate.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::session {
 
@@ -166,13 +166,13 @@ std::size_t CountPrims(const pxr::UsdStageRefPtr& stage) {
 // file. A layer has no file when it is anonymous, in memory, or its real
 // path is not a regular file, as for a layer inside a package.
 void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
-                     contract::metric::LoadStatistics& load) {
+                     shared::metric::LoadStatistics& load) {
   for (const pxr::SdfLayerHandle& layer : layers) {
     const std::string path =
         layer->IsAnonymous() ? std::string() : layer->GetRealPath();
     std::error_code error;
     if (path.empty() || !std::filesystem::is_regular_file(path, error)) {
-      load.fileless_layers += contract::metric::LayerCount(1);
+      load.fileless_layers += shared::metric::LayerCount(1);
       continue;
     }
     const std::uintmax_t bytes = std::filesystem::file_size(path, error);
@@ -183,7 +183,7 @@ void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
 // Opens the stage of the file at `path`, as the render's first phase,
 // "Loading stage". It keeps the phase's figures in `load`.
 std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
-    std::string_view path, contract::metric::LoadStatistics& load) {
+    std::string_view path, shared::metric::LoadStatistics& load) {
   // The IO is read over the phase's span. The meter starts before the phase,
   // and is read as the phase finishes.
   const base::machine::IoMeter meter;
@@ -200,10 +200,10 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
   const std::size_t prims = CountPrims(*stage);
   load = {
       .time = phase.Finish({{.value = prims, .noun = "prims"}}),
-      .layers = contract::metric::LayerCount(layers.size()),
-      .prims = contract::metric::PrimCount(prims),
+      .layers = shared::metric::LayerCount(layers.size()),
+      .prims = shared::metric::PrimCount(prims),
       .layer_bytes = {},
-      .fileless_layers = contract::metric::LayerCount(),
+      .fileless_layers = shared::metric::LayerCount(),
       .io = meter.Read(),
   };
   CountLayerBytes(layers, load);
@@ -418,8 +418,8 @@ std::expected<std::string, Error> Sync(
 // Gives `sync` the triangles of the meshes' host copies and the bytes of
 // every host copy of `prims`, by kind, as the commit starts.
 void CountHostCopies(const delegate::SyncedPrims& prims,
-                     contract::metric::SyncStatistics& sync) {
-  contract::metric::HostCopyStatistics bytes{};
+                     shared::metric::SyncStatistics& sync) {
+  shared::metric::HostCopyStatistics bytes{};
   std::uint64_t triangles = 0;
   for (delegate::MeshPrim* const mesh : prims.meshes | std::views::values) {
     triangles += mesh->mesh().triangles.size();
@@ -441,7 +441,7 @@ void CountHostCopies(const delegate::SyncedPrims& prims,
       scene::AddBytes(*network, bytes);
     }
   }
-  sync.triangles = contract::metric::TriangleCount(triangles);
+  sync.triangles = shared::metric::TriangleCount(triangles);
   sync.host_copies = bytes;
   sync.host_copy_bytes = bytes.points + bytes.indices + bytes.primvars +
                          bytes.instances + bytes.materials + bytes.lights +
@@ -451,10 +451,10 @@ void CountHostCopies(const delegate::SyncedPrims& prims,
 // Logs the debug lines of `sync` (src/render/frontend/session/sync_lines.h):
 // its prims by type, their work, its dicing when any mesh was diced, and its
 // host copies.
-void LogSync(const contract::metric::SyncStatistics& sync) {
+void LogSync(const shared::metric::SyncStatistics& sync) {
   UMBRA_LOG_DEBUG(kUsd, "{}", session::SyncCountsLine(sync));
   UMBRA_LOG_DEBUG(kUsd, "{}", session::SyncWorkLine(sync));
-  if (sync.dicing.meshes > contract::metric::DicedMeshCount()) {
+  if (sync.dicing.meshes > shared::metric::DicedMeshCount()) {
     UMBRA_LOG_DEBUG(kUsd, "{}", session::DicingLine(sync.dicing));
   }
   UMBRA_LOG_DEBUG(kUsd, "{}", session::HostCopiesLine(sync));
@@ -463,8 +463,7 @@ void LogSync(const contract::metric::SyncStatistics& sync) {
 // Ends the sync's `phase`, whose counting has ended, as the commit of
 // `prims` starts. Keeps the phase's figures in the frame's `sync`, with the
 // triangles and bytes on its line, and logs them.
-void EndSync(const Session::State& state,
-             contract::metric::SyncStatistics& sync,
+void EndSync(const Session::State& state, shared::metric::SyncStatistics& sync,
              const delegate::SyncedPrims& prims,
              base::diagnostic::ProgressPhase& phase) {
   state.counter.Read(sync);
@@ -473,7 +472,7 @@ void EndSync(const Session::State& state,
       {.value = sync.triangles.Value(), .noun = "triangles"},
       {.value = sync.host_copy_bytes, .noun = ""},
   });
-  sync.prims = contract::metric::PrimCount(phase.Work());
+  sync.prims = shared::metric::PrimCount(phase.Work());
   LogSync(sync);
 }
 
@@ -499,11 +498,11 @@ class CountingInto {
 
 }  // namespace
 
-const contract::metric::FrameStatistics& Session::statistics() const {
+const shared::metric::FrameStatistics& Session::statistics() const {
   return state_->ended_statistics;
 }
 
-const contract::metric::LoadStatistics& Session::load_statistics() const {
+const shared::metric::LoadStatistics& Session::load_statistics() const {
   return state_->load;
 }
 
@@ -513,11 +512,11 @@ const delegate::RenderSettings& Session::synced() const {
   return newest != nullptr ? newest->settings() : state_->no_settings;
 }
 
-contract::metric::HostCopyStatistics Session::synced_host_copies() const {
+shared::metric::HostCopyStatistics Session::synced_host_copies() const {
   const FrameInProgress* const UMBRA_NULLABLE newest =
       state_->in_progress.Newest();
   return newest != nullptr ? newest->statistics().sync.host_copies
-                           : contract::metric::HostCopyStatistics();
+                           : shared::metric::HostCopyStatistics();
 }
 
 namespace {
@@ -584,7 +583,7 @@ std::expected<void, Error> FinishFrameOf(Session::State& state) {
         Error(ErrorCode::kInternal, "no frame is left to finish"));
   }
   auto ended = state.task->Finish(*finished);
-  contract::metric::FrameStatistics& statistics = finished->statistics();
+  shared::metric::FrameStatistics& statistics = finished->statistics();
   statistics.commit = finished->TakeCommitStatistics();
   state.ended_statistics = statistics;
   state.in_progress.End();
@@ -592,7 +591,7 @@ std::expected<void, Error> FinishFrameOf(Session::State& state) {
 }
 
 // See Session::CommitFrame.
-std::expected<contract::metric::CommitStatistics, Error> CommitFrameOf(
+std::expected<shared::metric::CommitStatistics, Error> CommitFrameOf(
     Session::State& state) {
   FrameInProgress* const UMBRA_NULLABLE newest = state.in_progress.Newest();
   if (newest == nullptr) {
@@ -622,7 +621,7 @@ std::vector<LayerSource> LayersOf(const pxr::UsdStage& stage) {
 std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
     std::string_view path, const LoadOptions& options,
     std::span<device::pipeline::Device* const> devices) {
-  contract::metric::LoadStatistics load;
+  shared::metric::LoadStatistics load;
   auto stage = LoadStage(path, load);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
@@ -675,8 +674,7 @@ std::expected<void, Error> Session::FinishFrame() {
   return delegate::AtEdge("Hydra", [&] { return FinishFrameOf(*state_); });
 }
 
-std::expected<contract::metric::CommitStatistics, Error>
-Session::CommitFrame() {
+std::expected<shared::metric::CommitStatistics, Error> Session::CommitFrame() {
   return delegate::AtEdge("Hydra", [&] { return CommitFrameOf(*state_); });
 }
 

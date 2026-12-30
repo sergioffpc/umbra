@@ -45,13 +45,6 @@ umbra_add_test(
   base::machine
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
-  contract::stage_digest
-  contract::stage_identity
   coordinator::checkpoint
   coordinator::image
   coordinator::run
@@ -62,7 +55,14 @@ umbra_add_test(
   network::transport
   render::backend::guiding
   render::frontend::delegate
-  render::frontend::session)
+  render::frontend::session
+  shared::film
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product
+  shared::stage_digest
+  shared::stage_identity)
 target_link_libraries(umbra_coordinator_run_tests PRIVATE
                       umbra_base_diagnostic_test_support
                       umbra_network_protocol_test_support

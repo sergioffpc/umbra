@@ -14,14 +14,14 @@
 
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::session {
 
 std::string DeviceCommitLine(
-    const contract::metric::DeviceCommitStatistics& commit) {
-  const contract::metric::CommitFigures& figures = commit.figures;
+    const shared::metric::DeviceCommitStatistics& commit) {
+  const shared::metric::CommitFigures& figures = commit.figures;
   return std::format(
       "commit {}: {} held, {} copied in {}; {} structures kept, {} refit, {} "
       "rebuilt in {}; TLAS {} instances in {}",

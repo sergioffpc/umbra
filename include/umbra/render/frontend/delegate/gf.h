@@ -72,7 +72,7 @@ std::array<T, N> Components(const Vector& vector) {
 // row-major. Element (row, column) sits at row × rows + column, the order
 // Transform::FromRows takes. N is the count of elements, 9 or 16.
 template <typename T, std::size_t N, typename Matrix>
-  requires(Matrix::numRows * Matrix::numColumns == N)
+  requires(Matrix::numRows* Matrix::numColumns == N)
 std::array<T, N> Components(const Matrix& matrix) {
   constexpr std::size_t kRows = Matrix::numRows;
   std::array<T, N> components{};

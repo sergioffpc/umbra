@@ -5,7 +5,7 @@
 // type, its interpolation and its indices.
 // include/umbra/render/frontend/delegate/primvar.h explains the three steps.
 
-#include "umbra/contract/prim/primvar.h"
+#include "umbra/shared/prim/primvar.h"
 
 #include <pxr/base/gf/half.h>
 #include <pxr/base/gf/matrix4d.h>
@@ -127,7 +127,7 @@ std::optional<Values> ValuesAs(const pxr::VtValue& value) {
   }
   return Values{
       .numbers = std::move(numbers),
-      .components = contract::prim::ComponentCount(ComponentsOf<T>()),
+      .components = shared::prim::ComponentCount(ComponentsOf<T>()),
       .count = count,
   };
 }

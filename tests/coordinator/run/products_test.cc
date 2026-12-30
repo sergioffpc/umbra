@@ -21,14 +21,14 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
-using ::umbra::contract::product::RenderProduct;
-using ::umbra::contract::product::RenderVarSource;
+using ::umbra::shared::product::RenderProduct;
+using ::umbra::shared::product::RenderVarSource;
 
 // The path of the RenderSettings prim of the tests.
 constexpr std::string_view kSettings = "/Render/final";
@@ -40,13 +40,13 @@ RenderProduct ProductOf(std::string path,
   RenderProduct product;
   product.path = std::move(path);
   for (const RenderVarSource source : sources) {
-    const contract::product::RenderVarTraits& traits =
-        contract::product::RenderVarOf(source);
+    const shared::product::RenderVarTraits& traits =
+        shared::product::RenderVarOf(source);
     product.vars.push_back({
         .name = std::string(traits.name),
         .source = source,
         .source_name = {},
-        .type = contract::product::ChannelType::kHalf,
+        .type = shared::product::ChannelType::kHalf,
         .channels = traits.channels,
     });
   }

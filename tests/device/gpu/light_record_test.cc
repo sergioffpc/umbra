@@ -23,15 +23,15 @@
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
 
 // Makes the record of a light of `shape`, every other member at its
 // default.
-LightRecord RecordOfShape(const contract::prim::Light::Shape& shape) {
-  contract::prim::Light light;
+LightRecord RecordOfShape(const shared::prim::Light::Shape& shape) {
+  shared::prim::Light light;
   light.shape = shape;
   return RecordOf(light);
 }
@@ -39,7 +39,7 @@ LightRecord RecordOfShape(const contract::prim::Light::Shape& shape) {
 // A distant light's angle is in radians, in a field of its own. The sun's
 // angle, 0.53 degrees, becomes 0.53·π/180 radians, and the sizes stay 0.
 TEST(LightRecordTest, HoldsADistantLightsAngleInRadiansApartFromTheSizes) {
-  const LightRecord record = RecordOfShape(contract::prim::Light::Distant{
+  const LightRecord record = RecordOfShape(shared::prim::Light::Distant{
       .angular_diameter =
           base::quantity::ToRadians(base::quantity::Degrees<double>(0.53))});
   EXPECT_FLOAT_EQ(record.angular_diameter.Value(),
@@ -51,7 +51,7 @@ TEST(LightRecordTest, HoldsADistantLightsAngleInRadiansApartFromTheSizes) {
 // A shape's dimensions are its sizes, and it has no angle. A cylinder's
 // length and radius, 2 m and 0.25 m, are its sizes.
 TEST(LightRecordTest, HoldsAShapesDimensionsInMetersAndNoAngle) {
-  const LightRecord record = RecordOfShape(contract::prim::Light::Cylinder{
+  const LightRecord record = RecordOfShape(shared::prim::Light::Cylinder{
       .length = base::quantity::Meters<double>(2.0),
       .radius = base::quantity::Meters<double>(0.25),
   });
@@ -63,7 +63,7 @@ TEST(LightRecordTest, HoldsAShapesDimensionsInMetersAndNoAngle) {
 // The emission is held as the light gives it. A light of 5 nits, exposed
 // 2 stops up, of color (0.25, 0.5, 1), gives those three to the record.
 TEST(LightRecordTest, HoldsTheEmissionInItsUnits) {
-  contract::prim::Light light;
+  shared::prim::Light light;
   light.intensity = base::quantity::Nits<float>(5.0F);
   light.exposure = base::quantity::Stops<float>(2.0F);
   light.color = {.rgb = {0.25F, 0.5F, 1.0F}};
@@ -76,7 +76,7 @@ TEST(LightRecordTest, HoldsTheEmissionInItsUnits) {
 // A light without a color temperature says so in its tint. A light at
 // 2700 K holds that temperature, beside a tint of kBlackbody.
 TEST(LightRecordTest, SaysWhetherABlackbodyTintsTheColor) {
-  contract::prim::Light light;
+  shared::prim::Light light;
   EXPECT_EQ(RecordOf(light).tint, Tint::kNone);
   light.color_temperature = base::quantity::Kelvins<float>(2700.0F);
   const LightRecord record = RecordOf(light);

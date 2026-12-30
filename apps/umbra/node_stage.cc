@@ -47,17 +47,17 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/stage_digest/stage_digest.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_digest/stage_digest.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra {
 namespace {
@@ -71,12 +71,12 @@ class SessionStage final : public network::service::NodeStage {
                std::span<device::pipeline::Device* const> devices)
       : session_(std::move(session)), devices_(devices) {}
 
-  [[nodiscard]] std::expected<contract::stage_identity::StageIdentity,
+  [[nodiscard]] std::expected<shared::stage_identity::StageIdentity,
                               base::core::Error>
   Identity() const override {
     return session_->Layers().and_then(
-        [](const std::vector<contract::stage_identity::LayerSource>& layers) {
-          return contract::stage_digest::IdentityOf(layers);
+        [](const std::vector<shared::stage_identity::LayerSource>& layers) {
+          return shared::stage_digest::IdentityOf(layers);
         });
   }
 
@@ -87,7 +87,7 @@ class SessionStage final : public network::service::NodeStage {
       return std::unexpected(started.error());
     }
     std::vector<std::string> paths;
-    for (const contract::product::RenderProduct& product :
+    for (const shared::product::RenderProduct& product :
          session_->synced().products) {
       paths.push_back(product.path);
     }
@@ -97,7 +97,7 @@ class SessionStage final : public network::service::NodeStage {
   [[nodiscard]] std::vector<network::protocol::ProductView> Views()
       const override {
     std::vector<network::protocol::ProductView> views;
-    for (const contract::product::RenderProduct& product :
+    for (const shared::product::RenderProduct& product :
          session_->synced().products) {
       views.push_back({
           .world_to_camera = product.world_to_camera,
@@ -115,10 +115,10 @@ class SessionStage final : public network::service::NodeStage {
       return std::unexpected(committed.error());
     }
     std::vector<network::protocol::DeviceCommit> devices;
-    for (const contract::metric::DeviceCommitStatistics& device :
+    for (const shared::metric::DeviceCommitStatistics& device :
          committed->by_device) {
       devices.push_back({
-          .fit = device.fit == contract::metric::CommitFit::kFits
+          .fit = device.fit == shared::metric::CommitFit::kFits
                      ? network::protocol::DeviceFit::kFits
                      : network::protocol::DeviceFit::kSatOut,
           .held_bytes = device.figures.held_bytes,
@@ -128,26 +128,25 @@ class SessionStage final : public network::service::NodeStage {
     return devices;
   }
 
-  [[nodiscard]] contract::metric::HeldByKind HostCopies() const override {
-    return contract::metric::KindsOf(session_->synced_host_copies());
+  [[nodiscard]] shared::metric::HeldByKind HostCopies() const override {
+    return shared::metric::KindsOf(session_->synced_host_copies());
   }
 
   std::expected<void, base::core::Error> FinishFrame() override {
     return session_->FinishFrame();
   }
 
-  [[nodiscard]] contract::metric::FrameStatistics FrameFigures()
-      const override {
+  [[nodiscard]] shared::metric::FrameStatistics FrameFigures() const override {
     return session_->statistics();
   }
 
-  [[nodiscard]] contract::metric::LoadStatistics LoadFigures() const override {
+  [[nodiscard]] shared::metric::LoadStatistics LoadFigures() const override {
     return session_->load_statistics();
   }
 
-  [[nodiscard]] std::optional<contract::metric::PhaseTime> CompilePrograms()
+  [[nodiscard]] std::optional<shared::metric::PhaseTime> CompilePrograms()
       override {
-    std::optional<contract::metric::PhaseTime> total;
+    std::optional<shared::metric::PhaseTime> total;
     for (device::pipeline::Device* const device : devices_) {
       const auto compiled = device->CompilePrograms();
       if (!compiled.has_value()) {
@@ -161,7 +160,7 @@ class SessionStage final : public network::service::NodeStage {
         UMBRA_LOG_DEBUG(kDevice, "{} compiled its programs in {}",
                         device->name(),
                         base::diagnostic::FormatDuration(**compiled));
-        total = total.value_or(contract::metric::PhaseTime()) + **compiled;
+        total = total.value_or(shared::metric::PhaseTime()) + **compiled;
       }
     }
     return total;
@@ -187,7 +186,7 @@ class SessionStage final : public network::service::NodeStage {
 
 std::expected<std::unique_ptr<network::service::NodeStage>, base::core::Error>
 OpenNodeStage(const network::protocol::RunMessage& run,
-              contract::pass::ProductPasses& passes,
+              shared::pass::ProductPasses& passes,
               std::span<device::pipeline::Device* const> devices) {
   auto session = render::frontend::session::OpenSession(
       run.scene,

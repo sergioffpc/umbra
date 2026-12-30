@@ -17,12 +17,12 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -34,9 +34,9 @@ namespace umbra::network::protocol {
 // no other. Fails as Connection::Send does.
 [[nodiscard]] std::expected<void, base::core::Error> SendFilm(
     transport::Connection& connection, ProductFrame product,
-    const contract::film::ZonePasses& ranges,
-    const contract::film::FilmImageTiles& tiles,
-    const contract::film::FilmBuffers& film);
+    const shared::film::ZonePasses& ranges,
+    const shared::film::FilmImageTiles& tiles,
+    const shared::film::FilmBuffers& film);
 
 }  // namespace umbra::network::protocol
 

@@ -46,9 +46,9 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::render::frontend::subdivision {
 namespace {
@@ -56,9 +56,9 @@ namespace {
 // The box around `points`, with its sides along the axes of object space, in
 // meters. Empty for no points.
 base::math::Boxd<base::math::Object> BoundsOf(
-    std::span<const contract::prim::Float3> points) {
+    std::span<const shared::prim::Float3> points) {
   base::math::Boxd<base::math::Object> box;
-  for (const contract::prim::Float3& point : points) {
+  for (const shared::prim::Float3& point : points) {
     box.ExtendBy(base::math::Pointd<base::math::Object>(point.value));
   }
   return box;
@@ -80,7 +80,7 @@ base::quantity::Meters<double> DistanceToBox(
 base::quantity::Meters<double> MeasuredDistance(
     const ImageScale& scale, base::quantity::Meters<double> distance) {
   using base::quantity::Meters;
-  if (scale.projection == contract::prim::Projection::kOrthographic) {
+  if (scale.projection == shared::prim::Projection::kOrthographic) {
     return Meters<double>(1.0);
   }
   return std::max({
@@ -166,7 +166,7 @@ SegmentCount EdgeRate(Pixels<double> length, Pixels<double> dicing_rate) {
 }
 
 Viewpoint LargestViewpoint(
-    const ImageScale& scale, std::span<const contract::prim::Float3> points,
+    const ImageScale& scale, std::span<const shared::prim::Float3> points,
     std::span<const std::span<
         const base::math::Transformd<base::math::Object, base::math::World>>>
         instances,
@@ -201,9 +201,9 @@ namespace {
 // larger counts, so that no axis shows facets. The value is 0 when neither
 // axis has an aperture.
 double PixelsPerMeter(const scene::Camera& camera,
-                      const contract::product::Image& image) {
-  const contract::product::ConformedAperture conformed =
-      contract::product::ConformAperture(
+                      const shared::product::Image& image) {
+  const shared::product::ConformedAperture conformed =
+      shared::product::ConformAperture(
           camera.aperture, image.resolution,
           static_cast<double>(image.pixel_aspect_ratio),
           image.aspect_ratio_conform_policy);
@@ -222,9 +222,9 @@ double PixelsPerMeter(const scene::Camera& camera,
 // pixels per meter of aperture of any image. A perspective camera multiplies
 // it by the focal length.
 ImageScale ImageScaleOf(const scene::Camera& camera,
-                        std::span<const contract::product::Image> images) {
+                        std::span<const shared::product::Image> images) {
   double pixels = 0.0;
-  for (const contract::product::Image& image : images) {
+  for (const shared::product::Image& image : images) {
     pixels = std::max(pixels, PixelsPerMeter(camera, image));
   }
   // A ray at a small angle θ off the axis meets the film at f · tan θ, which
@@ -241,7 +241,7 @@ ImageScale ImageScaleOf(const scene::Camera& camera,
 }  // namespace
 
 DicingView DicingViewOf(const scene::Camera& camera,
-                        std::span<const contract::product::Image> images,
+                        std::span<const shared::product::Image> images,
                         Pixels<double> rate) {
   DicingView view{
       .scale = ImageScaleOf(camera, images),

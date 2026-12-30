@@ -10,7 +10,7 @@ umbra_add_test(
   base::diagnostic
   base::math
   base::quantity
-  contract::prim
-  device::validation)
+  device::validation
+  shared::prim)
 target_link_libraries(umbra_device_validation_tests PRIVATE
                       umbra_base_diagnostic_test_support)

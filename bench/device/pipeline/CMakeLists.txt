@@ -13,7 +13,7 @@ umbra_add_benchmark(
   base::core
   base::math
   base::quantity
-  contract::film
-  contract::pass
-  contract::product
-  device::pipeline)
+  device::pipeline
+  shared::film
+  shared::pass
+  shared::product)

@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // What a render node's devices do in a frame's learning phase, as the
-// coordinator node's messages say (include/umbra/contract/pass/learning.h
+// coordinator node's messages say (include/umbra/shared/pass/learning.h
 // explains the phase). NodeGuidance is the render node's
-// contract::pass::FrameGuidance of one frame.
+// shared::pass::FrameGuidance of one frame.
 //
 // The problem. The devices of a render node ask what to do once they have
 // committed a frame, on their own threads. The coordinator node says it in
@@ -42,10 +42,10 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
+#include "umbra/shared/pass/learning.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -53,7 +53,7 @@ namespace umbra::network::service {
 
 // The guidance of one frame of a render node (see the file's description).
 // It is thread-safe.
-class NodeGuidance final : public contract::pass::FrameGuidance {
+class NodeGuidance final : public shared::pass::FrameGuidance {
  public:
   // The guidance of `frame`, whose samples go out through `outbox`, which
   // outlives it.
@@ -72,15 +72,15 @@ class NodeGuidance final : public contract::pass::FrameGuidance {
   // that of the render.
   void Field(protocol::FieldMessage field) UMBRA_EXCLUDES(mutex_);
 
-  [[nodiscard]] contract::pass::GuidanceStep Await(
-      contract::pass::StepCount done) override UMBRA_EXCLUDES(mutex_);
-  void Send(contract::pass::RoundIndex round,
-            std::vector<contract::pass::LightSample> samples,
+  [[nodiscard]] shared::pass::GuidanceStep Await(
+      shared::pass::StepCount done) override UMBRA_EXCLUDES(mutex_);
+  void Send(shared::pass::RoundIndex round,
+            std::vector<shared::pass::LightSample> samples,
             base::quantity::PassCount traced) override;
-  void Show(contract::pass::RoundIndex round,
+  void Show(shared::pass::RoundIndex round,
             base::quantity::ProductIndex product,
             std::vector<float> pixels) override;
-  void Traced(contract::pass::RoundIndex round,
+  void Traced(shared::pass::RoundIndex round,
               base::quantity::PassCount passes) override;
   void Stop() override UMBRA_EXCLUDES(mutex_);
 
@@ -88,19 +88,19 @@ class NodeGuidance final : public contract::pass::FrameGuidance {
   // A step, as the messages gave it. Its field is an index into fields_, or
   // none.
   struct Step {
-    contract::pass::GuidanceStep::Kind kind =
-        contract::pass::GuidanceStep::Kind::kStop;
-    contract::pass::RoundIndex round;
+    shared::pass::GuidanceStep::Kind kind =
+        shared::pass::GuidanceStep::Kind::kStop;
+    shared::pass::RoundIndex round;
     std::vector<base::quantity::ProductIndex> products;
     std::optional<std::size_t> field;
-    contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
+    shared::pass::ImageUse images = shared::pass::ImageUse::kNone;
   };
 
   // Adds `step`, and wakes the devices that wait. Nothing is added after a
   // step that renders or stops.
   void Add(Step step) UMBRA_REQUIRES(mutex_);
   // The step numbered `number`, from 1, as the devices take it.
-  [[nodiscard]] contract::pass::GuidanceStep StepAt(std::size_t number) const
+  [[nodiscard]] shared::pass::GuidanceStep StepAt(std::size_t number) const
       UMBRA_REQUIRES(mutex_);
 
   // The frame.

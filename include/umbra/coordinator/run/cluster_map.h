@@ -28,7 +28,7 @@
 //       ...
 //
 // Passes and percentages. A pass is one sample of every pixel
-// (include/umbra/contract/pass/image_tile_counter.h). Each percentage is of all
+// (include/umbra/shared/pass/image_tile_counter.h). Each percentage is of all
 // the passes of the render. Here the render nodes have 75% and 25%, which add
 // up to 100%. The devices of render node 1 have 50% and 25%, which add up to
 // its 75%. Rounding each percentage by itself would not always keep these sums.
@@ -73,9 +73,9 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -88,16 +88,16 @@ struct DeviceRow {
   std::string name;
   // The device's kind, as the render node's join gives it. None for a device
   // that the join did not name, and only its figures do.
-  std::optional<contract::metric::DeviceKind> kind;
+  std::optional<shared::metric::DeviceKind> kind;
   // The part of the render node's passes that this device rendered, as its
   // figures split them.
   base::quantity::PassTotal passes;
   // Those passes as a share of the render's passes, in whole hundredths.
   base::quantity::Fraction share_of_render{0.0F};
   // The device's time in the render. See the file description.
-  contract::metric::PhaseTime time{};
+  shared::metric::PhaseTime time{};
   // The part of `time` the device spent waiting for work.
-  contract::metric::PhaseTime waiting{};
+  shared::metric::PhaseTime waiting{};
 
   // The device's passes per second of its time in the render. None before
   // the device takes part.
@@ -117,18 +117,18 @@ struct RenderNodeRow {
   // Those passes as a share of the render's passes, in whole hundredths.
   base::quantity::Fraction share{0.0F};
   // The render node's time in the render. See the file description.
-  contract::metric::PhaseTime render{};
+  shared::metric::PhaseTime render{};
   // The time the render node's devices took to compile their programs before
   // its first frame, as its figures say. None when they compiled none.
-  std::optional<contract::metric::PhaseTime> compile;
+  std::optional<shared::metric::PhaseTime> compile;
   // The frames the render node sent figures of.
   base::quantity::FrameCount frames_with_figures;
   // The render node's mean sync per frame, over the frames with figures.
   // Zero without any.
-  contract::metric::PhaseTime sync{};
+  shared::metric::PhaseTime sync{};
   // The render node's mean commit per frame, over the frames with figures.
   // Zero without any.
-  contract::metric::PhaseTime commit{};
+  shared::metric::PhaseTime commit{};
   // The render node's largest peak RSS, as its figures say. 0 without any.
   base::quantity::Bytes peak_rss_bytes{0};
   // The most memory that one of the render node's devices held after a commit,
@@ -155,7 +155,7 @@ struct RenderNodeRow {
   // before the render node takes part.
   [[nodiscard]] std::optional<double> Rate() const;
   // The sum of the render node's devices' waits.
-  [[nodiscard]] contract::metric::PhaseTime Waiting() const;
+  [[nodiscard]] shared::metric::PhaseTime Waiting() const;
   // The devices' summed waits as a share of their summed times.
   [[nodiscard]] base::quantity::Fraction WaitingShare() const;
 };

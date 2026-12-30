@@ -22,7 +22,7 @@
 #include <span>
 #include <string_view>
 
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::backend::material {
 namespace {
@@ -31,26 +31,25 @@ const std::array<float, 3> kGray = kFallbackColor.rgb;
 
 // A network of `nodes` whose surface is the output of the node at index
 // `surface`.
-contract::prim::MaterialNetwork NetworkOf(
-    std::span<const contract::prim::MaterialNode> nodes,
-    std::uint32_t surface) {
+shared::prim::MaterialNetwork NetworkOf(
+    std::span<const shared::prim::MaterialNode> nodes, std::uint32_t surface) {
   return {
       .id = {},
       .path = "/Looks/Test",
       .nodes = nodes,
-      .surface = {.node = contract::prim::NodeIndex(surface), .name = "out"},
+      .surface = {.node = shared::prim::NodeIndex(surface), .name = "out"},
   };
 }
 
 // A MaterialX node of the nodedef `shader`, with `parameters` and
 // `connections`. The node's name is its shader.
-contract::prim::MaterialNode NodeOf(
+shared::prim::MaterialNode NodeOf(
     std::string_view shader,
-    std::span<const contract::prim::Parameter> parameters = {},
-    std::span<const contract::prim::Connection> connections = {}) {
+    std::span<const shared::prim::Parameter> parameters = {},
+    std::span<const shared::prim::Connection> connections = {}) {
   return {
       .name = shader,
-      .kind = contract::prim::ShaderKind::kMaterialX,
+      .kind = shared::prim::ShaderKind::kMaterialX,
       .shader = shader,
       .parameters = parameters,
       .connections = connections,
@@ -61,7 +60,7 @@ contract::prim::MaterialNode NodeOf(
 // UsdPreviewSurface whose diffuseColor is red.
 TEST(BaseColorTest, IsAPreviewSurfacesDiffuseColor) {
   const std::array parameters = {
-      contract::prim::Parameter{
+      shared::prim::Parameter{
           .name = "diffuseColor",
           .value = base::colorimetry::Color{.rgb = {0.63F, 0.065F, 0.05F}},
       },
@@ -90,11 +89,11 @@ TEST(BaseColorTest, TakesTheDefaultOfAnInputNotGiven) {
 // (1, 0.5, 0) and base 0.5, then one with both inputs at their defaults.
 TEST(BaseColorTest, ScalesAStandardSurfacesColorByItsWeight) {
   const std::array parameters = {
-      contract::prim::Parameter{
+      shared::prim::Parameter{
           .name = "base_color",
           .value = base::colorimetry::Color{.rgb = {1.0F, 0.5F, 0.0F}},
       },
-      contract::prim::Parameter{.name = "base", .value = 0.5F},
+      shared::prim::Parameter{.name = "base", .value = 0.5F},
   };
   const std::array nodes = {
       NodeOf("ND_standard_surface_surfaceshader", parameters),
@@ -113,14 +112,13 @@ TEST(BaseColorTest, FollowsASurfaceToItsBsdf) {
   // The network has the shape of the fallback material: an Oren-Nayar BSDF
   // behind ND_surface.
   const std::array parameters = {
-      contract::prim::Parameter{
+      shared::prim::Parameter{
           .name = "color",
           .value = base::colorimetry::Color{.rgb = {0.2F, 0.4F, 0.6F}}},
   };
   const std::array connections = {
-      contract::prim::Connection{.input = "bsdf",
-                                 .node = contract::prim::NodeIndex(0),
-                                 .output = "out"},
+      shared::prim::Connection{
+          .input = "bsdf", .node = shared::prim::NodeIndex(0), .output = "out"},
   };
   const std::array nodes = {
       NodeOf("ND_oren_nayar_diffuse_bsdf", parameters),
@@ -135,9 +133,9 @@ TEST(BaseColorTest, IsGrayWhenTheColorIsConnected) {
   // The network has the shape of the displayColor material: a primvar reader
   // feeds the diffuse color.
   const std::array connections = {
-      contract::prim::Connection{.input = "diffuseColor",
-                                 .node = contract::prim::NodeIndex(0),
-                                 .output = "out"},
+      shared::prim::Connection{.input = "diffuseColor",
+                               .node = shared::prim::NodeIndex(0),
+                               .output = "out"},
   };
   const std::array nodes = {
       NodeOf("ND_UsdPrimvarReader_vector3"),
@@ -150,9 +148,8 @@ TEST(BaseColorTest, IsGrayWhenTheColorIsConnected) {
 // The case is an image that feeds a standard surface's base.
 TEST(BaseColorTest, IsGrayWhenTheWeightIsConnected) {
   const std::array connections = {
-      contract::prim::Connection{.input = "base",
-                                 .node = contract::prim::NodeIndex(0),
-                                 .output = "out"},
+      shared::prim::Connection{
+          .input = "base", .node = shared::prim::NodeIndex(0), .output = "out"},
   };
   const std::array nodes = {
       NodeOf("ND_image_float"),
@@ -164,8 +161,8 @@ TEST(BaseColorTest, IsGrayWhenTheWeightIsConnected) {
 // A shader that umbra does not read gives gray. The case is an OSL shader,
 // then a MaterialX node outside the table of shading nodes.
 TEST(BaseColorTest, IsGrayForAShaderItDoesNotRead) {
-  contract::prim::MaterialNode osl = NodeOf("/shaders/plastic.oso");
-  osl.kind = contract::prim::ShaderKind::kOsl;
+  shared::prim::MaterialNode osl = NodeOf("/shaders/plastic.oso");
+  osl.kind = shared::prim::ShaderKind::kOsl;
   const std::array nodes = {osl, NodeOf("ND_surface_unlit")};
   EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 0)).rgb, kGray);
   EXPECT_EQ(BaseColorOf(NetworkOf(nodes, 1)).rgb, kGray);

@@ -23,7 +23,7 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,23 +44,23 @@ enum class Tint : std::uint8_t {
   kBlackbody,
 };
 
-// A light's parameters, in a GPU's memory. It is contract::prim::Light without
+// A light's parameters, in a GPU's memory. It is shared::prim::Light without
 // its variant and spans, in plain fields that a program can read. Each field
-// has one unit, whatever the shape. See contract::prim::Light
-// (include/umbra/contract/prim/light.h) for each field's meaning.
+// has one unit, whatever the shape. See shared::prim::Light
+// (include/umbra/shared/prim/light.h) for each field's meaning.
 struct LightRecord {
-  // The index of the light's shape in contract::prim::Light::Shape.
+  // The index of the light's shape in shared::prim::Light::Shape.
   std::uint32_t shape = 0;
   // The texture of a rect or a dome, or kNoTexture.
   std::uint32_t texture = kNoTexture;
   // Whether the emission is divided by the light's area. A distant light's
   // emission is divided by its solid angle instead.
-  contract::prim::Normalization normalization =
-      contract::prim::Normalization::kUnnormalized;
+  shared::prim::Normalization normalization =
+      shared::prim::Normalization::kUnnormalized;
   // How a dome's texture maps onto directions. Other shapes leave it
   // unused.
-  contract::prim::DomeTextureFormat dome_format =
-      contract::prim::DomeTextureFormat::kAutomatic;
+  shared::prim::DomeTextureFormat dome_format =
+      shared::prim::DomeTextureFormat::kAutomatic;
   // Whether `color_temperature` holds the light's temperature.
   Tint tint = Tint::kNone;
   // The light's two sizes:
@@ -96,7 +96,7 @@ static_assert(std::is_trivially_copyable_v<LightRecord>);
 
 // Makes the record of `light`. A light without a color temperature gets a
 // tint of kNone.
-[[nodiscard]] LightRecord RecordOf(const contract::prim::Light& light);
+[[nodiscard]] LightRecord RecordOf(const shared::prim::Light& light);
 
 }  // namespace umbra::device::gpu::backend
 
