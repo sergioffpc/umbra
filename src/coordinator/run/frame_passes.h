@@ -59,6 +59,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/pass/share_by_rate.h"
 #include "umbra/contract/pass/zone_feed.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
@@ -255,49 +256,49 @@ class FramePasses {
 
   // How much work, in passes of image tiles, the next zone of
   // `product_frame`'s product holds for `member`, whose image tiles hold
-  // `passes` passes each. The zone keeps the render node busy about one film
-  // interval T at its rate r, which counts passes of the whole image. So it
-  // holds r · T passes of the whole image, as passes of image tiles:
+  // `passes` passes each. It is the lesser of two amounts.
+  //
+  // The first is the work of one film interval T. The zone keeps the render
+  // node busy about T at its rate r, which counts passes of the whole image.
+  // So it holds r · T passes of the whole image, as passes of image tiles:
   //
   //   by T = r · T · I
   //
-  // with I the image tiles of the image. While other render nodes R take part
-  // in the frame, the zone is also at most half of the render node's share of
-  // the passes of image tiles left, L:
+  // with I the image tiles of the image. T is from 1 s to 60 s
+  // (include/umbra/coordinator/run/film_interval.h). So no render node holds
+  // hours of work while another holds minutes, whatever is left of the
+  // product.
   //
-  //   share = L · r / (2 · (r + R))
-  //
-  // R adds up the other render nodes' rates. Until each of them has a rate,
-  // the share is L / (2 · N), with N the render nodes. The share shrinks the
-  // zones towards the end of the product, where the time of an image tile is
-  // the roughest guess: one of sky is fast, and one of foliage slow. Halving
-  // the share, as factoring does (include/umbra/contract/pass/zone_size.h),
-  // leaves a render node that guessed too low the time to catch up.
+  // The second is the render node's share by rate of the passes of image
+  // tiles left, among the render nodes that take part in the frame
+  // (include/umbra/contract/pass/share_by_rate.h). The devices of a render
+  // node size their zones by the same share
+  // (include/umbra/contract/pass/zone_size.h). The share shrinks the zones
+  // towards the end of the product, where the time of an image tile is the
+  // roughest guess: one of sky is fast, and one of foliage slow.
   //
   // The coordinator node hands a zone to every render node that asks while
   // passes are left. A render node whose share is less than one image tile
   // gets one image tile, the last image tile of the product included. The
-  // slower render node takes less through its rate alone. A render node
-  // without a rate gets the image tiles of the product's first zone
-  // (ProductFrameState::first_zone).
+  // slower render node takes less through its rate alone.
+  //
+  // Two zones have no limit in time, since nothing measures them. One is the
+  // zone of a render node without a rate, which gets the image tiles of the
+  // product's first zone (ProductFrameState::first_zone). The other is a zone
+  // of one image tile, which nothing splits.
   [[nodiscard]] base::quantity::ImageTilePassTotal ZoneWork(
       const Member& member, const ProductFrameState& product_frame,
       base::quantity::PassCount passes) const;
 
   // The render nodes other than `member` that render the frame, and their
-  // rates on `product`, in passes of the whole image per second. A render node
-  // renders the frame once it has committed it with a device that fits
-  // (Member::HasFitDevice). One that is still committing, or whose devices all
-  // sit the frame out, takes no pass of it, so it has no share.
-  struct OtherRates {
-    // The render nodes, and those of them with a rate.
-    base::quantity::RenderNodeCount count;
-    base::quantity::RenderNodeCount rated;
-    // Their rates added up.
-    double together = 0.0;
-  };
-  [[nodiscard]] OtherRates OtherRatesOf(
-      const Member& member, base::quantity::ProductIndex product) const;
+  // rates on `product`, whose image holds `image` image tiles, as the share
+  // by rate takes them. A render node renders the frame once it has committed
+  // it with a device that fits (Member::HasFitDevice). One that is still
+  // committing, or whose devices all sit the frame out, takes no pass of it,
+  // so it has no share.
+  [[nodiscard]] contract::pass::OtherTakers OtherTakersOf(
+      const Member& member, base::quantity::ProductIndex product,
+      base::quantity::ImageTileCount image) const;
 
   // Sends `member` the zone `taken` of `product_frame`'s product, with the
   // render node's T. The rate of the first film counts from the first zone.

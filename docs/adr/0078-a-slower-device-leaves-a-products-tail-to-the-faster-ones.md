@@ -1,10 +1,12 @@
 # A slower device leaves a product's tail to the faster ones
 
 Superseded by
-docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md. The share and
-the limit that this record decides size a zone of image tiles there, between
-the CPU devices of a render node. The case
-that this record measured, a CPU device beside a GPU, is a run that
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md. The share by
+rate that this record decides sizes a zone of image tiles there, halved,
+between the devices of a render node and between the render nodes of a run.
+The limit on the tail that this record decides, under which a slower device
+steps aside, is not kept: ADR 0094 lists it among the options that it rejects.
+The case that this record measured, a CPU device beside a GPU, is a run that
 docs/adr/0096-a-run-uses-one-kind-of-device.md forbids.
 
 Revised by

@@ -136,13 +136,6 @@ struct RenderNodeFigures {
   // that films leave too slowly. The network-buffer hint reads it
   // (include/umbra/contract/metric/hints.h).
   contract::metric::PhaseTime film_wait{};
-  // The aside wait: the time the devices waited after they stepped aside, to
-  // leave the last passes of a product to faster devices,
-  // while a partial film of theirs was still going out, summed over the
-  // devices
-  // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-  // The other devices rendered meanwhile, so no hint reads it.
-  contract::metric::PhaseTime aside_wait{};
   // The largest size the kernel lets the connection's send buffer grow to:
   // the memory where bytes wait to leave the machine, the films' among them
   // (include/umbra/network/transport/tcp_transport.h). None for a transport in

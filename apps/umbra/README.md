@@ -1007,7 +1007,6 @@ Render node 1 (render-01)
   passes: 256, 30.2 passes/s
   films: 9 films, 108 MiB received, 13.3 MB/s, every 944 ms, target 1.00 s, cost 21 ms
   film wait: 5 ms
-  aside wait: 0 ms
   time: 9.33 s
   load: 4 ms, 1 layer, 35 prims, 8.79 KiB
   load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written
@@ -1057,10 +1056,8 @@ measured of it. The words of the lines are these:
   with the reason: `Guiding: off, umbra:pathGuiding is off`. A run's
   totals add a `learning` line, and say how many frames were guided:
   `guided: 23 of 24 frames`.
-- `film wait` and `aside wait`: the time that the render node's devices
-  waited for passes while a partial film of theirs was being sent. In a film
-  wait, they had nothing to do. In an aside wait, a slow device had left the
-  last passes to faster ones on purpose.
+- `film wait`: the time that the render node's devices waited for passes,
+  with none at hand, while a partial film of theirs was being sent.
 - `load`, `sync` and `commit`: the three steps before the render. The render
   node loads the stage. It converts the prims that changed into its own form,
   which is the sync. Then each device copies them into its memory, which is

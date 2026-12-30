@@ -72,8 +72,9 @@
 // Zones. The ledger cuts a product into zones, given as it is made, and keeps
 // the passes of each apart. A zone handed out lies in one of them. A run has
 // one, the whole image, on CPU devices and on GPUs alike, and TakeZone cuts a
-// zone from it: the next image tiles, as many as the render node renders in its
-// share of the time, with every pass left of them.
+// zone from it: the next image tiles, with every pass left of them, as many as
+// the work that the coordinator node sizes for the render node covers
+// (src/coordinator/run/frame_passes.h).
 
 #pragma once
 

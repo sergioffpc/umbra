@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the devices that take a product's passes write and read their seats.
-// include/umbra/contract/pass/takers.h says what seats are, and why a device
-// steps aside.
+// How the devices that take a product's zones write and read their seats.
+// include/umbra/contract/pass/takers.h says what seats are.
 //
 // 1. A device joins. It adds one to the count, and takes the first free seat. A
 //    compare-and-swap takes it, so two devices never get the same seat. A
-//    device that finds no seat free takes passes without one.
-// 2. Before it renders a batch, the device writes when the batch should end,
-//    from its time per pass. After the batch, it writes its new time per pass,
-//    and that it renders none.
-// 3. Each time it sizes a batch, the device reads every other seat that shows a
-//    time, and how long that seat's device is still busy (OtherDevices). It
-//    also reads whether devices are still to come.
-// 4. A device steps aside. It takes one from the count, only while the count is
-//    above one, in a compare-and-swap loop. Its seat then shows no time.
-// 5. A device leaves. It frees its seat, and takes one from the count unless it
-//    had stepped aside.
-// 6. A device that steps aside or leaves wakes the devices that wait on the
-//    feed. It does so after it has changed the count and the seat, so a device
-//    that wakes sees the change.
+//    device that finds no seat free takes zones without one.
+// 2. After the steps that it renders, the device writes its new time per pass
+//    of an image tile into its seat.
+// 3. Each time it sizes a zone, the device reads the count, and every other
+//    seat that shows a time. It adds up the rates of those seats. It also reads
+//    whether devices are still to come.
+// 4. A device leaves. It frees its seat, and takes one from the count.
+//
+// The count and the seats are read one after another, without a lock. So a
+// device may count one device more or less than the seats it reads, for the
+// zone that it sizes while another device joins or leaves.
 
 #include "umbra/contract/pass/takers.h"
 
@@ -30,9 +26,7 @@
 #include <cstdint>
 #include <optional>
 
-#include "umbra/base/core/safety.h"
-#include "umbra/contract/pass/other_devices.h"
-#include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/share_by_rate.h"
 
 namespace umbra::contract::pass {
 
@@ -53,12 +47,20 @@ double SeatOf(std::optional<std::chrono::duration<double>> pass_time) {
   return pass_time->count();
 }
 
+// The time that a seat's value shows. None for a free seat, and for a seat
+// whose device shows no time.
+std::optional<std::chrono::duration<double>> TimeOf(double seat) {
+  if (seat <= kFree) {
+    return std::nullopt;
+  }
+  return std::chrono::duration<double>(seat);
+}
+
 }  // namespace
 
 Taker::Taker(Takers& takers,
-             std::optional<std::chrono::duration<double>> pass_time,
-             PassFeed* UMBRA_NULLABLE feed)
-    : takers_(&takers), feed_(feed) {
+             std::optional<std::chrono::duration<double>> pass_time)
+    : takers_(&takers) {
   takers.count_.fetch_add(1, std::memory_order_relaxed);
   takers.joined_.fetch_add(1, std::memory_order_relaxed);
   for (std::size_t seat = 0; seat < takers.seats_.size(); ++seat) {
@@ -73,91 +75,40 @@ Taker::Taker(Takers& takers,
 
 Taker::~Taker() {
   if (seat_.has_value()) {
-    takers_->ends_.at(*seat_).store(0, std::memory_order_relaxed);
     takers_->seats_.at(*seat_).store(kFree, std::memory_order_relaxed);
   }
-  if (state_ == State::kTaking) {
-    takers_->count_.fetch_sub(1, std::memory_order_relaxed);
-  }
-  Wake();
+  takers_->count_.fetch_sub(1, std::memory_order_relaxed);
 }
 
-void Taker::Wake() const {
-  if (feed_ != nullptr) {
-    feed_->OnTakersChanged();
-  }
-}
-
-void Taker::Show(std::optional<std::chrono::duration<double>> pass_time) {
+void Taker::Publish(std::optional<std::chrono::duration<double>> pass_time) {
   if (seat_.has_value()) {
-    takers_->ends_.at(*seat_).store(0, std::memory_order_relaxed);
     takers_->seats_.at(*seat_).store(SeatOf(pass_time),
                                      std::memory_order_relaxed);
   }
 }
 
-void Taker::RendersUntil(std::chrono::steady_clock::time_point end) {
-  if (seat_.has_value()) {
-    takers_->ends_.at(*seat_).store(end.time_since_epoch().count(),
-                                    std::memory_order_relaxed);
-  }
-}
-
-void Taker::Publish(std::optional<std::chrono::duration<double>> pass_time) {
-  if (state_ == State::kTaking) {
-    Show(pass_time);
-  }
-}
-
-OtherDevices Taker::Others() const {
-  OtherDevices others(Coming());
-  const auto now = std::chrono::steady_clock::now();
+OtherTakers Taker::Others() const {
+  OtherTakers others;
+  // The device itself is one of the count.
+  const std::uint32_t count = takers_->count_.load(std::memory_order_relaxed);
+  others.count = TakerCount(count > 0 ? count - 1 : 0);
   for (std::size_t seat = 0; seat < takers_->seats_.size(); ++seat) {
-    const double time =
-        takers_->seats_.at(seat).load(std::memory_order_relaxed);
-    if (seat == seat_ || time <= kFree) {
+    const std::optional<WorkRate> rate = RateOf(
+        TimeOf(takers_->seats_.at(seat).load(std::memory_order_relaxed)));
+    if (seat == seat_ || !rate.has_value()) {
       continue;
     }
-    const std::int64_t end =
-        takers_->ends_.at(seat).load(std::memory_order_relaxed);
-    const std::chrono::duration<double> busy =
-        end == 0 ? std::chrono::duration<double>{}
-                 : std::chrono::steady_clock::time_point(
-                       std::chrono::steady_clock::duration(end)) -
-                       now;
-    others.Add(std::chrono::duration<double>(time), busy);
+    others.rated += TakerCount(1);
+    others.rate_together += *rate;
   }
   return others;
 }
 
-Company Taker::Coming() const {
+Company Taker::company() const {
   const std::uint32_t joined = takers_->joined_.load(std::memory_order_relaxed);
   const std::uint32_t expected =
       takers_->expected_.load(std::memory_order_relaxed);
   return joined < expected ? Company::kToCome : Company::kHere;
-}
-
-Aside Taker::StepAside() {
-  std::uint32_t count = takers_->count_.load(std::memory_order_relaxed);
-  while (count > 1) {
-    // On failure, the exchange reloads `count`, and the loop looks again.
-    if (takers_->count_.compare_exchange_weak(count, count - 1,
-                                              std::memory_order_relaxed)) {
-      state_ = State::kAside;
-      Show(std::nullopt);
-      Wake();
-      return Aside::kSteppedAside;
-    }
-  }
-  return Aside::kLast;
-}
-
-void Taker::StepBack(std::optional<std::chrono::duration<double>> pass_time) {
-  if (state_ == State::kAside) {
-    takers_->count_.fetch_add(1, std::memory_order_relaxed);
-    state_ = State::kTaking;
-  }
-  Show(pass_time);
 }
 
 }  // namespace umbra::contract::pass

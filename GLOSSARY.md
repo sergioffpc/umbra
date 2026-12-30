@@ -190,13 +190,13 @@ A zone is a run of a product's image tiles with consecutive numbers in its
 image tile order, so a patch of the image. The coordinator node hands out the
 work of a product as zones, each with every pass left of its image tiles, and
 a film says how many passes it holds in each zone. A zone handed to a render
-node holds the image tiles that it renders in its film interval, by its rate,
-and near the end of a product a share of what is left. A render node with no
-rate yet gets 64 image tiles on CPU devices, and 256 on GPUs. The render
-node's devices take smaller zones from those that it holds, each by its own
-speed. A GPU takes at most 256 image tiles, so that 16 passes of its pixels
-fill its wave. The render node asks for the next zone before its devices run
-out (docs/adr/0035-only-the-render-node-renders.md,
+node holds at most the image tiles that it renders in its film interval, by
+its rate, and near the end of a product its share by rate of what is left. A
+render node with no rate yet gets 64 image tiles on CPU devices, and 256 on
+GPUs. The render node's CPU devices take smaller zones from those that it
+holds, each its share by rate. A GPU takes at most 256 image tiles, so that 16
+passes of its pixels fill its wave. The render node asks for the next zone
+before its devices run out (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ region, which is a region of a guiding field; bucket; block, which
@@ -399,15 +399,31 @@ A smoothed average moves only part of the way to each new measure, so one odd
 measure changes it little.
 _Owner:_ `include/umbra/contract/pass/zone_size.h`
 
-**Tail of a product**:
-The tail is the end of a render product, when devices without image tiles wait
-for the last zones.
-_Owner:_ `include/umbra/contract/pass/zone_size.h`
+**Taker**:
+A taker takes a part of some work, renders it, and comes back for more. The
+render nodes of a run are the takers of a product frame's zones, and the
+devices of a render node are the takers of the zones that it holds.
+_Owner:_ `include/umbra/contract/pass/share_by_rate.h`
 
-**Stepping aside**:
-A slow device steps aside when the faster devices can render the last passes
-sooner than it can.
+**Share by rate**:
+The share by rate is how much of the work left a taker takes next: half of its
+part by its rate among the rates of all the takers. The faster takes more, and
+the slower takes less. Until every taker has a rate, it is one part in 2N of
+the work left, for N takers. A share is at least one pass of an image tile,
+and a zone cut from it holds at least one image tile.
+_Owner:_ `include/umbra/contract/pass/share_by_rate.h`
+_Avoid:_ rate share, weighted share
+
+**Seat**:
+A seat is a place in memory where a device shows the other devices of its
+render node its time per pass of an image tile, without a lock. Each product
+has 63 of them.
 _Owner:_ `include/umbra/contract/pass/takers.h`
+
+**Tail of a product**:
+The tail is the end of a render product, when takers without image tiles wait
+for the last zones.
+_Owner:_ `include/umbra/contract/pass/share_by_rate.h`
 
 **Swap and zero**:
 A device hands over its device film whole, and starts another at zero passes.
@@ -571,13 +587,6 @@ The film wait is the time a render node's devices waited for passes, with
 none at hand, during a partial film's send. It is summed over the devices.
 The frame may lose that time to its partial films.
 _Owner:_ `src/network/service/film_waits.h`
-
-**Aside wait**:
-The aside wait is the time a render node's devices waited after they stepped
-aside, during a partial film's send. It is summed over the devices. The faster devices render meanwhile, so the frame goes on
-(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-_Owner:_ `src/network/service/film_waits.h`
-_Avoid:_ idle wait, tail wait
 
 **Discovery**:
 Discovery is how a render node finds its coordinator node by the cluster's

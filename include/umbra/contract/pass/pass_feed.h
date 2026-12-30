@@ -116,15 +116,6 @@ class FeedIdle {
   virtual void BeforeWait() = 0;
 };
 
-// What a device that stepped aside does once PassFeed::AwaitChange returns.
-enum class AfterRefusal : std::uint8_t {
-  // The work at hand changed, or the devices that take did. The device
-  // sizes its zone again.
-  kLookAgain,
-  // The device leaves the product, as it does with no feed.
-  kLeave,
-};
-
 // Where a render node's devices take their zones, in place of the counter's
 // own number, as the file description says. The feed cuts each zone from a
 // larger zone it holds. The zones come in no order. The functions with a body
@@ -172,24 +163,6 @@ class PassFeed {
   // back the image tiles it renders as soon as it can, and takes nothing more.
   // A feed that does not say never stops.
   [[nodiscard]] virtual bool IsStopping() const { return false; }
-
-  // Has `idle` hand the device film over, then waits until the device may want
-  // the work that it left. A device calls it once it has stepped aside, and
-  // left the work at hand to faster devices
-  // (include/umbra/contract/pass/takers.h). A feed that never waits gives
-  // kLeave at once. Any other returns once one of these happens:
-  // - a zone arrives;
-  // - the work at hand runs out;
-  // - the devices that take change (OnTakersChanged);
-  // - the feed ends.
-  [[nodiscard]] virtual AfterRefusal AwaitChange(FeedIdle& /*idle*/) {
-    return AfterRefusal::kLeave;
-  }
-
-  // Says that the devices that take from the feed changed: one left, or
-  // stepped aside. A device that waits in AwaitChange looks again. Callable
-  // from any thread. A feed that never waits ignores it.
-  virtual void OnTakersChanged() {}
 
   // Says that the counter over this feed is stopped. A TakeZone that waits
   // stops waiting, and gives nothing. Callable from any thread. A feed that

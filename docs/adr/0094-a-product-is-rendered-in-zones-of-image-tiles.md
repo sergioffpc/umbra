@@ -10,8 +10,9 @@ it supersedes:
   pass is, the film and its merge, the one counter, the ledger of the
   coordinator node, the display and the progress.
 - docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md,
-  whose limits sized a batch of passes. They size a zone here, between the CPU
-  devices of a render node.
+  whose limits sized a batch of passes. Its share by rate sizes a zone here.
+  Its limit on the tail, under which a slower device stepped aside, is gone:
+  "Considered options" says why.
 - docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md, which first
   split the pixels again, and decided four other things under that title. This
   decision keeps its split of the work and its image tile order. The others have
@@ -227,11 +228,20 @@ places:
 - **A render node asks for a zone, and the ledger cuts it one**: the next image
   tiles, returned ones first, with every pass left of them. No two render nodes
   hold the same image tile.
-- **A zone keeps its render node busy for about its film interval T**
-  (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md). The
-  coordinator node measures each render node's rate from the films it sends. A
-  render node with no rate yet gets 64 image tiles on CPU devices, and 256 on
-  GPUs. Near the end of a product, a zone is a share of what is left.
+- **A zone is small: the work of its render node's film interval T, and never
+  more** (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md). T is
+  from 1 s to 60 s. The coordinator node measures each render node's rate r
+  from the films it sends, in passes of the whole image per second. With I the
+  image tiles of the image, a zone holds at most `r · T · I` passes of image
+  tiles. So there is always small work to take, and no render node holds hours
+  of work while another holds minutes.
+- **Near the end of a product, a zone is the render node's share by rate of
+  what is left**, as the next section states it. The render nodes that share
+  are those that have committed the frame with a device that fits. A zone is
+  the lesser of the work of T and of that share.
+- **Two zones have no limit in time**, since nothing measures them. One is the
+  first zone of a render node with no rate yet: 64 image tiles on CPU devices,
+  and 256 on GPUs. The other is a zone of one image tile, which nothing splits.
 - **The render node keeps its zones in a feed**, which stands in for the
   counter. Its devices take smaller zones from it, as they would from a counter
   of their own. The render node asks for the next zone before its devices run
@@ -244,54 +254,63 @@ places:
 - **The progress of a product counts what has folded**, and what the heartbeats
   of the render nodes say is finished and in no film yet.
 
+### One rule sizes a zone: the share by rate
+
+Whoever takes work takes it by its capacity. The faster takes more, and the
+slower takes less. That one rule holds at both levels: between the render nodes
+of a run, and between the devices of a render node. It is written once
+(`include/umbra/contract/pass/share_by_rate.h`). A **taker** is a render node
+or a device.
+
+The work of a zone is its passes of image tiles: an image tile through 64
+passes is 64 of them. A taker's rate is the work that it renders per second.
+
+- **A taker's part of the work left follows its rate.** Two takers of one speed
+  have half each. With parts by rate, the takers end together, as far as the
+  rates are right.
+- **A taker takes half of its part**, and comes back for more. A rate is a
+  guess: it is measured on the image tiles before, and sky is fast where
+  foliage is slow. Half of the part leaves a taker that guessed its time too
+  low the time to catch up, as factoring does. So the zones shrink towards the
+  end of the work, down to single image tiles.
+- **Until every taker has a rate, a taker takes an equal part, halved**: one
+  part in 2N of the work left, for N takers.
+- **A share is at least one pass of an image tile, and a zone cut from it holds
+  at least one image tile.** Two takers never split an image tile. The last
+  image tile of the work goes to the taker that asks for it, the slowest
+  included.
+- **A taker alone takes all the work at hand.**
+
+With L the work left, r the taker's rate, R the rates of the other takers added
+up, and N the takers:
+
+```text
+share = ⌈L · r / (2 · (r + R))⌉      once every taker has a rate
+share = ⌈L / (2 · N)⌉                until then
+```
+
 ### A CPU device sizes its own zones
 
 A render node may have several CPU devices, the NUMA nodes of its machine. Each
-takes a zone of its own size from the work at hand. The work of a zone is its
-passes of image tiles: an image tile through 64 passes is 64 of them. A device
-takes the lesser of two numbers.
+takes a zone of its own size from the work at hand, the zones that its render
+node holds. That size is the device's share by rate, and nothing else limits
+it.
 
-1. **Its share of the work at hand.** With L the work at hand, r the device's
-   rate, and R the rates of the other devices that take, added up:
-
-   ```text
-   share = ⌈L · r / (r + R)⌉
-   ```
-
-   Two devices of one speed take half each. Until every device that takes shows
-   a time, the share is one part in 2D of the work at hand, for D devices.
-2. **The work that it finishes in time.** A product ends with its last image
-   tile, so a slow device that takes the last ones makes every other device
-   wait. A device of time t per pass of an image tile takes b of them only when
-
-   ```text
-   b · t ≤ E(L − b)
-   ```
-
-   E(k) is the time that the other devices need to end what they render, and
-   then k more passes of image tiles. Other device j ends its zone in e_j, and
-   then a pass of an image tile every t_j: its m-th ends at e_j + m·t_j. So E(k)
-   is the k-th smallest of all those ends, and at least the last e_j. It counts
-   whole passes of image tiles, since two devices never split one. A device that
-   can take none **steps aside**. On a render node it waits on its feed, and
-   looks again when a zone comes, the work held runs out, or the devices that
-   take change. With no feed, it leaves the product.
-
-Three devices have no such limit: a device that sees no other's time, the
-fastest device, and the last device that still takes. So some device always
-takes the work that is left.
-
-- **Each device shows the others two things**, through lock-free atomics: its
-  time per pass of an image tile, and when the zone it renders should end.
+- **Each device shows the others one thing**, through lock-free atomics: its
+  time per pass of an image tile. Its rate is one over that time.
 - **A device's time lasts the run.** It keeps a smoothed average of its time per
   sample, one pass of one pixel, from one product to the next, and from one
   frame to the next. The average moves half of the way to each new time.
 - **A device that has measured nothing takes one image tile for each of its
   threads.** So does the first device to reach a product, while others are still
   to come.
-- **A device alone takes each zone whole.**
+- **No device steps aside.** A device that asks for work gets a zone while work
+  is at hand.
+- **A device that asks while no work is at hand takes one image tile of the
+  zone that arrives next.** Its share of nothing is the least share. It takes
+  its share of the rest of that zone as it starts the image tile.
 
-These limits hold between the CPU devices of one render node, in a run on CPU
+The share holds between the CPU devices of one render node, in a run on CPU
 devices (docs/adr/0096-a-run-uses-one-kind-of-device.md). A GPU takes zones of a
 fixed size, as the next section says.
 
@@ -376,16 +395,26 @@ texture tiles on demand.
   wait for the slowest.
 - **A small product renders on its fastest device alone.** This needs a
   threshold of what is small, and which device is fastest, before any measure.
-- **The coordinator node sends how much of the product is left.** The limit
-  would then see the product's real end, and not the end of the zones at hand.
-  That changes the protocol, and helps only the last zone of a product.
-- **The share of one part in 2D once the devices show their times.** It ignores
-  their speeds, and splits a fast device's zones while a slow one renders.
-- **The others' time as their summed rate, (L − b) / R.** It sees a little work
-  done sooner than whole passes of image tiles allow. So every device but the
-  fastest refused the last of the work, and the fastest rendered it alone.
-- **A fixed amount of the last work left to the fastest device.** The amount
-  would be a threshold that depends on the scene and the machine.
+- **The share of one part in 2N once the takers have rates.** It ignores their
+  speeds, and splits a fast taker's zones while a slow one renders.
+- **A limit on the tail, between the devices of a render node** (ADR 0078, and
+  this decision as first built, until #1511). A device took only the work that
+  it finishes before the other devices finish the rest, and **stepped aside**
+  when that was none: it waited on its feed, or left the product. The rule
+  needed each device to show when its zone ends, a count of the whole passes
+  that the others finish by a given time, and a last taker that never steps
+  aside. Its case was a CPU device beside a GPU. A run has one kind of device
+  (docs/adr/0096-a-run-uses-one-kind-of-device.md), so it served the NUMA nodes
+  of one machine, which differ little in speed. What it gains has a ceiling.
+  With the share by rate and right rates, the devices end together, but for the
+  last image tile, which no two devices split. So the limit saved at most the
+  time by which the slowest device renders one image tile later than the
+  fastest, once for each product. A render of hours does not show it, so it went
+  with no measure, and with it the two forms of the share: `L · r / (r + R)`
+  between devices, and half of it between render nodes.
+- **A zone as large as the share alone, with no limit in time.** Early in a
+  large product, a share is hours of work, and a render node that is lost or
+  slows down holds it all. The film interval bounds the zone first.
 
 ## Consequences
 
@@ -399,8 +428,14 @@ texture tiles on demand.
   so zones get smaller towards the end of a product.
 - The ledger, the counter, the feed of a render node, the batch and the protocol
   count image tiles. A film and the protocol carry no ranges of passes.
-- A slower device takes less of a small product, or none. The tail of a product
-  shrinks to about the faster devices' last zone.
+- A slower taker takes less of a product, and never none. As far as the rates
+  are right, the tail of a product is at most the time by which the slowest
+  taker ends one image tile after the fastest.
+- The aside wait, the time that devices waited after they stepped aside, leaves
+  the stats report and the wire with the stepping aside.
+- A device takes half of its part of the work at hand, and so comes back to the
+  counter or the feed more often than with its whole part. It still touches
+  them once per zone, never per sample.
 - A device's first product of a frame starts from the time it measured on the
   frame before. A change of scene between frames costs one zone sized from the
   old time.

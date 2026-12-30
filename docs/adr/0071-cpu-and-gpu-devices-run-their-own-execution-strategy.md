@@ -18,8 +18,7 @@ core's L2.
 Revised by
 docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md: the section
 "A batch lasts about 100 ms on every device" no longer holds. A device takes
-zones of image tiles, sized by its share of the work at hand and by what it
-finishes in time.
+zones of image tiles, sized by its share by rate of the work at hand.
 
 Revised by
 docs/adr/0096-a-run-uses-one-kind-of-device.md: no frame is shared by a CPU

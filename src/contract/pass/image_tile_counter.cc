@@ -111,10 +111,6 @@ base::quantity::ImageTilePassTotal ImageTileCounter::WorkAtHand(
   return base::quantity::ImageTilePassTotal((tiles - next) * count_.Value());
 }
 
-AfterRefusal ImageTileCounter::AwaitChange(FeedIdle& idle) {
-  return feed_ != nullptr ? feed_->AwaitChange(idle) : AfterRefusal::kLeave;
-}
-
 void ImageTileCounter::Rendered(const TakenZone& step,
                                 base::quantity::ImageTileCount image_tiles) {
   const std::uint64_t passes = step.ImageTilePasses().Value();

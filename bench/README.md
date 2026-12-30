@@ -364,8 +364,6 @@ link, render on two machines with umbra itself:
      it films.
    - `film_wait_seconds` is the time that its devices waited while a film was
      being sent, with no pass at hand. A faster link shortens it.
-   - `aside_wait_seconds` is the same wait of devices that left the last
-     passes to faster ones. The frame goes on meanwhile.
 
 Note both machines and the link (`ethtool <interface>`) beside the numbers.
 

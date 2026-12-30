@@ -283,17 +283,19 @@ coordinator node hands each render node zones of a product's image tiles
 
 - On CPU devices and on GPUs alike, the coordinator node cuts a zone from the
   image as it hands it out: the next image tiles of the product, with every
-  pass left of them. The zone holds the image tiles that the render node
-  renders in its film interval T, by its rate. Near the end of the product, it
-  holds at most half of the render node's share of what is left, as for
-  factoring. The share counts the render nodes that have committed the frame
-  with a device that fits. A render node that asks gets one image tile at
-  least, the last one of the product included, however slow it is. The first
-  zone, before the rate is known, holds 64 image tiles on CPU devices and 256
-  on GPUs.
-- The devices of the render node take smaller zones from the zones that it
-  holds, by the same rule, by their own speed. A GPU takes at most 256 image
-  tiles at a time, so that 16 passes of its zone fill one wave.
+  pass left of them. The zone holds at most the image tiles that the render
+  node renders in its film interval T, by its rate. T is from 1 s to 60 s, so
+  no render node holds more than a minute of work. Near the end of the
+  product, the zone holds at most the render node's share by rate of what is
+  left: half of its part by the rates, as for factoring
+  (`include/umbra/contract/pass/share_by_rate.h`). The share counts the render
+  nodes that have committed the frame with a device that fits. A render node
+  that asks gets one image tile at least, the last one of the product
+  included, however slow it is. The first zone, before the rate is known,
+  holds 64 image tiles on CPU devices and 256 on GPUs.
+- The CPU devices of the render node take smaller zones from the zones that it
+  holds, by the same share, each by its own rate. A GPU takes at most 256
+  image tiles at a time, so that 16 passes of its zone fill one wave.
 - A CPU device's threads take the image tiles of a zone one at a time. Between
   two steps of an image tile, a thread pauses while the device hands its film
   over, and gives the image tile back when the run stops. So a thread waits at
@@ -1080,9 +1082,10 @@ holds image tiles whose passes left add up to
 w = r · T · I
 ```
 
-passes of image tiles, and at least one image tile. Near the end of the
-product, a zone holds at most half of the render node's share of what is left
-(`src/coordinator/run/frame_passes.h`). A render node without a rate gets 64
+passes of image tiles at most, and at least one image tile. Near the end of the
+product, a zone holds at most the render node's share by rate of what is left
+(`include/umbra/contract/pass/share_by_rate.h`,
+`src/coordinator/run/frame_passes.h`). A render node without a rate gets 64
 image tiles on CPU devices, and 256 on GPUs.
 
 **Asking for passes.** Requests and zones follow these rules
@@ -2225,14 +2228,12 @@ zone, those of its film and of its step, and another GPU renders them. The GPU's
 pixel of each sample in a table of the zone's image tiles, which the host
 numbers once per product (`src/device/gpu/backend/zone_pixels.h`).
 
-The devices show each other their times through atomics, without a lock
+**The share of a device.** A CPU device takes its share by rate of the work
+at hand (`include/umbra/contract/pass/share_by_rate.h`,
+`include/umbra/contract/pass/zone_size.h`). The faster device takes more, the
+slower takes less, and each takes one image tile at least. The devices show
+each other their times through atomics, without a lock
 (`include/umbra/contract/pass/takers.h`).
-
-**Stepping aside.** A device that may take none steps aside. On a render node,
-it hands its film over and waits. It looks again when a zone arrives, when the
-work at hand runs out, or when the devices that take change. On a counter
-without a feed, it leaves the product. The last device that takes never steps
-aside, so someone always renders the last image tiles.
 
 **From product to product.** The time at the end of a product in which devices
 wait for the last zones is its tail. To use it, each device goes on by

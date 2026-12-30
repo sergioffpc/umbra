@@ -11,9 +11,8 @@
 //    of the product (contract::pass::Taker).
 // 2. The device's own thread takes a zone from the counter (TakeZone), as
 //    large as contract::pass::ZoneSize says, and may wait for it. Before it
-//    waits, it has the film handed over. When the size gives no zone, the
-//    device steps aside, and leaves the zones at hand to faster devices. The
-//    zones lie in a queue, in the order the device took them.
+//    waits, it has the film handed over. The zones lie in a queue, in the
+//    order the device took them.
 // 3. It starts a worker, a task of the device's arena, for each image tile and
 //    part of the queue, up to one per thread of the arena. Then it runs
 //    workers too, until none is left. Back to step 2.
@@ -297,34 +296,16 @@ void ZoneRender::Fetch() {
 }
 
 contract::pass::TakenZone ZoneRender::TakeZone(Idle& idle) {
-  while (true) {
-    contract::pass::ZoneLimit limit = Limit();
-    if (limit.IsNone() &&
-        Taking().StepAside() == contract::pass::Aside::kLast) {
-      // The last device that takes has no other to leave the zones to.
-      limit = {};
-    }
-    mutex_.unlock();
-    if (!limit.IsNone()) {
-      const contract::pass::TakenZone taken =
-          counter_->TakeZone(image_, limit, idle);
-      mutex_.lock();
-      return taken;
-    }
-    const contract::pass::AfterRefusal after = counter_->AwaitChange(idle);
-    mutex_.lock();
-    if (after == contract::pass::AfterRefusal::kLeave || failed_.has_value()) {
-      return {};
-    }
-    Taking().StepBack(size_->ImageTilePassTime());
-  }
+  const contract::pass::ZoneLimit limit = Limit();
+  mutex_.unlock();
+  const contract::pass::TakenZone taken =
+      counter_->TakeZone(image_, limit, idle);
+  mutex_.lock();
+  return taken;
 }
 
 void ZoneRender::TryTakeZone() {
-  const contract::pass::ZoneLimit limit = Limit();
-  if (!limit.IsNone()) {
-    Queue(counter_->TryTakeZone(image_, limit));
-  }
+  Queue(counter_->TryTakeZone(image_, Limit()));
 }
 
 contract::pass::Taker& ZoneRender::Taking() {
@@ -338,8 +319,8 @@ contract::pass::ZoneLimit ZoneRender::Limit() {
   Measure();
   return size_->Next({
       .left = counter_->WorkAtHand(image_),
-      .devices = counter_->takers(),
       .others = Taking().Others(),
+      .company = Taking().company(),
   });
 }
 
@@ -356,19 +337,7 @@ void ZoneRender::Measure() {
                         std::chrono::steady_clock::duration(ticks)) /
                         static_cast<double>(slots_.size()));
   }
-  const std::optional<std::chrono::duration<double>> time =
-      size_->ImageTilePassTime();
-  Taking().Publish(time);
-  if (time.has_value()) {
-    std::uint64_t queued = 0;
-    for (const contract::pass::TakenZone& taken : queue_) {
-      queued += taken.ImageTilePasses().Value();
-    }
-    Taking().RendersUntil(
-        std::chrono::steady_clock::now() +
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            *time * static_cast<double>(queued)));
-  }
+  Taking().Publish(size_->ImageTilePassTime());
 }
 
 void ZoneRender::Queue(const contract::pass::TakenZone& taken) {

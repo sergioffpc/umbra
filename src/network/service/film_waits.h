@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How long the devices of a render node wait for passes while one of its
-// partial films goes out. This file owns the film wait and the aside wait.
+// partial films goes out. This file owns the film wait.
 //
 // The problem. The devices of a render node wait now and then, and a user wants
 // to know what to do about it. A slow network is one cause. A partial film is
@@ -32,16 +32,12 @@
 // ends, the overlap is the films' clock now less the mark: here 15 − 0 = 15 ms.
 // So nobody has to keep a list of when each film went.
 //
-// Two sums. A device waits for one of two reasons, and each has a sum of its
-// own over the frame. If two devices wait at once, both waits count.
-//
-// - The film wait. The device has no pass at hand. The film going out may be
-//   what holds up the frame.
-// - The aside wait. The device stepped aside: passes are left, and it leaves
-//   them to faster devices, which render them sooner
-//   (include/umbra/contract/pass/takers.h,
-//   docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-//   The frame goes on, so this wait blames no film.
+// The film wait. A device waits for passes when its render node's feed holds
+// none at hand: every zone that the render node holds is taken, and the next
+// one has not arrived. That is the one wait of a device for passes. The film
+// wait is the sum, over the frame, of the parts of those waits in which a film
+// was going out. The film going out may be what holds up the frame. If two
+// devices wait at once, both waits count.
 //
 // FrameFeeds (src/network/service/frame_feeds.h) keeps one FilmWaits, under its
 // lock.
@@ -49,7 +45,6 @@
 #pragma once
 
 #include <chrono>
-#include <cstdint>
 #include <optional>
 
 #include "umbra/base/core/safety.h"
@@ -58,16 +53,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::service {
 
-// Why a device waits for passes.
-enum class WaitKind : std::uint8_t {
-  // It has no pass at hand.
-  kForPasses,
-  // It stepped aside: the passes at hand are left to the other devices.
-  kAside,
-};
-
-// The films' clock, and the two sums of the devices' waits. It reads no clock
-// of its own: each call says when it happens. Not thread-safe.
+// The films' clock, and the sum of the devices' waits. It reads no clock of its
+// own: each call says when it happens. Not thread-safe.
 class FilmWaits {
  public:
   using TimePoint = std::chrono::steady_clock::time_point;
@@ -91,19 +78,17 @@ class FilmWaits {
   // of a send, or a wait would count a negative time.
   [[nodiscard]] Mark MarkAt(TimePoint when) const;
 
-  // Records that a device waited, for `kind`, from `start` until `now`. Adds to
-  // that kind's sum how far the films' clock went on meanwhile.
-  void Waited(const Mark& start, TimePoint now, WaitKind kind);
+  // Records that a device waited for passes, with none at hand, from `start`
+  // until `now`. Adds to the film wait how far the films' clock went on
+  // meanwhile.
+  void Waited(const Mark& start, TimePoint now);
 
-  // Begins a frame: both sums restart from zero. The films' clock goes on,
-  // as a film may still go out.
+  // Begins a frame: the film wait restarts from zero. The films' clock goes
+  // on, as a film may still go out.
   void NewFrame();
 
   // The film wait since the frame began, summed over the devices.
   [[nodiscard]] Duration film_wait() const { return film_wait_; }
-
-  // The aside wait since the frame began, summed over the devices.
-  [[nodiscard]] Duration aside_wait() const { return aside_wait_; }
 
  private:
   // The time the films sent whole spent going out.
@@ -112,8 +97,6 @@ class FilmWaits {
   std::optional<TimePoint> sending_since_;
   // See film_wait().
   Duration film_wait_{};
-  // See aside_wait().
-  Duration aside_wait_{};
 };
 
 }  // namespace umbra::network::service

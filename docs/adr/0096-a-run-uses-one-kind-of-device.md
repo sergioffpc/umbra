@@ -66,9 +66,9 @@ A GPU speeds up a farm by rendering whole runs. A feature may come to one kind
 of device first. Both kinds still aim at the same light, and their images match
 within noise, as ADR 0071 asks.
 
-A lost zone goes to another device of the same kind. The limits that size a zone
-hold between the CPU devices of one render node, the NUMA nodes of its machine,
-which may differ in speed
+A lost zone goes to another device of the same kind. The share by rate that
+sizes a zone holds between the CPU devices of one render node, the NUMA nodes of
+its machine, which may differ in speed
 (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 
 ## Considered options

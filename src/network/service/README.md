@@ -87,6 +87,6 @@ Private headers (`src/network/service/`):
   of its own that sends it. This file owns why no device waits for the network,
   and why small messages go between the pieces of a film.
 - `film_waits.h`: `FilmWaits`, how long the devices waited while a film went
-  out. This file owns the film wait and the aside wait.
+  out. This file owns the film wait.
 
 The tests are in `tests/network/service/`.

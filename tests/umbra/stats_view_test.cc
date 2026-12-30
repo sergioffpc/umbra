@@ -98,7 +98,7 @@ std::string Report(std::string_view frame, double seconds,
       R"("rays":{{"camera":67108864,"bounce":134217728,)"
       R"("shadow":67108864}}}}],)"
       R"("waiting_seconds":0.933}}],)"
-      R"("film_wait_seconds":0.0045,"aside_wait_seconds":0.012,)"
+      R"("film_wait_seconds":0.0045,)"
       R"("system":{{"major_faults":1,"memory_stalled_seconds":0.0,)"
       R"("memory_limit_bytes":null,"memory_limit_reached":0,)"
       R"("cpu_limit":null,"throttled_seconds":0.0,"cpus":12}},)"
@@ -166,7 +166,6 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "  films: 9 films, 108 MiB received, 13.3 MB/s, every 944 ms, "
            "target 1.00 s, cost 21 ms",
            "  film wait: 5 ms",
-           "  aside wait: 12 ms",
            "  time: 9.33 s",
            "  load: 4 ms, 1 layer, 35 prims, 8.79 KiB",
            "  load IO: blocked 0 ms, 0 major faults, 0 B read, 0 B written",

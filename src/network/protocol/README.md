@@ -98,7 +98,7 @@ Public headers (`include/umbra/network/protocol/`):
   - the commit;
   - each device's fit and commit, its held bytes by kind, its passes and render
     per product frame, and its time waiting for work;
-  - the film wait and the aside wait;
+  - the film wait;
   - the memory of the process, the state of the machine, and the file system of
     the scene.
 

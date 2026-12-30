@@ -6,10 +6,10 @@ umbra_add_test(
   SOURCES
   image_tile_counter_test.cc
   learning_test.cc
-  other_devices_test.cc
   pass_feed_test.cc
   pass_ledger_test.cc
   product_passes_test.cc
+  share_by_rate_test.cc
   takers_test.cc
   zone_feed_test.cc
   zone_size_test.cc
