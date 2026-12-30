@@ -2391,7 +2391,7 @@ until the field has gone out, so every pass renders with the same field. It
 trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
 through the Open PGL bridge), and needs no scene for it. Samples and fields
 cross in chunks of 256 KiB, so a slow link sees signs of life
-(`include/umbra/network/protocol/learning_messages.h`). In a run with a
+(`include/umbra/network/protocol/chunks.h`). In a run with a
 display, the own render node also sends each camera's small image after each
 round, and the coordinator node shows it, enlarged, in the pixels that no
 partial film has reached yet (`src/coordinator/run/film_display.h`). It goes

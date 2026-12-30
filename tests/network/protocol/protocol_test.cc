@@ -64,6 +64,7 @@
 #include "umbra/contract/pass/ray_counts.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"

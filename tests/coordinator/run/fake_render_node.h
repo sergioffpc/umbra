@@ -78,6 +78,7 @@
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"

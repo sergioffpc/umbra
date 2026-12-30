@@ -19,6 +19,7 @@ umbra_add_test_support(
 umbra_add_test(
   umbra_network_protocol_tests
   SOURCES
+  chunks_test.cc
   liveness_test.cc
   protocol_test.cc
   DEPENDS

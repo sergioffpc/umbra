@@ -76,10 +76,18 @@ Public headers (`include/umbra/network/protocol/`):
   samples (`kSamples`); and the coordinator node sends a field, for the next
   round or for the render (`kField`). In a run with a display, the render node
   also sends each camera's small image after each round (`kSmallImage`).
-  Samples, fields and small images cross in chunks of at most 256 KiB, each
-  one a sign of life, and `FieldAssembly` and `SmallImageAssembly` put a field
-  and a small image back together. A render node marks itself as the coordinator node's own in its
-  `kReady` (`NodeOrigin`), and a frame's announcement says whether it is guided.
+  Samples, fields and small images cross in chunks of at most 256 KiB, by the
+  chunked transfer of `chunks.h`. `FieldAssembly` and `SmallImageAssembly` put
+  a field and a small image back together. A render node marks itself as the
+  coordinator node's own in its `kReady` (`NodeOrigin`), and a frame's
+  announcement says whether it is guided.
+- `chunks.h`: the chunked transfer. This file owns it: a long array crosses as
+  small messages, each one a sign of life, and is put back together at the
+  other end.
+  - `CutIntoChunks` cuts an array into chunks of at most a number of elements,
+    and marks the last one (`ChunkPart`).
+  - `Assembly` adds the chunks up again. It refuses a chunk of another array,
+    and an array that grows past the most elements that it may hold.
 - `named_figures.h`: `NamedFiguresOf`, which names the live figures of a
   heartbeat by the devices of the render node's `kReady`, for the board of
   live figures.
