@@ -16,9 +16,12 @@
 //   fails for any other cause, in any round, fails the run.
 // - Losing the own render node while it learns fails the run; a suspend or a
 //   cancel does not.
+// - An own render node with no device that has room for the frame fails the
+//   run.
 // - A round whose light samples stop coming for 15 s fails the run, though the
 //   own render node still sends heartbeats.
-// - Only a CPU run with a render node of its own is guided.
+// - A run without a render node of its own fails when a frame is guided, and
+//   renders a stage that does not turn path guiding on.
 
 #include "frame_learning.h"
 
@@ -31,10 +34,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -104,8 +109,9 @@ std::vector<LightSample> FloorSamples(float light, float height = 0.0F) {
   return samples;
 }
 
-// Makes a run on CPU devices, whose frames learn on the own render node, and
-// stop through `control`, if any.
+// Makes a run on CPU devices with a render node of its own, on which the
+// frames of a stage that turns path guiding on learn (GuidedStageOf). The run
+// stops through `control`, if any.
 scripted::Configure Learning(
     checkpoint::RunControl* UMBRA_NULLABLE control = nullptr) {
   return [control](RunRequest& request) {
@@ -192,7 +198,8 @@ class FrameLearningTest : public testing::Test {
 // the progress as a phase of sixteen passes, before the product's line.
 TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const ProgressCapture shown;
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   FakeRenderNode other(run, 1, 0, "render-02");
@@ -268,7 +275,8 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
 // guided: the field answers on the floor under the samples, and at its edge,
 // a little beyond the last sample.
 TEST_F(FrameLearningTest, TheFieldAnswersOnTheSurfacesAtTheEdgeOfItsSamples) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -298,7 +306,8 @@ TEST_F(FrameLearningTest, TheFieldAnswersOnTheSurfacesAtTheEdgeOfItsSamples) {
 // A render node that joins once the field has gone out gets it after the
 // frame's announcement.
 TEST_F(FrameLearningTest, ARenderNodeThatJoinsLaterGetsTheField) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -322,7 +331,8 @@ TEST_F(FrameLearningTest, ARenderNodeThatJoinsLaterGetsTheField) {
 // Samples that carry no light leave nothing to guide toward: after round 0,
 // every render node gets an empty field, and the frame renders unguided.
 TEST_F(FrameLearningTest, SamplesWithNoLightRenderTheFrameUnguided) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -365,7 +375,8 @@ bool IsLearningFailure(
 // Samples that carry light, but that Open PGL refuses, fail the run: only
 // samples with no light at all render the frame unguided.
 TEST_F(FrameLearningTest, ATrainingThatFailsOnSamplesWithLightFailsTheRun) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -383,7 +394,8 @@ TEST_F(FrameLearningTest, ATrainingThatFailsOnSamplesWithLightFailsTheRun) {
 // A round after the first whose training fails fails the run too: the frame
 // does not render with the field of the rounds before, nor unguided.
 TEST_F(FrameLearningTest, ALaterRoundThatFailsToTrainFailsTheRun) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -406,7 +418,8 @@ TEST_F(FrameLearningTest, ALaterRoundThatFailsToTrainFailsTheRun) {
 // the field of the rounds before goes on, and the frame renders guided.
 TEST_F(FrameLearningTest,
        ALaterRoundWithNoLightKeepsTheFieldOfTheRoundsBefore) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -439,7 +452,8 @@ TEST_F(FrameLearningTest,
 // The own render node lost while it learns fails the run, naming the frame:
 // no render node could render the frame with its field.
 TEST_F(FrameLearningTest, LosingTheOwnRenderNodeWhileItLearnsFailsTheRun) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   FakeRenderNode other(run, 1, 0, "render-02");
@@ -459,6 +473,29 @@ TEST_F(FrameLearningTest, LosingTheOwnRenderNodeWhileItLearnsFailsTheRun) {
       << figures.error().message();
 }
 
+// An own render node none of whose devices has room for the frame fails the
+// run, naming the frame and the render node: no device traces the learning
+// phase, though another render node has room to render.
+TEST_F(FrameLearningTest, AnOwnRenderNodeWithNoRoomForTheFrameFailsTheRun) {
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
+  // The own render node has one device, which sits the frame out.
+  FakeRenderNode own(run, 1, 1);
+  own.BeOwn();
+  FakeRenderNode other(run, 1, 0, "render-02");
+  ASSERT_TRUE(own.Join().has_value());
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(own.AwaitFrame(), 0U);
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kResourceExhausted);
+  EXPECT_EQ(figures.error().message(),
+            "the learning phase of frame 0 failed: no device of render node 1 "
+            "(render-01), which learns the field, has room for the frame");
+}
+
 // A round whose light samples stop coming fails the run. The own render node
 // goes on sending heartbeats, and nothing else: its device hangs, and its
 // heartbeats come from a thread of their own.
@@ -472,7 +509,8 @@ TEST_F(FrameLearningTest, LosingTheOwnRenderNodeWhileItLearnsFailsTheRun) {
 // chunk a second of the clock after the render node sent it, so the test
 // goes well past the 25 s.
 TEST_F(FrameLearningTest, ARoundWithNoLightSampleFor15SecondsFailsTheRun) {
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning());
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning());
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -503,7 +541,8 @@ TEST_F(FrameLearningTest, ARoundWithNoLightSampleFor15SecondsFailsTheRun) {
 TEST_F(FrameLearningTest, ASuspendWhileLearningIsNoFailure) {
   const ProgressCapture shown;
   checkpoint::RunControl control;
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning(&control));
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning(&control));
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -527,7 +566,8 @@ TEST_F(FrameLearningTest, ASuspendWhileLearningIsNoFailure) {
 // failure.
 TEST_F(FrameLearningTest, ACancelWhileLearningIsNoFailure) {
   checkpoint::RunControl control;
-  CoordinatorNodeRun run(2, 1, Cluster::kYes, Learning(&control));
+  CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                         Learning(&control));
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -546,11 +586,12 @@ TEST_F(FrameLearningTest, ACancelWhileLearningIsNoFailure) {
 // learning phase's small image do not count, and a run that stops at pass 2 of
 // 4 renders two passes of the image after them.
 TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
-  CoordinatorNodeRun run(4, 1, Cluster::kYes, [](RunRequest& request) {
-    request.own = OwnRenderNode::kForked;
-    request.to_pass = base::quantity::PassCount(2);
-    request.kind = contract::metric::DeviceKind::kCpu;
-  });
+  CoordinatorNodeRun run(scripted::GuidedStageOf(4), 1, Cluster::kYes,
+                         [](RunRequest& request) {
+                           request.own = OwnRenderNode::kForked;
+                           request.to_pass = base::quantity::PassCount(2);
+                           request.kind = contract::metric::DeviceKind::kCpu;
+                         });
   FakeRenderNode own(run, 1);
   own.BeOwn();
   ASSERT_TRUE(own.Join().has_value());
@@ -567,10 +608,40 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 2U);
 }
 
-// A run on CPU devices without a render node of its own announces its frames
-// unguided.
-TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
+// A run without a render node of its own, as with --devices=none,cpu or
+// --devices=none,gpu, fails when its stage turns path guiding on: no render
+// node learns the field. It fails before any render node renders, and the
+// error names the settings and the two ways out.
+TEST_F(FrameLearningTest, AGuidedRunWithNoRenderNodeOfItsOwnFails) {
+  for (const auto kind : {contract::metric::DeviceKind::kCpu,
+                          contract::metric::DeviceKind::kGpu}) {
+    CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
+                           [kind](RunRequest& request) {
+                             request.own = OwnRenderNode::kNone;
+                             request.kind = kind;
+                           });
+    const auto figures = run.Result();
+    ASSERT_FALSE(figures.has_value());
+    EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
+    const std::string_view name =
+        kind == contract::metric::DeviceKind::kCpu ? "cpu" : "gpu";
+    EXPECT_EQ(figures.error().message(),
+              std::format("/Render/final: path guiding learns on the "
+                          "coordinator node's own render node, and "
+                          "--devices=none,{} forks none: give the "
+                          "coordinator node devices, as with "
+                          "--devices=all,{}, or set umbra:pathGuiding to "
+                          "false",
+                          name, name));
+  }
+}
+
+// A run without a render node of its own renders a stage that does not turn
+// path guiding on: its frames are announced unguided, and their report says
+// that the stage did not ask for guiding.
+TEST_F(FrameLearningTest, AnUnguidedRunWithNoRenderNodeOfItsOwnRenders) {
   CoordinatorNodeRun run(2, 1, Cluster::kYes, [](RunRequest& request) {
+    request.own = OwnRenderNode::kNone;
     request.kind = contract::metric::DeviceKind::kCpu;
   });
   FakeRenderNode node(run, 1);
@@ -582,33 +653,32 @@ TEST_F(FrameLearningTest, ARunWithNoRenderNodeOfItsOwnIsUnguided) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->frames.front().guiding.outcome,
-            GuidingOutcome::kNoOwnRenderNode);
+            GuidingOutcome::kOffInScene);
 }
 
-// A frame that asks for guiding, of a run with a render node of its own,
-// learns, on CPUs or on GPUs. Each other frame says why it is unguided.
-TEST(FrameGuidingTest, ARunWithItsOwnRenderNodeIsGuidedOnEitherKind) {
-  RunRequest cpu;
-  cpu.own = OwnRenderNode::kForked;
-  RunRequest gpu = cpu;
-  gpu.kind = contract::metric::DeviceKind::kGpu;
-  RunRequest none;
-  none.own = OwnRenderNode::kNone;
-  RunRequest none_gpu = none;
-  none_gpu.kind = contract::metric::DeviceKind::kGpu;
+// A run with a render node of its own can learn any frame, on CPUs or on
+// GPUs. A run without one can render only frames that do not ask for
+// guiding: one guided frame among them fails the check.
+TEST(FrameGuidingTest, OnlyARunWithItsOwnRenderNodeLearnsAGuidedFrame) {
+  using contract::product::PathGuiding;
+  const std::array unguided = {PathGuiding::kOff, PathGuiding::kOff};
+  const std::array some = {PathGuiding::kOff, PathGuiding::kOn};
+  for (const auto kind : {contract::metric::DeviceKind::kCpu,
+                          contract::metric::DeviceKind::kGpu}) {
+    RunRequest request;
+    request.own = OwnRenderNode::kForked;
+    request.kind = kind;
+    RunRequest none = request;
+    none.own = OwnRenderNode::kNone;
 
-  EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOn),
-            GuidingOutcome::kGuided);
-  EXPECT_EQ(GuidingOf(cpu, contract::product::PathGuiding::kOff),
-            GuidingOutcome::kOffInScene);
-  EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOn),
-            GuidingOutcome::kGuided);
-  EXPECT_EQ(GuidingOf(gpu, contract::product::PathGuiding::kOff),
-            GuidingOutcome::kOffInScene);
-  EXPECT_EQ(GuidingOf(none, contract::product::PathGuiding::kOn),
-            GuidingOutcome::kNoOwnRenderNode);
-  EXPECT_EQ(GuidingOf(none_gpu, contract::product::PathGuiding::kOn),
-            GuidingOutcome::kNoOwnRenderNode);
+    EXPECT_TRUE(
+        CheckGuidedFramesLearn(request, "/Render/final", some).has_value());
+    EXPECT_TRUE(
+        CheckGuidedFramesLearn(none, "/Render/final", unguided).has_value());
+    const auto refused = CheckGuidedFramesLearn(none, "/Render/final", some);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
+  }
 }
 
 // A product with one var of `source`.
@@ -629,42 +699,12 @@ std::vector<std::vector<contract::product::RenderProduct>> FramesWith(
   return {frames, {ProductWith(source)}};
 }
 
-// A run with no render node of its own warns once that its frames render
-// unguided, whichever kind of device it renders on, and names that kind.
-TEST(FrameGuidingTest, ARunWithNoRenderNodeOfItsOwnWarnsOnEitherKind) {
-  const std::array guiding = {contract::product::PathGuiding::kOn,
-                              contract::product::PathGuiding::kOn};
-  for (const auto kind : {contract::metric::DeviceKind::kCpu,
-                          contract::metric::DeviceKind::kGpu}) {
-    const base::diagnostic::testing::LogCapture capture;
-    RunRequest none;
-    none.own = OwnRenderNode::kNone;
-    none.kind = kind;
-    WarnOfUnguidedFrames(
-        none, FramesWith(contract::product::RenderVarSource::kColor, 2),
-        guiding);
-    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
-    EXPECT_NE(capture.Text().find(kind == contract::metric::DeviceKind::kCpu
-                                      ? "--devices=none,cpu"
-                                      : "--devices=none,gpu"),
-              std::string::npos)
-        << capture.Text();
-    EXPECT_EQ(capture.Text().find("guiding var"), std::string::npos)
-        << capture.Text();
-  }
-}
-
-// A run whose frames have a guiding var, and some of which render unguided
-// because the scene turns guiding off, warns once that their guiding var is
-// black. A run with no render node of its own says it in the one warning that
-// it gives, also when some frames turn guiding off. A run whose unguided
-// frames have no guiding var, or whose frames with one are guided, does not
-// warn.
+// A run whose frames have a guiding var, and some of which render unguided,
+// warns once that their guiding var is black. A run whose unguided frames
+// have no guiding var, or whose frames with one are guided, does not warn.
 TEST(FrameGuidingTest, AGuidingVarOfAnUnguidedFrameWarnsOnce) {
   using contract::product::PathGuiding;
   using contract::product::RenderVarSource;
-  RunRequest own;
-  own.own = OwnRenderNode::kForked;
   const std::vector<std::vector<contract::product::RenderProduct>> shown = {
       {ProductWith(RenderVarSource::kGuiding)},
       {ProductWith(RenderVarSource::kColor),
@@ -676,27 +716,16 @@ TEST(FrameGuidingTest, AGuidingVarOfAnUnguidedFrameWarnsOnce) {
   const std::array all = {PathGuiding::kOn, PathGuiding::kOn, PathGuiding::kOn};
   {
     const base::diagnostic::testing::LogCapture capture;
-    WarnOfUnguidedFrames(own, shown, some);
+    WarnOfBlackGuidingVar(shown, some);
     EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
     EXPECT_NE(capture.Text().find("guiding var is black"), std::string::npos)
         << capture.Text();
   }
   {
     const base::diagnostic::testing::LogCapture capture;
-    WarnOfUnguidedFrames(own, FramesWith(RenderVarSource::kColor, 3), some);
-    WarnOfUnguidedFrames(own, shown, all);
+    WarnOfBlackGuidingVar(FramesWith(RenderVarSource::kColor, 3), some);
+    WarnOfBlackGuidingVar(shown, all);
     EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 0U);
-  }
-  RunRequest none;
-  none.own = OwnRenderNode::kNone;
-  for (const auto& guiding : {all, some}) {
-    const base::diagnostic::testing::LogCapture capture;
-    WarnOfUnguidedFrames(none, shown, guiding);
-    EXPECT_EQ(capture.CountAt(base::diagnostic::LogLevel::kWarning), 1U);
-    EXPECT_NE(capture.Text().find("--devices=none,cpu"), std::string::npos)
-        << capture.Text();
-    EXPECT_NE(capture.Text().find("guiding var is black"), std::string::npos)
-        << capture.Text();
   }
 }
 

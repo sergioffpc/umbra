@@ -226,10 +226,10 @@ constexpr std::string_view kGuided =
     R"("images":[[960,402]],)"
     R"("samples":4100000,"regions":214,"field_bytes":629145,"sent_to":3})";
 
-// The "guiding" object of a frame whose run had no render node of its own.
+// The "guiding" object of a frame whose stage does not turn path guiding on.
 constexpr std::string_view kUnguided =
     R"(,"guiding":{"guided":false,)"
-    R"("off_reason":"the coordinator node has no render node of its own",)"
+    R"("off_reason":"umbra:pathGuiding is off",)"
     R"("seconds":null,"trace_seconds":null,"train_seconds":null,)"
     R"("send_seconds":null,"render_node":null,"cameras":null,"rounds":null,)"
     R"("passes":null,"samples":null,"regions":null,"field_bytes":null,)"
@@ -262,9 +262,7 @@ TEST(StatsViewTest, AnUnguidedFrameSaysWhy) {
                               std::nullopt, MarkStyle::kNone);
   ASSERT_TRUE(text.has_value()) << text.error().message();
   EXPECT_FALSE(text->contains("learning")) << *text;
-  EXPECT_TRUE(HasLine(*text,
-                      "Guiding: off, the coordinator node has no render node "
-                      "of its own"))
+  EXPECT_TRUE(HasLine(*text, "Guiding: off, umbra:pathGuiding is off"))
       << *text;
 
   const std::string run = RunText(Frames({

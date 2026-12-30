@@ -159,7 +159,7 @@ void StopPhases(
 }  // namespace
 
 std::expected<RunFigures, Error> Run::Render() {
-  WarnOfUnguidedFrames(*request_, read_->products, read_->guiding);
+  WarnOfBlackGuidingVar(read_->products, read_->guiding);
   RunFigures figures;
   for (const contract::film::ProductFilm& product_film : product_films_) {
     figures.film_bytes.push_back(product_film.reserved_bytes());
@@ -662,8 +662,7 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
   PendingReport pending = PendingOf(frame, product_frames);
   network::protocol::FrameAnnouncement announced =
       AnnouncementOf(frame, next, product_frames);
-  const GuidingOutcome guiding =
-      GuidingOf(*request_, read_->guiding.at(frame.Position()));
+  const GuidingOutcome guiding = GuidingOf(read_->guiding.at(frame.Position()));
   announced.guiding = guiding == GuidingOutcome::kGuided
                           ? network::protocol::FrameGuiding::kGuided
                           : network::protocol::FrameGuiding::kUnguided;

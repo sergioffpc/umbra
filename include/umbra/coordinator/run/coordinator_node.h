@@ -323,7 +323,7 @@ using RenderNodeAwaited = std::function<Awaited()>;
 // that one traces the learning phase of a guided frame
 // (include/umbra/contract/pass/learning.h).
 enum class OwnRenderNode : std::uint8_t {
-  // The run has none: --devices=none,<kind>. Its frames render unguided.
+  // The run has none: --devices=none,<kind>. It fails when a frame is guided.
   kNone,
   // `umbra render` forked one.
   kForked,
@@ -449,6 +449,10 @@ struct RunRequest {
 //
 // - the error of opening the stage or reading its settings (ProductsOf,
 //   include/umbra/coordinator/run/products.h);
+// - kInvalidArgument, when a frame is guided and the run has no render node
+//   of its own to learn on (RunRequest::own). It fails before any render node
+//   renders, and the message says the two ways out: give the coordinator node
+//   devices, or turn path guiding off;
 // - kOutOfRange, when the memory of the product films cannot be had;
 // - kResourceExhausted, when no device has room for a frame;
 // - kUnavailable, when a run without a cluster has no render node left: the

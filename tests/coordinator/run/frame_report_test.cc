@@ -250,14 +250,14 @@ TEST(FrameReportTest, TheSummaryNamesTheSlowestSyncAndTheRenderNodesLost) {
 TEST(FrameReportTest, AGuidedFrameReportsItsLearningPhase) {
   FrameReport report =
       ReportOf(36, {NodeOf(1, "render-01", 2, 8, PhaseTime(2.0))});
-  report.guiding.outcome = GuidingOutcome::kNoOwnRenderNode;
+  report.guiding.outcome = GuidingOutcome::kOffInScene;
   const std::string unguided = SummaryLine(report);
   EXPECT_EQ(unguided.find("learning"), std::string::npos) << unguided;
   const auto plain = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(plain.has_value());
   EXPECT_NE(plain->find(R"("guiding":{"guided":false,)"
-                        R"("off_reason":"the coordinator node has no render )"
-                        R"(node of its own","seconds":null,)"),
+                        R"("off_reason":"umbra:pathGuiding is off",)"
+                        R"("seconds":null,)"),
             std::string::npos)
       << *plain;
 

@@ -39,8 +39,10 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include "fake_render_node.h"
 #include "in_memory_transport.h"
 #include "send_film.h"
 #include "stage_render.h"
@@ -361,14 +363,15 @@ TEST_F(CoordinatorNodeDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   EXPECT_EQ(display.shown.at(2), 7.0F);
 }
 
-// kStage at 8 × 4 pixels. The small image of the learning phase is 2 × 1
-// pixels: each of its pixels stands for 4 × 4 pixels of the image.
+// kStage at 8 × 4 pixels, with path guiding turned on. The small image of the
+// learning phase is 2 × 1 pixels: each of its pixels stands for 4 × 4 pixels
+// of the image.
 std::string WideStage() {
   std::string stage(kStage);
   const std::string_view resolution = "int2 resolution = (4, 2)";
   stage.replace(stage.find(resolution), resolution.size(),
                 "int2 resolution = (8, 4)");
-  return stage;
+  return scripted::WithPathGuiding(std::move(stage));
 }
 
 // The pixels of each product of WideStage.

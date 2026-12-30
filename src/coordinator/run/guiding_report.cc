@@ -53,9 +53,7 @@ std::string_view OffReasonOf(GuidingOutcome outcome) {
     case GuidingOutcome::kGuided:
       return {};
     case GuidingOutcome::kOffInScene:
-      return "umbra:pathGuiding is false";
-    case GuidingOutcome::kNoOwnRenderNode:
-      return "the coordinator node has no render node of its own";
+      return "umbra:pathGuiding is off";
     case GuidingOutcome::kNoLight:
       return "the learning phase found no light";
     case GuidingOutcome::kStopped:

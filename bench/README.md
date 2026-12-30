@@ -355,7 +355,8 @@ link, render on two machines with umbra itself:
 
 1. On the coordinator node, run `umbra render scene.usda --cluster=bench
    --devices=none,cpu`. Every pass is then the render node's, and every byte
-   crosses the link.
+   crosses the link. The scene must not turn path guiding on: such a run has
+   no render node of its own to learn on, and fails.
 2. On the render node, run `umbra join --cluster=bench`, on the same network.
 3. Read the `stats.<frame>.json` files in the run directory. Each render node
    has an entry under `render_nodes[]`:

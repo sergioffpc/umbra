@@ -116,8 +116,9 @@ sends back, and by the sky through the window. A bounce that picks its
 direction from the material alone rarely finds the patch or the window, so
 the room is grainy. This is the light that
 [path guiding](../apps/umbra/README.md#path-guiding) learns, and the scene
-it is measured on: add `bool umbra:pathGuiding = 0` to its render settings to
-render the room without it.
+it is measured on. Its render settings turn path guiding on, with
+`bool umbra:pathGuiding = true`: set it to `false` to render the room without
+it.
 
 ## ALab
 

@@ -17,7 +17,8 @@
 //     field: 214 regions, 616 KiB, sent to 3 render nodes in 70 ms
 //
 // An unguided frame shows one line, with the reason: "Guiding: off,
-// umbra:pathGuiding is false". A run's totals say how many frames were guided.
+// umbra:pathGuiding is off". A run's totals say how many frames were
+// guided.
 
 #pragma once
 

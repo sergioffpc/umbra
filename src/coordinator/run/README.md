@@ -88,6 +88,8 @@ They are in `src/coordinator/run/`.
     it asks the own render node for each round, trains the field on a thread
     of its own, and sends it to every render node. In a run with a display, it
     puts the small images that the own render node sends back together.
+    `CheckGuidedFramesLearn` fails a run that has a guided frame and no own
+    render node to learn on.
   - `guiding_report.h`: the summary line and the stats object of a frame's
     learning phase.
   - `frame_measures.h`: `FrameMeasures` measures how fast each render node is,

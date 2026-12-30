@@ -19,7 +19,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator::run {
 
 // Why a frame with `outcome` rendered unguided, as the stats report says it:
-// "umbra:pathGuiding is false". Empty for a guided frame.
+// "umbra:pathGuiding is off". Empty for a guided frame.
 [[nodiscard]] std::string_view OffReasonOf(GuidingOutcome outcome);
 
 // The summary's line of the learning phase `guiding`, as
