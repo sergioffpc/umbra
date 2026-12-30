@@ -61,14 +61,29 @@ namespace umbra::coordinator::run {
 // The figures that the render nodes sent, by frame and render node. A render
 // node sends those of a frame when the next frame is already in progress. So
 // the book keeps them until the report of their frame takes them.
+//
+// What a render node makes the book keep has a limit. A render node sends the
+// figures of a frame once it has rendered it, so after the run has announced
+// that frame. The book keeps the figures of the frames that the run has
+// announced, and of each of them the last that a render node sent. So, of
+// each render node, it holds at most one set of figures for each frame that
+// the run has reached, whatever frames the render node's messages name.
 class FrameBook {
  public:
-  // Keeps `figures` of render node `render_node`, under the frame they name.
-  void Keep(network::protocol::RenderNodeFigures figures,
-            base::identity::RenderNodeId render_node) {
-    const base::quantity::FrameIndex frame = figures.frame;
-    figures_.insert_or_assign({frame, render_node}, std::move(figures));
+  // Says that the run announces frame `frame`. The run announces its frames
+  // in order.
+  void Announce(base::quantity::FrameIndex frame) { announced_ = frame; }
+
+  // Whether the run has announced frame `frame`: it is the frame announced
+  // last, or one before it.
+  [[nodiscard]] bool HasAnnounced(base::quantity::FrameIndex frame) const {
+    return announced_.has_value() && frame <= *announced_;
   }
+
+  // Keeps `figures` of `member`, under the frame they name. They replace
+  // those that the book holds of that frame and render node. Figures of a
+  // frame that the run has not announced are logged and dropped.
+  void Keep(network::protocol::RenderNodeFigures figures, const Member& member);
 
   // Whether the book holds the figures of frame `frame` of render node
   // `render_node`.
@@ -92,6 +107,9 @@ class FrameBook {
   }
 
  private:
+  // The frame that the run announced last. None before the first.
+  std::optional<base::quantity::FrameIndex> announced_;
+  // The figures kept, by frame and render node.
   std::map<std::pair<base::quantity::FrameIndex, base::identity::RenderNodeId>,
            network::protocol::RenderNodeFigures>
       figures_;
@@ -312,6 +330,13 @@ class FrameRun {
   // Handles kCommitted: `member` has loaded a frame into its devices. Keeps
   // which devices had room for it, and logs it. The first commit of this frame
   // says how the cameras see it (View). Fails when the message does not decode.
+  //
+  // A render node commits a frame once. So one commit is kept of a render node
+  // for each frame: a commit of a frame that it has committed, or of a frame
+  // that the run has not announced, is logged with which of the two it is,
+  // and dropped. It changes nothing, and the render node stays in the run.
+  // What the coordinator node keeps of a render node's commits thus has a
+  // limit, the frames that the run has reached.
   [[nodiscard]] std::expected<void, Fault> Committed(
       Member& member, std::span<const std::byte> payload);
 

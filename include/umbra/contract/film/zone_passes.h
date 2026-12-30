@@ -48,6 +48,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -81,8 +82,14 @@ class ZonePasses {
 
   // Adds `passes` passes to each image tile of `zone`, splitting the zones
   // that it covers in part. An empty zone or no pass adds nothing.
+  //
+  // Add does not check that the passes of an image tile still fit their
+  // count, and a sum that does not fit wraps (see Sum, below). Its callers
+  // add zones that lie apart, or passes that a pass ledger or a film has
+  // checked, which are at most the product's samples per pixel. Passes of a
+  // message that nothing has checked add through Sum.
   void Add(product::Zone zone, base::quantity::PassCount passes);
-  // Adds the passes of every zone of `other`.
+  // Adds the passes of every zone of `other`, as Add of one zone does.
   void Add(const ZonePasses& other);
 
   // The zones and their passes, sorted by their first image tile. Each holds
@@ -131,6 +138,24 @@ struct LostPasses {
   // counted them as finished.
   base::quantity::ImageTilePassTotal finished;
 };
+
+// The passes of `one` and of `other` together, image tile by image tile, as
+// ZonePasses::Add gives them. None when the passes of an image tile are more
+// than their count holds.
+//
+// The counts of a message from the network may be any number. The count of
+// the passes of one image tile (base::quantity::PassCount) has 32 bits, and a
+// sum that needs more wraps: 4294967295 passes and 1 more make 0.
+//
+// The coordinator node asks its pass ledger whether a render node holds the
+// passes that it says it lost, together with those of its film that is
+// arriving (PassLedger::IsHolding, include/umbra/contract/pass/pass_ledger.h).
+// The true sum is more than the render node holds, and the answer is no. A
+// sum that wrapped is a few passes, and the answer is yes. So what adds the
+// counts of a message to others asks for the sum here, and refuses the message
+// that has none.
+[[nodiscard]] std::optional<ZonePasses> Sum(const ZonePasses& one,
+                                            const ZonePasses& other);
 
 // The passes of `from` less those of `removed`, image tile by image tile, and
 // none where `removed` holds more.

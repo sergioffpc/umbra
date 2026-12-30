@@ -350,8 +350,17 @@ class FakeRenderNode {
     guiding_ = announced.has_value()
                    ? announced->guiding
                    : network::protocol::FrameGuiding::kUnguided;
+    Commit(number);
+    return number;
+  }
+
+  // Says that the render node's devices have committed frame `frame`
+  // (kCommitted): each fits it, but the last ones that sit out every frame.
+  // AwaitFrame says it once for the frame that it reads. A real render node
+  // commits a frame once.
+  void Commit(std::uint32_t frame) {
     network::protocol::CommittedFrame committed{
-        .frame = base::quantity::FrameIndex(number),
+        .frame = base::quantity::FrameIndex(frame),
         .devices = {},
         .views = {},
     };
@@ -364,7 +373,6 @@ class FakeRenderNode {
       });
     }
     EXPECT_TRUE(network::protocol::Send(*control(), committed).has_value());
-    return number;
   }
 
   // Asks for passes of frame `frame`, and returns the zone that answers.

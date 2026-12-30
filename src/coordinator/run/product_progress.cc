@@ -8,11 +8,17 @@
 // a device lost, or a loss. So the sum over all of them is never computed
 // again. The coordinator node takes the count before and after the event, for
 // that render node alone, and moves the phase by the difference.
+//
+// The passes folded add with no limit of their own. They are those of films
+// that the pass ledger checked (include/umbra/contract/pass/pass_ledger.h):
+// each pass of the product folds once, so their sum is at most the product's
+// passes.
 
 #include "umbra/coordinator/run/product_progress.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
@@ -21,14 +27,29 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
+namespace {
+
+// The sum of `one` and `other`, or the most that their count holds when the
+// sum is more.
+base::quantity::ImageTilePassTotal CappedSum(
+    base::quantity::ImageTilePassTotal one,
+    base::quantity::ImageTilePassTotal other) {
+  constexpr base::quantity::ImageTilePassTotal kMost(
+      std::numeric_limits<base::quantity::ImageTilePassTotal::Rep>::max());
+  return other > kMost - one ? kMost : one + other;
+}
+
+}  // namespace
 
 template <typename Change>
 void ProductProgress::Update(base::identity::RenderNodeId render_node,
                              const Change& change) {
   Sender& sender = senders_[render_node];
-  const std::uint64_t before = WholePasses(folded_ + sender.Unsent()).Value();
+  const std::uint64_t before =
+      WholePasses(CappedSum(folded_, sender.Unsent())).Value();
   change(sender);
-  const std::uint64_t after = WholePasses(folded_ + sender.Unsent()).Value();
+  const std::uint64_t after =
+      WholePasses(CappedSum(folded_, sender.Unsent())).Value();
   if (phase_ == nullptr) {
     return;
   }
@@ -58,7 +79,9 @@ void ProductProgress::Folded(base::identity::RenderNodeId render_node,
 
 void ProductProgress::Dropped(base::identity::RenderNodeId render_node,
                               base::quantity::ImageTilePassTotal passes) {
-  Update(render_node, [passes](Sender& sender) { sender.dropped += passes; });
+  Update(render_node, [passes](Sender& sender) {
+    sender.dropped = CappedSum(sender.dropped, passes);
+  });
 }
 
 void ProductProgress::Lost(base::identity::RenderNodeId render_node) {

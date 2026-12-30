@@ -1275,7 +1275,12 @@ the denoise and write of the last. Both run beside the render:
   it leaves (`kBye`).
 - `kCommitted` says which devices fit, and the memory that each holds. It also
   gives how each product's camera sees the frame, which the files record. The
-  coordinator node has no camera.
+  coordinator node has no camera. A render node commits a frame once, and the
+  coordinator node keeps one commit of a render node for each frame. It drops
+  a commit of a frame that the render node has committed, and a commit of a
+  frame that the run has not announced. A dropped commit changes nothing, and
+  the render node stays in the run. The figures of a frame have the same
+  limit (**Figures**, below).
 
 **A frame that does not fit a device.** A device that runs out of memory at its
 commit (`kResourceExhausted`) **sits out** this frame and every later one.
@@ -1319,9 +1324,15 @@ The coordinator node holds a render node lost in five cases:
   looks at every outbox, and the outbox closes its connection when it is stuck
   (`include/umbra/network/service/outbox.h`). The heartbeats alone would not
   show that: they come from another thread than the one that should read.
-- It sends something that makes no sense: a message that does not decode, a
-  film that does not fit its product, or a pass that is not its own to send.
-  Such a message costs its sender, and not the run.
+- It sends something that makes no sense. That is a message that does not
+  decode, a film that does not fit its product, a pass that is not its own to
+  send, or a number that cannot be. Two numbers cannot be. One is the passes
+  that a render node says it lost, when they are more than their count holds
+  once added to those of its film that is arriving. The other is more light
+  samples than the passes of a learning round make. Such a message costs its
+  sender, and not the run. The own render node is the exception. While a
+  guided frame learns, its loss fails the learning phase, whatever the cause,
+  and the run fails with it ([A distributed render](#a-distributed-render)).
 - It was asked to stop, and sent no part of its films for more than 15 s
   ([ADR 0093](adr/0093-a-suspend-does-not-wait-for-a-render-node-that-hangs.md)).
   A part is the announcement of a film, its header or a chunk. A heartbeat is
@@ -1412,7 +1423,9 @@ says how many it lost in each zone (`kPassesLost`). The coordinator node takes
 the finished ones off the progress, and hands the lost passes out again once
 no render node holds earlier passes of those image tiles: the film of the
 earlier passes folds first. A render node that says it lost passes of the
-partial film that it is sending is lost. Other failures halt the
+partial film that it is sending is lost. A render node is lost too when the
+passes that it says it lost, added to those of its film, are more than their
+count holds. No render node holds as many. Other failures halt the
 render, and make the render node leave. Two examples are a GPU that runs out
 of memory as it renders, and a CPU device that fails, which is a bug of umbra.
 
@@ -1449,7 +1462,12 @@ process knows that alone. So each render node sends its raw figures of a frame
 coordinator node alone draws conclusions
 ([ADR 0023](adr/0023-phases-are-timed-and-reported.md),
 [ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). The figures of frame N
-go once N is over: when N+1 is announced, or the run ends. They hold:
+go once N is over: when N+1 is announced, or the run ends. So the coordinator
+node keeps the figures of the frames that it has announced, and those that a
+render node sends again of a frame replace the ones kept. It drops the
+figures of any other frame, and the render node stays in the run. What a
+render node makes it keep thus has a limit, whatever frames its messages
+name. The figures hold:
 
 - the sync of N, which ran while N−1 rendered, and N's commit;
 - for each device, whether N fits, its commit with the memory held by kind, and
@@ -2402,7 +2420,10 @@ display, the own render node also sends each camera's small image after each
 round, and the coordinator node shows it, enlarged, in the pixels that no
 partial film has reached yet (`src/coordinator/run/film_display.h`). It goes
 into no film. A render node that joins later gets the field after the frame's
-announcement. A failed learning
+announcement. A round's light samples have a limit, those that its passes
+make. A round traces 4 passes of each small image, with one path per pixel in
+each pass, and a path keeps at most 8 samples. A round that sends more loses
+the own render node, which fails the learning phase. A failed learning
 phase ends the run; a suspend or a cancel stops it as it stops a frame.
 `include/umbra/network/protocol/protocol.h` owns the messages. [Level 2: a
 coordinator node and its render

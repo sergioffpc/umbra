@@ -3052,5 +3052,84 @@ TEST_F(CoordinatorNodeTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
   EXPECT_EQ(stayed.figures->frame.Value(), 0U);
 }
 
+// The coordinator node keeps one commit of a render node for each frame, so
+// what it keeps does not grow with the messages that the render node sends. A
+// real render node commits a frame once, when the frame is announced to it.
+//
+// The render node here commits frame 0 as a real one does. It then commits
+// frame 0 three times more. It also commits frame 7, which a run of one frame
+// never announces. The coordinator node keeps the first commit of frame 0 and
+// drops the others. The render node stays in the run, and renders the frame.
+TEST_F(CoordinatorNodeTest, KeepsOneCommitOfEachFrameOfARenderNode) {
+  CoordinatorNodeRun run(2, 1);
+  FakeRenderNode node(run, 1, 0, "render-01");
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  for (int again = 0; again < 3; ++again) {
+    node.Commit(0);
+  }
+  node.Commit(7);
+
+  EXPECT_EQ(node.Ask(0), (scripted::Passes{0, 2}));
+  node.SendFilm(0, 0, 2);
+  EXPECT_TRUE(node.NextZone().IsEmpty());
+  EXPECT_EQ(node.Next().kind, network::transport::MessageKind::kEnd);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->render_nodes.size(), 1U);
+  const RenderNodeRun& stayed = figures->render_nodes.front();
+  EXPECT_TRUE(stayed.gone.empty()) << stayed.gone;
+  ASSERT_EQ(stayed.commits.size(), 1U);
+  EXPECT_EQ(stayed.commits.front().frame.Value(), 0U);
+  ASSERT_EQ(figures->products.size(), 1U);
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 2U);
+}
+
+// The coordinator node keeps the figures of the frames that the run has
+// announced, so what it keeps does not grow with the frames that a render
+// node names. A real render node sends its figures of a frame after it has
+// rendered the frame: when the next frame is announced, or as the run ends.
+//
+// The render node here sends figures of frame 1 while frame 0 renders, before
+// the run announces frame 1. The coordinator node drops them, and the render
+// node stays in the run. It renders frame 0, and sends its figures of frame 0
+// once frame 1 is announced, as a real one does. It renders frame 1, and
+// leaves without sending figures of it. The report of frame 0 has the render
+// node's figures. The report of frame 1 has none: the figures that came
+// before the frame was announced are not kept.
+TEST_F(CoordinatorNodeTest, KeepsTheFiguresOfTheFramesItHasAnnounced) {
+  CoordinatorNodeRun run(2, 2);
+  FakeRenderNode node(run, 1, 0, "render-01");
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  ASSERT_TRUE(node.SendFigures(1));
+  EXPECT_EQ(node.Ask(0), (scripted::Passes{0, 2}));
+  node.SendFilm(0, 0, 2);
+  EXPECT_TRUE(node.NextZone().IsEmpty());
+
+  ASSERT_EQ(node.AwaitFrame(), 1U);
+  ASSERT_TRUE(node.SendFigures(0));
+  EXPECT_EQ(node.Ask(1), (scripted::Passes{0, 2}));
+  node.SendFilm(1, 0, 2);
+  EXPECT_TRUE(node.NextZone().IsEmpty());
+  node.Leave("it has rendered the run's frames");
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->frames.size(), 2U);
+  for (const FrameReport& report : figures->frames) {
+    ASSERT_EQ(report.render_nodes.size(), 1U);
+    EXPECT_EQ(report.render_nodes.front().lost, RenderNodeFrame::Lost::kNo);
+  }
+  const RenderNodeFrame& first = figures->frames.front().render_nodes.front();
+  ASSERT_TRUE(first.figures.has_value());
+  EXPECT_EQ(first.figures->frame.Value(), 0U);
+  EXPECT_FALSE(figures->frames.back().render_nodes.front().figures.has_value());
+  ASSERT_EQ(figures->products.size(), 2U);
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 2U);
+  EXPECT_EQ(figures->products.back().passes_folded.Value(), 2U);
+}
+
 }  // namespace
 }  // namespace umbra::coordinator::run

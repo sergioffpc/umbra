@@ -135,7 +135,9 @@ class FramePasses {
   // ignored. Returns the passes of the image taken back, as ReturnHeld does.
   // Fails when the message
   // does not decode, or names a pass of the film that is arriving from
-  // `member`, which is not lost.
+  // `member`, which is not lost. It fails too when its passes, added to the
+  // film's, are more than their count holds: they are then more than `member`
+  // holds.
   [[nodiscard]] std::expected<double, Fault> ReturnLost(
       const Member& member, std::span<const std::byte> payload);
 

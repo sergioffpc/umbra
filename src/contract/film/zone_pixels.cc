@@ -32,16 +32,12 @@
 #include "umbra/contract/product/image_tiles.h"
 
 namespace umbra::contract::film {
-namespace {
 
-// The pixels of `window`, w·h; 0 when it is empty.
 base::quantity::PixelCount PixelsIn(const product::PixelWindow& window) {
   return base::quantity::PixelCount(
       static_cast<std::uint64_t>(std::max(window.width(), 0)) *
       static_cast<std::uint64_t>(std::max(window.height(), 0)));
 }
-
-}  // namespace
 
 FilmImageTiles::FilmImageTiles(const product::PixelWindow& window,
                                product::ImageTileOrder order)

@@ -43,6 +43,11 @@
 // whose first round's samples carry no light renders the frame unguided:
 // there is nothing to guide toward. A later round whose samples carry no
 // light teaches nothing, and leaves the field of the rounds before.
+//
+// The samples of a round have a limit: as many as its passes make
+// (FrameLearning::MostSamplesOfRound). A message that brings more is a fault,
+// which loses its render node. That is the own render node, so the phase
+// fails.
 
 #pragma once
 
@@ -168,7 +173,10 @@ class FrameLearning {
 
   // Takes the kSamples of `member` in `payload`. Samples of another frame,
   // round or render node are dropped. The round's last chunk starts the
-  // training. Fails when the payload does not decode.
+  // training. Fails when the payload does not decode, and when its samples,
+  // with those that the round has sent, are more than a round's passes make
+  // (MostSamplesOfRound). So the samples kept of a round have a limit,
+  // whatever the render node sends.
   [[nodiscard]] std::expected<void, Fault> Samples(
       const Member& member, std::span<const std::byte> payload);
 
@@ -248,6 +256,24 @@ class FrameLearning {
   void Release(Members& members, std::vector<std::byte> field);
   // The passes of a small image that a round traces, over every camera.
   [[nodiscard]] base::quantity::PassCount PassesOfRound() const;
+  // The most light samples that the passes of a round make, over every
+  // camera.
+  //
+  // A round traces kLearningPasses passes of each camera's small image. A
+  // pass traces one path through each pixel of the small image's data
+  // window. A path keeps one light sample of each of its first
+  // kMostSampledBounces bounces, and none of the later ones
+  // (include/umbra/contract/pass/learning.h). A device makes room for as
+  // many, and keeps no more. So a round makes at most
+  //
+  //   kLearningPasses × kMostSampledBounces × the pixels of every small image
+  //
+  // The small image has one pixel in kLearningStride of the image, across
+  // and down (contract::pass::LearningImage). With a stride of 4, an image of
+  // 1920 × 1080 pixels has a small image of 1920 / 4 = 480 by 1080 / 4 = 270
+  // pixels, which is 129600 pixels. A round of 4 passes, of paths of at most
+  // 8 samples each, makes at most 4 × 8 × 129600 = 4147200 samples.
+  [[nodiscard]] contract::pass::LightSampleCount MostSamplesOfRound() const;
   // Ends the phase now, as `outcome`.
   void End(GuidingOutcome outcome);
 

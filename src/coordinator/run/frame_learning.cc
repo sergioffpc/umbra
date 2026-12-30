@@ -40,6 +40,7 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -279,6 +280,14 @@ std::expected<void, Fault> FrameLearning::Samples(
     return {};
   }
   tracing_parts_.Restart(now_);
+  const contract::pass::LightSampleCount most = MostSamplesOfRound();
+  if (const contract::pass::LightSampleCount sent(samples_.size() +
+                                                  chunk->samples.size());
+      sent > most) {
+    return std::unexpected(Fault(std::format(
+        "{} light samples of round {}, more than the {} that its passes make",
+        sent, round_, most)));
+  }
   for (const contract::pass::LightSample& sample : chunk->samples) {
     samples_.push_back(BridgeSampleOf(sample));
   }
@@ -525,6 +534,21 @@ void FrameLearning::Release(Members& members, std::vector<std::byte> field) {
       {.value = std::uint64_t{report_.regions.Value()}, .noun = "regions"},
       {.value = report_.field_bytes, .noun = ""},
   }));
+}
+
+contract::pass::LightSampleCount FrameLearning::MostSamplesOfRound() const {
+  // The pixels of every camera's small image. They are the scene's numbers,
+  // and no message's: an image whose film the coordinator node holds has far
+  // fewer pixels than their count holds.
+  base::quantity::PixelCount pixels;
+  for (const contract::product::PixelWindow& window : windows_) {
+    pixels += contract::film::PixelsIn(window);
+  }
+  // A pass traces one path through each pixel, and a path keeps
+  // kMostSampledBounces light samples at most.
+  return contract::pass::LightSampleCount(
+      pixels.Value() * contract::pass::kLearningPasses.Value() *
+      contract::pass::kMostSampledBounces);
 }
 
 base::quantity::PassCount FrameLearning::PassesOfRound() const {

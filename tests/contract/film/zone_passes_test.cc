@@ -13,6 +13,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
+#include <optional>
 
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -156,6 +158,41 @@ TEST(ZonePassesTest, CountsThePassesOfEachImageTile) {
   EXPECT_EQ(ImageTilePasses(set), base::quantity::ImageTilePassTotal(72));
   EXPECT_EQ(ImageTilePasses(ZonePasses()),
             base::quantity::ImageTilePassTotal(0));
+}
+
+// The sum of two sets holds the passes of both in each image tile, as Add
+// gives them, whatever zones the two cut.
+TEST(ZonePassesTest, SumsThePassesOfTwoSets) {
+  const ZonePasses one(ZoneOf(0, 8), PassCount(8));
+  const ZonePasses other(ZoneOf(4, 12), PassCount(2));
+  ZonePasses expected(ZoneOf(0, 4), PassCount(8));
+  expected.Add(ZoneOf(4, 8), PassCount(10));
+  expected.Add(ZoneOf(8, 12), PassCount(2));
+  EXPECT_EQ(Sum(one, other), expected);
+  EXPECT_EQ(Sum(one, ZonePasses()), one);
+  EXPECT_EQ(Sum(ZonePasses(), ZonePasses()), ZonePasses());
+}
+
+// The count of the passes of one image tile (base::quantity::PassCount) has
+// 32 bits, and holds at most 4294967295. Two sets whose
+// passes of an image tile are more than that have no sum: 4294967295 and 1
+// make 4294967296, which a count that wraps would hold as 0. Two sets whose
+// largest counts lie in different image tiles add, since no image tile holds
+// both.
+TEST(ZonePassesTest, GivesNoSumThatACountDoesNotHold) {
+  const PassCount most(std::numeric_limits<std::uint32_t>::max());
+  const ZonePasses large(ZoneOf(0, 8), most);
+  EXPECT_EQ(Sum(large, ZonePasses(ZoneOf(4, 12), PassCount(1))), std::nullopt);
+  EXPECT_EQ(Sum(ZonePasses(ZoneOf(7, 8), PassCount(2)), large), std::nullopt);
+  EXPECT_EQ(Sum(large, large), std::nullopt);
+
+  ZonePasses apart(ZoneOf(0, 8), most);
+  apart.Add(ZoneOf(8, 16), most);
+  EXPECT_EQ(Sum(large, ZonePasses(ZoneOf(8, 16), most)), apart);
+  // The most that a count holds is a sum like any other.
+  EXPECT_EQ(Sum(ZonePasses(ZoneOf(0, 8), PassCount(most.Value() - 1)),
+                ZonePasses(ZoneOf(0, 8), PassCount(1))),
+            large);
 }
 
 }  // namespace

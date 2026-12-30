@@ -39,11 +39,14 @@ concepts in full:
   `include/umbra/render/backend/pixel/accumulation.h`.
 - `zone_passes.h`: `ZonePasses`, how many passes a film holds in each zone of
   its image. Passes of a part of a zone split it. `In` gives the fewest passes
-  that an image tile of a zone holds, `Without` and `OutsideOf` take passes or
-  zones out, and `ImageTilePasses` adds up the passes of every image tile. A
+  that an image tile of a zone holds, `Sum` adds two sets and gives none when
+  an image tile's passes are more than their count holds, `Without` and
+  `OutsideOf` take passes or zones out, and `ImageTilePasses` adds up the
+  passes of every image tile. A
   partial film, a loss, the product film and a checkpoint carry them.
 - `zone_pixels.h`: the film of zones, which holds the pixels of the image
   tiles of its zones and no other. A partial film crosses the network as one.
+  - `PixelsIn` counts the pixels of a window.
   - `FilmImageTiles` holds the image tiles of a product's data window. It counts
     the pixels of a film of zones (`PixelsOf`), and gives them run by run, in
     the film's order (`Take`). A run is a row of an image tile. A `ZoneWalk`

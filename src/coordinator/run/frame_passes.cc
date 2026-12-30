@@ -122,19 +122,25 @@ std::chrono::nanoseconds ZoneIntervalOf(const FilmInterval& interval) {
 // would hand out passes twice. Without a film arriving, lost passes beyond
 // those the render node holds are folded already, and the ledger returns none
 // of them.
+//
+// The lost passes are a message's, so they may be any number. Added to the
+// film's, those of an image tile may be more than their count holds, and
+// contract::film::Sum then gives no sum. They are then more than any render
+// node holds, so they contradict the film too.
 bool IsLosingItsArrivingFilm(const ProductFrameState& product_frame,
                              base::identity::RenderNodeId sender,
                              const contract::film::ZonePasses& lost) {
   if (product_frame.product_film == nullptr) {
     return false;
   }
-  contract::film::ZonePasses both =
+  const contract::film::ZonePasses arriving =
       product_frame.product_film->ArrivingFrom(sender);
-  if (both.IsEmpty()) {
+  if (arriving.IsEmpty()) {
     return false;
   }
-  both.Add(lost);
-  return !product_frame.ledger->IsHolding(sender, both);
+  const std::optional<contract::film::ZonePasses> both =
+      contract::film::Sum(arriving, lost);
+  return !both.has_value() || !product_frame.ledger->IsHolding(sender, *both);
 }
 
 // The rate, in passes of image tiles per second, of a render node that renders
