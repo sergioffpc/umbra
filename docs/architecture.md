@@ -439,7 +439,7 @@ the USD stage, through Hydra                 the stage's render settings
 └──────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ contract  what umbra's parts agree on                                │
-│    product  film  pass  metric  provenance  stage_digest  prim       │
+│    product  film  pass  metric  stage_identity  stage_digest  prim   │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ base  under every module                                             │
@@ -471,8 +471,8 @@ coordinator node of its run, and `umbra join` is a render node.
 by the same data. `contract` holds two kinds of agreement:
 
 - the two processes agree on `product`, `film`, `pass`, `metric` and
-  `provenance`. `stage_digest` computes the identity that `provenance`
-  holds;
+  `stage_identity`. `stage_digest` computes the identity that
+  `stage_identity` holds;
 - inside a render node, the render frontend, the render backend and the devices
   agree on `prim`: the render data and the change sets.
 
@@ -545,8 +545,8 @@ the graph against these rules, and the includes of the modules and of
   `metric` is the exception. It reaches `bridge::json`, which writes the
   report's figures. So `pipeline`, `cpu` and `gpu`, which return a commit's
   figures, reach that bridge through `metric`.
-- `provenance`, the stage identity's values, reaches no bridge, so `protocol`
-  and `service`, which carry an identity, reach none through it.
+- `stage_identity`, the stage identity's values, reaches no bridge, so
+  `protocol` and `service`, which carry an identity, reach none through it.
   `stage_digest` computes an identity, and reaches `bridge::oiio` and
   `bridge::ocio`. `run` and `apps/umbra` depend on it.
 - No bridge reaches Hydra.
@@ -679,7 +679,7 @@ its headers. In the order of the drawing:
 | `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
 | `contract/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, and the feed of the zones that a render node is handed. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
 | `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
-| `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
+| `contract/stage_identity` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/stage_identity/README.md](../src/contract/stage_identity/README.md) |
 | `contract/stage_digest` | How a process computes its stage identity: the SHA-1 of each layer, through `bridge::oiio`, and of the OpenColorIO config's text, through `bridge::ocio`. | [src/contract/stage_digest/README.md](../src/contract/stage_digest/README.md) |
 | `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
 | `base/core` | What every file is written with: errors, the safety macros, the marks of single-source code, the owner of a library's handle, and the build. | [src/base/core/README.md](../src/base/core/README.md) |
@@ -1066,7 +1066,7 @@ any time:
 **The identity check.** Two machines may find different files at the same path.
 The mean of two scenes is an image of neither, and no step would fail. So each
 process describes the scene that it read in a **stage identity**
-(`include/umbra/contract/provenance/stage_identity.h`):
+(`include/umbra/contract/stage_identity/stage_identity.h`):
 
 - the SHA-1 of each layer that the stage uses, by the layer's identifier. The
   layers and manifests that its value clips name count too, opened or not;
@@ -1669,8 +1669,8 @@ other. A word in brackets is a phase, a step that umbra times:
 
 The stage identity holds the digests of the stage's files. It tells whether
 two processes opened the same scene
-(`include/umbra/contract/provenance/stage_identity.h`). T is the film interval,
-which the coordinator node chooses for each render node
+(`include/umbra/contract/stage_identity/stage_identity.h`). T is the film
+interval, which the coordinator node chooses for each render node
 (`include/umbra/coordinator/run/film_interval.h`).
 
 **Why the fork comes first.** A fork copies the process, but only the thread

@@ -34,9 +34,9 @@
 //    scene, which is one or more files. An open scene is a stage. From the
 //    stage, it reads the render settings of every frame, and computes the stage
 //    identity, which tells whether two processes opened the same scene
-//    (include/umbra/contract/provenance/stage_identity.h). Then it closes the
-//    stage. So its memory never holds a stage beside that of a render node on
-//    the same machine.
+//    (include/umbra/contract/stage_identity/stage_identity.h). Then it closes
+//    the stage. So its memory never holds a stage beside that of a render node
+//    on the same machine.
 // 2. It reserves the memory of the product films, for the largest frame of each
 //    product.
 // 3. It announces a frame (kFrame), hands out the passes, and folds the partial
@@ -282,7 +282,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/product/crop.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/coordinator/run/frame_report.h"

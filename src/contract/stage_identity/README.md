@@ -1,6 +1,6 @@
-# provenance
+# stage_identity
 
-The `provenance` module tells whether two processes of umbra opened the same
+The `stage_identity` module tells whether two processes of umbra opened the same
 scene. The coordinator node and each render node read the scene from the files
 of their own machine, and those files may differ. If they did, the image would
 mix two scenes. So each process computes a stage identity. It holds a digest,
@@ -21,7 +21,7 @@ These modules use the identity:
 - `checkpoint` records the digests of the layers and of the color
   configuration. A stopped render goes on only when they are the same.
 
-Public headers (`include/umbra/contract/provenance/`):
+Public headers (`include/umbra/contract/stage_identity/`):
 
 - `stage_identity.h` owns what a stage identity is, what it covers and what it
   does not.
@@ -29,4 +29,4 @@ Public headers (`include/umbra/contract/provenance/`):
     values.
   - `IdentityDifference` says what differs between two identities.
 
-The tests are in `tests/contract/provenance/`.
+The tests are in `tests/contract/stage_identity/`.

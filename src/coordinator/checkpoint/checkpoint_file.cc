@@ -43,7 +43,7 @@
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 
 namespace umbra::coordinator::checkpoint {
@@ -105,7 +105,7 @@ std::string MatrixText(const std::array<double, 16>& rows) {
 // and its identifier.
 std::string LayersText(const CheckpointIdentity& identity) {
   std::string text;
-  for (const contract::provenance::LayerDigest& layer : identity.layers) {
+  for (const contract::stage_identity::LayerDigest& layer : identity.layers) {
     text += std::format("{}  {}\n", layer.sha1, layer.identifier);
   }
   return text;

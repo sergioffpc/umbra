@@ -37,7 +37,7 @@ all machines of a cluster run one build of umbra
 The module depends on these modules:
 
 - `transport`, of `network`;
-- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
+- `film`, `pass`, `product`, `metric` and `stage_identity`, of `contract`;
 - `core`, `quantity`, `identity`, `machine` and `math`, of `base`.
 
 It holds no Hydra, and includes nothing of `render` or `device`.

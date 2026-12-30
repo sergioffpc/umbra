@@ -3,10 +3,10 @@
 //
 // Tests of the value-clip layers that a stage names (UsedLayersOf,
 // include/umbra/base/bridge/usd/stage.h). They also test the stage identity
-// built on those layers (include/umbra/contract/provenance/stage_identity.h).
-// Each test writes its files to a directory of its own. scene.usda holds the
-// prim /World/D, which takes its size from value clips. The clip files lie
-// beside it.
+// built on those layers
+// (include/umbra/contract/stage_identity/stage_identity.h). Each test writes
+// its files to a directory of its own. scene.usda holds the prim /World/D,
+// which takes its size from value clips. The clip files lie beside it.
 //
 // OpenUSD opens a clip's layer only when it first resolves a clipped value.
 // Before that, the stage's used layers hold no clip. The tests read the
@@ -33,8 +33,8 @@
 
 #include "umbra/base/bridge/usd/scene.h"
 #include "umbra/base/bridge/usd/stage.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/contract/stage_digest/stage_digest.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD's work then
 // runs on one thread, as tests/base/bridge/usd/stage_test.cc explains.
@@ -171,9 +171,9 @@ std::vector<std::string> SortedIdentifiersOf(
 
 // The stage identity of `layers` in this process. Fails the test when the
 // identity cannot be built.
-contract::provenance::StageIdentity IdentityOf(
+contract::stage_identity::StageIdentity IdentityOf(
     const std::vector<UsedLayer>& layers) {
-  std::vector<contract::provenance::LayerSource> sources;
+  std::vector<contract::stage_identity::LayerSource> sources;
   for (const UsedLayer& layer : layers) {
     sources.push_back({.identifier = layer.identifier,
                        .file = layer.file,
@@ -182,7 +182,7 @@ contract::provenance::StageIdentity IdentityOf(
   auto identity = contract::stage_digest::IdentityOf(sources);
   EXPECT_TRUE(identity.has_value())
       << (identity ? "" : identity.error().message());
-  return identity.value_or(contract::provenance::StageIdentity{});
+  return identity.value_or(contract::stage_identity::StageIdentity{});
 }
 
 // Reads /World/D.size at time codes 1 and 2, which opens the clips. Checks
@@ -268,16 +268,17 @@ TEST_F(ClipLayersTest, AChangedClipFileGivesAnotherIdentityNamingIt) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
   ASSERT_TRUE(stage);
-  const contract::provenance::StageIdentity coordinator_node =
+  const contract::stage_identity::StageIdentity coordinator_node =
       IdentityOf(UsedLayersOf(*stage));
 
   // The render node's copy of the second clip holds another value.
   Write("clip_2.usda", ClipText(2, 21));
-  const contract::provenance::StageIdentity render_node =
+  const contract::stage_identity::StageIdentity render_node =
       IdentityOf(UsedLayersOf(*stage));
 
   const std::optional<std::string> difference =
-      contract::provenance::IdentityDifference(coordinator_node, render_node);
+      contract::stage_identity::IdentityDifference(coordinator_node,
+                                                   render_node);
   ASSERT_TRUE(difference.has_value());
   EXPECT_NE(difference->find(PathOf("clip_2.usda")), std::string::npos)
       << *difference;
@@ -289,16 +290,17 @@ TEST_F(ClipLayersTest, AMissingClipFileGivesAnotherIdentityNamingIt) {
   WriteExplicitClips();
   const pxr::UsdStageRefPtr stage = OpenScene(kExplicitClips);
   ASSERT_TRUE(stage);
-  const contract::provenance::StageIdentity coordinator_node =
+  const contract::stage_identity::StageIdentity coordinator_node =
       IdentityOf(UsedLayersOf(*stage));
 
   // The render node has no copy of the second clip.
   std::filesystem::remove(directory_ / "clip_2.usda");
-  const contract::provenance::StageIdentity render_node =
+  const contract::stage_identity::StageIdentity render_node =
       IdentityOf(UsedLayersOf(*stage));
 
   const std::optional<std::string> difference =
-      contract::provenance::IdentityDifference(coordinator_node, render_node);
+      contract::stage_identity::IdentityDifference(coordinator_node,
+                                                   render_node);
   ASSERT_TRUE(difference.has_value());
   EXPECT_NE(difference->find("clip_2.usda"), std::string::npos) << *difference;
 }

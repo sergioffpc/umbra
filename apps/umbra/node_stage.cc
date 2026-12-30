@@ -51,8 +51,8 @@
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/render_product.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/contract/stage_digest/stage_digest.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/protocol.h"
@@ -71,11 +71,11 @@ class SessionStage final : public network::service::NodeStage {
                std::span<device::pipeline::Device* const> devices)
       : session_(std::move(session)), devices_(devices) {}
 
-  [[nodiscard]] std::expected<contract::provenance::StageIdentity,
+  [[nodiscard]] std::expected<contract::stage_identity::StageIdentity,
                               base::core::Error>
   Identity() const override {
     return session_->Layers().and_then(
-        [](const std::vector<contract::provenance::LayerSource>& layers) {
+        [](const std::vector<contract::stage_identity::LayerSource>& layers) {
           return contract::stage_digest::IdentityOf(layers);
         });
   }

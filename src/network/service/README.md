@@ -53,7 +53,7 @@ The module runs over a render node's one connection of `transport`, and speaks
 the messages of `protocol`. It depends on these modules:
 
 - `transport` and `protocol`, of `network`;
-- `film`, `pass`, `product`, `metric` and `provenance`, of `contract`;
+- `film`, `pass`, `product`, `metric` and `stage_identity`, of `contract`;
 - `core`, `quantity`, `identity`, `diagnostic`, `machine` and `thread`, of
   `base`.
 

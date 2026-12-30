@@ -45,7 +45,7 @@
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
@@ -104,9 +104,9 @@ class TakingStage final : public NodeStage {
   explicit TakingStage(contract::pass::ProductPasses& passes)
       : passes_(&passes) {}
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::provenance::StageIdentity{};
+    return contract::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -161,7 +161,7 @@ class CompilingStage final : public NodeStage {
                  std::shared_future<void> compiled)
       : taking_(passes), compiled_(std::move(compiled)) {}
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
     return taking_.Identity();
   }

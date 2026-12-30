@@ -100,8 +100,8 @@
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/contract/stage_digest/stage_digest.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/image/channels.h"
@@ -307,10 +307,10 @@ class SessionStage final : public network::service::NodeStage {
     session_.reset();
   }
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
     return session_->Layers().and_then(
-        [](const std::vector<contract::provenance::LayerSource>& layers) {
+        [](const std::vector<contract::stage_identity::LayerSource>& layers) {
           return contract::stage_digest::IdentityOf(layers);
         });
   }
@@ -2560,9 +2560,9 @@ class CoordinatorNodeThread {
 // then goes on with a render node of the same stage, and its figures keep the
 // refusal.
 void ExpectRefused(
-    const std::function<void(contract::provenance::StageIdentity&)>& change,
+    const std::function<void(contract::stage_identity::StageIdentity&)>& change,
     const std::function<
-        std::string(const contract::provenance::StageIdentity&)>& reason) {
+        std::string(const contract::stage_identity::StageIdentity&)>& reason) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -2902,11 +2902,11 @@ TEST_F(CoordinatorNodeTest, TurnsAwayARenderNodeThatCommitsBeforeItIsReady) {
 // the scene's files, and names the file. The digest of the first layer differs.
 TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherLayersDigest) {
   ExpectRefused(
-      [](contract::provenance::StageIdentity& identity) {
+      [](contract::stage_identity::StageIdentity& identity) {
         ASSERT_FALSE(identity.layers.empty());
         identity.layers.front().sha1 = std::string(40, '0');
       },
-      [](const contract::provenance::StageIdentity& coordinator_node) {
+      [](const contract::stage_identity::StageIdentity& coordinator_node) {
         return "another layers' digest: " +
                coordinator_node.layers.front().identifier + " differs";
       });
@@ -2919,12 +2919,12 @@ TEST_F(CoordinatorNodeTest, RefusesARenderNodeOfAnotherColorConfiguration) {
   const auto config = contract::stage_digest::ThisColorConfig();
   ASSERT_TRUE(config.has_value()) << config.error().message();
   ExpectRefused(
-      [](contract::provenance::StageIdentity& identity) {
+      [](contract::stage_identity::StageIdentity& identity) {
         identity.color_config = {.source = "/studio/config.ocio",
                                  .sha1 = std::string(40, '0')};
       },
       [&config](
-          const contract::provenance::StageIdentity& /*coordinator_node*/) {
+          const contract::stage_identity::StageIdentity& /*coordinator_node*/) {
         return "another $OCIO: the coordinator node's is " + config->source +
                ", the render node's /studio/config.ocio";
       });

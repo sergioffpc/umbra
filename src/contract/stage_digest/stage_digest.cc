@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a stage identity is computed. What it is, and why, is in
-// include/umbra/contract/provenance/stage_identity.h.
+// include/umbra/contract/stage_identity/stage_identity.h.
 //
 // IdentityOf computes an identity:
 //
@@ -22,16 +22,16 @@
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 
 namespace umbra::contract::stage_digest {
 namespace {
 
 using ::umbra::base::core::Error;
-using ::umbra::contract::provenance::ColorConfig;
-using ::umbra::contract::provenance::LayerDigest;
-using ::umbra::contract::provenance::LayerSource;
-using ::umbra::contract::provenance::StageIdentity;
+using ::umbra::contract::stage_identity::ColorConfig;
+using ::umbra::contract::stage_identity::LayerDigest;
+using ::umbra::contract::stage_identity::LayerSource;
+using ::umbra::contract::stage_identity::StageIdentity;
 
 // The SHA-1 of `layer`'s content: of its file, or of its text when it has no
 // file. Fails when the file cannot be read.

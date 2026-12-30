@@ -9,4 +9,4 @@ umbra_add_module(
   base::bridge::ocio
   base::bridge::oiio
   base::core
-  contract::provenance)
+  contract::stage_identity)

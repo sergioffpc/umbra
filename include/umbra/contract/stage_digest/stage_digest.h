@@ -3,7 +3,7 @@
 //
 // How a process computes the stage identity of the scene it opened. What a
 // stage identity is, what it covers, and how two of them are compared is in
-// include/umbra/contract/provenance/stage_identity.h.
+// include/umbra/contract/stage_identity/stage_identity.h.
 //
 // The identity holds two kinds of digest, and each comes from a bridge:
 //
@@ -26,7 +26,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -34,20 +34,20 @@ namespace umbra::contract::stage_digest {
 
 // Returns the digest of each of `layers`, in their order. It reads every file
 // whole. Fails with kUnavailable when a file cannot be read.
-[[nodiscard]] std::expected<std::vector<provenance::LayerDigest>,
+[[nodiscard]] std::expected<std::vector<stage_identity::LayerDigest>,
                             base::core::Error>
-DigestLayers(std::span<const provenance::LayerSource> layers);
+DigestLayers(std::span<const stage_identity::LayerSource> layers);
 
 // Returns the color configuration of this process. Fails with kUnavailable when
 // OpenColorIO cannot load or write it.
-[[nodiscard]] std::expected<provenance::ColorConfig, base::core::Error>
+[[nodiscard]] std::expected<stage_identity::ColorConfig, base::core::Error>
 ThisColorConfig();
 
 // Returns the identity of the stage made of `layers`, in this process: the
 // digests of the layers, and this process's color configuration. Fails as
 // DigestLayers and ThisColorConfig do.
-[[nodiscard]] std::expected<provenance::StageIdentity, base::core::Error>
-IdentityOf(std::span<const provenance::LayerSource> layers);
+[[nodiscard]] std::expected<stage_identity::StageIdentity, base::core::Error>
+IdentityOf(std::span<const stage_identity::LayerSource> layers);
 
 }  // namespace umbra::contract::stage_digest
 

@@ -7,5 +7,5 @@ umbra_add_test(
   stage_digest_test.cc
   DEPENDS
   base::core
-  contract::provenance
-  contract::stage_digest)
+  contract::stage_digest
+  contract::stage_identity)

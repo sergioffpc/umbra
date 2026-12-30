@@ -14,4 +14,4 @@ umbra_add_module(
   contract::film
   contract::metric
   contract::product
-  contract::provenance)
+  contract::stage_identity)

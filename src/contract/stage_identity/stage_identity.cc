@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How two stage identities are compared. What an identity is, and why, is in
-// include/umbra/contract/provenance/stage_identity.h.
+// include/umbra/contract/stage_identity/stage_identity.h.
 //
 // IdentityDifference compares the coordinator node's identity with a render
 // node's. It first puts the layers of each into a map, from identifier to
@@ -17,7 +17,7 @@
 //    that both have, so this step looks only at the identifiers.
 // 3. It compares the digests of the two color configurations.
 
-#include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/contract/stage_identity/stage_identity.h"
 
 #include <format>
 #include <map>
@@ -25,7 +25,7 @@
 #include <span>
 #include <string>
 
-namespace umbra::contract::provenance {
+namespace umbra::contract::stage_identity {
 namespace {
 
 // The digests of `layers`, keyed and sorted by identifier.
@@ -68,4 +68,4 @@ std::optional<std::string> IdentityDifference(const StageIdentity& expected,
   return std::nullopt;
 }
 
-}  // namespace umbra::contract::provenance
+}  // namespace umbra::contract::stage_identity

@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 
 umbra_add_module(
-  contract/provenance
+  contract/stage_identity
   SOURCES
   stage_identity.cc
   DEPENDS

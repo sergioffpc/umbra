@@ -614,7 +614,7 @@ render node's stage has the coordinator node's own identity. A checkpoint
 records it too, and a run resumes only under the same one
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
-_Owner:_ `include/umbra/contract/provenance/stage_identity.h`
+_Owner:_ `include/umbra/contract/stage_identity/stage_identity.h`
 
 **Film interval**:
 The film interval, T, is how often a render node sends a partial film of each
@@ -2566,7 +2566,7 @@ luminance, up to a paper white of about 100 cd/m².
 
 **SHA-1**:
 Secure Hash Algorithm 1, with a 160-bit digest: the hash of each layer in a
-stage identity (include/umbra/contract/provenance/stage_identity.h).
+stage identity (include/umbra/contract/stage_identity/stage_identity.h).
 
 **SHA-256**:
 Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a download.
