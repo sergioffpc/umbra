@@ -45,24 +45,49 @@ the same pixels at the same passes, up to rounding:
   the next passes of the same step.
 - **A zone whose pixels hold passes already comes with their estimates**, as
   after a resume or the loss of a render node. The estimates are the numbers
-  that the criterion reads. The device keeps them apart from its film, which
-  starts again from zero after each hand-over.
+  that the criterion reads: the count of samples of each pixel, and the mean and
+  the mean of squares of each var that the criterion measures. The coordinator
+  node sends them as a film of zones, in the layout of a partial film
+  (include/umbra/contract/film/zone_pixels.h), with those planes alone. The
+  blocks that stopped show in the counts: their pixels hold fewer samples than
+  the passes of their image tile. A zone that holds no pass carries nothing. The
+  device keeps the estimates apart from its film, which starts again from zero
+  after each hand-over.
 - **Convergence is measured by the variance that the film holds**, as under ADR
   0044 (docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md).
 - **A GPU decides where blocks stop after each step**, as a CPU thread does.
 - **A resumed run decides again** whether a block has converged, from the same
   estimates. A checkpoint holds the counts of samples per pixel
-  (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+  (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md), and nothing
+  more for adaptive sampling. The passes that it holds of an image tile are
+  always a multiple of 16, a decision point, so the resumed run decides at the
+  pass where the run before it would have decided.
+
+The ledger still counts passes per image tile, of 16 × 16 pixels, which holds
+four blocks
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md):
+
+- **An image tile leaves the ledger at the pass where its last block stops.**
+  The ledger drops the passes that it has left.
+- **A block that stops before the others of its image tile takes the later
+  passes with no samples.** The pass count of the image tile then says how far
+  it has gone, and the count plane how many samples each pixel holds.
+- **A zone is reported in runs of image tiles.** Each run is a `ZoneCount`: the
+  consecutive image tiles of the zone that hold the same count of passes. A
+  `ZoneCount` also says whether its run has finished, by an `enum class`. Take a
+  zone of the image tiles 0 to 3, where the image tile 2 finished at pass 32 and
+  the others go on to 64. The zone is reported as three runs:
+
+  ```
+  image tiles [0, 2)   64 passes   going on
+  image tiles [2, 3)   32 passes   finished
+  image tiles [3, 4)   64 passes   going on
+  ```
 
 Nothing waits for the whole image, and no decision point is a barrier.
 
-Two things are open:
-
-- Issue #233 settles the criterion, its threshold and its minimum of passes.
-- Issue #1505 settles what the ledger counts once blocks stop. A zone's passes
-  are counted per image tile, of 16 × 16 pixels, and the blocks of one image
-  tile may stop at different passes. It also settles how the estimates of a zone
-  travel from the coordinator node to its new holder.
+One thing is open: issue #233 settles the criterion, its threshold and its
+minimum of passes.
 
 ## Considered options
 
@@ -79,6 +104,21 @@ Two things are open:
   whose few samples all missed the light.
 - **Several devices for each image tile.** Every decision to stop would wait for
   all of them.
+- **The block as the ledger's unit.** The ledger, the zones and their messages
+  would count four times as many entries, and the image tile order, the feed and
+  the checkpoint, which all count image tiles, would change with them.
+- **An image tile that never leaves before its last pass.** Its stopped blocks
+  would take empty passes up to `samplesPerPixel`, and the ledger would hand it
+  out to the end. A product could not end early.
+- **A count of passes for each image tile in `ZoneCount`.** It changes the type
+  and the wire, and nearly always repeats one number.
+- **The coordinator node infers that a run has finished**, from a count lower
+  than its neighbors'. It cannot tell when every image tile of a zone has
+  finished, each at another pass.
+- **The whole film of a zone sent to its new holder**, every var. A product of 20
+  vars sends 20 times the bytes that the criterion reads.
+- **The state of each block in the checkpoint.** The counts already say it, and
+  a second record could contradict them.
 
 ## Consequences
 
@@ -86,7 +126,11 @@ Two things are open:
 - Progress and the display report a partly converged image by passes, and also
   by the share of pixels still active, as under ADR 0044.
 - A product ends early once every block of it has converged.
-- A zone that changes holder carries the estimates of its pixels, which no
-  message carries today.
+- A zone that changes holder carries the estimates of its pixels. A message
+  from the coordinator node to a render node carries a film of zones, which no
+  message does today.
+- `ZoneCount` gains the field that says whether its run has finished, and a
+  zone may be reported as several runs. The partial film, the ledger and a lost
+  zone read the runs.
 - The image is the same up to rounding from run to run on one kind of device,
   with adaptive sampling as without.
