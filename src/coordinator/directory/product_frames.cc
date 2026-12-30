@@ -438,11 +438,12 @@ std::expected<void, Error> CheckEveryFrame(const FramedProduct& product,
     const std::string name = FrameFileName(product, files.pattern, time_code);
     const auto found =
         gathered.frames.find(KeyOf(product, name, files.directory));
-    if (found != gathered.frames.end() &&
-        found->second.directory == files.directory) {
-      if (HasCheckpoint(run, time_code)) {
-        gathered.unfinished += base::quantity::FrameCount(1);
-      }
+    const bool is_gathered = found != gathered.frames.end() &&
+                             found->second.directory == files.directory;
+    if (is_gathered && HasCheckpoint(run, time_code)) {
+      gathered.unfinished += base::quantity::FrameCount(1);
+    }
+    if (is_gathered) {
       continue;
     }
     if (search == Search::kDenoise) {
