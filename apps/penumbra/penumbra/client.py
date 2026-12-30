@@ -97,6 +97,10 @@ class Client:
         """Returns the farm's version, current image and mounts."""
         return models.Farm.model_validate(self._call("GET", "/farm"))
 
+    def host_needs(self) -> models.HostNeeds:
+        """Returns what a host needs to join the farm."""
+        return models.HostNeeds.model_validate(self._call("GET", "/farm/host"))
+
     def submit(self, job: models.JobSubmission) -> models.JobView:
         """Queues a resolved job."""
         return models.JobView.model_validate(

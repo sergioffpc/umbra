@@ -663,6 +663,45 @@ class ImagesTest(PodmanTestCase):
         )
 
 
+class TagTest(PodmanTestCase):
+    """Moving a name to an image."""
+
+    def test_a_tag_names_the_repository_and_the_tag(self):
+        """A tag sends the image in the path, and the name split in two.
+
+        The ``:`` of a registry's port stays in the repository.
+        """
+        image = "ghcr.io/sergioffpc/penumbra:9.9.9"
+        self.libpod.answer(
+            "POST", f"/images/{image}/tag", Answer(201, b"", "text/plain")
+        )
+        self.podman.tag(image, "localhost:5000/penumbra-agent:current")
+        request = self.libpod.requests[0]
+        self.assertEqual(request.path, f"{PREFIX}/images/{image}/tag")
+        self.assertEqual(
+            request.query,
+            {"repo": ["localhost:5000/penumbra-agent"], "tag": ["current"]},
+        )
+
+    def test_a_name_without_a_tag_is_latest(self):
+        """A name without a tag gets ``latest``, as podman gives it."""
+        self.assertEqual(
+            podman_module.split_tag("localhost:5000/penumbra-agent"),
+            ("localhost:5000/penumbra-agent", "latest"),
+        )
+
+    def test_a_tag_that_fails_gives_podmans_error(self):
+        """A tag of an image that the host lacks fails with podman's message."""
+        self.libpod.answer(
+            "POST",
+            "/images/penumbra/tag",
+            podman_error(404, "penumbra: image not known"),
+        )
+        with self.assertRaises(podman_module.PodmanError) as failed:
+            self.podman.tag("penumbra", "localhost/penumbra-agent:current")
+        self.assertIn("image not known", str(failed.exception))
+
+
 class ErrorTest(PodmanTestCase):
     """The calls that fail."""
 

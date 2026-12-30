@@ -9,9 +9,11 @@ HTTP. They act as the users and as the hosts.
 
 import unittest
 
+import penumbra
 from penumbra import exit_status
 from penumbra import models
 from penumbra.engine import farm as farm_module
+from penumbra.engine import schema
 from tests.engine import fixtures
 
 TaskState = models.TaskState
@@ -491,6 +493,49 @@ class VersionTest(fixtures.FarmTestCase):
             )
         self.assertIn("0.0.1", refused.exception.message)
         self.assertIn(self.farm.farm().version, refused.exception.message)
+
+    def test_a_host_of_an_engine_before_an_upgrade_is_refused(self):
+        """A host that introduced itself to an engine of another version is
+        refused until it introduces itself again.
+
+        Its heartbeat and its request for a task are refused with both
+        versions, as an engine that was upgraded under a running agent does.
+        """
+        self.introduce()
+        with self.database.begin() as c:
+            c.execute(schema.hosts.update().values(version="0.0.1"))
+        with self.assertRaises(farm_module.Conflict) as refused:
+            self.farm.heartbeat(models.Heartbeat(host="h1"))
+        self.assertIn("0.0.1", refused.exception.message)
+        with self.assertRaises(farm_module.Conflict):
+            self.farm.take("h1")
+        self.introduce()
+        self.farm.heartbeat(models.Heartbeat(host="h1"))
+
+
+class HostNeedsTest(fixtures.FarmTestCase):
+    """What a host needs to join the farm."""
+
+    def test_a_host_needs_the_engines_image_mounts_and_grace(self):
+        """A host needs the penumbra image of the engine's version, the
+        farm's mounts and its grace period.
+        """
+        needs = self.farm.host_needs()
+        self.assertEqual(needs.version, penumbra.__version__)
+        self.assertEqual(
+            needs.image, f"ghcr.io/sergioffpc/penumbra:{penumbra.__version__}"
+        )
+        self.assertEqual(needs.mounts, ["/mnt/renders", "/mnt/shots"])
+        self.assertEqual(needs.grace, 30)
+
+    def test_what_a_host_needs_takes_fields_of_a_later_engine(self):
+        """The answer of an engine of a later version, with a field more, is
+        read, since agents of other versions read it.
+        """
+        answer = self.farm.host_needs().model_dump() | {"later": 1}
+        self.assertEqual(
+            models.HostNeeds.model_validate(answer), self.farm.host_needs()
+        )
 
 
 if __name__ == "__main__":

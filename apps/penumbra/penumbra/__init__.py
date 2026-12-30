@@ -65,7 +65,18 @@ is built from, as umbra names its own (include/umbra/base/core/build.h).
 forge/penumbra.py writes it into the copy that it packs for a release. In the
 source tree it is "unknown". ``penumbra render`` refuses an image that holds
 umbra of another version or commit.
+
+The image. The engine and the agents run from one image, penumbra's, which a
+release tags with its version: ``ghcr.io/sergioffpc/penumbra:<version>``.
+IMAGE_REPOSITORY is the part before the ``:``. An agent runs the image of the
+engine's version (penumbra.agent.upgrade).
 """
 
 __version__ = "0.6.1"
 __commit__ = "unknown"
+IMAGE_REPOSITORY = "ghcr.io/sergioffpc/penumbra"
+
+
+def image() -> str:
+    """Returns penumbra's image of this version."""
+    return f"{IMAGE_REPOSITORY}:{__version__}"

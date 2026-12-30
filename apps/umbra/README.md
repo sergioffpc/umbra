@@ -2296,8 +2296,8 @@ each gives:
   `OPTIX_CACHE_PATH` names, `/var/tmp/OptixCache_<user>` by default. A
   container that does not keep that directory compiles the programs on every
   run; penumbra keeps it for its tasks
-  ([Starting an agent on each
-  host](../penumbra/README.md#starting-an-agent-on-each-host)). The compile comes
+  ([What an agent does on its
+  host](../penumbra/README.md#what-an-agent-does-on-its-host)). The compile comes
   before the render node takes part in a frame, so its time is not in any
   frame's, and the rate does not count it. While it lasts, a line shows it:
 

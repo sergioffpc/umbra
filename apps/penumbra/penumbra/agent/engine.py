@@ -4,7 +4,10 @@
 
 They are the agents' part of the engine's API (penumbra.engine.api). It is
 internal to a release, since an engine works only with agents of its own
-version. A call fails in one of two ways:
+version. One call is of the public API, which outlives a release: the one
+that asks for what a host needs, which gives the engine's version and image.
+An agent that the engine refuses makes it, to move to the engine's version
+(penumbra.agent.agent). A call fails in one of two ways:
 
 - The engine answers with an error. The call raises Refused, with the
   engine's message.
@@ -20,6 +23,8 @@ from penumbra import models
 from penumbra import token as token_module
 
 PREFIX = "/api/v1/agent"
+# The public call of what a host needs (penumbra.engine.api).
+HOST_NEEDS = "/api/v1/farm/host"
 # How long the engine may take to accept a connection, and then to answer, in
 # seconds. After it, the engine counts as unreachable.
 TIMEOUT = 10.0
@@ -89,6 +94,17 @@ class Engine:
         """Tells the engine that the agent stops."""
         self._call("goodbye", models.Goodbye(host=host))
 
+    def host_needs(self) -> models.HostNeeds:
+        """Returns what a host needs: the engine's version and image."""
+        try:
+            response = self._http.get(HOST_NEEDS)
+        except httpx.HTTPError as error:
+            raise Unreachable(str(error)) from error
+        try:
+            return models.HostNeeds.model_validate(answer_of(response))
+        except pydantic.ValidationError as error:
+            raise Refused(response.status_code, str(error)) from error
+
     def _call(self, name: str, body: pydantic.BaseModel) -> object:
         """Calls the engine, and returns the JSON of its answer.
 
@@ -102,10 +118,19 @@ class Engine:
             )
         except httpx.HTTPError as error:
             raise Unreachable(str(error)) from error
-        if response.is_error:
-            try:
-                error = models.ErrorBody.model_validate_json(response.content)
-                raise Refused(error.error.status, error.error.message)
-            except pydantic.ValidationError:
-                raise Refused(response.status_code, response.text) from None
-        return response.json()
+        return answer_of(response)
+
+
+def answer_of(response: httpx.Response) -> object:
+    """Returns the JSON of the engine's answer.
+
+    Raises:
+        Refused: The engine answered with an error.
+    """
+    if response.is_error:
+        try:
+            error = models.ErrorBody.model_validate_json(response.content)
+        except pydantic.ValidationError:
+            raise Refused(response.status_code, response.text) from None
+        raise Refused(error.error.status, error.error.message)
+    return response.json()

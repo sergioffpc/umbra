@@ -19,6 +19,11 @@ What an agent does is in penumbra.agent.agent. This command sets it up:
 The host goes by the machine's name, or by --name. On SIGTERM or SIGINT, the
 command ends the step it is in, and the agent shuts down: it stops its
 invocation, reports it and says goodbye.
+
+--follow names the local tag of the agent's own image. With it, an agent
+whose version the engine refuses moves the tag to the engine's version, and
+ends with 0, so that systemd starts it again on that version
+(penumbra.agent.agent). Without it, the agent ends with 1.
 """
 
 import argparse
@@ -65,6 +70,12 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
         "--token-file",
         help="the file of the farm token, readable by its owner alone",
     )
+    parser.add_argument(
+        "--follow",
+        metavar="TAG",
+        help="the local tag of the agent's image, which the agent moves to"
+        " the engine's version when the engine refuses its own",
+    )
     parser.set_defaults(run=run)
 
 
@@ -82,9 +93,10 @@ def run(arguments: argparse.Namespace) -> int:
     """Runs the agent until SIGTERM or SIGINT.
 
     Returns:
-        0 once stopped. 2 when there is no farm token or its file is
-        refused, or when --podman is no URL of a podman service. 1 when the
-        engine refuses the agent's version.
+        0 once stopped, or once moved to the engine's version. 2 when there
+        is no farm token or its file is refused, or when --podman is no URL
+        of a podman service. 1 when the engine refuses the agent's version,
+        and --follow is not given.
     """
     logging.basicConfig(
         level=logging.INFO, format="penumbra agent: %(message)s"
@@ -118,6 +130,7 @@ def run(arguments: argparse.Namespace) -> int:
             memory=memory(),
         ),
         time.monotonic,
+        follow=arguments.follow,
     )
     stopping = threading.Event()
     for number in (signal.SIGTERM, signal.SIGINT):
@@ -127,7 +140,13 @@ def run(arguments: argparse.Namespace) -> int:
             agent.step()
             stopping.wait(agent.period)
     except agent_module.AgentError as error:
+        # The invocation may run, as when an upgrade of the engine refuses an
+        # agent that has a task.
+        agent.shutdown()
         print(f"penumbra: {error}", file=sys.stderr)
         return 1
+    except agent_module.Upgraded as upgraded:
+        logging.getLogger("penumbra.agent").info("%s", upgraded)
+        return 0
     agent.shutdown()
     return 0

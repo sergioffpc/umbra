@@ -684,6 +684,9 @@ to the engine and asks the engine for work. It runs each task it is given as a
 container of umbra's release image, through the host's podman. It sends a
 heartbeat with the task's output. It stops its task after F seconds without
 the engine (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+`penumbra host add` installs it over SSH, and it then moves to the engine's
+version by itself
+(docs/adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md).
 _Owner:_ `apps/penumbra/penumbra/agent/agent.py`
 _Avoid:_ worker, daemon, client
 
