@@ -51,9 +51,9 @@ src:*/c++/v1/__charconv/*
 src:*/c++/v1/__charconv/*
 
 # libc++ <chrono>: std::chrono::year_month_day, which std::format runs to
-# write a time as a date, counts the days of the year from March: it converts
-# -3 to unsigned and adds it to a month past February, which wraps modulo
-# 2^32 by design.
+# write a time as a date, counts the months of a year from March. To turn a
+# month into that count and back, it converts -3 or -9 to unsigned and adds
+# it to an unsigned month, which wraps modulo 2^32 by design.
 [unsigned-integer-overflow]
 src:*/c++/v1/__chrono/*
 [implicit-conversion]
