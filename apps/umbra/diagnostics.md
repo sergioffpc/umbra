@@ -616,6 +616,7 @@ and without some of its fields:
             "quota_periods": 0, "throttled_periods": 0, "cpus": 32,
             "cpu_pressure_seconds": 0.21, "cpu_usage_seconds": 41.3},
  "products": [{"file": "output/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
+               "lit_pixels": 1988412,
                "render": {"samples_per_pixel": 512, "films": 61},
                "denoise": {"seconds": 0.845, "device": "cpu"},
                "write": {"seconds": 0.096, "bytes": 33182510, "vars": 5, "channels": 15,
@@ -693,6 +694,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels of the product's data window. The product renders every one of them. Its denoise, when it has one, denoises every one. |
+| `products[].lit_pixels` | The pixels of the product's `color` whose red, green or blue is not 0, counted when the coordinator node writes the frame. 0 when the image is black, and `umbra stats` names such a frame (see [Reading a run's figures](README.md#reading-a-runs-figures)). Null or absent when the product has no count, as a product with no `color`. `umbra denoise` leaves it as it is. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
 | `products[].render.films` | The partial films folded into the product film. |
 | `products[].denoise.seconds` | The time of denoising the product. `denoise` is absent for a product that does not denoise. |

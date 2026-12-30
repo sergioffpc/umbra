@@ -18,7 +18,8 @@
 // - a run's totals sum the IO of its frames, network bytes included;
 // - the hints of a rule show once, the slowest frame's, with how many
 //   frames fired it;
-// - the joined JSON holds the reports and their totals.
+// - the joined JSON holds the reports, each with its findings, and their
+//   totals.
 //
 // The tests write the reports themselves, with the fields that the coordinator
 // node writes. The figures are those of a render of examples/cornell_box.usda.
@@ -466,6 +467,7 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
             " 8.50 s to 8.50 s\n"
             "    ▁▁\n"
             "  frames over 1.5× the median: none\n"
+            "  frames to look at: none\n"
             "  slowest frame: 2, 12.00 s\n"
             "  peak RSS: 542 MiB, coordinator node, frame 1\n"
             "  load IO: blocked 0 ms, 0 B read, 0 B written\n"
@@ -620,7 +622,15 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
             R"("received_bytes":226513666})");
   const Value* const reports = base::bridge::json::Find(joined, "frames");
   ASSERT_NE(reports, nullptr);
-  EXPECT_EQ(std::get<base::bridge::json::Array>(reports->data()).size(), 2U);
+  const auto& joined_frames =
+      std::get<base::bridge::json::Array>(reports->data());
+  ASSERT_EQ(joined_frames.size(), 2U);
+  // Each report gains its findings. These frames have none.
+  for (const Value& report : joined_frames) {
+    const Value* const findings = base::bridge::json::Find(report, "findings");
+    ASSERT_NE(findings, nullptr);
+    EXPECT_TRUE(std::get<base::bridge::json::Array>(findings->data()).empty());
+  }
 }
 
 }  // namespace

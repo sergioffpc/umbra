@@ -41,7 +41,8 @@
 //    (apps/umbra/stats_files.h).
 // 2. How the frames' times spread, and their render times, each with a
 //    sparkline (apps/umbra/stats_spread.h).
-// 3. The frames that took over 1.5 times the median, the slowest frame, and the
+// 3. The frames that took over 1.5 times the median, the frames to look at, as
+//    a black one (apps/umbra/stats_findings.h), the slowest frame, and the
 //    frame with the largest peak memory.
 // 4. The IO, summed, that of the checkpoints included
 //    (apps/umbra/stats_io.h).
@@ -103,7 +104,8 @@ namespace umbra::stats {
     std::span<const RunNotCompleted> not_completed, MarkStyle marks);
 
 // The reports of `frames` joined into one object, for a script. It holds
-// `frames`, the reports as they were read, in order, and `totals`:
+// `frames`, the reports as they were read, in order, each with the member
+// `findings` (apps/umbra/stats_findings.h), and `totals`:
 // - `frames`, how many frames there are;
 // - `seconds`, `render_seconds`, `denoise_seconds` and `write_seconds`, each
 //   summed over the frames;

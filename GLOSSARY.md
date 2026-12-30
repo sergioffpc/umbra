@@ -2006,6 +2006,18 @@ The stats comparison sets each frame of a run beside the same frame of
 another.
 _Owner:_ `apps/umbra/stats_compare.h`
 
+**Frame to look at**:
+A frame to look at is a frame of a run that `umbra stats` names as possibly
+wrong: black, with dropped samples, or sat out by a device. Each rule has no
+threshold, and its finding is a warning.
+_Owner:_ `apps/umbra/stats_findings.h`
+
+**Lit pixels**:
+The lit pixels of a product are the pixels of its color whose red, green or
+blue is not 0. The report of a frame keeps their count, and a count of 0 makes
+the frame black.
+_Owner:_ `include/umbra/coordinator/image/lit_pixels.h`
+
 ## Acronyms
 
 This section says what the acronyms and abbreviations of umbra's documents

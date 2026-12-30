@@ -26,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <ranges>
 #include <span>
 #include <string>
@@ -97,6 +98,16 @@ std::string Sparkline(std::span<const Seconds> times) {
     line += BlockOf(column, least, most);
   }
   return line;
+}
+
+void AddSpread(Lines& lines, std::string_view label,
+               std::span<const Seconds> times) {
+  const Spread spread = SpreadOf(times);
+  lines.Add(1, label,
+            std::format("median {}, 95th percentile {}, {} to {}",
+                        Duration(spread.median), Duration(spread.percentile_95),
+                        Duration(spread.least), Duration(spread.most)));
+  lines.Add(2, Sparkline(times));
 }
 
 }  // namespace umbra::stats

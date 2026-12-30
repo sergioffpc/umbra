@@ -54,6 +54,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "stats_fields.h"
 #include "umbra/base/core/safety.h"
@@ -86,6 +87,11 @@ struct Spread {
 // most. A column shared by several frames draws the most time among them. Times
 // that are all equal draw ▁. `times` holds one time at least.
 [[nodiscard]] std::string Sparkline(std::span<const Seconds> times);
+
+// Adds a line `label` of how `times`, one per frame, spread, then their
+// sparkline under it. `times` holds one time at least.
+void AddSpread(Lines& lines, std::string_view label,
+               std::span<const Seconds> times);
 
 }  // namespace umbra::stats
 
