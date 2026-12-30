@@ -170,7 +170,21 @@ light that is hard to find with less noise.
 9. `umbra stats` names the frames of a sequence to look at before its movie is
    made ([#1550](https://github.com/sergioffpc/umbra/issues/1550)).
 
-### [0.8.0: materials](https://github.com/sergioffpc/umbra/milestone/17)
+### [0.8.0: fixes and simplifications](https://github.com/sergioffpc/umbra/milestone/24)
+
+A review of the code found memory and files that a long run or a farm keeps
+for good, and algorithms and flows that are written more than once.
+
+1. What a run keeps, and the failures that stop a farm: the coordinator node's
+   sockets and threads of render nodes that left ([#1626](https://github.com/sergioffpc/umbra/issues/1626)) and its records of
+   finished frames ([#1630](https://github.com/sergioffpc/umbra/issues/1630)), the host copies of a mesh ([#1628](https://github.com/sergioffpc/umbra/issues/1628)), the
+   temporary file of a killed `umbra encode` or `umbra denoise` ([#1631](https://github.com/sergioffpc/umbra/issues/1631)),
+   and the penumbra engine and agent ([#1627](https://github.com/sergioffpc/umbra/issues/1627), [#1629](https://github.com/sergioffpc/umbra/issues/1629), [#1632](https://github.com/sergioffpc/umbra/issues/1632)).
+2. Each algorithm and flow written once ([#1633](https://github.com/sergioffpc/umbra/issues/1633)): in the network and the
+   base ([#1634](https://github.com/sergioffpc/umbra/issues/1634)), the coordinator ([#1635](https://github.com/sergioffpc/umbra/issues/1635)), the render frontend ([#1636](https://github.com/sergioffpc/umbra/issues/1636)),
+   the devices ([#1637](https://github.com/sergioffpc/umbra/issues/1637)), the umbra app ([#1638](https://github.com/sergioffpc/umbra/issues/1638)) and penumbra ([#1639](https://github.com/sergioffpc/umbra/issues/1639)).
+
+### [0.9.0: materials](https://github.com/sergioffpc/umbra/milestone/17)
 
 1. Shade material networks through OSL, on the CPU and on the GPU
    ([#105](https://github.com/sergioffpc/umbra/issues/105)).
@@ -187,7 +201,7 @@ light that is hard to find with less noise.
 5. An asset rendered in a neutral studio with `umbra lookdev`, which is also
    a test scene for the materials ([#1529](https://github.com/sergioffpc/umbra/issues/1529)).
 
-### [0.9.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
+### [0.10.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
 
 1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)), and many
    emitters sampled through a hierarchy of them ([#1113](https://github.com/sergioffpc/umbra/issues/1113)).
@@ -207,7 +221,7 @@ light that is hard to find with less noise.
 7. A measurement of whether a guiding field shared between frames guides better
    than one per frame, learned in a step of its own, `umbra learn` ([#1541](https://github.com/sergioffpc/umbra/issues/1541)).
 
-### [0.10.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
+### [0.11.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
 
 1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)).
 2. Sampling: adaptive sampling decided by the holder of a zone ([#233](https://github.com/sergioffpc/umbra/issues/233),
@@ -221,7 +235,7 @@ light that is hard to find with less noise.
    light each light gives ([#1551](https://github.com/sergioffpc/umbra/issues/1551)), and light colors and
    intensities proposed from a reference image ([#1530](https://github.com/sergioffpc/umbra/issues/1530)).
 
-### [0.11.0: cameras](https://github.com/sergioffpc/umbra/milestone/11)
+### [0.12.0: cameras](https://github.com/sergioffpc/umbra/milestone/11)
 
 A camera is a thin lens, a lens prescription or a panoramic projection,
 each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md)).
@@ -235,7 +249,7 @@ each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a
    measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)), and measure umbra against
    Cycles and pbrt-v4 in time to equal noise ([#1116](https://github.com/sergioffpc/umbra/issues/1116)).
 
-### [0.12.0: render vars and compositing](https://github.com/sergioffpc/umbra/milestone/12)
+### [0.13.0: render vars and compositing](https://github.com/sergioffpc/umbra/milestone/12)
 
 1. What needs only the first hit: Cryptomatte ([#574](https://github.com/sergioffpc/umbra/issues/574)), whose ranked
    coverage films hold ([ADR 0043](docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md)), motion vectors ([#599](https://github.com/sergioffpc/umbra/issues/599)) and primvar
@@ -255,7 +269,7 @@ each giving the dicing its magnification ([ADR 0049](docs/adr/0049-a-camera-is-a
 9. A check of a scene before it renders, and a map of what each part of the
    image costs ([#1528](https://github.com/sergioffpc/umbra/issues/1528)).
 
-### [0.13.0: measured materials](https://github.com/sergioffpc/umbra/milestone/13)
+### [0.14.0: measured materials](https://github.com/sergioffpc/umbra/milestone/13)
 
 Dispersion ([#595](https://github.com/sergioffpc/umbra/issues/595)), measured spectra for conductors, glasses and lights
 given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [ADR 0045](docs/adr/0045-colors-may-be-spectra-and-vars-choose-a-response.md)), and measured BSDFs ([#613](https://github.com/sergioffpc/umbra/issues/613)).
@@ -263,7 +277,7 @@ given in place of RGB ([#614](https://github.com/sergioffpc/umbra/issues/614), [
 Fluorescent materials, which absorb light of one wavelength and
 emit another ([#1538](https://github.com/sergioffpc/umbra/issues/1538)).
 
-### [0.14.0: lights and geometry beyond the essentials](https://github.com/sergioffpc/umbra/milestone/14)
+### [0.15.0: lights and geometry beyond the essentials](https://github.com/sergioffpc/umbra/milestone/14)
 
 1. Lights: IES profiles ([#94](https://github.com/sergioffpc/umbra/issues/94)), portal lights for the dome light
    ([#95](https://github.com/sergioffpc/umbra/issues/95)), and a physical sky ([#581](https://github.com/sergioffpc/umbra/issues/581)).
@@ -279,7 +293,7 @@ emit another ([#1538](https://github.com/sergioffpc/umbra/issues/1538)).
 5. Models of other formats through OpenUSD's file format plugins, with a
    camera, lights and settings supplied when a file holds none ([#1555](https://github.com/sergioffpc/umbra/issues/1555)).
 
-### [0.15.0: the loop from a change to its result](https://github.com/sergioffpc/umbra/milestone/18)
+### [0.16.0: the loop from a change to its result](https://github.com/sergioffpc/umbra/milestone/18)
 
 umbra shortens the time from a change of a scene to its image, on top of the
 crop of 0.7.0.
@@ -294,7 +308,7 @@ crop of 0.7.0.
 4. A suggested fix tried as a USD layer, with the crop before and after
    ([#1548](https://github.com/sergioffpc/umbra/issues/1548)).
 
-### [0.16.0: fitting into a pipeline](https://github.com/sergioffpc/umbra/milestone/21)
+### [0.17.0: fitting into a pipeline](https://github.com/sergioffpc/umbra/milestone/21)
 
 umbra takes its place among the other tools of a studio.
 
@@ -305,13 +319,13 @@ umbra takes its place among the other tools of a studio.
    umbra's commands served to AI assistants ([#1553](https://github.com/sergioffpc/umbra/issues/1553)).
 3. Workstations that render while nobody uses them ([#1546](https://github.com/sergioffpc/umbra/issues/1546)).
 
-### [0.17.0: light and sound in time](https://github.com/sergioffpc/umbra/milestone/22)
+### [0.18.0: light and sound in time](https://github.com/sergioffpc/umbra/milestone/22)
 
 umbra uses the time a path takes to arrive: for the sound of a scene, as
 impulse responses from the same USD stage ([#1535](https://github.com/sergioffpc/umbra/issues/1535)), and for light in slow
 motion ([#1536](https://github.com/sergioffpc/umbra/issues/1536)).
 
-### [0.18.0: real-time engines](https://github.com/sergioffpc/umbra/milestone/23)
+### [0.19.0: real-time engines](https://github.com/sergioffpc/umbra/milestone/23)
 
 umbra serves the engines that draw a frame in milliseconds: lightmaps and light
 probes baked by umbra ([#1534](https://github.com/sergioffpc/umbra/issues/1534)), and an engine's frame compared with
