@@ -75,9 +75,10 @@ takes its tasks until the job that it follows has finished. The job followed
 decides as it finishes: when it completed, the tasks may be taken; when it was
 stopped or failed, the tasks that follow it end at once, stopped or failed, and
 never run. Each job so ended ends the jobs that follow it in turn. A stop of a
-job stops the jobs that follow it at once, though its own running tasks end
-later. The engine refuses a job that follows a job that it does not know, one
-of another scene, settings or root, and one that ended without completing:
+job stops the jobs that follow it at once, those that wait and those that run,
+also once the job itself has ended. The engine refuses a job that follows a
+job that it does not know, one of another scene, settings or root, and one
+that ended without completing:
 
     job 12, render  ──▶  job 13, denoise, after 12  ──▶  job 14, after 13
     12 completed:        13 may run
@@ -575,28 +576,27 @@ class Farm:
 
         The queued tasks leave the queue. The running tasks stop once their
         agents hear of it, at their next heartbeat. The job that the method
-        returns may thus still be running.
+        returns may thus still be running. The jobs that follow it stop in the
+        same way, also when the job itself has ended, and those that follow
+        them in turn.
 
         Raises:
             NotFound: The engine keeps no such job.
-            Conflict: No task of it is queued or running.
+            Conflict: No task of it, nor of a job that follows it, is queued
+                or running.
         """
         with self._lock, self._db.begin() as c:
             row = self._job_row(c, job_id)
-            active = c.execute(
-                schema.tasks.select().where(
-                    schema.tasks.c.job_id == job_id,
-                    schema.tasks.c.state.in_(ACTIVE),
-                )
-            ).all()
-            if not active:
-                state = self._job_view(c, row).state
-                raise Conflict(f"job {job_id} is {state}: nothing to stop")
+            active = self._active_tasks(c, job_id)
             for task in active:
                 self._stop(c, task)
-            self._event(c, f"job {job_id} stopped", job=job_id)
-            self._end_followers(c, job_id, models.JobState.STOPPED)
-            self._update_finished(c, job_id)
+            followers = self._stop_followers(c, job_id)
+            if not active and not followers:
+                state = self._job_view(c, row).state
+                raise Conflict(f"job {job_id} is {state}: nothing to stop")
+            if active:
+                self._event(c, f"job {job_id} stopped", job=job_id)
+                self._update_finished(c, job_id)
             return self._job_view(c, row)
 
     def stop_task(self, job_id: int, name: str) -> models.TaskView:
@@ -1246,6 +1246,46 @@ class Farm:
             if state != models.JobState.COMPLETED:
                 self._end_followers(c, job_id, state)
 
+    def _active_tasks(self, c: sa.Connection, job_id: int) -> list[sa.Row]:
+        """Returns the tasks of a job that are queued or running."""
+        return c.execute(
+            schema.tasks.select().where(
+                schema.tasks.c.job_id == job_id,
+                schema.tasks.c.state.in_(ACTIVE),
+            )
+        ).all()
+
+    def _stop_followers(self, c: sa.Connection, job_id: int) -> int:
+        """Stops the jobs that follow a job, and those that follow them.
+
+        A queued task of theirs leaves the queue, with the reason. A running
+        one gets the mark of a stop, as _stop gives it.
+
+        Returns:
+            How many jobs it stopped.
+        """
+        stopped = 0
+        reason = f"job {job_id}, which it follows, was stopped"
+        followers = c.execute(
+            sa.select(schema.jobs.c.id)
+            .where(schema.jobs.c.after_job == job_id)
+            .order_by(schema.jobs.c.id)
+        ).scalars()
+        for follower in list(followers):
+            active = self._active_tasks(c, follower)
+            for task in active:
+                self._stop(c, task)
+                if task.state == models.TaskState.QUEUED:
+                    self._set_task(c, task.id, reason=reason)
+            if active:
+                stopped += 1
+                self._event(
+                    c, f"job {follower} stopped: {reason}", job=follower
+                )
+            stopped += self._stop_followers(c, follower)
+            self._update_finished(c, follower)
+        return stopped
+
     def _end_followers(
         self, c: sa.Connection, job_id: int, state: models.JobState
     ) -> None:
@@ -1263,8 +1303,10 @@ class Farm:
         """
         if state == models.JobState.STOPPED:
             task_state, why = models.TaskState.STOPPED, "was stopped"
-        else:
+        elif models.TaskState.FAILED in self._task_states(c, job_id):
             task_state, why = models.TaskState.FAILED, "failed"
+        else:
+            task_state, why = models.TaskState.FAILED, "had a task cancelled"
         reason = f"job {job_id}, which it follows, {why}"
         followers = c.execute(
             sa.select(schema.jobs.c.id)
@@ -1671,14 +1713,21 @@ class Farm:
         ).scalars()
         hosts = list(invocations)
         # Only the tasks of a render job have frames and a run directory.
-        rendered = bool(row.directory)
+        rendered = (
+            c.execute(
+                sa.select(schema.jobs.c.kind).where(
+                    schema.jobs.c.id == row.job_id
+                )
+            ).scalar_one()
+            == models.JobKind.RENDER
+        )
         return models.TaskView(
             job=row.job_id,
             name=row.name,
             first=row.first if rendered else None,
             last=row.last if rendered else None,
             step=row.step,
-            directory=row.directory or None,
+            directory=row.directory if rendered else None,
             state=models.TaskState(row.state),
             reason=row.reason,
             host=hosts[-1] if hosts else None,

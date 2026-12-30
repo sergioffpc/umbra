@@ -36,7 +36,7 @@ places (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md):
     1        failed                            goes back into the queue, up to
                                                ``retries`` times, then fails
 
-A 130, and any other status that the table lacks, counts as 1. A task
+For a denoise, 130 is a status that the table lacks. A task
 that goes back into the queue runs the same command again, which skips the
 frames that have the layer: so it goes on where the last invocation stopped.
 

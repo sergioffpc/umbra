@@ -835,7 +835,8 @@ job waits, and `penumbra status` says on which job. Once that job ends:
 | is stopped | is stopped, without running |
 | failed, or a task of it was cancelled | fails, without running; the reason names the job |
 
-`penumbra stop` of the render job stops the denoise job too. A job may follow a
+`penumbra stop` of the render job stops the denoise job too, whether it waits
+or runs, also once the render job has completed. A job may follow a
 denoise job in the same way.
 
 **The task.** `umbra denoise`'s exit status decides what comes next:

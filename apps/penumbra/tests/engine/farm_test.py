@@ -401,8 +401,13 @@ class FollowTest(fixtures.FarmTestCase):
                 self.report(self.take(), status)
                 job = self.farm.job(denoise)
                 self.assertEqual(job.state, models.JobState.FAILED)
+                why = (
+                    "failed"
+                    if status == exit_status.USAGE
+                    else "had a task cancelled"
+                )
                 self.assertEqual(
-                    job.reason, f"job {render}, which it follows, failed"
+                    job.reason, f"job {render}, which it follows, {why}"
                 )
                 self.assertIsNone(self.farm.take("h1"))
 
@@ -421,6 +426,26 @@ class FollowTest(fixtures.FarmTestCase):
         for job in (denoise, after_denoise):
             self.assertEqual(self.farm.job(job).state, models.JobState.STOPPED)
         self.assertEqual(self.farm.job(render).state, models.JobState.RUNNING)
+
+    def test_stopping_a_completed_job_stops_the_running_job_after_it(self):
+        """penumbra stop of a render job that completed stops the denoise job
+        that runs after it: its agent hears of the stop at its next
+        heartbeat."""
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        denoise = self.denoise_after(render)
+        self.introduce()
+        self.report(self.take(), exit_status.SUCCESS)
+        denoising = self.take()
+        self.farm.stop_job(render)
+        answer = self.farm.heartbeat(
+            models.Heartbeat(host="h1", invocation=denoising.invocation)
+        )
+        self.assertTrue(answer.stop)
+        self.report(denoising, exit_status.SUSPENDED)
+        self.assertEqual(self.farm.job(denoise).state, models.JobState.STOPPED)
+        self.assertEqual(self.farm.job(render).state, models.JobState.COMPLETED)
+        with self.assertRaisesRegex(farm_module.Conflict, "nothing to stop"):
+            self.farm.stop_job(render)
 
     def test_a_cpu_render_and_a_gpu_denoise_take_hosts_of_their_kind(self):
         """A CPU render job runs on a host without a GPU, and the GPU denoise
