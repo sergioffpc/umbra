@@ -19,7 +19,6 @@
 #include <filesystem>
 #include <format>
 #include <optional>
-#include <print>
 #include <ranges>
 #include <span>
 #include <stop_token>
@@ -36,7 +35,6 @@
 #include "stop_signals.h"
 #include "umbra/base/bridge/ffmpeg/movie.h"
 #include "umbra/base/bridge/json/json.h"
-#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -319,33 +317,19 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request,
   };
 }
 
-// `path` as an absolute, normal path, or as it is when it has none.
-std::string AbsoluteText(const std::filesystem::path& path) {
-  std::error_code error;
-  const std::filesystem::path absolute = std::filesystem::absolute(path, error);
-  return error ? path.string() : absolute.lexically_normal().string();
-}
-
 // The line that `umbra encode --dry-run` prints for `request`, whose movies are
-// `named`. It holds umbra's version and commit, the scene's name, the settings'
-// name, the settings' directory and the file of each movie, both as absolute
-// paths.
+// `named`. It holds the members of DryRunHead, then the file of each movie, as
+// an absolute path.
 base::bridge::json::Value DryRunLine(const EncodeRequest& request,
                                      const NamedEncode& named) {
   base::bridge::json::Array movies;
   for (const NamedMovie& movie : named.movies) {
     movies.emplace_back(AbsoluteText(movie.file));
   }
-  std::string scene = std::filesystem::path(request.scene).stem().string();
-  base::core::Build build = base::core::ThisBuild();
-  return base::bridge::json::Object{
-      {.name = "version", .value = std::move(build.version)},
-      {.name = "commit", .value = std::move(build.commit)},
-      {.name = "scene", .value = std::move(scene)},
-      {.name = "settings", .value = named.settings_name},
-      {.name = "directory", .value = AbsoluteText(named.settings)},
-      {.name = "movies", .value = std::move(movies)},
-  };
+  base::bridge::json::Object line =
+      DryRunHead(request.scene, named.settings_name, named.settings);
+  line.push_back({.name = "movies", .value = std::move(movies)});
+  return line;
 }
 
 // Runs `umbra encode --dry-run` for `request`. It names and checks the movies
@@ -357,12 +341,7 @@ int DryRun(const EncodeRequest& request) {
   if (!named.has_value()) {
     return kExitUsage;
   }
-  const auto line = base::bridge::json::Serialize(DryRunLine(request, *named));
-  if (!line.has_value()) {
-    return Failure(line.error());
-  }
-  std::print(stdout, "{}\n", *line);
-  return kExitSuccess;
+  return PrintDryRunLine(DryRunLine(request, *named));
 }
 
 // Creates the directory of the movie `file`, if it is missing. A movie lies in
