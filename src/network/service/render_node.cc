@@ -129,7 +129,6 @@
 
 #include "frame_feeds.h"
 #include "frame_service.h"
-#include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
@@ -138,6 +137,7 @@
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -445,7 +445,15 @@ RunEnd ServeRun(transport::Link& link, const RenderNode& node,
   // come meanwhile wait to be read, and are heard before the silence is judged.
   protocol::SilenceWatch watch(silence);
   // Destroyed after the stage, whose products take their passes from it.
-  Outbox outbox(connection);
+  // Its sends are not watched: the silence of the coordinator node is this
+  // render node's way out of a connection that no longer moves.
+  Outbox outbox(connection, silence,
+                {
+                    .peer = "the coordinator node",
+                    .films = OutboxOptions::Films::kBetweenPosts,
+                    .sends = OutboxOptions::Sends::kUnwatched,
+                    .at_end = OutboxOptions::AtEnd::kSendsPosted,
+                });
   FrameFeeds feeds(outbox, clock);
   std::expected<OpenedStage, EarlyLeave> opened;
   // Beats from the run on, while the stage opens too. The beat stops before

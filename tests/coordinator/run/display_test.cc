@@ -59,6 +59,7 @@
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"

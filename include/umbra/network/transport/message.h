@@ -158,7 +158,8 @@ enum class MessageKind : std::uint32_t {
   // kWelcome open.
   kBye = 13,
   // The coordinator node's run, sent to a render node it has welcomed: the
-  // scene, the settings, the frames and the frame in progress.
+  // scene, the settings, the kind of device, the image tile order and the
+  // frames.
   kRun = 16,
   // The coordinator node accepts a render node that joined. The render node
   // takes part from the current frame on.

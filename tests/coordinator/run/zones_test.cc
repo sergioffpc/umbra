@@ -246,10 +246,10 @@ TEST_F(ZonesTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
 }
 
 // A render node that joins mid-run takes part from the frame in progress. It
-// joins while the second of two frames renders. The run it receives names that
-// frame, and the coordinator node announces the frame once it accepts the
-// render node. The first render node already holds every pass, so the new one's
-// request waits. It gets no pass, only the empty zone that ends the product.
+// joins while the second of two frames renders. The coordinator node announces
+// that frame once it accepts the render node. The first render node already
+// holds every pass, so the new one's request waits. It gets no pass, only the
+// empty zone that ends the product.
 TEST_F(ZonesTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   CoordinatorNodeRun run(4, 2);
   FakeRenderNode first(run, 1, 0, "render-01");
@@ -264,9 +264,7 @@ TEST_F(ZonesTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   // The first render node holds every pass of frame 1, and has sent none back.
   // The second render node joins now, and its request waits.
   FakeRenderNode second(run, 1, 0, "render-02");
-  const auto joined = second.Join();
-  ASSERT_TRUE(joined.has_value());
-  EXPECT_EQ(joined->current_frame.Value(), 1U);
+  ASSERT_TRUE(second.Join().has_value());
   EXPECT_EQ(second.AwaitFrame(), 1U);
   second.AskOnly(1);
   EXPECT_TRUE(second.StaysQuiet());
@@ -295,9 +293,7 @@ TEST_F(ZonesTest, ARenderNodeJoiningMidFrameTakesTheImageTilesLeft) {
 
   FakeRenderNode second(*run, 2, 0, "render-02");
   second.SetResolution({.width = kImageTiles * 16, .height = 16});
-  const auto joined = second.Join();
-  ASSERT_TRUE(joined.has_value());
-  EXPECT_EQ(joined->current_frame.Value(), 0U);
+  ASSERT_TRUE(second.Join().has_value());
   ASSERT_EQ(second.AwaitFrame(), 0U);
   EXPECT_EQ(TilesOf(second.AskProduct(0)), (ImageTiles{64, 128}));
   first->SendZonesFilm(0, TilePasses(0, 64, 0, 4), 4.0F);

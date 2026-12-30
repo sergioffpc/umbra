@@ -16,23 +16,20 @@
 #include <utility>
 #include <vector>
 
-#include "outbox.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/pass/learning.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 
 namespace umbra::network::service {
 namespace {
 
 using Kind = contract::pass::GuidanceStep::Kind;
-
-// The most light samples that one kSamples carries.
-constexpr std::size_t kSamplesPerChunk =
-    protocol::kSampleChunkBytes / protocol::kLightSampleBytes;
 
 }  // namespace
 
@@ -94,21 +91,19 @@ contract::pass::GuidanceStep NodeGuidance::Await(
 void NodeGuidance::Send(contract::pass::RoundIndex round,
                         std::vector<contract::pass::LightSample> samples,
                         base::quantity::PassCount traced) {
-  std::span<const contract::pass::LightSample> rest(samples);
   // Samples that found no light still make one chunk, with no sample: each
-  // chunk tells the coordinator node that the round moves.
-  const std::size_t chunks = std::max<std::size_t>(
-      1, (samples.size() + kSamplesPerChunk - 1) / kSamplesPerChunk);
-  for (std::size_t sent = 0; sent < chunks; ++sent) {
-    const std::span<const contract::pass::LightSample> part =
-        rest.first(std::min(kSamplesPerChunk, rest.size()));
-    rest = rest.subspan(part.size());
+  // chunk tells the coordinator node that the round moves. Every chunk says
+  // that more follow, whatever its place among these samples: the round's
+  // last chunk is the one that Traced sends.
+  for (const protocol::ChunkSpan<contract::pass::LightSample>& part :
+       protocol::CutIntoChunks<protocol::kSamplesPerChunk>(
+           std::span<const contract::pass::LightSample>(samples))) {
     outbox_->Post([chunk = protocol::SampleChunk{
                        .frame = frame_,
                        .round = round,
                        .traced = traced,
                        .part = protocol::ChunkPart::kMore,
-                       .samples = {part.begin(), part.end()},
+                       .samples = {part.elements.begin(), part.elements.end()},
                    }](transport::Connection& connection) {
       return protocol::Send(connection, chunk);
     });

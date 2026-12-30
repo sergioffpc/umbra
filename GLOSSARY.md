@@ -628,10 +628,18 @@ _Owner:_ `include/umbra/network/protocol/protocol.h`
 A film grant is the coordinator node's permission to send one partial film.
 _Owner:_ `include/umbra/network/protocol/protocol.h`
 
+**Chunked transfer**:
+A chunked transfer sends a long array as several small messages, its chunks,
+and puts it back together at the other end. Other messages go between two
+chunks.
+_Owner:_ `include/umbra/network/protocol/chunks.h`
+
 **Outbox**:
 An outbox is a queue of messages with one thread that sends them, so no other
-thread waits for the network.
-_Owner:_ `src/network/service/outbox.h`
+thread waits for the network. Each end of a connection has one. A render
+node's outbox sends its films between the messages. An outbox of the
+coordinator node closes its connection when a send no longer moves.
+_Owner:_ `include/umbra/network/service/outbox.h`
 
 **Heartbeat**:
 A heartbeat is a tiny message sent every second. After five missed ones, the

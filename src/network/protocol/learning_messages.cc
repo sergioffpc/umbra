@@ -6,7 +6,9 @@
 // protocol.cc says how a message is written and read. A light sample crosses
 // as its nine float32 numbers, and its decoder refuses a sample that breaks
 // the rules of contract::pass::LightSample, since the coordinator node trains
-// on it as it comes.
+// on it as it comes. A field and a small image are cut into chunks, and put
+// back together, by the chunked transfer of
+// include/umbra/network/protocol/chunks.h.
 
 #include "umbra/network/protocol/learning_messages.h"
 
@@ -18,6 +20,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,6 +32,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/contract/pass/learning.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "wire.h"
@@ -83,6 +87,14 @@ contract::pass::LightSample GetLightSample(WireReader& wire) {
   };
 }
 
+// The error of a chunk of a `what` of frame `frame`, which its assembly
+// refused for `why`.
+Error Refused(std::string_view what, base::quantity::FrameIndex frame,
+              const Error& why) {
+  return {ErrorCode::kInvalidArgument, std::format("a {} chunk of frame {}: {}",
+                                                   what, frame, why.message())};
+}
+
 }  // namespace
 
 std::expected<void, Error> Send(transport::Connection& connection,
@@ -99,19 +111,14 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::vector<FieldChunk> ChunksOf(const FieldMessage& field) {
-  // An empty field still goes, as one last chunk with no bytes.
   std::vector<FieldChunk> chunks;
-  const std::span<const std::byte> bytes(field.bytes);
-  for (std::size_t first = 0; first == 0 || first < bytes.size();
-       first += kFieldChunkBytes) {
-    const std::span<const std::byte> part = bytes.subspan(
-        first, std::min<std::size_t>(kFieldChunkBytes, bytes.size() - first));
+  for (const ChunkSpan<std::byte>& chunk : CutIntoChunks<kFieldChunkBytes>(
+           std::span<const std::byte>(field.bytes))) {
     chunks.push_back({
         .frame = field.frame,
         .use = field.use,
-        .part = first + part.size() == bytes.size() ? ChunkPart::kLast
-                                                    : ChunkPart::kMore,
-        .bytes = {part.begin(), part.end()},
+        .part = chunk.part,
+        .bytes = {chunk.elements.begin(), chunk.elements.end()},
     });
   }
   return chunks;
@@ -119,32 +126,24 @@ std::vector<FieldChunk> ChunksOf(const FieldMessage& field) {
 
 std::expected<std::optional<FieldMessage>, Error> FieldAssembly::Add(
     FieldChunk chunk) {
-  FieldMessage field = std::exchange(field_, std::nullopt)
-                           .value_or(FieldMessage{
-                               .frame = chunk.frame,
-                               .use = chunk.use,
-                               .bytes = {},
-                           });
-  if (field.frame != chunk.frame || field.use != chunk.use ||
-      chunk.bytes.size() > kMostFieldBytes - field.bytes.size()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("a field chunk of frame {} does not continue its field, "
-                    "or makes it larger than {} bytes",
-                    chunk.frame, kMostFieldBytes)));
+  auto bytes = chunks_.Add({chunk.frame, chunk.use}, chunk.part, chunk.bytes);
+  if (!bytes.has_value()) {
+    return std::unexpected(Refused("field", chunk.frame, bytes.error()));
   }
-  field.bytes.insert(field.bytes.end(), chunk.bytes.begin(), chunk.bytes.end());
-  if (chunk.part == ChunkPart::kMore) {
-    field_ = std::move(field);
+  if (!bytes->has_value()) {
     return std::nullopt;
   }
-  if (field.use == FieldUse::kLearning && field.bytes.empty()) {
+  if (chunk.use == FieldUse::kLearning && (*bytes)->empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("the field for a round of frame {} is empty",
-                          field.frame)));
+                          chunk.frame)));
   }
-  return field;
+  return FieldMessage{
+      .frame = chunk.frame,
+      .use = chunk.use,
+      .bytes = std::move(**bytes),
+  };
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,
@@ -172,21 +171,15 @@ std::expected<void, Error> Send(transport::Connection& connection,
 }
 
 std::vector<SmallImageChunk> ChunksOf(const SmallImageMessage& image) {
-  // An empty image still goes, as one last chunk with no floats.
   std::vector<SmallImageChunk> chunks;
-  const std::span<const float> pixels(image.pixels);
-  for (std::size_t first = 0; first == 0 || first < pixels.size();
-       first += kSmallImageChunkFloats) {
-    const std::span<const float> part = pixels.subspan(
-        first,
-        std::min<std::size_t>(kSmallImageChunkFloats, pixels.size() - first));
+  for (const ChunkSpan<float>& chunk : CutIntoChunks<kSmallImageChunkFloats>(
+           std::span<const float>(image.pixels))) {
     chunks.push_back({
         .frame = image.frame,
         .round = image.round,
         .product = image.product,
-        .part = first + part.size() == pixels.size() ? ChunkPart::kLast
-                                                     : ChunkPart::kMore,
-        .pixels = {part.begin(), part.end()},
+        .part = chunk.part,
+        .pixels = {chunk.elements.begin(), chunk.elements.end()},
     });
   }
   return chunks;
@@ -194,29 +187,20 @@ std::vector<SmallImageChunk> ChunksOf(const SmallImageMessage& image) {
 
 std::expected<std::optional<SmallImageMessage>, Error> SmallImageAssembly::Add(
     SmallImageChunk chunk) {
-  SmallImageMessage image = std::exchange(image_, std::nullopt)
-                                .value_or(SmallImageMessage{
-                                    .frame = chunk.frame,
-                                    .round = chunk.round,
-                                    .product = chunk.product,
-                                    .pixels = {},
-                                });
-  if (image.frame != chunk.frame || image.round != chunk.round ||
-      image.product != chunk.product ||
-      chunk.pixels.size() > kMostSmallImageFloats - image.pixels.size()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("a small image chunk of frame {} does not continue its "
-                    "image, or makes it larger than {} floats",
-                    chunk.frame, kMostSmallImageFloats)));
+  auto pixels = chunks_.Add({chunk.frame, chunk.round, chunk.product},
+                            chunk.part, chunk.pixels);
+  if (!pixels.has_value()) {
+    return std::unexpected(Refused("small image", chunk.frame, pixels.error()));
   }
-  image.pixels.insert(image.pixels.end(), chunk.pixels.begin(),
-                      chunk.pixels.end());
-  if (chunk.part == ChunkPart::kMore) {
-    image_ = std::move(image);
+  if (!pixels->has_value()) {
     return std::nullopt;
   }
-  return image;
+  return SmallImageMessage{
+      .frame = chunk.frame,
+      .round = chunk.round,
+      .product = chunk.product,
+      .pixels = std::move(**pixels),
+  };
 }
 
 std::expected<void, Error> Send(transport::Connection& connection,

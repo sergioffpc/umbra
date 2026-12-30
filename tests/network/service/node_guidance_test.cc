@@ -29,15 +29,18 @@
 #include <vector>
 
 #include "in_memory_transport.h"
-#include "outbox.h"
+#include "manual_clock.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
+#include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 
@@ -50,6 +53,18 @@ using contract::pass::RoundIndex;
 using contract::pass::StepCount;
 using transport::MessageKind;
 using transport::ReceiveStatus;
+
+// What a render node asks of its outbox
+// (include/umbra/network/service/outbox.h). The tests give the outbox a clock
+// that they never move, since its sends are not watched.
+OutboxOptions RenderNodeOptions() {
+  return {
+      .peer = "the coordinator node",
+      .films = OutboxOptions::Films::kBetweenPosts,
+      .sends = OutboxOptions::Sends::kUnwatched,
+      .at_end = OutboxOptions::AtEnd::kSendsPosted,
+  };
+}
 
 constexpr base::quantity::FrameIndex kFrame(3);
 
@@ -129,7 +144,9 @@ std::optional<protocol::SmallImageChunk> ImageChunkOn(
 // same step.
 TEST(NodeGuidanceTest, AnUnguidedFrameRendersAtOnceWithNoField) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   guidance.Announce(protocol::FrameGuiding::kUnguided);
 
@@ -147,7 +164,9 @@ TEST(NodeGuidanceTest, AnUnguidedFrameRendersAtOnceWithNoField) {
 // render with the field for the render.
 TEST(NodeGuidanceTest, AGuidedFrameTracesEachRoundWithTheFieldBeforeIt) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   guidance.Announce(protocol::FrameGuiding::kGuided);
   auto first = std::async(std::launch::async,
@@ -191,7 +210,9 @@ TEST(NodeGuidanceTest, AGuidedFrameTracesEachRoundWithTheFieldBeforeIt) {
 // renders with it.
 TEST(NodeGuidanceTest, ALateJoinerRendersWithTheFieldItIsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   guidance.Field({.frame = kFrame,
                   .use = protocol::FieldUse::kRendering,
@@ -208,7 +229,9 @@ TEST(NodeGuidanceTest, ALateJoinerRendersWithTheFieldItIsSent) {
 // after changes nothing.
 TEST(NodeGuidanceTest, StopWakesAWaitingDeviceAndIsTheLastStep) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   guidance.Announce(protocol::FrameGuiding::kGuided);
   auto waiting = std::async(
@@ -229,7 +252,9 @@ TEST(NodeGuidanceTest, StopWakesAWaitingDeviceAndIsTheLastStep) {
 // chunk with no samples says that the round is traced, and its passes.
 TEST(NodeGuidanceTest, SendsTheSamplesInSmallChunksThenTheRoundsEnd) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   constexpr std::size_t kSamples =
       (2 * protocol::kSampleChunkBytes / protocol::kLightSampleBytes) + 5;
@@ -266,7 +291,9 @@ TEST(NodeGuidanceTest, SendsTheSamplesInSmallChunksThenTheRoundsEnd) {
 // (src/coordinator/run/hang_watch.h).
 TEST(NodeGuidanceTest, APartWithNoLightSampleStillSendsAChunk) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
 
   guidance.Send(RoundIndex(1), {}, base::quantity::PassCount(2));
@@ -284,7 +311,9 @@ TEST(NodeGuidanceTest, APartWithNoLightSampleStillSendsAChunk) {
 // A round for a display says so to the devices that trace it.
 TEST(NodeGuidanceTest, ARoundForADisplaySaysSo) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   guidance.Learn({.frame = kFrame,
                   .round = RoundIndex(0),
@@ -302,7 +331,9 @@ TEST(NodeGuidanceTest, ARoundForADisplaySaysSo) {
 // the round is traced.
 TEST(NodeGuidanceTest, SendsASmallImageInSmallChunksBeforeTheRoundsEnd) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  Outbox outbox(*pair.render_node);
+  protocol::ManualClock time;
+  const protocol::Clock clock = time.AsClock();
+  Outbox outbox(*pair.render_node, clock, RenderNodeOptions());
   NodeGuidance guidance(kFrame, outbox);
   std::vector<float> pixels(protocol::kSmallImageChunkFloats + 8);
   for (std::size_t index = 0; index < pixels.size(); ++index) {

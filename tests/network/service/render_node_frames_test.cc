@@ -312,10 +312,8 @@ transport::Link Admit(transport::InMemoryNetwork& network,
       link = std::move(**accepted);
     }
   }
-  protocol::RunMessage run{.scene = "/scene.usda",
-                           .settings = "/Render/final",
-                           .time_codes = {},
-                           .current_frame = base::quantity::FrameIndex(0)};
+  protocol::RunMessage run{
+      .scene = "/scene.usda", .settings = "/Render/final", .time_codes = {}};
   for (std::uint32_t frame = 0; frame < frames; ++frame) {
     run.time_codes.emplace_back(frame);
   }

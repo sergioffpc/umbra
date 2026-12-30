@@ -171,8 +171,6 @@ struct RunMessage {
   // The time code of each frame of the run, in order: the moment of the scene
   // that the frame shows. None stands for the default time.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
-  // The frame in progress, which a render node that joins starts from.
-  base::quantity::FrameIndex current_frame;
 };
 
 // A device of a render node, as the render node reports it in kReady.

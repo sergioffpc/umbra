@@ -97,8 +97,8 @@
 // 100 Mbit/s. A request for passes waits as long, and the devices may run out
 // of passes meanwhile. umbra orders its messages before it writes them. It puts
 // a small message between two chunks of a film
-// (src/network/service/outbox.h). But a message that umbra has written is
-// out of its hands, and nothing overtakes it.
+// (include/umbra/network/service/outbox.h). But a message that umbra has
+// written is out of its hands, and nothing overtakes it.
 //
 // So the connection limits the bytes not yet sent to kUnsentLimit, one chunk
 // of a film, with the option TCP_NOTSENT_LOWAT. A send then takes bytes only

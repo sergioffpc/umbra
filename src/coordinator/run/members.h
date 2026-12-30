@@ -40,7 +40,8 @@
 //   send watch        closes a connection on   the outbox itself is stuck
 //                     which no send moves      in the send
 //
-// src/coordinator/run/member_outbox.h says more of the outbox.
+// include/umbra/network/service/outbox.h says more of the outbox and of the
+// send watch.
 // include/umbra/network/protocol/liveness.h says what a heartbeat and silence
 // are.
 //
@@ -87,7 +88,6 @@
 #include <vector>
 
 #include "hang_watch.h"
-#include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
@@ -99,6 +99,7 @@
 #include "umbra/network/protocol/learning_messages.h"  // IWYU pragma: keep, for Send.
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -119,6 +120,12 @@ inline constexpr std::chrono::seconds kCompileShown{1};
 
 // A render node of the run, from its connection on.
 struct Member {
+  // A render node that the coordinator node admits now. Its silence counts
+  // from now on, by `clock`, which outlives it.
+  explicit Member(
+      const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : silence(clock) {}
+
   // The render node's connections. The run uses the first, `control`.
   network::transport::Link link;
   // The render node as it joined. Its number and its host are set from the
@@ -141,9 +148,11 @@ struct Member {
   // (include/umbra/coordinator/run/film_interval.h).
   FilmCosts film_costs;
   FilmInterval film_interval;
-  // When the render node was last heard from. It starts as the moment when the
-  // coordinator node posted it the run.
-  std::chrono::steady_clock::time_point heard;
+  // How long the render node has sent nothing
+  // (include/umbra/network/protocol/liveness.h). The time counts from the
+  // moment when the coordinator node admits the render node, and posts it the
+  // run.
+  network::protocol::SilenceWatch silence;
   // When the coordinator node posted the render node the run. The render node
   // is joining from then on.
   std::chrono::steady_clock::time_point joining_since;
@@ -160,10 +169,10 @@ struct Member {
   // What sends to the render node. It is there from the moment that the render
   // node is admitted. It is declared after `link`, so it stops before the
   // connection is destroyed.
-  std::optional<MemberOutbox> outbox;
+  std::optional<network::service::Outbox> outbox;
 
   // The render node's outbox, which it has once it is admitted.
-  [[nodiscard]] MemberOutbox& Outbox();
+  [[nodiscard]] network::service::Outbox& Outbox();
   // How the coordinator node's log lines name the render node: "render node 2
   // (render-02)". One whose hello named no host: "render node 2 (joining)".
   [[nodiscard]] std::string Name() const;
@@ -224,16 +233,9 @@ class Members {
   // Stops accepting, and closes every connection.
   ~Members();
 
-  // Sets the frame in progress. The run sent to each render node that
-  // connects from now on names this frame.
-  void SetCurrentFrame(base::quantity::FrameIndex frame) {
-    run_.current_frame = frame;
-  }
-
   // Gives the run, once it is known. Every render node is then sent `run`,
-  // those that connected before included. Its frame in progress is the one that
-  // SetCurrentFrame gave last. A render node is accepted when its stage
-  // identity equals `identity`. Call Begin once, before the first Next.
+  // those that connected before included. A render node is accepted when its
+  // stage identity equals `identity`. Call Begin once, before the first Next.
   void Begin(network::protocol::RunMessage run,
              contract::provenance::StageIdentity identity) {
     UMBRA_ASSERT(begun_ == Begun::kNo,
@@ -414,14 +416,14 @@ class Members {
   // Posts one heartbeat to each render node of reached_.
   void PostHeartbeats() UMBRA_EXCLUDES(reached_mutex_);
   // Posts `message` to the outbox of `member`, which is admitted.
-  static void Post(Member& member, MemberOutbox::Message message);
+  static void Post(Member& member, network::service::Outbox::Message message);
   // Looks at the connection of the render node at `position` of members_.
   // Gives what it means for the run when the connection has a message, is
   // closed, or is of a render node silent too long. Gives nothing when the
   // connection has nothing, and warns then of a stage that is slow to open.
   [[nodiscard]] std::optional<MemberEvent> Look(std::size_t position);
   // Watches the outbox of each render node of reached_, until stopped
-  // (MemberOutbox::Watch).
+  // (network::service::Outbox::Watch).
   void Watch(const std::stop_token& stop) UMBRA_EXCLUDES(reached_mutex_);
 
   network::transport::Listener* listener_;
@@ -457,7 +459,7 @@ class Members {
   std::optional<base::core::Error> listener_failure_ UMBRA_GUARDED_BY(mutex_);
   // Guards reached_. The heartbeat thread posts to the outboxes under it,
   // and the send watch looks at them. So it comes before an outbox's lock
-  // (member_outbox.h).
+  // (include/umbra/network/service/outbox.h).
   std::mutex reached_mutex_;
   // The render nodes that something is sent to: joining, accepted, or refused
   // and leaving. The run is the first thing posted to each. The heartbeat

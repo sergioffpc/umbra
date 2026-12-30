@@ -433,8 +433,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
           .scene = "/scenes/shot.usda",
           .settings = "",
           .kind = contract::metric::DeviceKind::kGpu,
-          .time_codes = {base::quantity::TimeCode(1.0), std::nullopt},
-          .current_frame = FrameIndex(1)});
+          .time_codes = {base::quantity::TimeCode(1.0), std::nullopt}});
   WriteRemoteSeed(
       dir, "ready", MessageKind::kReady,
       network::protocol::NodeReady{

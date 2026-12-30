@@ -625,7 +625,7 @@ its headers. In the order of the drawing:
 | Block | Responsibility | Detail |
 | --- | --- | --- |
 | `network/protocol` | What a coordinator node and its render nodes say to each other: the messages, their order and their bytes. It also holds how each end notices that the other is gone, by heartbeats. The coordinator node links it, so it includes nothing of `render` or `device`. | [src/network/protocol/README.md](../src/network/protocol/README.md) |
-| `network/service` | How a render node serves a run. It joins with the identity of its stage. It asks for zones of image tiles, feeds them to its devices, and sends back partial films and figures. It leaves when the run is for the other kind of device, when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it says how many passes the GPU lost in each zone ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
+| `network/service` | How a render node serves a run, and how a node sends on its connection without waiting, through an outbox. A render node joins with the identity of its stage. It asks for zones of image tiles, feeds them to its devices, and sends back partial films and figures. It leaves when the run is for the other kind of device, when the run ends, when it is asked to stop, or when it has a problem and cannot go on, such as a device that fails and halts its render. When a GPU fails and the others go on, it says how many passes the GPU lost in each zone ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/network/service/README.md](../src/network/service/README.md) |
 | `network/transport` | The connection between the two, over TCP. It puts each message in a frame with its length and kind. Its handshake refuses another build, and has each end prove the cluster token, through `bridge::sodium` ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)). A coordinator node always listens on the loopback too. The tests run the transport in memory, with a double that no production target links. | [src/network/transport/README.md](../src/network/transport/README.md) |
 | `network/discovery` | How a render node finds its coordinator node by the cluster's name, over mDNS. Each side is a state machine with no network and no clock, and a driver that runs it over the sockets of `bridge::mdns`. | [src/network/discovery/README.md](../src/network/discovery/README.md) |
 | `render/frontend/delegate` | umbra's render delegate. Hydra calls its prims, which convert the stage into host copies. Its render pass prepares each product for the devices. It merges, denoises and writes nothing. | [src/render/frontend/delegate/README.md](../src/render/frontend/delegate/README.md) |
@@ -1010,9 +1010,8 @@ any time:
 1. The two ends greet each other
    (`include/umbra/network/transport/transport.h`). A render node of another
    build of umbra is refused here.
-2. The coordinator node sends the run (`kRun`), with its kind of device, its
-   image tile order and the frame in progress. A render node of the other kind
-   leaves here.
+2. The coordinator node sends the run (`kRun`), with its kind of device and its
+   image tile order. A render node of the other kind leaves here.
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.
@@ -1059,15 +1058,20 @@ delegate's `Session`, and gives the session the render node's feeds
 
 **Who sends and who waits.** A device that waits for the network renders
 nothing, and one render node that stops reading must not hold up the others.
-So no thread that has other work sends:
+So no thread that has other work sends. Both ends send through the **outbox**
+of `network/service` (`include/umbra/network/service/outbox.h`), a queue with a
+thread of its own that sends what is posted. Each end sets the options of its
+outbox to what it needs:
 
-- On a render node, a device only queues its request, in the **outbox**
-  (`src/network/service/outbox.h`). The outbox's thread sends the small
-  messages, and another thread sends the films.
+- On a render node, a device only queues its request in the outbox. The
+  outbox's thread sends the small messages. Another thread sends the films
+  through the same outbox, one message at a time, so the small messages go
+  between two of them.
 - On the coordinator node, one thread receives. It goes round the connections,
   and takes one message of each at a time, so no render node waits behind
-  another's film. Each render node has an outbox with a thread of its own
-  (`src/coordinator/run/member_outbox.h`). Another thread posts the heartbeats.
+  another's film. Each render node has an outbox of its own, which is watched:
+  it closes its connection once a send to the render node fails or no longer
+  moves. Another thread posts the heartbeats.
 
 **The size of a zone.** On CPU devices and on GPUs alike, a zone keeps its
 render node busy for about T. So a slow render node takes few image tiles, and
@@ -1312,9 +1316,9 @@ The coordinator node holds a render node lost in five cases:
   The silence counts from the run that it was sent. The coordinator node judges
   it only when no message waits to be read.
 - Nothing that goes to it moved for more than 5 s. A thread, the send watch,
-  looks at every outbox, and closes the connection of one that is stuck. The
-  heartbeats alone would not show that: they come from another thread than the
-  one that should read.
+  looks at every outbox, and the outbox closes its connection when it is stuck
+  (`include/umbra/network/service/outbox.h`). The heartbeats alone would not
+  show that: they come from another thread than the one that should read.
 - It sends something that makes no sense: a message that does not decode, a
   film that does not fit its product, or a pass that is not its own to send.
   Such a message costs its sender, and not the run.
@@ -2393,7 +2397,7 @@ until the field has gone out, so every pass renders with the same field. It
 trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
 through the Open PGL bridge), and needs no scene for it. Samples and fields
 cross in chunks of 256 KiB, so a slow link sees signs of life
-(`include/umbra/network/protocol/learning_messages.h`). In a run with a
+(`include/umbra/network/protocol/chunks.h`). In a run with a
 display, the own render node also sends each camera's small image after each
 round, and the coordinator node shows it, enlarged, in the pixels that no
 partial film has reached yet (`src/coordinator/run/film_display.h`). It goes
@@ -3572,7 +3576,7 @@ The threads of a render node:
 | `frame` | Syncs and commits each frame |
 | `films` | Merges and sends the partial films |
 | `heartbeat` | Posts a heartbeat every second, from the start of the run |
-| `outbox` | Sends every small message posted, such as a request for passes |
+| `outbox` | Sends every small message posted, such as a request for passes (`include/umbra/network/service/outbox.h`) |
 | `stop watch` | Turns SIGINT and SIGTERM into a request to leave the run, in `umbra join` |
 
 No device waits for the network. A device that needs passes leaves word, and
@@ -3596,8 +3600,8 @@ The threads of a coordinator node:
 | `cancel watch` | Looks for Ctrl-C while the stage opens, until the first round |
 | `training`, one per round of a learning phase | Trains the guided frame's guiding field on the round's light samples, so that the thread that runs the render goes on answering |
 | `heartbeat` | Posts the heartbeats to the outboxes |
-| `outbox`, one per render node | Sends what is posted to that render node, so that no other thread waits on a send |
-| `send watch` | Finds a send that no longer moves |
+| `outbox`, one per render node | Sends what is posted to that render node, so that no other thread waits on a send (`include/umbra/network/service/outbox.h`) |
+| `send watch` | Has every outbox look for a send that no longer moves |
 | `write` | Denoises and writes a frame while the next one renders |
 | `checkpoint` | Writes the periodic checkpoints |
 | `announcer` | Announces the cluster, with `--cluster` |

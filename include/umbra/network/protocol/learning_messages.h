@@ -22,11 +22,23 @@
 // replace it.
 //
 // The samples of a round, a field and a small image cross in chunks of at
-// most 256 KiB, as a film does. A render node hears its coordinator node only
-// once a message has come whole, and a field of a large scene holds a few MiB:
-// one message of it, on a slow or shared link, could outlast kSilence. Each
-// chunk is a sign of life, and a heartbeat waits little behind it. A
-// FieldAssembly puts a field's chunks back together.
+// most 256 KiB, by the chunked transfer of
+// include/umbra/network/protocol/chunks.h, which says why. This file gives
+// each of the three its element, its two limits and its messages:
+//
+//   what crosses   element       most in a chunk          most in all
+//   a field        a byte        kFieldChunkBytes         kMostFieldBytes
+//   a small image  a float       kSmallImageChunkFloats   kMostSmallImageFloats
+//   a round's      a light       kSamplesPerChunk         no limit: see below
+//   samples        sample
+//
+// A field and a small image are each one array, which the receiver needs
+// whole: ChunksOf cuts it, and a FieldAssembly or a SmallImageAssembly puts it
+// back together. The samples of a round are not one array. The devices send
+// them part by part as they trace, and the coordinator node keeps each chunk's
+// samples as the chunk comes. So each part is cut into chunks that say more
+// follow, a last chunk with no sample ends the round once it is traced, and
+// no assembly holds the round.
 
 #pragma once
 
@@ -35,6 +47,8 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
@@ -42,6 +56,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 
@@ -104,14 +119,9 @@ inline constexpr std::uint64_t kSampleChunkBytes = kFilmChunkBytes;
 // The bytes of one light sample on the wire: nine float32 numbers.
 inline constexpr std::uint64_t kLightSampleBytes = 9 * sizeof(float);
 
-// Whether a chunk is the last of what it is part of: of a field's bytes in
-// kField, of a round's samples in kSamples.
-enum class ChunkPart : std::uint8_t {
-  // More chunks follow.
-  kMore,
-  // Every chunk has come: the field is whole, or the round is traced.
-  kLast,
-};
+// The most light samples that one kSamples carries.
+inline constexpr std::uint64_t kSamplesPerChunk =
+    kSampleChunkBytes / kLightSampleBytes;
 
 // kField: a part of a field (FieldMessage), in the order of its bytes. A field
 // goes as one chunk or more, each of at most kFieldChunkBytes, the last one
@@ -131,7 +141,7 @@ struct FieldChunk {
 [[nodiscard]] std::vector<FieldChunk> ChunksOf(const FieldMessage& field);
 
 // Puts the chunks of a field back together, in the order they come on one
-// connection. One field comes at a time.
+// connection, as an Assembly does. One field comes at a time.
 class FieldAssembly {
  public:
   // Takes `chunk`. Returns the field once its last chunk has come, and none
@@ -142,14 +152,16 @@ class FieldAssembly {
   Add(FieldChunk chunk);
 
  private:
-  // The field so far, from its first chunk, or none between two fields.
-  std::optional<FieldMessage> field_;
+  // What a chunk names its field by: the frame, and what the field is for.
+  using Head = std::pair<base::quantity::FrameIndex, FieldUse>;
+  // The field so far.
+  Assembly<kMostFieldBytes, Head, std::byte> chunks_;
 };
 
 // kSamples: light samples of a round of the learning phase, from the own
-// render node. A round's samples come in chunks of at most kSampleChunkBytes,
-// so that a heartbeat waits little behind them. Each sample keeps the rules of
-// contract::pass::LightSample.
+// render node. A round's samples come in chunks of at most kSamplesPerChunk
+// samples, so that a heartbeat waits little behind them. Each sample keeps the
+// rules of contract::pass::LightSample.
 struct SampleChunk {
   // The frame.
   base::quantity::FrameIndex frame;
@@ -211,7 +223,7 @@ struct SmallImageChunk {
     const SmallImageMessage& image);
 
 // Puts the chunks of a small image back together, in the order they come on
-// one connection. One image comes at a time.
+// one connection, as an Assembly does. One image comes at a time.
 class SmallImageAssembly {
  public:
   // Takes `chunk`. Returns the image once its last chunk has come, and none
@@ -223,8 +235,12 @@ class SmallImageAssembly {
   Add(SmallImageChunk chunk);
 
  private:
-  // The image so far, from its first chunk, or none between two images.
-  std::optional<SmallImageMessage> image_;
+  // What a chunk names its image by: the frame, the round and the product.
+  using Head =
+      std::tuple<base::quantity::FrameIndex, contract::pass::RoundIndex,
+                 base::quantity::ProductIndex>;
+  // The image so far.
+  Assembly<kMostSmallImageFloats, Head, float> chunks_;
 };
 
 // Each sends its struct on `connection`, as the message of the struct's kind.

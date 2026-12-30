@@ -46,8 +46,8 @@
 //    messages, and a heartbeat every second. The heartbeats start with the run,
 //    before the render node is accepted.
 // 9. A render node that connects and reads nothing holds up no other render
-//    node. Each has an outbox of its own (src/coordinator/run/member_outbox.h),
-//    so only the sends to it stall.
+//    node. Each has an outbox of its own
+//    (include/umbra/network/service/outbox.h), so only the sends to it stall.
 // 10. The coordinator node warns of a render node that is still opening its
 //    stage after 30 s, 1 min, 2 min and so on. The render node is not lost, and
 //    may still join.
