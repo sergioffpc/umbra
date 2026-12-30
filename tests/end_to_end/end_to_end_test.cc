@@ -2018,18 +2018,19 @@ TEST_F(EndToEndTest, ADenoiseDryRunChecksTheProductsWithoutAFrame) {
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
-// SIGTERM stops a denoise. The case has 6 frames, denoised in their order.
-// Once the first frame has its layer, SIGTERM stops the denoise, and a SIGINT
-// after it changes nothing but a line. The denoise finishes the frame in
-// progress, exits with 75, and says how many frames it left. Every frame's file
-// reads whole. The same command then denoises the frames left, skips those
-// denoised, and exits with 0.
+// SIGTERM stops a denoise. The case has 24 frames, denoised in their order, so
+// that the frames after the first take longer than the signal takes to stop
+// the denoise. Once the first frame has its layer, SIGTERM stops the denoise,
+// and a SIGINT after it changes nothing but a line. The denoise finishes the
+// frame in progress, exits with 75, and says how many frames it left. Every
+// frame's file reads whole. The same command then denoises the frames left,
+// skips those denoised, and exits with 0.
 TEST_F(EndToEndTest, SigtermStopsADenoiseAndTheSameCommandGoesOn) {
-  const auto scene = WriteScene(Denoisable(StageOf(6, 160, 90, 1)));
+  const auto scene = WriteScene(Denoisable(StageOf(24, 160, 90, 1)));
   const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(rendered.status, 0) << rendered.errors;
-  const std::filesystem::path first = FrameOf("run", "1-6", 1);
-  const std::filesystem::path last = FrameOf("run", "1-6", 6);
+  const std::filesystem::path first = FrameOf("run", "1-24", 1);
+  const std::filesystem::path last = FrameOf("run", "1-24", 24);
 
   auto denoise = Denoise("run", scene);
   ASSERT_TRUE(AwaitDenoised(first));
@@ -2044,15 +2045,15 @@ TEST_F(EndToEndTest, SigtermStopsADenoiseAndTheSameCommandGoesOn) {
       << stopped.errors;
   EXPECT_TRUE(IsDenoised(first));
   EXPECT_FALSE(IsDenoised(last));
-  for (int frame = 1; frame <= 6; ++frame) {
-    EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-6", frame).string() +
-                                         ".tmp"));
+  for (int frame = 1; frame <= 24; ++frame) {
+    EXPECT_FALSE(std::filesystem::exists(
+        FrameOf("run", "1-24", frame).string() + ".tmp"));
   }
 
   const Ended resumed = Denoise("run", scene)->Wait();
   EXPECT_EQ(resumed.status, 0) << resumed.errors;
-  for (int frame = 1; frame <= 6; ++frame) {
-    EXPECT_TRUE(IsDenoised(FrameOf("run", "1-6", frame))) << frame;
+  for (int frame = 1; frame <= 24; ++frame) {
+    EXPECT_TRUE(IsDenoised(FrameOf("run", "1-24", frame))) << frame;
   }
 }
 

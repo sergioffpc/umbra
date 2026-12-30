@@ -888,9 +888,11 @@ anything, when:
   have it;
 - there is no run directory;
 - a name of `--exclude-product` is no product's `productName`;
-- a product with a color var has no var of the albedo or of the normal. The
-  error names the product, what it lacks, and the `--exclude-product` that
-  leaves it out;
+- a product with a color var has no var of the albedo or of the normal, even
+  when none of its frames is on disk. The implicit product, which holds the
+  color alone, is refused so unless `--exclude-product` names it. The error
+  names the product, what it lacks, and the `--exclude-product` that leaves it
+  out;
 - a product with a color var lacks the color, the albedo or the normal in any
   of its frames within `--frames`, which the command reads from the header of
   each of those frames' files. A frame outside `--frames` is not checked for
