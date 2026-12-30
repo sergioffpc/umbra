@@ -11,6 +11,10 @@ directory or a stats file. It joins every run of the settings, and the
 render ends with the command for its scene. The base of a comparison is
 given by `--compare`, `--compare-render-settings` and `--compare-root`.
 
+Revised by docs/adr/0102-umbra-stats-names-the-frames-to-look-at-from-figures-their-writer-measures.md. Under the spread of the frames'
+times, the report names the frames to look at: black, with samples dropped,
+or sat out by a device.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every
 render writes one `stats.<frame>.json` per frame into its run directory. It
