@@ -47,12 +47,21 @@ system. That rules out:
 There is no exception. A library call that may wait does not belong on the hot
 path.
 
-Two things are allowed:
+Three things are allowed:
 
 - **The film's planes on the CPU.** The threads of a device write one film, each
   the pixels of its own image tiles. Two image tiles may share a cache line at
   their edge. A pixel is written once per batch, after all its samples, so the
   line rarely moves.
+- **The output of a learning render on the CPU.** The threads of a device write
+  one array of light samples, each the samples of its own image tiles, in the
+  places of the array that belong to those image tiles
+  (`src/device/cpu/learning.h`). The places of two image tiles may share a
+  cache line where they meet. A place is written once, so the line rarely
+  moves. Each thread keeps where its next sample goes, and how many it has
+  kept, in memory of its own. An array for each thread is not taken: any thread
+  may trace any image tile, so each array would need the room of the whole
+  output.
 - **`atomicAdd` on a GPU.** Thousands of threads append paths to one queue,
   and an atomic addition gives each its place. No thread waits for another to
   let go of anything. The counts of rays are added up in the same way.

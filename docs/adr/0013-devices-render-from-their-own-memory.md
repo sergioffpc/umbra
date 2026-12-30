@@ -20,6 +20,13 @@ Later ADRs revise it:
 - docs/adr/0086-nothing-on-the-hot-path-waits.md. A CPU device reads the texture
   tiles its texture caches miss off the hot path, and sets aside the paths that
   need them.
+- docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md, on what the
+  devices take from their counter, and on when a thread writes what the threads
+  share. The devices take zones of image tiles, and no longer batches of sample
+  passes. A thread of a CPU device writes what the threads share after each
+  step of an image tile.
+- docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md, which holds
+  the zones and the step of an image tile since ADR 0088 is superseded.
 
 Under ADR 0036, a device can run out of memory at its commit. It then says
 so (`kResourceExhausted`) and sits out the rest of the run, which is no
@@ -43,9 +50,20 @@ two moments:
 - when a render product is rendered, when their films are merged into the
   render buffers.
 
-While a product renders, the devices also share the counter they take
-sample passes from
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+One thing that a device's hot path reads is not the device's own: the program's
+constants. They are the tables that the compiler computes and builds into the
+program, and that nothing writes. The pixel filter's start table is one, of 1
+KiB (`include/umbra/render/backend/pixel/pixel_filter.h`). The CPU devices of
+every NUMA node read the program's one copy of a constant, wherever the
+operating system placed it. A GPU reads the copy in its module's global memory.
+A constant is never written, so no device waits for another to read it. This is
+the one exception to a hot path that reads only its device's memory.
+
+While a product renders, the devices also share the counter they take zones of
+image tiles from
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). ADR 0021 first
+gave them one counter, of sample passes. ADR 0088 made it a counter of image
+tiles, and ADR 0094, which supersedes both, holds it.
 
 ## Sync, then commit
 
@@ -236,6 +254,13 @@ nor OpenImageIO.
 - GPUs load whole textures, with no streaming of texture tiles.
 - Splitting work between devices cannot rely on per-sample synchronization
   across them, such as a shared atomic counter that every sample touches.
-  Devices take work in large blocks, outside the hot path. ADR 0021 has them
-  take batches of sample passes from one counter, touched once per batch.
+  Devices take work in large blocks, outside the hot path. They take zones of
+  image tiles from one counter, touched once per zone. A thread of a CPU device
+  also writes what the threads share once after each step of an image tile,
+  outside the hot path: the passes that it rendered, for the progress, and the
+  samples and the time of the step, for its device's rate. A step is 16 passes
+  of an image tile, about 4096 samples. ADR 0088 revises this: ADR 0021 had the
+  devices take batches of sample passes from one counter, touched once per
+  batch. docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md
+  supersedes both, and holds the zones and the step.
 - Every commit copies what changed once per device, whatever its kind.
