@@ -278,8 +278,8 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, DeviceIndex index,
     // A device that ran out of memory sits out the rest of the run, which is
     // no failure. The events warn as it runs out.
     if (committed.error().code() == ErrorCode::kResourceExhausted) {
-      UMBRA_LOG_DEBUG(kDevice, "{} sits the frame out: {}", device.name(),
-                      committed.error().message());
+      UMBRA_LOG_DEBUG(kDevice, "{} sits out the rest of the run: {}",
+                      device.name(), committed.error().message());
       CountOutOfMemory(frame, index);
       return;
     }
@@ -430,8 +430,11 @@ bool FramePipeline::Schedule::HasOtherRenderer(FrameSchedule& frame,
     return false;
   }
   for (DeviceIndex other; other.Position() < standings_.size(); ++other) {
+    const std::optional<FrameSchedule::Entry> entry = frame.EntryOf(other);
+    UMBRA_ASSERT(entry.has_value(),
+                 "a failed render awaits every commit of its frame first");
     if (other != index && standings_.at(other.Position()) == Standing::kInRun &&
-        frame.EntryOf(other) == FrameSchedule::Entry::kRenders) {
+        entry == FrameSchedule::Entry::kRenders) {
       return true;
     }
   }
