@@ -50,6 +50,15 @@ src:*/c++/v1/__charconv/*
 [implicit-conversion]
 src:*/c++/v1/__charconv/*
 
+# libc++ <chrono>: std::chrono::year_month_day, which std::format runs to
+# write a time as a date, counts the days of the year from March: it converts
+# -3 to unsigned and adds it to a month past February, which wraps modulo
+# 2^32 by design.
+[unsigned-integer-overflow]
+src:*/c++/v1/__chrono/*
+[implicit-conversion]
+src:*/c++/v1/__chrono/*
+
 # Abseil's random distributions, which FuzzTest's domains draw the inputs of
 # the property tests with: uniform_int_distribution takes the length of its
 # range modulo 2^N, hi - lo and R + 1, which wrap by design for the full
