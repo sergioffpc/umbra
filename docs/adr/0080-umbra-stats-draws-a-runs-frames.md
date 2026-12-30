@@ -12,6 +12,10 @@ takes the scene, and joins every run of its settings. `--compare` takes the
 base's scene, beside `--compare-render-settings` and `--compare-root`. The
 totals name the runs not completed.
 
+Revised by docs/adr/0102-umbra-stats-names-the-frames-to-look-at-from-figures-their-writer-measures.md. Under the list of slow frames, a
+section names the frames to look at: black, with samples dropped, or sat out
+by a device.
+
 ## Why
 
 A line per frame tells little about a run of many frames. A run of 48
