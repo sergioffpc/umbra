@@ -250,6 +250,36 @@ class SyncTest(HostSyncTestCase):
         )
         self.assertEqual(other.host.starts, 1)
 
+    def test_a_unit_without_a_last_newline_is_written_again(self):
+        """A unit edited by hand, without a newline at its end, differs.
+
+        The unit is written again, and the agent starts again.
+        """
+        machine = self.add("render07")
+        machine.host.unit = machine.host.unit.rstrip("\n")
+        self.assertEqual(self.sync(), 0)
+        self.assertEqual(self.lines, ["render07: changed: unit, agent"])
+        self.assertTrue(machine.host.unit.endswith("\n"))
+        self.assertEqual(machine.host.starts, 2)
+
+    def test_a_host_of_another_name_fails(self):
+        """A destination that now reaches a host of another name fails.
+
+        The host is left as it is.
+        """
+        machine = self.add("render07")
+        machine.host.name = "render08"
+        self.add_a_mount()
+        self.assertEqual(self.sync(), 1)
+        self.assertEqual(
+            self.lines,
+            [
+                "render07: failed: the host is named render08, and the engine"
+                " knows farm@render07 as render07"
+            ],
+        )
+        self.assertEqual(machine.host.starts, 1)
+
     def test_a_missing_mount_fails_the_host(self):
         """A host that lacks the new mount fails, and names it."""
         machine = self.add("render07")

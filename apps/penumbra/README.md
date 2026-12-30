@@ -465,9 +465,9 @@ systemctl --user stop penumbra-agent      # stop it, with the grace period
 
 ## Syncing the hosts
 
-An agent's unit holds what the engine's configuration said when `penumbra host
-add` ran: the engine's address, the farm's mounts, and the farm token as a
-podman secret. It gives the GPUs only to a host that has
+An agent's unit holds what `penumbra host add` took from the engine's
+configuration: the engine's address and the farm's mounts. The host holds the
+farm token as a podman secret. It gives the GPUs only to a host that has
 `/etc/cdi/nvidia.yaml`. After you change one of these, bring every host to the
 engine's configuration from your machine:
 
@@ -490,10 +490,10 @@ render04: skipped: its agent was started by hand: run 'penumbra host add <destin
 
 - `same`: the host has the engine's configuration, and its agent goes on.
 - `changed:` names the steps of `host add` that changed the host. After
-  `unit` come the lines that the unit gains, after `+`, and those it loses,
+  `unit` come the lines that the unit adds, after `+`, and those it drops,
   after `-`. `agent` means that the agent started again.
 - `failed:` says why, and the command goes on to the next host.
-- `skipped:` is a host that `host add` did not install, or a name of `--host`
+- `skipped:` is a host whose agent was started by hand, or a name of `--host`
   that the engine does not list. Run `penumbra host add` once on such a host.
 
 The command exits with 0 when every host is `same` or `changed`, and with 1

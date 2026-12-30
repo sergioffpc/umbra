@@ -149,7 +149,7 @@ class FakeShell(quadlet.Shell):
         before = self.host.unit or ""
         if not self.dry:
             self.host.unit = stdin
-        return before + "changed\n"
+        return before + "\nchanged\n"
 
     def _agent(self, script, stdin):
         del stdin  # Unused: the step reads nothing.

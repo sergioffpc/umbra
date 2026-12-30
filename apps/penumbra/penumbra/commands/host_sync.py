@@ -26,9 +26,10 @@ The command prints one line for each host, as the host ends:
 
 - ``same``: the host has the engine's configuration;
 - ``changed: <what>``: the steps that changed the host. The unit's name is
-  followed by its new lines, after ``+``, and the lines it lost, after ``-``;
+  followed by the lines it adds, after ``+``, and drops, after ``-``;
 - ``would change: <what>``: the same, in a dry run, which changes nothing;
-- ``skipped: <why>``: the command did not reach the host;
+- ``skipped: <why>``: the engine has no destination for the host, or lists
+  no host of a name of ``--host``;
 - ``failed: <why>``: a step failed, or ssh could not reach the host. The other
   hosts go on.
 
@@ -196,7 +197,11 @@ def sync_host(farm: Farm, listed: models.HostView) -> Outcome:
             " 'penumbra host add <destination>' once",
         )
     host = quadlet.Host(
-        farm.shells(destination), destination, lambda line: None, farm.run
+        farm.shells(destination),
+        destination,
+        lambda line: None,
+        farm.run,
+        listed.name,
     )
     try:
         changes = host_add.install(
@@ -210,7 +215,8 @@ def sync_host(farm: Farm, listed: models.HostView) -> Outcome:
     except common.CommandError as error:
         why = error.message.removeprefix(f"{destination}: ")
         return Outcome(listed.name, Result.FAILED, why)
-    except client_module.ClientError as error:
+    except (client_module.ClientError, OSError, ValueError) as error:
+        # The engine failed, or gave an answer that its model refuses.
         return Outcome(listed.name, Result.FAILED, str(error))
     if not changes:
         return Outcome(listed.name, Result.SAME)

@@ -236,7 +236,7 @@ def install(
     Returns:
         What changed on the host, or would in a dry run: the names of the
         steps that changed it. The unit's name is followed by the lines that
-        it gains, after ``+``, and loses, after ``-``.
+        it adds, after ``+``, and drops, after ``-``.
 
     Raises:
         CommandError: A step failed. The message says what the host lacks,
@@ -327,6 +327,12 @@ if [ -e {CDI_FILE} ]; then echo gpus; else echo cpus; fi
             host, f"podman {version} is too old: the agent needs {oldest}"
         )
     facts = Facts(version, lines[1], lines[2], lines[3] == "gpus")
+    if host.name is not None and facts.name != host.name:
+        quadlet.fail(
+            host,
+            f"the host is named {facts.name}, and the engine knows"
+            f" {host.destination} as {host.name}",
+        )
     quadlet.report(
         host,
         "podman",

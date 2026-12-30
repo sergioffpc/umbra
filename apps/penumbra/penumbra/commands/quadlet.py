@@ -115,6 +115,8 @@ class Host:
     destination: str
     say: Callable[[str], None] = print
     run: Run = Run.APPLY
+    # The name by which the engine knows the machine, if it does.
+    name: str | None = None
 
 
 def run_step(host: Host, step: str, body: str, stdin: str = "") -> str:
@@ -277,7 +279,8 @@ def write_unit(
 
     The text goes on stdin, into a file of another name, which then takes the
     unit's place. So the unit is never half written. When the unit differs,
-    the script prints the one that the machine had before its last line.
+    the script prints the machine's unit, an empty line and its last line, so
+    that a unit without a newline at its end leaves the last line apart.
 
     Args:
         host: The machine.
@@ -287,9 +290,9 @@ def write_unit(
         detail: What the step's line adds, after a comma.
 
     Returns:
-        None when the unit is the same. Otherwise how it changed: each line
-        that it gains, after ``+``, then each line that it loses, after
-        ``-``. A unit that the machine did not have gives no line.
+        None when the unit is the same. Otherwise how it changes: each line
+        that the new unit adds, after ``+``, then each line of the machine's
+        that it drops, after ``-``. A machine without a unit gives no line.
     """
     file = f"{UNIT_DIRECTORY}/{name}"
     stdout = run_step(
@@ -299,6 +302,7 @@ def write_unit(
 if [ "$dry" = 1 ]; then
   if cmp -s - "$file"; then echo unchanged; exit 0; fi
   cat "$file" 2>/dev/null || true
+  echo
   echo changed
   exit 0
 fi
@@ -307,6 +311,7 @@ new=$(mktemp "$(dirname "$file")/.{name}.XXXXXX")
 cat >"$new"
 if cmp -s "$new" "$file"; then rm -f "$new"; echo unchanged; exit 0; fi
 cat "$file" 2>/dev/null || true
+echo
 mv "$new" "$file"
 echo changed
 """,
@@ -321,7 +326,7 @@ echo changed
     )
     if not changed:
         return None
-    before = stdout.split("\n")[:-2]
+    before = [line for line in stdout.split("\n")[:-2] if line]
     if not before:
         return []
     after = text.split("\n")
