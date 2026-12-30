@@ -19,6 +19,13 @@
 // alone knows of the stage: the places of each instanced prototype, for the
 // memory tree (include/umbra/device/pipeline/memory_tree.h), and the meshes
 // it diced, with their dicing rate.
+//
+// How a frame is estimated. The session syncs the frame as StartFrame does,
+// from nothing: Hydra is built anew, so the change set adds every prim,
+// diced. Each device then estimates it with the frame's products, on the
+// calling thread, and commits nothing
+// (device::pipeline::Device::EstimateMemory). A device's error stays in its
+// entry.
 
 #pragma once
 

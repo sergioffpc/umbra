@@ -116,8 +116,7 @@ struct LoadOptions {
   // Where the products' sample passes come from, and where their partial
   // films go (include/umbra/contract/pass/product_passes.h). The render node
   // owns this object, which outlives the session. Its coordinator node hands
-  // the passes out. It is null for a session that only estimates its frames
-  // (Session::EstimateFrame), and renders none.
+  // the passes out. Null for a session that only estimates (EstimateFrame).
   contract::pass::ProductPasses* UMBRA_NULLABLE passes;
   // The path along which the devices number the image tiles of every product
   // (include/umbra/contract/product/image_tiles.h). The render node gets it
@@ -393,12 +392,9 @@ class Session {
   // when no frame is left to finish, or the frame was never committed.
   [[nodiscard]] std::expected<void, base::core::Error> FinishFrame();
 
-  // Syncs frame `number` at `time_code` as StartFrame does, from nothing: Hydra
-  // is built anew, so the change set adds every prim, diced. Each device then
-  // estimates it with the frame's products, on the calling thread, and
-  // commits nothing (device::pipeline::Device::EstimateMemory). A device's
-  // error stays in its entry. Fails as StartFrame does, and with
-  // kFailedPrecondition on a session that has passes.
+  // Syncs frame `number` at `time_code` from nothing, and has each device
+  // estimate it without a commit (frame_estimate.h). Fails as StartFrame
+  // does, and with kFailedPrecondition on a session that has passes.
   [[nodiscard]] std::expected<FrameEstimate, base::core::Error> EstimateFrame(
       base::quantity::FrameIndex number,
       std::optional<base::quantity::TimeCode> time_code);
