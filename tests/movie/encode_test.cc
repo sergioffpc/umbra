@@ -242,7 +242,8 @@ void ExpectRefused(const std::expected<T, Error>& result, ErrorCode code,
 }
 
 // ReadSequence orders the files by frame, whatever order they come in.
-// Frames 3, 1 and 2 come out as 1, 2 and 3, at the stage's 24 per second.
+// Frames 3, 1 and 2 come out as 1, 2 and 3, at the stage's 24 per second, and
+// the sequence runs from frame 1 to frame 3.
 TEST_F(EncodeTest, ReadsTheFramesInTheOrderOfTheirFrames) {
   const std::vector<std::string> files = WriteFrames({3.0, 1.0, 2.0});
 
@@ -253,6 +254,8 @@ TEST_F(EncodeTest, ReadsTheFramesInTheOrderOfTheirFrames) {
                                             files.at(0)};
   EXPECT_EQ(sequence->files, ordered);
   EXPECT_EQ(sequence->layer, kLayer);
+  EXPECT_EQ(sequence->first, base::quantity::TimeCode(1.0));
+  EXPECT_EQ(sequence->last, base::quantity::TimeCode(3.0));
   EXPECT_EQ(sequence->frame_rate.Numerator(), 24);
   EXPECT_EQ(sequence->frame_rate.Denominator(), 1);
 }

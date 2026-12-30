@@ -134,6 +134,7 @@ std::expected<PlannedMovie, Error> PlanMovie(
       .frames = std::move(frames->frames),
       .directories = std::move(frames->directories),
       .layer = product.layer,
+      .unfinished = frames->unfinished,
   };
 }
 

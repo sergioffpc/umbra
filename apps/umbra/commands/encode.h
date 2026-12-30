@@ -32,6 +32,11 @@
 //       frame that the name of a run directory gives has its image;
 //    b. no movie's file exists.
 // 3. Encode each movie in two passes. A summary line ends each movie.
+// 4. Write the figures of the movies into `stats.encode.json`, in the
+//    settings' directory (include/umbra/movie/encode_stats.h). The file holds
+//    the movies of this command alone. When a movie fails, the file holds
+//    those before it, and the command ends with the movie's error. A command
+//    refused in steps 1 and 2 leaves the file as it was.
 
 #pragma once
 
@@ -72,8 +77,8 @@ inline constexpr cli::CommandSpec kEncodeCommand = {
 };
 
 // Runs `encode`, the command line of `umbra encode`. It plans the movies,
-// then encodes each and ends it with a summary line. Returns umbra's exit
-// status.
+// encodes each and ends it with a summary line, then writes their figures.
+// Returns umbra's exit status.
 int Encode(const cli::ParsedCommand& encode);
 
 }  // namespace umbra::commands

@@ -700,6 +700,8 @@ std::expected<Sequence, Error> SequenceOf(std::vector<Frame> frames,
       .size = first.header.display_size,
       .sample_aspect_ratio = *sample_aspect_ratio,
       .frame_rate = *rate,
+      .first = first.time_code,
+      .last = frames.back().time_code,
   };
   for (Frame& frame : frames) {
     sequence.files.push_back(std::move(frame.file));

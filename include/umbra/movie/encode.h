@@ -137,6 +137,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/rational.h"
+#include "umbra/base/quantity/time_code.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -179,6 +180,9 @@ struct Sequence {
   base::quantity::Rational sample_aspect_ratio;
   // The movie's pictures per second.
   base::quantity::Rational frame_rate;
+  // The time codes of the first and the last frame.
+  base::quantity::TimeCode first;
+  base::quantity::TimeCode last;
 };
 
 // Reads the sequence of `files`, the frames of one render product, given in

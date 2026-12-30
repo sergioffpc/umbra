@@ -13,6 +13,8 @@
 //   fraction;
 // - a product of the settings is searched for only when its productName has a
 //   frame token, and the implicit product is named after the scene;
+// - a frame whose run holds its checkpoint is counted as not finished, and a
+//   checkpoint of a frame outside the run's name counts for none;
 // - a product without a frame is refused, and so are a frame that two run
 //   directories hold, and a run directory that lacks a frame that its name
 //   gives. Each error names what the user has to look at.
@@ -30,6 +32,7 @@
 
 #include "../checkpoint/scratch_directory.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -418,6 +421,42 @@ TEST(ProductFramesTest, SaysToResumeARunThatHoldsACheckpoint) {
       "lacks frame 2 of /Render/beauty, 'beauty.0002.exr'. The run has a "
       "checkpoint: running its render command again goes on with it"))
       << message;
+}
+
+// A frame is not finished when its run holds its checkpoint. Of runs 1-2 and
+// 3-4, frame 2 has its checkpoint. The checkpoint of frame 7, which no run's
+// name gives, counts for no frame of the product.
+TEST(ProductFramesTest, CountsTheFramesWhoseRunHoldsTheirCheckpoint) {
+  const checkpoint::ScratchDirectory scratch;
+  std::vector<FoundRun> runs = {RunOf(scratch.path(), 1.0, 2.0),
+                                RunOf(scratch.path(), 3.0, 4.0)};
+  runs.front().checkpoints = {runs.front().directory / "checkpoint.0002",
+                              runs.front().directory / "checkpoint.0007"};
+  for (const std::string_view file :
+       {"1-2/beauty.0001.exr", "1-2/beauty.0002.exr", "3-4/beauty.0003.exr",
+        "3-4/beauty.0004.exr"}) {
+    Touch(scratch.path() / file);
+  }
+
+  const auto found =
+      FindProductFrames(ProductOf("beauty.$F4.exr"), scratch.path(), runs);
+
+  ASSERT_TRUE(found.has_value()) << found.error().message();
+  EXPECT_EQ(found->unfinished, base::quantity::FrameCount(1));
+}
+
+// A run without a checkpoint has every frame finished.
+TEST(ProductFramesTest, CountsNoUnfinishedFrameWithoutACheckpoint) {
+  const checkpoint::ScratchDirectory scratch;
+  const std::vector<FoundRun> runs = {RunOf(scratch.path(), 1.0, 2.0)};
+  Touch(scratch.path() / "1-2/beauty.0001.exr");
+  Touch(scratch.path() / "1-2/beauty.0002.exr");
+
+  const auto found =
+      FindProductFrames(ProductOf("beauty.$F4.exr"), scratch.path(), runs);
+
+  ASSERT_TRUE(found.has_value()) << found.error().message();
+  EXPECT_EQ(found->unfinished, base::quantity::FrameCount());
 }
 
 // A frame of the right name in the wrong run does not stand for the frame

@@ -67,6 +67,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -129,6 +130,10 @@ struct ProductFrames {
   // The directories that hold the frames, one per run that holds any, in the
   // runs' order.
   std::vector<std::filesystem::path> directories;
+  // How many of the frames are not finished: their run directory holds the
+  // checkpoint of their frame. A checkpoint of a frame that the run's name
+  // does not give is no frame of the product.
+  base::quantity::FrameCount unfinished;
 };
 
 // Finds the frames of `product` in `runs`, the runs of frames of the settings'

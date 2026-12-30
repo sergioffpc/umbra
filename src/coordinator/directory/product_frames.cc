@@ -23,6 +23,7 @@
 
 #include "umbra/coordinator/directory/product_frames.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -295,15 +296,27 @@ std::string AdviceForMissing(const FoundRun& run) {
       RemoveToRenderAgain(run.directory));
 }
 
+// Whether `run` holds the checkpoint of the frame at `time_code`.
+bool HasCheckpoint(const FoundRun& run,
+                   std::optional<base::quantity::TimeCode> time_code) {
+  const std::string name = CheckpointFileName(time_code);
+  return std::ranges::any_of(run.checkpoints,
+                             [&](const std::filesystem::path& checkpoint) {
+                               return checkpoint.filename() == name;
+                             });
+}
+
 // Checks that `gathered` holds, from the directory of `run`, every frame of
 // `product` that the directory's name gives. It stops at the first that is
-// missing. Fails with kInvalidArgument, naming the run directory and that
-// frame.
-std::expected<void, Error> CheckEveryFrame(const FramedProduct& product,
-                                           const FoundRun& run,
-                                           const Gathered& gathered) {
+// missing. Returns how many of those frames are not finished: `run` holds
+// their checkpoint. Fails with kInvalidArgument, naming the run directory and
+// the missing frame.
+std::expected<base::quantity::FrameCount, Error> CheckEveryFrame(
+    const FramedProduct& product, const FoundRun& run,
+    const Gathered& gathered) {
+  base::quantity::FrameCount unfinished;
   if (!run.frames.has_value()) {
-    return {};
+    return unfinished;
   }
   const auto frames = Frames::Of(
       {.start = run.frames->first, .end = run.frames->last}, run.frames->step);
@@ -328,19 +341,22 @@ std::expected<void, Error> CheckEveryFrame(const FramedProduct& product,
                             time_code.value_or(base::quantity::TimeCode()),
                             product.name, name, AdviceForMissing(run))));
     }
+    if (HasCheckpoint(run, time_code)) {
+      unfinished += base::quantity::FrameCount(1);
+    }
   }
-  return {};
+  return unfinished;
 }
 
 // Checks the frames `gathered` of `product` from `runs`, in `settings`.
 // `pattern` is the part of the productName below the directory that is the same
-// for all its frames. Fails with kInvalidArgument when there are no frames,
-// when two runs hold the same frame, and as CheckEveryFrame does.
-std::expected<void, Error> CheckGathered(const FramedProduct& product,
-                                         const std::filesystem::path& settings,
-                                         std::string_view pattern,
-                                         std::span<const FoundRun> runs,
-                                         const Gathered& gathered) {
+// for all its frames. Returns how many of them are not finished, as
+// CheckEveryFrame counts them. Fails with kInvalidArgument when there are no
+// frames, when two runs hold the same frame, and as CheckEveryFrame does.
+std::expected<base::quantity::FrameCount, Error> CheckGathered(
+    const FramedProduct& product, const std::filesystem::path& settings,
+    std::string_view pattern, std::span<const FoundRun> runs,
+    const Gathered& gathered) {
   if (!gathered.twice.empty()) {
     return std::unexpected(FoundTwice(product.name, gathered.twice));
   }
@@ -355,13 +371,15 @@ std::expected<void, Error> CheckGathered(const FramedProduct& product,
                     runs.front().frames.value_or(RunFrames{}).first,
                     runs.front().directory.string())));
   }
+  base::quantity::FrameCount unfinished;
   for (const FoundRun& run : runs) {
-    if (auto checked = CheckEveryFrame(product, run, gathered);
-        !checked.has_value()) {
-      return checked;
+    const auto checked = CheckEveryFrame(product, run, gathered);
+    if (!checked.has_value()) {
+      return std::unexpected(checked.error());
     }
+    unfinished += *checked;
   }
-  return {};
+  return unfinished;
 }
 
 }  // namespace
@@ -420,14 +438,15 @@ std::expected<ProductFrames, Error> FindProductFrames(
       !added.has_value()) {
     return std::unexpected(added.error());
   }
-  if (auto checked =
-          CheckGathered(product, settings, below.pattern, runs, gathered);
-      !checked.has_value()) {
-    return std::unexpected(checked.error());
+  const auto unfinished =
+      CheckGathered(product, settings, below.pattern, runs, gathered);
+  if (!unfinished.has_value()) {
+    return std::unexpected(unfinished.error());
   }
   ProductFrames found{
       .frames = {},
       .directories = std::move(gathered.directories),
+      .unfinished = *unfinished,
   };
   found.frames.reserve(gathered.frames.size());
   for (const auto& [name, directory] : gathered.frames) {

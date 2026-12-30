@@ -26,11 +26,17 @@ movie, chooses the layer that it shows, and refuses a movie that exists
 (`movie_plan.h`). `umbra encode` checks the frames of every movie before it
 encodes the first one.
 
+After the movies, `umbra encode` writes their figures into `stats.encode.json`,
+in the settings' directory: the frames, the rate, the size, MaxCLL, MaxFALL and
+the time of each (`encode_stats.h`). `umbra stats` reads it back.
+
 ## The module
 
 It depends on these modules of `base`:
 
 - `core`, `diagnostic`, `math` and `quantity`;
+- `umbra::base::bridge::json`, the bridge to the JSON library, which writes and
+  reads the figures of the movies;
 - `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which reads the
   frames;
 - `umbra::base::bridge::ocio`, the bridge to OpenColorIO, which tone-maps them;
@@ -47,6 +53,9 @@ Public headers (`include/umbra/movie/`):
   movie gets. This file owns chroma subsampling, which keeps one color for each
   block of 2 × 2 pixels, where that color lies, and how MaxCLL and MaxFALL are
   measured.
+- `encode_stats.h`: `EncodedMovie`, the figures of a movie that was written,
+  and `WriteEncodeStats` and `ReadEncodeStats`, which write and read
+  `stats.encode.json`. This file owns what the file holds.
 - `movie_plan.h`: `PlannedMovie`, a movie to encode. This file owns the name
   of a movie (`ProductStem`, `MovieName`) and the layer that it shows
   (`DefaultLayer`). `CheckMovieFile` refuses two products that would make the

@@ -60,6 +60,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -84,6 +85,9 @@ struct PlannedMovie {
   // denoised layer, else the first color layer, and empty when there is
   // neither.
   std::string layer;
+  // How many of the frames are not finished: their run directory still holds
+  // their checkpoint.
+  base::quantity::FrameCount unfinished;
 };
 
 // What the names of the movies of one command share.
