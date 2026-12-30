@@ -30,8 +30,8 @@
 //                         which grants it
 //
 // The Outbox is the queue of what the render node sends
-// (src/network/service/outbox.h). The films' thread belongs to FrameFeeds, and
-// sends one film at a time.
+// (include/umbra/network/service/outbox.h). The films' thread belongs to
+// FrameFeeds, and sends one film at a time.
 //
 // Two classes share the work. A NodeFeed is what the devices see of one product
 // frame: its feed, and its FilmSchedule, which says when a film is due
@@ -55,7 +55,6 @@
 
 #include "film_waits.h"
 #include "node_guidance.h"
-#include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
@@ -69,6 +68,7 @@
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

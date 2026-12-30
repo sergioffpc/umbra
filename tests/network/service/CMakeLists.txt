@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# The tests of the outbox and of the films' waits call them through the
-# module's private headers, src/network/service/outbox.h and film_waits.h. The
-# render nodes and coordinator nodes that the tests run talk over the
-# transport in memory of network/transport.
+# The tests of the films' waits call them through the module's private header,
+# src/network/service/film_waits.h, and those of the guidance through
+# node_guidance.h. The render nodes and coordinator nodes that the tests run
+# talk over the transport in memory of network/transport, and read the clock
+# that a test moves by hand, of network/protocol.
 
 umbra_add_test(
   umbra_network_service_tests

@@ -11,9 +11,10 @@
 // holds the other lost after kSilence without a message
 // (include/umbra/network/protocol/liveness.h). The render node's partial films
 // cross the same connection, in chunks of 256 KiB, and its outbox puts the
-// small messages between two chunks (src/network/service/outbox.h). But the
-// outbox orders only what it has not yet written to the socket. Linux keeps
-// what was written in the socket's send buffer, several megabytes
+// small messages between two chunks
+// (include/umbra/network/service/outbox.h). But the outbox orders only what it
+// has not yet written to the socket. Linux keeps what was written in the
+// socket's send buffer, several megabytes
 // (include/umbra/network/transport/tcp_transport.h), until the link has carried
 // it. A heartbeat written behind a full buffer waits for all of it to cross:
 //

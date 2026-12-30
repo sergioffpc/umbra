@@ -165,7 +165,7 @@
 //
 // No device sends. A send may have to wait for the network, and a device that
 // waits renders nothing. So a device only puts a request in a queue, and
-// another thread sends it (src/network/service/outbox.h).
+// another thread sends it (include/umbra/network/service/outbox.h).
 //
 // Leaving. A render node leaves the run before its end when the coordinator
 // node asks it to (kStop), when its own process is asked to stop, or when a

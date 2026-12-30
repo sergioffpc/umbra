@@ -5,7 +5,7 @@
 // crosses as a header and then chunks, and FilmSender sends one of them per
 // call (include/umbra/network/protocol/protocol.h). SendFilm sends them all,
 // one after another. A render node's outbox does the same when it has no other
-// message to send in between (src/network/service/outbox.h).
+// message to send in between (include/umbra/network/service/outbox.h).
 //
 // This file is test support. The tests of protocol, service and run link it as
 // the library umbra_network_protocol_test_support

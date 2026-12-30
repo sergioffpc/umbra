@@ -5,7 +5,10 @@ process that directs a render, and a render node is a process that renders for
 it, on the same machine or on another
 ([ADR 0035](../../../docs/adr/0035-only-the-render-node-renders.md),
 [ADR 0037](../../../docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)).
-This module is the render node's side of their talk.
+This module is the render node's side of their talk, and how an end of the
+connection sends without waiting: through an outbox, a queue of messages with a
+thread of its own. The render node sends through one, and the coordinator node
+through one for each render node.
 
 ## A run, seen from the render node
 
@@ -68,6 +71,15 @@ Public headers (`include/umbra/network/service/`):
     their programs, and syncs, commits and finishes each frame.
   - `RenderNode` is what the render node says of itself, and `RunEnd` how its
     run ended.
+- `outbox.h`: `Outbox`, the queue of what one end of a connection sends, with a
+  thread of its own that sends it. This file owns why no thread with other work
+  waits for the network, why small messages go between the pieces of a film,
+  and how a send that no longer moves ends its connection. `OutboxOptions`
+  chooses what an outbox does: whether it sends films between what is posted,
+  whether it is watched, and whether it sends or drops what is left as it
+  goes. A watched outbox closes its connection once a send fails or no longer
+  moves. A render node's outbox sends films, and each outbox of the
+  coordinator node is watched (`src/coordinator/run/members.h`).
 
 Private headers (`src/network/service/`):
 
@@ -83,9 +95,6 @@ Private headers (`src/network/service/`):
   the coordinator node gives them: a round to trace, the field to render with,
   or a stop. The devices wait on it, and send their samples and small images
   through it.
-- `outbox.h`: `Outbox`, the queue of what the render node sends, with a thread
-  of its own that sends it. This file owns why no device waits for the network,
-  and why small messages go between the pieces of a film.
 - `film_waits.h`: `FilmWaits`, how long the devices waited while a film went
   out. This file owns the film wait and the aside wait.
 

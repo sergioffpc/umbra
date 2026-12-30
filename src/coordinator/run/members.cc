@@ -72,7 +72,6 @@
 #include <utility>
 #include <vector>
 
-#include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -86,6 +85,7 @@
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
@@ -232,7 +232,7 @@ std::string Member::Name() const {
              : std::format("render node {} ({})", figures.number, figures.host);
 }
 
-MemberOutbox& Member::Outbox() {
+network::service::Outbox& Member::Outbox() {
   UMBRA_ASSERT(outbox.has_value(),
                "the coordinator node gives a render node its outbox as it "
                "admits it, before it sends it anything");
@@ -436,7 +436,16 @@ void Members::Admit(network::transport::Link link) {
   member->link = std::move(link);
   member->figures.number = member->link.render_node;
   member->figures.host = member->link.host;
-  member->outbox.emplace(*member->link.control, *clock_, member->Name());
+  // The outbox is watched, and drops what is left once the render node is let
+  // go, since its connection is closed by then.
+  using network::service::OutboxOptions;
+  member->outbox.emplace(*member->link.control, *clock_,
+                         OutboxOptions{
+                             .peer = member->Name(),
+                             .films = OutboxOptions::Films::kNone,
+                             .sends = OutboxOptions::Sends::kWatched,
+                             .at_end = OutboxOptions::AtEnd::kDropsPosted,
+                         });
   member->joining_since = (*clock_)();
   // A send of the run that fails closes the connection. The next look at it
   // then forgets the render node, with the outbox's reason.
@@ -689,7 +698,7 @@ void Members::SendEmpty(Member& member, MessageKind kind) {
   });
 }
 
-void Members::Post(Member& member, MemberOutbox::Message message) {
+void Members::Post(Member& member, network::service::Outbox::Message message) {
   member.Outbox().Post(std::move(message));
 }
 

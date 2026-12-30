@@ -361,8 +361,8 @@ class ZoneRender {
   // how far it is, and hands the film over. So it comes before the locks of
   // the counter's feed (include/umbra/contract/pass/pass_feed.h), which on a
   // render node are those of src/network/service/frame_feeds.h and of its
-  // outbox (src/network/service/outbox.h), and before the host film's
-  // (include/umbra/contract/film/host_film.h).
+  // outbox (include/umbra/network/service/outbox.h), and before the host
+  // film's (include/umbra/contract/film/host_film.h).
   std::mutex mutex_;
   // Wakes the workers that pause for a hand-over.
   std::condition_variable ready_;

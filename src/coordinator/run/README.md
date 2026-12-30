@@ -22,8 +22,9 @@ there.
 
 ## What it uses
 
-- `transport` and `protocol`, of `network`, for the connections and the
-  messages;
+- `transport`, `protocol` and `service`, of `network`, for the connections,
+  the messages, and the outbox through which it sends to each render node
+  (`include/umbra/network/service/outbox.h`);
 - `checkpoint` and `image`, of `coordinator`, for the checkpoint's file, the
   denoise, the images and the display;
 - `film`, `pass`, `product`, `metric` and `provenance`, of `contract`. The two
@@ -104,9 +105,9 @@ They are in `src/coordinator/run/`.
 - The render nodes:
   - `members.h`: `Members` holds the render nodes, from their connection until
     they are gone. It finds those that are lost, and has the threads that keep
-    the connections alive.
-  - `member_outbox.h`: `MemberOutbox` sends the messages to one render node, on
-    a thread of its own. So a render node that stops reading holds up no other.
+    the connections alive. Each render node has an outbox, which sends the
+    messages to it on a thread of its own. So a render node that stops reading
+    holds up no other.
   - `hang_watch.h`: `HangWatch` times how long a render node that the
     coordinator node hears sends nothing of what the run waits for. A suspend
     loses such a render node, and a learning phase fails.

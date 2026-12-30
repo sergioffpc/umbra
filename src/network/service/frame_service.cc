@@ -36,7 +36,6 @@
 #include <vector>
 
 #include "frame_feeds.h"
-#include "outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -57,6 +56,7 @@
 #include "umbra/network/protocol/named_figures.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"

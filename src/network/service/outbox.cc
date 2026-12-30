@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the small messages and the films of a render node take turns on its
-// connection. src/network/service/outbox.h says why they do.
+// How the messages of one end leave on a thread of their own, how a film's
+// messages take turns with them, and how a send that no longer moves ends its
+// connection. include/umbra/network/service/outbox.h says why.
 //
 // Two numbers keep the order: how many messages have been posted, and how many
 // of those have been sent. One lock guards both, and the queue.
@@ -22,28 +23,60 @@
 //    c. The connection sends whole messages, one at a time. A post may be sent
 //       just before or after a message of the film, and never in the middle of
 //       one.
-// 4. As the outbox is destroyed, its thread sends what is left in the queue,
-//    then stops.
+// 4. AwaitSent waits in the same way, for the posted count as it stood.
+// 5. When the send of a posted message fails, a watched outbox keeps the
+//    reason and closes the connection. Whoever reads the connection finds it
+//    closed, and asks the outbox why. The messages posted after that fail too.
+// 6. The Watch of a watched outbox asks the connection how many bytes it has
+//    written. When a posted message has been waiting to go for more than
+//    kSilence with no byte written, Watch keeps that reason first, and then
+//    closes the connection. The send under way then fails. Its own reason is
+//    not kept, since there is one already.
+// 7. As the outbox is destroyed, its thread sends what is left in the queue,
+//    then stops. An outbox that drops what is left empties the queue first,
+//    and counts those messages as sent. Its thread then stops once the send
+//    under way ends.
 
-#include "outbox.h"
+#include "umbra/network/service/outbox.h"
 
-#include <cstdint>
+#include <deque>
 #include <expected>
+#include <format>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/network/protocol/film_sender.h"
+#include "umbra/network/protocol/liveness.h"
+#include "umbra/network/transport/connection.h"
 
 namespace umbra::network::service {
 
+Outbox::Outbox(transport::Connection& connection, const protocol::Clock& clock,
+               OutboxOptions options)
+    : connection_(&connection),
+      peer_(std::move(options.peer)),
+      films_(options.films),
+      sends_(options.sends),
+      at_end_(options.at_end),
+      progress_(clock),
+      sender_([this] { SendPosted(); }) {}
+
 Outbox::~Outbox() {
+  // The dropped messages are destroyed once the lock is let go.
+  std::deque<Message> dropped;
   {
     const std::scoped_lock lock(mutex_);
     stopping_ = Stopping::kYes;
+    if (at_end_ == OutboxOptions::AtEnd::kDropsPosted) {
+      sent_count_ += transport::MessageCount(posted_.size());
+      dropped.swap(posted_);
+    }
   }
   changed_.notify_all();
 }
@@ -52,9 +85,22 @@ void Outbox::Post(Message message) {
   {
     const std::scoped_lock lock(mutex_);
     posted_.push_back(std::move(message));
-    ++posted_count_;
+    posted_count_ += transport::MessageCount(1);
   }
   changed_.notify_all();
+}
+
+void Outbox::AwaitSent() {
+  const std::scoped_lock lock(mutex_);
+  const transport::MessageCount posted = posted_count_;
+  while (sent_count_ < posted) {
+    changed_.wait(mutex_);
+  }
+}
+
+bool Outbox::HasSent() const {
+  const std::scoped_lock lock(mutex_);
+  return sent_count_ == posted_count_;
 }
 
 std::expected<void, base::core::Error> Outbox::SendFilm(
@@ -72,31 +118,56 @@ std::expected<void, base::core::Error> Outbox::SendFilm(
 }
 
 void Outbox::Begin(protocol::FilmSender film) {
+  UMBRA_ASSERT(films_ == OutboxOptions::Films::kBetweenPosts,
+               "an end of a connection that sends films makes its outbox for "
+               "them, and no other end has a film to send");
   film_.emplace(std::move(film));
 }
 
 std::expected<bool, base::core::Error> Outbox::SendNext() {
   AwaitSent();
-  auto sent = film_.has_value() ? film_->SendNext(*connection_)
-                                : std::expected<bool, base::core::Error>(true);
+  if (!film_.has_value()) {
+    return true;
+  }
+  auto sent = film_->SendNext(*connection_);
   if (!sent.has_value() || *sent) {
     film_.reset();
   }
   return sent;
 }
 
+void Outbox::Watch() {
+  const std::scoped_lock lock(mutex_);
+  if (sends_ == OutboxOptions::Sends::kUnwatched) {
+    return;
+  }
+  progress_.Look(sent_count_ < posted_count_ ? protocol::Backlog::kPending
+                                             : protocol::Backlog::kEmpty,
+                 connection_->figures().sent_bytes);
+  if (progress_.IsLong() && closed_.empty()) {
+    // The reason is kept before the close. Whoever reads the connection may
+    // find it closed before the send under way fails.
+    closed_ = std::format("a send to it made no progress for {} s",
+                          protocol::kSilence.count());
+    connection_->Close();
+  }
+}
+
+std::string Outbox::WhyClosed() const {
+  const std::scoped_lock lock(mutex_);
+  return closed_;
+}
+
 void Outbox::SendPosted() {
   base::thread::ConfigureThread("outbox");
   while (auto next = AwaitPosted()) {
-    if (auto sent = (*next)(*connection_); !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "a message posted not sent: {}",
+    const auto sent = (*next)(*connection_);
+    if (!sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "a message to {} not sent: {}", peer_,
                       sent.error().message());
+      CloseAfter(sent.error());
     }
-    {
-      const std::scoped_lock lock(mutex_);
-      ++sent_count_;
-    }
-    changed_.notify_all();
+    CountSent();
   }
 }
 
@@ -113,12 +184,25 @@ std::optional<Outbox::Message> Outbox::AwaitPosted() {
   return next;
 }
 
-void Outbox::AwaitSent() {
-  const std::scoped_lock lock(mutex_);
-  const std::uint64_t posted = posted_count_;
-  while (sent_count_ < posted) {
-    changed_.wait(mutex_);
+void Outbox::CountSent() {
+  {
+    const std::scoped_lock lock(mutex_);
+    sent_count_ += transport::MessageCount(1);
   }
+  changed_.notify_all();
+}
+
+void Outbox::CloseAfter(const base::core::Error& failure) {
+  if (sends_ == OutboxOptions::Sends::kUnwatched) {
+    return;
+  }
+  {
+    const std::scoped_lock lock(mutex_);
+    if (closed_.empty()) {
+      closed_ = std::format("a send to it failed: {}", failure.message());
+    }
+  }
+  connection_->Close();
 }
 
 }  // namespace umbra::network::service

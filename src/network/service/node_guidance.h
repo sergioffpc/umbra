@@ -40,12 +40,12 @@
 #include <optional>
 #include <vector>
 
-#include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

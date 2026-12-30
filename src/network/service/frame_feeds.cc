@@ -63,7 +63,6 @@
 
 #include "film_waits.h"
 #include "node_guidance.h"
-#include "outbox.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/numbered.h"
@@ -82,6 +81,7 @@
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
