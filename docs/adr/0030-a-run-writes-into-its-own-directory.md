@@ -33,6 +33,11 @@ presence of an image then says something of the run that its directory is of,
 and never of an older one. `--root` chooses where the run directories go.
 
 This decision is revised by
+docs/adr/0098-a-crop-renders-a-rectangle-of-the-image-for-one-run.md. A run
+with `--crop` writes into a run directory of its own, whose name follows the
+frames with the crop: `<root>/<scene>/<settings>/<frames>.crop-<W>x<H>+<X>+<Y>/`.
+
+This decision is revised by
 docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. The checkpoint of
 each frame is `checkpoint.<frame>`, and a movie is `<scene>-<product>.mp4`.
 `umbra encode` takes a run that has not completed when every frame has its

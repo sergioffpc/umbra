@@ -1427,6 +1427,13 @@ The data window is the rectangle of pixels that is rendered, inside the image
 or beyond its edges.
 _Owner:_ `include/umbra/contract/product/image.h`
 
+**Crop**:
+A crop is a rectangle of pixels that one run renders, chosen on the command
+line. Each product renders the part that its data window and the crop both
+cover.
+_Owner:_ `include/umbra/contract/product/image.h`
+_Avoid:_ render region, border
+
 **Aspect ratio conform**:
 Conforming fits the camera's aperture to an image of another shape.
 _Owner:_ `include/umbra/contract/product/image.h`
