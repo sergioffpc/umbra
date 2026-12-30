@@ -120,6 +120,12 @@ template <typename Space>
                                          InstanceRecords& records,
                                          const Gpu& gpu);
 
+// The bytes that UploadRecords holds of `ordered`: a record per instance,
+// and a motion transform per moving instance, TransformStride apart.
+template <typename Space>
+[[nodiscard]] base::quantity::Bytes RecordsBytes(
+    const OrderedInstances<Space>& ordered);
+
 // Points every record of `records` at `gas`: each still instance, and the
 // motion transform of each moving one. A GAS that is rebuilt lies in new
 // memory, with a new handle, and the records still name the old one. PointAt

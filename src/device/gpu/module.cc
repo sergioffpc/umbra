@@ -77,6 +77,7 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/host_film.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
@@ -88,6 +89,7 @@
 #include "umbra/contract/product/image.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/light_samples.h"
@@ -285,6 +287,28 @@ class ModuleBackedDevice final : public pipeline::Device {
 
   [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
     return last_commit_;
+  }
+
+  // Lists the prims, has the module estimate the bytes of each and of no
+  // prim, and gives the GPU's VRAM as the capacity.
+  [[nodiscard]] std::expected<pipeline::MemoryEstimate, Error> EstimateMemory(
+      const contract::prim::ChangeSet& changes,
+      std::span<const contract::product::FrameParameters> products) override {
+    auto estimate = pipeline::ListPrims(changes);
+    if (!estimate.has_value()) {
+      return estimate;
+    }
+    std::vector<contract::metric::RangeByKind> prims(estimate->prims.size());
+    if (auto estimated = ResultOf(api_->estimate_memory(
+            held_, &changes, products, prims, &estimate->unowned));
+        !estimated.has_value()) {
+      return std::unexpected(estimated.error());
+    }
+    for (std::size_t index = 0; index < prims.size(); ++index) {
+      estimate->prims.at(index).bytes = prims.at(index);
+    }
+    estimate->capacity = HardwareFigures().memory_total;
+    return estimate;
   }
 
   // Has the module copy the field's arrays into the GPU's memory, or drop

@@ -76,7 +76,13 @@ Sources (`src/device/cpu/`):
   did to each prim.
 - `copies.h`: the device's own copies of the prims. Each group of members that
   an update replaces together lives in memory of its own, which is freed at
-  once.
+  once. A storage that measures lays the bytes out as one that holds, and
+  holds none.
+- `estimate.h`: the device's estimate of a frame's memory, without a commit
+  (`include/umbra/device/pipeline/memory_estimate.h`). It measures each copy
+  as a commit would make it, so the copies, the film and the paths are known
+  to the byte. Embree's BVHs and TLAS, and the lists that a commit grows, are
+  ranges; the file shows how their bounds follow.
 - `bvh.h`: the device's BVHs, one per prototype and one per light with a
   shape, and the TLAS over their instances. Each placement says which
   prototype or light an instance is, and how far rounding may put a point off

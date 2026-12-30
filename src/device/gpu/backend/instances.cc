@@ -239,6 +239,17 @@ Result<void> UploadRecords(const OrderedInstances<Space>& ordered,
       });
 }
 
+template <typename Space>
+base::quantity::Bytes RecordsBytes(const OrderedInstances<Space>& ordered) {
+  const base::quantity::Bytes records = base::quantity::BytesOf<OptixInstance>(
+      ordered.still.size() + ordered.moving.size());
+  if (ordered.moving.empty()) {
+    return records;
+  }
+  return records +
+         (ordered.moving.size() * TransformStride<Space>(ordered.moving));
+}
+
 // The kinds of instance ordered and uploaded: of prototypes and of
 // lights.
 template OrderedInstances<base::math::Object> Order(
@@ -254,6 +265,12 @@ template Result<void> UploadRecords(
 template Result<void> UploadRecords(
     const OrderedInstances<base::math::Light>& ordered, RecordKind kind,
     OptixTraversableHandle gas, InstanceRecords& records, const Gpu& gpu);
+// The bytes of the records, of prototypes and of lights.
+template base::quantity::Bytes RecordsBytes(
+    const OrderedInstances<base::math::Object>& ordered);
+// See the bytes of the records of prototypes.
+template base::quantity::Bytes RecordsBytes(
+    const OrderedInstances<base::math::Light>& ordered);
 
 Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
                      cudaStream_t stream) {

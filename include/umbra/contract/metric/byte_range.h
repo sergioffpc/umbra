@@ -85,6 +85,16 @@ struct RangeByKind {
   // The range of each kind, by its MemoryKind's value.
   std::array<ByteRange, kMemoryKinds> ranges{};
 
+  // The ranges of bytes that are known, `kinds`: each kind's range is its
+  // bytes alone.
+  [[nodiscard]] static RangeByKind Exactly(const HeldByKind& kinds) {
+    RangeByKind exact;
+    for (std::size_t kind = 0; kind < kMemoryKinds; ++kind) {
+      exact.ranges.at(kind) = ByteRange::Exactly(kinds.bytes.at(kind));
+    }
+    return exact;
+  }
+
   // The range of `kind`, to read or to write.
   [[nodiscard]] ByteRange& at(MemoryKind kind) UMBRA_LIFETIMEBOUND {
     return ranges.at(static_cast<std::size_t>(kind));

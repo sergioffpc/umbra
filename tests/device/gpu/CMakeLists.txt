@@ -37,8 +37,8 @@ target_include_directories(
   umbra_device_gpu_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/device/gpu"
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend")
 
-# The GPU's render and its id faults against the CPU's, through the GPU
-# module of the build tree: they need a GPU. The renders are compared by the
+# The GPU's render and its id faults against the CPU's, and its estimate of a
+# frame's memory, through the GPU module of the build tree: they need a GPU. The renders are compared by the
 # integrator's test of two device films. The guided renders take a field that
 # Open PGL trains, through its bridge.
 if(UMBRA_GPU_ENABLED)
@@ -46,6 +46,7 @@ if(UMBRA_GPU_ENABLED)
   umbra_add_test(
     umbra_device_gpu_module_tests
     SOURCES
+    estimate_test.cc
     id_fault_test.cc
     module_test.cc
     DEPENDS

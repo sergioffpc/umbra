@@ -116,6 +116,15 @@ class Renderer {
   [[nodiscard]] Result<void> Initialize(OptixDeviceContext context,
                                         cudaStream_t stream);
 
+  // The bytes a renderer holds once it has prepared each of `products`, as
+  // Initialize and Prepare allocate them, known to the byte: under kFilms the
+  // sampler's cache, the spectral tables, and the device film and table of
+  // image tiles of the largest product; under kPaths the paths, their
+  // control, the SBT's records and the launch's parameters. None for no
+  // product. A learning phase's buffers are left out.
+  [[nodiscard]] static contract::metric::HeldByKind HeldFor(
+      std::span<const contract::product::FrameParameters> products);
+
   // Prepares the render of the product that `frame` describes, of `scene`.
   // It initializes the renderer first, as Initialize does, when nothing did.
   // It lays out the device film for the vars of `frame`, and sets it to zero.

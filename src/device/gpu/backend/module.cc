@@ -50,6 +50,7 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
@@ -249,6 +250,16 @@ ModuleStatus StatusOf(const Result<void>& result) {
   return result.has_value() ? ModuleStatus() : FailedStatus(result.error());
 }
 
+// Estimates what a commit of `changes` and a render of `products` would hold
+// on `gpu`. See ModuleDevice::EstimateMemory.
+ModuleStatus EstimateMemory(
+    ModuleDevice* const gpu, const contract::prim::ChangeSet* const changes,
+    std::span<const contract::product::FrameParameters> products,
+    std::span<contract::metric::RangeByKind> prims,
+    contract::metric::RangeByKind* const unowned) {
+  return StatusOf(gpu->EstimateMemory(*changes, products, prims, *unowned));
+}
+
 // See ModuleDevice::CompilePrograms.
 ModuleStatus CompilePrograms(ModuleDevice* const gpu,
                              ReadiedPrograms* const readied) {
@@ -372,6 +383,7 @@ constexpr ModuleApi kApi{
     .copy_film = CopyFilm,
     .commit_figures = LastCommit,
     .live_figures = LiveFigures,
+    .estimate_memory = EstimateMemory,
 };
 
 }  // namespace

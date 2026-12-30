@@ -123,6 +123,17 @@ change set. It compares the host copies with the ledger. Then it updates the
 ledger to match (docs/adr/0013-devices-render-from-their-own-memory.md).
 _Owner:_ `include/umbra/render/frontend/commit/commit.h`
 
+**Memory estimate**:
+A memory estimate is what a device says a frame would take of its memory,
+before it commits the frame. It gives a range of bytes for each prim and kind
+of memory, and the bytes that belong to no prim, such as the films and the
+paths. A prim that others share, such as a texture, is estimated once, with
+its users. A range is one number where the device knows the size, and wider
+where it does not. The estimate allocates nothing, and changes nothing that
+the device holds
+(docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md).
+_Owner:_ `include/umbra/device/pipeline/memory_estimate.h`
+
 **Frame parameters**:
 Frame parameters are what a device receives for each render product of a
 frame, besides render data

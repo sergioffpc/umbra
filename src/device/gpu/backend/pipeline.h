@@ -200,6 +200,7 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -253,6 +254,10 @@ class Pipeline {
   // with OptiX's or CUDA's message.
   [[nodiscard]] static Result<Pipeline> Create(OptixDeviceContext context,
                                                cudaStream_t stream);
+
+  // The bytes of the SBT's records that Create uploads, which count with the
+  // paths.
+  [[nodiscard]] static base::quantity::Bytes RecordBytes();
 
   // Launches a grid of `width` × `height` threads on `stream`, with the
   // LaunchParams at `params`, in the GPU's memory. Each thread runs the ray

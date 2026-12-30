@@ -34,10 +34,13 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/bridge/optix/host.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/light/emitter.h"
@@ -57,6 +60,30 @@ std::array<base::quantity::Meters<float>, 2> FloatsOf(
       base::quantity::Meters<float>(lengths.at(0)),
       base::quantity::Meters<float>(lengths.at(1)),
   };
+}
+
+// The flags of a light's one box: no any-hit program runs for it.
+constexpr unsigned kBoxFlags = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
+
+// The build input of a light's GAS: one custom primitive, the box at
+// `address`, with one SBT record. The input points to `address`, which must
+// outlive it.
+OptixBuildInput BoxInput(const CUdeviceptr& address UMBRA_LIFETIMEBOUND) {
+  OptixBuildInputCustomPrimitiveArray custom{};
+  custom.aabbBuffers = &address;
+  custom.numPrimitives = 1;
+  custom.flags = &kBoxFlags;
+  custom.numSbtRecords = 1;
+  return {
+      .type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES,
+      .customPrimitiveArray = custom,
+  };
+}
+
+// The options of a light's GAS: built for fast tracing, still.
+OptixAccelBuildOptions LightGasOptions() {
+  return BuildOptions(OPTIX_BUILD_FLAG_PREFER_FAST_TRACE,
+                      OPTIX_BUILD_OPERATION_BUILD, 1);
 }
 
 // Builds the GAS of a light whose shape has `bounds`, in the light's space.
@@ -84,22 +111,8 @@ Result<void> BuildLightGas(const base::math::Boxf<base::math::Light>& bounds,
     return std::unexpected(uploaded.error());
   }
   const CUdeviceptr address = uploaded->address();
-  const unsigned flags = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
-  OptixBuildInputCustomPrimitiveArray custom{};
-  custom.aabbBuffers = &address;
-  custom.numPrimitives = 1;
-  custom.flags = &flags;
-  custom.numSbtRecords = 1;
-  const std::array inputs = {
-      OptixBuildInput{
-          .type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES,
-          .customPrimitiveArray = custom,
-      },
-  };
-  return BuildAccel(gpu,
-                    BuildOptions(OPTIX_BUILD_FLAG_PREFER_FAST_TRACE,
-                                 OPTIX_BUILD_OPERATION_BUILD, 1),
-                    inputs, held.gas);
+  const std::array inputs = {BoxInput(address)};
+  return BuildAccel(gpu, LightGasOptions(), inputs, held.gas);
 }
 
 // Builds the GAS of `held` from the shape's bounds, and the records of its
@@ -168,6 +181,46 @@ Result<GpuLight> UploadLight(const contract::prim::Light& light,
                                                "cannot upload a light");
       })
       .transform([&] { return std::move(held); });
+}
+
+Result<contract::metric::RangeByKind> EstimateLight(
+    const contract::prim::Light& light, OptixDeviceContext context) {
+  using enum contract::metric::MemoryKind;
+  contract::metric::HeldByKind kinds;
+  kinds.at(kLights) = base::quantity::BytesOf<LightRecord>(1) +
+                      base::quantity::BytesOf<float>(light.tilt_factors.size());
+  kinds.at(kInstances) = PlacementsBytes<base::math::Light>(light.instances);
+  if (!render::backend::light::ShapeOf(light.shape).has_value()) {
+    return contract::metric::RangeByKind::Exactly(kinds);
+  }
+  kinds.at(kInstances) += RecordsBytes(Order(light.instances));
+  // OptiX sizes the GAS from the count of boxes alone, so the input points
+  // at no memory.
+  const CUdeviceptr nowhere = 0;
+  const std::array inputs = {BoxInput(nowhere)};
+  return base::bridge::optix::AccelMemoryUsage(
+             context, LightGasOptions(), inputs, "cannot size the GAS of {}",
+             light.path)
+      .transform([&](const base::bridge::optix::AccelMemory& sizes) {
+        kinds.at(kStructures) = sizes.output;
+        return contract::metric::RangeByKind::Exactly(kinds);
+      });
+}
+
+contract::metric::RangeByKind EstimateCamera(
+    const contract::prim::Camera& camera) {
+  const std::array placement = {
+      contract::prim::Placement<base::math::Camera>{
+          .to_world = camera.camera_to_world,
+          .primvars = {},
+      },
+  };
+  contract::metric::RangeByKind kinds;
+  kinds.at(contract::metric::MemoryKind::kCameras) =
+      contract::metric::ByteRange::Exactly(
+          base::quantity::BytesOf<CameraRecord>(1) +
+          PlacementsBytes<base::math::Camera>(placement));
+  return kinds;
 }
 
 std::uint32_t InstanceCount(const GpuLight& held) {

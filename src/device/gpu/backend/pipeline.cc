@@ -299,6 +299,10 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
   return made;
 }
 
+base::quantity::Bytes Pipeline::RecordBytes() {
+  return base::quantity::BytesOf<Record>(kProgramGroups);
+}
+
 Result<void> Pipeline::Launch(Stage stage, CUdeviceptr params,
                               std::uint32_t width, std::uint32_t height,
                               cudaStream_t stream) const {

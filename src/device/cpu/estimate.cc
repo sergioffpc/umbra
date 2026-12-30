@@ -80,15 +80,6 @@ inline constexpr Bytes kMostPerInstance = base::quantity::kKiB;
 inline constexpr Bytes kMostPerMotionSample(256);
 inline constexpr Bytes kMostTlas = 8U * base::quantity::kKiB;
 
-// The ranges of bytes known to the byte, `kinds`.
-RangeByKind Exactly(const contract::metric::HeldByKind& kinds) {
-  RangeByKind ranges;
-  for (std::size_t kind = 0; kind < contract::metric::kMemoryKinds; ++kind) {
-    ranges.ranges.at(kind) = ByteRange::Exactly(kinds.bytes.at(kind));
-  }
-  return ranges;
-}
-
 // The range of a list of `entries` entries of `entry` bytes each, which grows
 // by doubling its room (see the top of this file).
 ByteRange GrownList(std::uint64_t entries, Bytes entry) {
@@ -130,7 +121,7 @@ PrototypeCopy MeasuringCopy() {
 RangeByKind PrototypeRange(const contract::prim::Prototype& prototype) {
   PrototypeCopy copy = MeasuringCopy();
   static_cast<void>(CopyPrototype(prototype, copy));
-  RangeByKind kinds = Exactly(PrototypeBytes(copy));
+  RangeByKind kinds = RangeByKind::Exactly(PrototypeBytes(copy));
   const std::uint64_t triangles = prototype.triangles.size();
   kinds.at(kStructures) =
       ByteRange{
@@ -146,7 +137,7 @@ RangeByKind PrototypeRange(const contract::prim::Prototype& prototype) {
 RangeByKind LightRange(const contract::prim::Light& light) {
   Storage storage(Storage::Mode::kMeasure);
   static_cast<void>(CopyOf(light, storage));
-  RangeByKind kinds = Exactly(LightBytes(light, storage.bytes()));
+  RangeByKind kinds = RangeByKind::Exactly(LightBytes(light, storage.bytes()));
   if (render::backend::light::ShapeOf(light.shape).has_value()) {
     kinds.at(kStructures) = ByteRange{.minimum = {}, .maximum = kMostPerBvh} +
                             TlasRange(light.instances);

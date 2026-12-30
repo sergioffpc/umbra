@@ -3364,6 +3364,24 @@ one allocation per group of arrays, not one per array.
 to `held_bytes`. A device allocates its film and its paths at its first
 render. So they count from the commit of the second frame on.
 
+**What a frame would take.** A device also estimates what a frame would take
+of its memory, without a commit (`Device::EstimateMemory`,
+`include/umbra/device/pipeline/memory_estimate.h`). It takes a whole change
+set and the frame's render products, and gives a range of bytes for each prim
+and kind, the bytes of no prim, and the device's capacity. A prim that others
+share is one entry, which names its users. The estimate allocates nothing,
+and changes nothing that the device holds
+(docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md):
+
+- a CPU device measures its copies as a commit would lay them out, so they
+  are known to the byte, with the film and the paths. Embree gives no size
+  before a build, so its BVHs and TLAS are ranges, from the counts of
+  triangles and instances (`src/device/cpu/estimate.h`);
+- a GPU knows the size of every buffer it would upload, and OptiX gives the
+  size of each acceleration structure without a build. All but the running
+  sums of the lights' powers are known to the byte
+  (`src/device/gpu/backend/estimate.cc`).
+
 The devices do not hold everything. As the last device commits a frame, the
 render node reads the RSS, the memory that its process has in RAM. The host
 copies are still held then. The render node reports the RSS, and the part of

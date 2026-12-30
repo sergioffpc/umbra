@@ -119,6 +119,19 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> Commit(
       const contract::prim::ChangeSet& changes);
 
+  // Estimates the bytes a commit of `changes`, a whole change set, would
+  // hold, and a render of `products` after it, without a commit. It writes
+  // each prim's bytes into `prims`, in the order of
+  // device::pipeline::ListPrims, and the bytes of no prim into `unowned`. It
+  // allocates and uploads nothing, and leaves the device as it was
+  // (estimate.cc). Fails when `prims` has not an entry per prim added, or
+  // when OptiX cannot size a structure.
+  [[nodiscard]] backend::Result<void> EstimateMemory(
+      const contract::prim::ChangeSet& changes,
+      std::span<const contract::product::FrameParameters> products,
+      std::span<contract::metric::RangeByKind> prims,
+      contract::metric::RangeByKind& unowned);
+
   // The GPU's CUDA ordinal.
   [[nodiscard]] base::identity::CudaOrdinal ordinal() const { return ordinal_; }
 
