@@ -474,10 +474,25 @@ A device is one of two things:
 umbra can use.
 
 `umbra devices --json` prints the list as one line of JSON, for a script. Here
-is the line of a machine with one GPU that umbra can use and one that it cannot:
+is the line of a machine with one NUMA node, one GPU that umbra can use and one
+that it cannot, broken to fit:
 
 ```json
-{"devices":[{"name":"cpu0","kind":"cpu"},{"name":"gpu0","kind":"gpu"}],"unusable_gpus":[{"name":"NVIDIA GeForce RTX 4090","reason":"older than sm_120"}],"gpu_error":null}
+{"devices":[{"name":"cpu0","kind":"cpu"},{"name":"gpu0","kind":"gpu"}],
+ "unusable_gpus":[{"name":"NVIDIA GeForce RTX 4090","reason":"older than sm_120"}],
+ "gpu_error":null,
+ "cpus":[{"name":"cpu0","model":"AMD EPYC 9354","numa_node":0,"cores":32,
+          "threads":64,"memory_bytes":137438953472,"cache_line_bytes":64,
+          "core_groups":[{"cores":32,"caches":[
+            {"name":"L1d","size_bytes":32768,"cores_per_instance":1,"instances":32},
+            {"name":"L3","size_bytes":33554432,"cores_per_instance":8,"instances":4}]}]}],
+ "gpus":[{"name":"gpu0","ordinal":0,"product":"NVIDIA RTX PRO 6000",
+          "compute_capability":"12.0","memory_bytes":103079215104,"numa_node":0,
+          "usable":true,"reason":null},
+         {"name":null,"ordinal":1,"product":"NVIDIA GeForce RTX 4090",
+          "compute_capability":"8.9","memory_bytes":25757220864,"numa_node":null,
+          "usable":false,"reason":"older than sm_120"}],
+ "driver":"580.82"}
 ```
 
 - `devices` holds the devices that `--devices` can name. `kind` is `cpu` or
@@ -486,6 +501,18 @@ is the line of a machine with one GPU that umbra can use and one that it cannot:
   The name is empty when it cannot be read.
 - `gpu_error` says why umbra could not look for GPUs, as on a machine without
   the NVIDIA driver. It is `null` when umbra could.
+- `cpus` holds each NUMA node with CPUs: its device name, model, cores,
+  threads and memory, the size of a cache line, and its groups of cores that
+  are alike, each with its caches. A cache's `cores_per_instance` says how many
+  cores share one of it, and `instances` how many of it the group has. A size
+  that the machine does not give is 0.
+- `gpus` holds every GPU, usable or not, in CUDA order: its device name, `null`
+  for one that umbra cannot use, its CUDA ordinal, product name, compute
+  capability as `<major>.<minor>`, memory, NUMA node (`null` when the machine
+  does not say), whether umbra can use it, and why not.
+- `driver` is the NVIDIA driver's version, `null` when umbra could not read it.
+
+Sizes are in bytes.
 
 The exit status is 0 in all these cases.
 

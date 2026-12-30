@@ -51,6 +51,27 @@ target_link_libraries(umbra_app_stats PUBLIC
                       umbra::movie)
 umbra_apply_settings(umbra_app_stats)
 
+# What the machine has for a render, and how umbra lists it: the hardware
+# that devices.h reads, and the text and the JSON of `umbra devices`
+# (device_listing.h). A library of its own, so that tests/umbra/ checks the
+# JSON.
+add_library(umbra_app_devices STATIC device_listing.cc devices.cc)
+target_include_directories(umbra_app_devices PUBLIC
+                           "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(umbra_app_devices PUBLIC
+                      umbra::base::bridge::embree
+                      umbra::base::bridge::json
+                      umbra::base::bridge::osl
+                      umbra::base::core
+                      umbra::base::identity
+                      umbra::base::machine
+                      umbra::base::quantity
+                      umbra::contract::metric
+                      umbra::device::cpu
+                      umbra::device::gpu
+                      umbra::device::pipeline)
+umbra_apply_settings(umbra_app_devices)
+
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
                              command_line.cc
@@ -60,7 +81,7 @@ umbra_add_executable(umbra
                              commands/list_devices.cc commands/render.cc
                              commands/render_request.cc commands/run_plan.cc
                              commands/stats.cc commands/version.cc
-                             cpu_check.cc crash_report.cc device_listing.cc devices.cc
+                             cpu_check.cc crash_report.cc
                              movies.cc node_stage.cc stop_signals.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
@@ -92,8 +113,8 @@ set_source_files_properties(cpu_check.cc PROPERTIES
                               "-march=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics
-                                    umbra_app_stats)
+target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_devices
+                                    umbra_app_diagnostics umbra_app_stats)
 set_target_properties(umbra PROPERTIES
                       RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 if(UMBRA_GPU_ENABLED)

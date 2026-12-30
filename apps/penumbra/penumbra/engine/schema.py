@@ -133,6 +133,12 @@ hosts = sa.Table(
     # ``penumbra host add`` recorded it. Null for a host whose agent was
     # started by hand.
     sa.Column("destination", sa.Text, nullable=True),
+    # The host's software, a penumbra.models.HostSystem as JSON. Null until
+    # its agent has said.
+    sa.Column("system", sa.Text, nullable=True),
+    # The host's devices, a penumbra.models.Devices as JSON. Null until its
+    # agent has sent what umbra described.
+    sa.Column("devices", sa.Text, nullable=True),
 )
 
 invocations = sa.Table(

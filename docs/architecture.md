@@ -2986,14 +2986,20 @@ waits the heartbeat period H between two of them:
    the container
 ```
 
-**The GPUs.** A driver shows GPUs that umbra may not be able to use, and a host
-with such a GPU would fail the tasks of GPU jobs one after another. So the agent
-asks umbra: it runs `umbra devices --json` in a container of the farm's image,
-with the host's GPUs, and sends the count of the usable ones with its heartbeats.
-The question goes on beside the steps, since the image may take long to
-download. Until umbra answers, the host counts 0 GPUs. If the question fails, the
-agent logs why and asks again. `apps/penumbra/penumbra/agent/gpus.py` reads the
-answer.
+**The devices.** A driver shows GPUs that umbra may not be able to use, and a
+host with such a GPU would fail the tasks of GPU jobs one after another. So the
+agent asks umbra: it runs `umbra devices --json` in a container of the farm's
+image, with the host's GPUs if it shows any, and sends the count of the usable
+ones with its heartbeats. umbra's answer also describes each CPU node and GPU.
+The agent sends that once, in the first heartbeat after the answer, or in the
+introduction when the engine has forgotten the host. The engine keeps it with
+the host, with the software that the introduction gives: podman's version, the
+OS, the kernel and when the agent started. `penumbra host` shows them, and a
+host without them shows them as unknown. No inventory of penumbra's own reads
+the hardware. The question goes on beside the steps, since the image may take
+long to download. Until umbra answers, the host counts 0 GPUs. If the question
+fails, the agent logs why and asks again.
+`apps/penumbra/penumbra/agent/gpus.py` reads the answer.
 
 **A long pull.** The download of an image can take longer than L. It goes on
 beside the steps, and the heartbeats name the invocation meanwhile, so the

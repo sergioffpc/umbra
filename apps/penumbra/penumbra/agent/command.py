@@ -14,7 +14,10 @@ What an agent does is in penumbra.agent.agent. This command sets it up:
    The NVIDIA driver shows each GPU as a file, /dev/nvidia0, /dev/nvidia1
    and so on. If there is any, the agent asks umbra which ones it can use
    (penumbra.agent.gpus).
-5. It repeats the agent's step.
+5. It reads the host's software: podman's version and the host's OS, from
+   podman, and the kernel's release, which the agent's container shares with
+   the host. If podman does not answer, the first two are unknown.
+6. It repeats the agent's step.
 
 The host goes by the machine's name, or by --name. On SIGTERM or SIGINT, the
 command ends the step it is in, and the agent shuts down: it stops its
@@ -38,6 +41,7 @@ import threading
 import time
 
 from penumbra import client
+from penumbra import models
 from penumbra import token as token_module
 from penumbra.agent import agent as agent_module
 from penumbra.agent import engine as engine_module
@@ -89,6 +93,24 @@ def memory() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
 
 
+def system(podman: podman_module.Podman) -> models.HostSystem:
+    """Returns the host's software, and the agent's start, which is now."""
+    try:
+        facts = podman.system()
+    except podman_module.PodmanError as error:
+        logging.getLogger("penumbra.agent").warning(
+            "cannot ask podman for its version and the host's OS: %s", error
+        )
+        facts = podman_module.System(podman=None, os=None, release=None)
+    return models.HostSystem(
+        podman=facts.podman,
+        os=facts.os,
+        release=facts.release,
+        kernel=os.uname().release,
+        started=time.time(),
+    )
+
+
 def run(arguments: argparse.Namespace) -> int:
     """Runs the agent until SIGTERM or SIGINT.
 
@@ -128,6 +150,7 @@ def run(arguments: argparse.Namespace) -> int:
             cpus=os.cpu_count() or 1,
             gpus=gpus(),
             memory=memory(),
+            system=system(podman),
         ),
         time.monotonic,
         follow=arguments.follow,

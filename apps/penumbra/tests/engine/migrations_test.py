@@ -300,6 +300,60 @@ class MigrationsTest(unittest.TestCase):
             )
             self.assertEqual(destinations.scalars().all(), [None])
 
+    def test_the_hosts_there_get_unknown_devices(self):
+        """The revision that adds a host's software and devices keeps the
+        hosts that are there.
+
+        A host of the revision before it has neither, which is null. If the
+        revision stops after its first change, it can run again.
+        """
+        database.migrate(self.engine, "0004")
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.insert(
+                    sa.table(
+                        "hosts",
+                        *(
+                            sa.column(name)
+                            for name in (
+                                "name",
+                                "state",
+                                "cpus",
+                                "gpus",
+                                "memory",
+                                "version",
+                                "last_seen",
+                                "faults",
+                                "missing",
+                            )
+                        ),
+                    )
+                ).values(
+                    name="h1",
+                    state="enabled",
+                    cpus=1,
+                    gpus=0,
+                    memory=1,
+                    version="0",
+                    last_seen=0,
+                    faults=0,
+                    missing="",
+                )
+            )
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = '0004'")
+            )
+            connection.execute(sa.text("ALTER TABLE hosts DROP COLUMN devices"))
+        database.migrate(self.engine)
+        self.assertEqual(self.differences(), [])
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                sa.select(schema.hosts.c.system, schema.hosts.c.devices)
+            ).one()
+        self.assertEqual(tuple(row), (None, None))
+
     def test_an_older_sqlite_file_goes_on(self):
         """A file of SQLite with the older types goes on with its rows.
 

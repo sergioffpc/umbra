@@ -119,6 +119,74 @@ def job(
     )
 
 
+# The software of the tests' hosts.
+SYSTEM = models.HostSystem(
+    podman="5.4.2",
+    os="ubuntu",
+    release="26.04",
+    kernel="6.17.0-8-generic",
+    started=999_000.0,
+)
+
+
+def devices(gpus: int = 2) -> models.Devices:
+    """Returns the devices of a host as umbra describes them: two CPU nodes,
+    and GPUs that umbra can use."""
+    return models.Devices(
+        cpus=[
+            models.CpuNode(
+                name=f"cpu{node}",
+                model="AMD EPYC 9354",
+                numa_node=node,
+                cores=32,
+                threads=64,
+                memory_bytes=128 << 30,
+                cache_line_bytes=64,
+                core_groups=[
+                    models.CoreGroup(
+                        cores=32,
+                        caches=[
+                            models.Cache(
+                                name="L1d",
+                                size_bytes=32 << 10,
+                                cores_per_instance=1,
+                                instances=32,
+                            ),
+                            models.Cache(
+                                name="L2",
+                                size_bytes=1 << 20,
+                                cores_per_instance=1,
+                                instances=32,
+                            ),
+                            models.Cache(
+                                name="L3",
+                                size_bytes=32 << 20,
+                                cores_per_instance=8,
+                                instances=4,
+                            ),
+                        ],
+                    )
+                ],
+            )
+            for node in (0, 1)
+        ],
+        gpus=[
+            models.Gpu(
+                name=f"gpu{ordinal}",
+                ordinal=ordinal,
+                product="NVIDIA RTX 6000 Ada",
+                compute_capability="8.9",
+                memory_bytes=48 << 30,
+                numa_node=ordinal,
+                usable=True,
+                reason=None,
+            )
+            for ordinal in range(gpus)
+        ],
+        driver="580.82",
+    )
+
+
 class FarmTestCase(unittest.TestCase):
     """A test with a farm of its own."""
 

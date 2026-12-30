@@ -70,6 +70,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [What happens to a task](#what-happens-to-a-task)
 - [Following a job](#following-a-job)
 - [Stopping and resuming a job](#stopping-and-resuming-a-job)
+- [Looking at a host](#looking-at-a-host)
 - [Taking a host out](#taking-a-host-out)
 - [Scripting the farm: the HTTP API](#scripting-the-farm-the-http-api)
 
@@ -574,16 +575,22 @@ podman stop -t 300 penumbra-agent
 
 ## What an agent does on its host
 
-**The GPUs.** umbra cannot use every GPU: one may be too old, or its driver may
-be. So an agent that sees a GPU asks umbra which ones it can use. It runs
-`umbra devices --json` in the farm's umbra image, in a container named
-`penumbra-question` that it removes afterwards. Until umbra has answered, the
-host counts as one without a GPU, and takes the tasks of CPU jobs. The first
-answer may take a while, since the host downloads the image for it. `GPUS` in
-`penumbra host` shows the count. If it is lower than you expect,
-`podman logs penumbra-agent` says why. If the question itself fails, the agent
-asks again a minute later. Once umbra has answered, the agent asks again only
-when it restarts. So restart the agent after you change a GPU or its driver.
+**The devices.** umbra cannot use every GPU: one may be too old, or its driver
+may be. So an agent asks umbra for the host's devices, and which GPUs it can
+use. It runs `umbra devices --json` in the farm's umbra image, in a container
+named `penumbra-question` that it removes afterwards. The container gets the
+host's GPUs when the host shows any. Until umbra has answered, the host counts
+as one without a GPU, and takes the tasks of CPU jobs. The first answer may take
+a while, since the host downloads the image for it. `penumbra host` then shows
+the CPUs and the GPUs, and `penumbra host <name>` each device (see
+[Looking at a host](#looking-at-a-host)). If there are fewer GPUs than you
+expect, `podman logs penumbra-agent` says why. If the question itself fails, the
+agent asks again a minute later. Once umbra has answered, the agent asks again
+only when it restarts. So restart the agent after you change a GPU or its
+driver.
+
+The agent also reads the host's software as it starts: podman's version and the
+host's OS, which podman gives, and the kernel's release.
 
 **OptiX's cache.** Before a GPU renders, OptiX, NVIDIA's library for tracing
 rays, compiles umbra's programs for that GPU and its driver. That takes
@@ -846,27 +853,65 @@ job](#rendering-a-job)). The tasks that completed are left out. This also
 works after a task failed and you corrected the cause, and after the engine
 has forgotten the job.
 
-## Taking a host out
+## Looking at a host
 
 ```sh
 penumbra host                  # the hosts
-penumbra host disable gpu07    # takes no more tasks; the one it runs finishes
-penumbra host enable gpu07     # back in the farm, out of quarantine too
+penumbra host gpu01            # one host, with each of its devices
+penumbra host --json           # the engine's view of the hosts, as JSON
+penumbra host gpu01 --json     # the engine's view of one host
 ```
 
 `penumbra host` shows what each host runs, what it has, and why it takes no
-work. `GPUS` counts the GPUs that umbra can use:
+work. `CPUS` names the host's CPUs, one per NUMA node, grouped by model with
+their cores added up. `GPUS` names the GPUs that umbra can use, grouped by
+model:
 
 ```text
-HOST   STATE     TASK     CPUS  GPUS  MEMORY   WHY
-gpu01  enabled   -        64    2     256 GiB
-gpu02  enabled   12/9-16  64    2     256 GiB
-gpu07  disabled  -        64    2     256 GiB  disabled
+HOST   STATE     TASK     CPUS                          GPUS              MEMORY   WHY
+gpu01  enabled   -        2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  256 GiB
+gpu02  enabled   12/9-16  2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  256 GiB
+gpu07  disabled  -        2 × AMD EPYC 9354 (64 cores)  none              256 GiB  disabled
+cpu03  enabled   -        unknown                       unknown           128 GiB
 ```
 
 `offline` after the state means that the host's agent said goodbye, or has
 sent no heartbeat for more than L seconds. A host in quarantine shows the
-fault that put it there. Correct the cause, then enable the host.
+fault that put it there. `unknown` means that the host's agent has not sent its
+devices yet: umbra has not answered it, or the farm's umbra image is older than
+the hardware in `umbra devices --json`.
+
+`penumbra host <name>` shows one host: its state and task, the versions of
+penumbra and podman, the OS and the kernel, when the agent started, the farm's
+mounts, then each CPU node with its caches, each GPU that umbra can use, the
+NVIDIA driver, and the GPUs that umbra cannot use, with why:
+
+```text
+gpu01    enabled, idle   penumbra X.Y.Z   podman 5.4.2   ubuntu 26.04   kernel 6.17.0-8-generic
+started  2026-12-30 09:12:44
+mounts   /mnt/renders, /mnt/shots
+cpu0     AMD EPYC 9354, NUMA node 0, 32 cores, 64 threads, 128 GiB
+         L1d 32 KiB per core, L2 1 MiB per core, L3 32 MiB per 8 cores
+cpu1     AMD EPYC 9354, NUMA node 1, 32 cores, 64 threads, 128 GiB
+gpu0     NVIDIA RTX 6000 Ada, 48 GiB, compute 8.9, NUMA node 0
+gpu1     NVIDIA RTX 6000 Ada, 48 GiB, compute 8.9, NUMA node 1
+driver   580.82
+unusable none
+```
+
+A CPU node whose caches are those of the node before it leaves them out. A host
+that takes no work has a line `why` with the reason. A name of no host is a
+usage error, which lists the hosts.
+
+## Taking a host out
+
+```sh
+penumbra host disable gpu07    # takes no more tasks; the one it runs finishes
+penumbra host enable gpu07     # back in the farm, out of quarantine too
+```
+
+A host in quarantine shows the fault that put it there in `penumbra host`.
+Correct the cause, then enable the host.
 
 ## Scripting the farm: the HTTP API
 

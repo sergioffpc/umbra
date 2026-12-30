@@ -25,6 +25,12 @@ engine of another version, as one that ran before an upgrade of the engine.
 The host's agent then introduces itself again, and is refused, and moves to
 the engine's version (penumbra.agent.upgrade).
 
+The engine also keeps what the host's agent says of it: its software, given in
+the introduction, and its devices, as umbra describes them, given in the
+introduction or in a heartbeat. A call without the devices keeps those that the
+engine has. A host whose agent has not sent them has none, which the views show
+as unknown (penumbra.agent.gpus).
+
 Quarantine. Suppose that the disk of a host is full, so it cannot download an
 image. It fails each task at once, and is free again for the next. Such a host
 would run through the whole queue, and fail it all. So the engine tells two
@@ -126,6 +132,7 @@ import dataclasses
 import threading
 import time
 
+import pydantic
 import sqlalchemy as sa
 
 import penumbra
@@ -233,6 +240,28 @@ def job_state(states: Sequence[models.TaskState]) -> models.JobState:
 def task_reference(job: int, task: str) -> str:
     """Returns how the command line names a task: ``<job>/<task>``."""
     return f"{job}/{task}"
+
+
+def json_of(value: pydantic.BaseModel | None) -> str | None:
+    """Returns a model as the JSON that a column of text keeps, or None."""
+    return None if value is None else value.model_dump_json()
+
+
+def model_of[T: pydantic.BaseModel](
+    kind: type[T], text: str | None
+) -> T | None:
+    """Returns the model that a column of text keeps as JSON.
+
+    None when the column is null, or holds JSON that this release does not
+    read, as one that another release wrote may be. The host then shows it as
+    unknown, and its agent's next description replaces it.
+    """
+    if text is None:
+        return None
+    try:
+        return kind.model_validate_json(text)
+    except pydantic.ValidationError:
+        return None
 
 
 ACTIVE = tuple(str(state) for state in models.ACTIVE_TASK_STATES)
@@ -627,7 +656,10 @@ class Farm:
                 "memory": introduction.memory,
                 "version": introduction.version,
                 "last_seen": self._clock(),
+                "system": json_of(introduction.system),
             }
+            if introduction.devices is not None:
+                values["devices"] = json_of(introduction.devices)
             if host is None:
                 c.execute(
                     schema.hosts.insert().values(
@@ -684,6 +716,11 @@ class Farm:
                     last_seen=self._clock(),
                     missing=",".join(beat.missing),
                     gpus=host.gpus if beat.gpus is None else beat.gpus,
+                    devices=(
+                        host.devices
+                        if beat.devices is None
+                        else json_of(beat.devices)
+                    ),
                 )
             )
             stop, lines = False, 0
@@ -1410,4 +1447,6 @@ class Farm:
             version=row.version,
             reason=reason,
             destination=row.destination,
+            system=model_of(models.HostSystem, row.system),
+            devices=model_of(models.Devices, row.devices),
         )

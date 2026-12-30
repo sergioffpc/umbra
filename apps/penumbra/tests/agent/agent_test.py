@@ -68,6 +68,8 @@ class FakePodman:
         # The image and arguments of each question to umbra, and how umbra
         # answers it: not yet, with an error, or with a line.
         self.questions: list[tuple[str, tuple[str, ...]]] = []
+        # Whether each question's container got the host's GPUs.
+        self.question_gpus: list[bool] = []
         self.answer_held = False
         self.answer_error: str | None = None
         self.answer = devices_line(1)
@@ -136,8 +138,9 @@ class FakePodman:
                 return present.partition("@")[2]
         return None
 
-    def ask(self, image, arguments):
+    def ask(self, image, arguments, gpus=True):
         self.questions.append((image, tuple(arguments)))
+        self.question_gpus.append(gpus)
         return FakeQuestion(self)
 
     def remove_image(self, image):
@@ -177,24 +180,78 @@ class FakeQuestion:
         return self._podman.answer
 
 
-def devices_line(usable: int, *reasons: str) -> str:
+def devices_line(usable: int, *reasons: str, hardware: bool = True) -> str:
     """Returns the line of ``umbra devices --json`` of a host.
+
+    The host has one CPU node, and a GPU for each usable one and each reason.
 
     Args:
         usable: How many GPUs umbra can use.
         *reasons: Why umbra cannot use each of the others.
+        hardware: Whether the line describes the hardware, as an umbra image
+            of an older release does not.
     """
     devices = [{"name": "cpu0", "kind": "cpu"}]
     devices += [{"name": f"gpu{i}", "kind": "gpu"} for i in range(usable)]
-    return json.dumps(
+    line = {
+        "devices": devices,
+        "unusable_gpus": [
+            {"name": "RTX", "reason": reason} for reason in reasons
+        ],
+        "gpu_error": None,
+    }
+    if hardware:
+        gpus = [gpu(i, f"gpu{i}") for i in range(usable)]
+        gpus += [
+            gpu(usable + i, None, reason) for i, reason in enumerate(reasons)
+        ]
+        line |= {"cpus": [CPU0], "gpus": gpus, "driver": "580.82"}
+    return json.dumps(line)
+
+
+# The CPU node of devices_line, as umbra describes it.
+CPU0 = {
+    "name": "cpu0",
+    "model": "AMD EPYC 9354",
+    "numa_node": 0,
+    "cores": 8,
+    "threads": 16,
+    "memory_bytes": 1 << 30,
+    "cache_line_bytes": 64,
+    "core_groups": [
         {
-            "devices": devices,
-            "unusable_gpus": [
-                {"name": "RTX", "reason": reason} for reason in reasons
+            "cores": 8,
+            "caches": [
+                {
+                    "name": "L2",
+                    "size_bytes": 1 << 20,
+                    "cores_per_instance": 1,
+                    "instances": 8,
+                }
             ],
-            "gpu_error": None,
         }
-    )
+    ],
+}
+
+
+def gpu(ordinal: int, name: str | None, reason: str | None = None) -> dict:
+    """Returns a GPU of devices_line, as umbra describes it.
+
+    Args:
+        ordinal: Its CUDA ordinal.
+        name: Its device name; None for one that umbra cannot use.
+        reason: Why umbra cannot use it, for one that it cannot.
+    """
+    return {
+        "name": name,
+        "ordinal": ordinal,
+        "product": "NVIDIA RTX 6000 Ada",
+        "compute_capability": "8.9",
+        "memory_bytes": 48 << 30,
+        "numa_node": 0,
+        "usable": reason is None,
+        "reason": reason,
+    }
 
 
 class FakeEngine:
@@ -420,12 +477,18 @@ class GpuTest(AgentTestCase):
             self.container().invocation, self.farm.invocations(cpu)[0].id
         )
 
-    def test_a_host_that_shows_no_gpu_asks_nothing(self):
-        """A host that shows no GPU has none, and asks nothing."""
+    def test_a_host_that_shows_no_gpu_asks_without_gpus(self):
+        """A host that shows no GPU asks umbra too, for its CPU nodes.
+
+        The question's container gets no GPU, and umbra finds none.
+        """
         self.agent = self.new_agent(gpus=0)
+        self.podman.answer = devices_line(0)
+        self.agent.step()
         self.agent.step()
         self.assertEqual(self.gpus(), 0)
-        self.assertEqual(self.podman.questions, [])
+        self.assertEqual(self.podman.question_gpus, [False])
+        self.assertEqual(self.farm.hosts()[0].devices.cpus[0].name, "cpu0")
 
     def test_the_heartbeats_go_on_during_the_question(self):
         """The host has 0 GPUs and beats while umbra has not answered."""
@@ -500,6 +563,109 @@ class GpuTest(AgentTestCase):
         self.assertEqual(
             self.podman.removed, [podman_module.QUESTION_CONTAINER]
         )
+
+
+class DevicesTest(AgentTestCase):
+    """The host's devices and software, which the engine keeps."""
+
+    def host(self) -> models.HostView:
+        """Returns h1, as the engine holds it."""
+        return self.farm.hosts()[0]
+
+    def beats(self) -> list[models.Heartbeat]:
+        """Records the heartbeats that the agent sends after the call."""
+        beats: list[models.Heartbeat] = []
+        heartbeat = self.engine.heartbeat
+
+        def record(beat):
+            beats.append(beat)
+            return heartbeat(beat)
+
+        self.engine.heartbeat = record
+        return beats
+
+    def test_the_engine_keeps_the_devices_that_umbra_describes(self):
+        """umbra's whole answer reaches the engine.
+
+        It holds the CPU node with its caches, every GPU with why umbra
+        cannot use one, and the driver.
+        """
+        self.podman.answer = devices_line(1, "older than sm_120")
+        self.agent.step()
+        devices = self.host().devices
+        self.assertEqual(
+            devices.model_dump(mode="json"),
+            {
+                "cpus": [CPU0],
+                "gpus": [gpu(0, "gpu0"), gpu(1, None, "older than sm_120")],
+                "driver": "580.82",
+                "gpu_error": None,
+            },
+        )
+
+    def test_the_devices_go_once_in_the_heartbeats(self):
+        """The first heartbeat after umbra's answer carries the devices.
+
+        The next ones carry none, and the engine keeps them.
+        """
+        beats = self.beats()
+        self.agent.step()
+        self.agent.step()
+        self.assertIsNotNone(beats[0].devices)
+        self.assertIsNone(beats[1].devices)
+        self.assertIsNotNone(self.host().devices)
+
+    def test_devices_unknown_to_an_older_umbra_stay_unknown(self):
+        """An umbra image that does not describe the hardware gives the count
+        of GPUs alone, and the devices stay unknown."""
+        self.podman.answer = devices_line(2, hardware=False)
+        self.agent.step()
+        self.assertEqual(self.host().gpus, 2)
+        self.assertIsNone(self.host().devices)
+
+    def test_devices_in_another_form_stay_unknown(self):
+        """An umbra image that describes the hardware in a form that this
+        penumbra does not read gives the count of GPUs all the same."""
+        line = json.loads(devices_line(2))
+        line["cpus"] = [{"name": "cpu0"}]
+        self.podman.answer = json.dumps(line)
+        self.agent.step()
+        self.assertEqual(self.host().gpus, 2)
+        self.assertIsNone(self.host().devices)
+
+    def test_the_introduction_gives_the_software(self):
+        """The software that the agent read as it started reaches the engine."""
+        system = models.HostSystem(
+            podman="5.4.2",
+            os="ubuntu",
+            release="26.04",
+            kernel="6.17.0",
+            started=1_700_000_000.0,
+        )
+        self.agent = agent_module.Agent(
+            self.engine,
+            self.podman,
+            agent_module.Host(
+                name="h1", cpus=8, gpus=1, memory=1 << 30, system=system
+            ),
+            self.clock,
+            exists=lambda mount: mount in self.mounts,
+        )
+        self.agent.step()
+        self.assertEqual(self.host().system, system)
+
+    def test_a_new_introduction_gives_the_devices(self):
+        """An engine that forgot the host hears its devices as it hears of
+        the host again, and umbra is not asked again."""
+        self.agent.step()
+        with self.database.begin() as connection:
+            connection.execute(schema.hosts.delete())
+        beats = self.beats()
+        self.agent.step()
+        self.agent.step()
+        self.assertIsNotNone(self.host().devices)
+        self.assertTrue(all(beat.devices is None for beat in beats))
+        self.assertEqual(len(self.podman.questions), 1)
 
 
 class PullTest(AgentTestCase):

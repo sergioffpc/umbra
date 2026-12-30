@@ -18,13 +18,15 @@ The step. The agent repeats one step. After each, it waits H seconds, the
 heartbeat period, 10 by default:
 
 1. **Introduce.** An agent that the engine does not know yet introduces its
-   host: its name, CPUs, usable GPUs and memory, and the agent's own version.
-   The engine refuses an agent of another version. The agent then moves to
-   the engine's version, or ends (see "The engine's version" below).
+   host: its name, CPUs, usable GPUs and memory, its software, its devices
+   once umbra has described them, and the agent's own version. The engine
+   refuses an agent of another version. The agent then moves to the
+   engine's version, or ends (see "The engine's version" below).
    The answer holds what the agent needs: H, the times F and grace that are
    explained below, the mounts of the farm, and the farm's image of umbra. A
    mount is a directory of a shared disk, which every host sees at the same
-   path. Then the agent asks umbra for the GPUs (see "The GPUs" below).
+   path. Then the agent asks umbra for the devices (see "The devices"
+   below).
 2. **Report.** The agent asks podman for its containers. For one that ended,
    it sends the last lines of output, then the exit status. If a container
    neither runs nor has an exit status, the agent reports a fault of the host
@@ -32,6 +34,7 @@ heartbeat period, 10 by default:
    container.
 3. **Beat.** The agent sends its heartbeat, with what umbra printed since the
    last one, the mounts that the host lacks, and the count of its GPUs. The
+   first heartbeat after umbra has described the devices carries them too. The
    answer says how much of the output the engine holds (see "A restart"
    below). It may say to stop the invocation, the one run of umbra that the
    host has. If its image was still being downloaded, this is also when the
@@ -48,15 +51,20 @@ heartbeat period, 10 by default:
    the host's own and not the task's. The agent reports it as such, and the
    engine counts it (penumbra.engine.farm, on quarantine).
 
-The GPUs. The engine gives the task of a GPU job only to a host with a GPU
+The devices. The engine gives the task of a GPU job only to a host with a GPU
 that umbra can use, and the agent asks umbra which ones those are
 (penumbra.agent.gpus). It runs ``umbra devices --json`` in a container of the
-farm's image, with the host's GPUs. The download of that image may take long,
+farm's image, with the host's GPUs if it shows any. umbra's answer also
+describes each CPU node and GPU, which the agent passes on to the engine, so
+that ``penumbra host`` shows them. The download of that image may take long,
 so the question goes on beside the steps. Until umbra answers, the host counts
 0 GPUs, and takes the tasks of CPU jobs. If the question fails, the agent logs
 why, and asks again after RECHECK seconds. Once umbra has answered, the agent
-does not ask again until it restarts. A host that shows no GPU has 0, and the
-agent asks nothing.
+does not ask again until it restarts.
+
+The software. The agent reads the host's software as it starts: podman's
+version and the host's OS, which podman gives (penumbra.agent.podman), the
+kernel's release, and the time it starts. It sends them in the introduction.
 
 Only the container of a GPU job's task gets the host's GPUs.
 
@@ -258,6 +266,8 @@ class Host:
     gpus: int
     # In bytes.
     memory: int
+    # Its software, as the agent read it when it started.
+    system: models.HostSystem | None = None
 
 
 @dataclasses.dataclass
@@ -349,9 +359,14 @@ class Agent:
         # The invocation that the engine counts on the host, by its last
         # answer, and that the host does not have.
         self._absent: int | None = None
-        # How many GPUs umbra can use, or None until umbra has said. A host
-        # that shows none needs no question.
-        self._gpus: int | None = None if host.gpus else 0
+        # How many GPUs umbra can use, or None until umbra has said.
+        self._gpus: int | None = None
+        # The host's devices, as umbra described them, or None until it has,
+        # or when umbra's image does not describe them.
+        self._devices: models.Devices | None = None
+        # Whether the engine has acknowledged the devices: in the introduction
+        # or in a heartbeat.
+        self._devices_sent = False
         # The question of the GPUs, while umbra has not answered it.
         self._question: podman_module.Background[str] | None = None
         # When the agent may ask, by its clock.
@@ -452,6 +467,8 @@ class Agent:
                     cpus=self._host.cpus,
                     gpus=self._gpus or 0,
                     memory=self._host.memory,
+                    system=self._host.system,
+                    devices=self._devices,
                 )
             )
         except engine_module.Unreachable as error:
@@ -466,6 +483,7 @@ class Agent:
             self._follow_engine()
             return
         self._grace = self._welcome.grace
+        self._devices_sent = self._devices is not None
         self._reached()
         log.info("introduced %s to the engine", self._host.name)
 
@@ -529,7 +547,7 @@ class Agent:
             self._welcome = None
 
     def _ask_for_gpus(self) -> None:
-        """Asks umbra how many GPUs it can use, or looks for its answer.
+        """Asks umbra for the host's devices, or looks for its answer.
 
         It does nothing once umbra has answered. It never waits, since the
         heartbeats go on meanwhile.
@@ -540,7 +558,7 @@ class Agent:
             if self._clock() < self._ask_from:
                 return
             self._question = self._podman.ask(
-                self._welcome.image, gpus_module.ARGUMENTS
+                self._welcome.image, gpus_module.ARGUMENTS, self._host.gpus > 0
             )
         try:
             if not self._question.wait(0):
@@ -557,6 +575,8 @@ class Agent:
             return
         self._question = None
         self._gpus = answer.usable
+        self._devices = answer.devices
+        self._devices_sent = False
         log.info("umbra can use %d GPUs of the host", answer.usable)
         for reason in answer.reasons:
             log.warning("umbra cannot use a GPU: %s", reason)
@@ -728,8 +748,10 @@ class Agent:
                 output=lacking,
                 missing=self._missing,
                 gpus=self._gpus or 0,
+                devices=None if self._devices_sent else self._devices,
             )
         )
+        self._devices_sent = self._devices is not None
         if running is not None:
             running.held = answer.lines
         return answer

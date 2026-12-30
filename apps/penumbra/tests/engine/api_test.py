@@ -167,6 +167,40 @@ class AgentTest(ApiTestCase):
         )
 
 
+class HostDevicesTest(ApiTestCase):
+    """The hosts' software and devices, over HTTP."""
+
+    def test_the_hosts_serve_what_the_agent_sent(self):
+        """An agent sends the software and the devices, and GET /hosts serves
+        them, as the agent sent them."""
+        system = fixtures.SYSTEM.model_dump(mode="json")
+        devices = fixtures.devices().model_dump(mode="json")
+        introduced = self.agent(
+            "introduce",
+            {
+                "host": "h1",
+                "version": penumbra.__version__,
+                "cpus": 64,
+                "gpus": 0,
+                "memory": 256 << 30,
+                "system": system,
+            },
+        )
+        self.assertEqual(introduced.status_code, 200, introduced.text)
+        beat = self.agent("heartbeat", {"host": "h1", "devices": devices})
+        self.assertEqual(beat.status_code, 200, beat.text)
+        host = self.client.get(f"{api.PREFIX}/hosts").json()[0]
+        self.assertEqual(host["system"], system)
+        self.assertEqual(host["devices"], devices)
+
+    def test_a_host_not_yet_described_serves_null(self):
+        """A host whose agent sent neither serves null for both."""
+        self.introduce_over_http()
+        host = self.client.get(f"{api.PREFIX}/hosts").json()[0]
+        self.assertIsNone(host["system"])
+        self.assertIsNone(host["devices"])
+
+
 class SweepTest(ApiTestCase):
     """The engine sweeps the farm while the API runs."""
 

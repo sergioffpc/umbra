@@ -49,8 +49,9 @@ An invocation's container. Invocation 31 runs in the container
 
 The container of a question. The agent also asks umbra a question about the
 host, in a container that lives for a few seconds: ``penumbra-question``. It
-gets the host's GPUs, and has none of the labels, so it is never taken for the
-container of an invocation. It is removed once umbra has answered, or failed.
+gets the host's GPUs, if the host has any, and has none of the labels, so it
+is never taken for the container of an invocation. It is removed once umbra
+has answered, or failed.
 One that an agent left behind, since it was killed, is removed before the next
 question.
 
@@ -136,6 +137,18 @@ class Container:
     # Its exit status. None while it runs, and None if podman recorded no end
     # of it: it never started, or podman lost track of it.
     exit_status: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class System:
+    """podman's version and the host's OS. Each is None when podman does not
+    say."""
+
+    podman: str | None
+    # The name of the OS, as /etc/os-release gives its ID: "ubuntu".
+    os: str | None
+    # The release of the OS: "26.04".
+    release: str | None
 
 
 def container_name(invocation: int) -> str:
@@ -370,7 +383,9 @@ class Podman:
         """
         return Background(lambda: self._download(image))
 
-    def ask(self, image: str, arguments: Sequence[str]) -> Background[str]:
+    def ask(
+        self, image: str, arguments: Sequence[str], gpus: bool = True
+    ) -> Background[str]:
         """Starts to ask umbra a question about the host, in a container.
 
         The method returns at once. What it returns tells when umbra has
@@ -381,10 +396,12 @@ class Podman:
         Args:
             image: umbra's image, downloaded unless the host has it.
             arguments: The arguments of umbra.
+            gpus: Whether the container gets the host's GPUs. A host without
+                any has no CDI device of them, and podman would refuse it.
         """
-        return Background(lambda: self._answer(image, arguments))
+        return Background(lambda: self._answer(image, arguments, gpus))
 
-    def _answer(self, image: str, arguments: Sequence[str]) -> str:
+    def _answer(self, image: str, arguments: Sequence[str], gpus: bool) -> str:
         """Runs umbra in the container of a question, and returns its stdout.
 
         The container is gone when the method returns.
@@ -402,8 +419,9 @@ class Podman:
             # own needs a program that the host may lack.
             "netns": {"nsmode": "host"},
             "user": "0:0",
-            "devices": [{"path": GPUS}],
         }
+        if gpus:
+            spec["devices"] = [{"path": GPUS}]
         try:
             self._call("POST", "/containers/create", json=spec)
             self._call("POST", f"/containers/{QUESTION_CONTAINER}/start")
@@ -621,6 +639,24 @@ class Podman:
             "POST",
             "/images/" + urllib.parse.quote(image, safe="/:@") + "/tag",
             params={"repo": repository, "tag": tag},
+        )
+
+    def system(self) -> System:
+        """Returns podman's version and the host's OS, as podman gives them.
+
+        The agent's own container has the files of the penumbra image, so
+        only podman sees the host's OS.
+
+        Raises:
+            PodmanError: podman did not answer.
+        """
+        info = self._json("GET", "/info") or {}
+        host = info.get("host") or {}
+        distribution = host.get("distribution") or {}
+        return System(
+            podman=(info.get("version") or {}).get("Version") or None,
+            os=distribution.get("distribution") or None,
+            release=distribution.get("version") or None,
         )
 
     def remove_image(self, image: str) -> None:

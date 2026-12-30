@@ -336,6 +336,117 @@ class InvocationView(Model):
     )
 
 
+class UmbraAnswer(pydantic.BaseModel):
+    """A part of a host's devices, as umbra describes it.
+
+    umbra's image may be of another release than penumbra, and may describe
+    more. So the model takes fields that it does not know, and leaves them
+    out.
+    """
+
+    model_config = pydantic.ConfigDict(extra="ignore")
+
+
+class Cache(UmbraAnswer):
+    """A cache of a CPU node's cores."""
+
+    name: str = pydantic.Field(
+        description="L1d, L1i, L2, L3: the level, then d for data or i for"
+        " instructions.",
+        examples=["L1d"],
+    )
+    size_bytes: int = pydantic.Field(
+        description="The size of one instance; 0 when unknown."
+    )
+    cores_per_instance: int = pydantic.Field(
+        description="How many cores share one instance."
+    )
+    instances: int = pydantic.Field(
+        description="How many instances the core group has."
+    )
+
+
+class CoreGroup(UmbraAnswer):
+    """The cores of a CPU node that are alike, and their caches."""
+
+    cores: int
+    caches: list[Cache]
+
+
+class CpuNode(UmbraAnswer):
+    """A CPU node: the cores of one NUMA node, and the memory local to it."""
+
+    name: str = pydantic.Field(
+        description="Its name as a render device.", examples=["cpu0"]
+    )
+    model: str = pydantic.Field(examples=["AMD EPYC 9354"])
+    numa_node: int
+    cores: int
+    threads: int
+    memory_bytes: int
+    cache_line_bytes: int = pydantic.Field(description="0 when unknown.")
+    core_groups: list[CoreGroup]
+
+
+class Gpu(UmbraAnswer):
+    """A GPU of a host, usable or not."""
+
+    name: str | None = pydantic.Field(
+        description="Its name as a render device; none when umbra cannot use"
+        " it.",
+        examples=["gpu0"],
+    )
+    ordinal: int = pydantic.Field(description="Its CUDA ordinal.")
+    product: str = pydantic.Field(
+        description="The product name; empty when CUDA cannot read it.",
+        examples=["NVIDIA RTX 6000 Ada"],
+    )
+    compute_capability: str = pydantic.Field(
+        description="The generation of its processor, <major>.<minor>.",
+        examples=["8.9"],
+    )
+    memory_bytes: int
+    numa_node: int | None = pydantic.Field(
+        description="The NUMA node it is attached to, when the host says."
+    )
+    usable: bool = pydantic.Field(description="Whether umbra can use it.")
+    reason: str | None = pydantic.Field(
+        description="Why umbra cannot use it, for one it cannot."
+    )
+
+
+class Devices(UmbraAnswer):
+    """A host's devices, as ``umbra devices --json`` describes them."""
+
+    cpus: list[CpuNode] = pydantic.Field(description="Its CPU nodes.")
+    gpus: list[Gpu] = pydantic.Field(description="Its GPUs, in CUDA order.")
+    driver: str | None = pydantic.Field(
+        description="The NVIDIA driver's version, when umbra could read it."
+    )
+    gpu_error: str | None = pydantic.Field(
+        default=None, description="Why umbra could not look for GPUs, if not."
+    )
+
+
+class HostSystem(Model):
+    """The software of a host, as its agent reads it."""
+
+    podman: str | None = pydantic.Field(
+        description="podman's version; none when podman did not say."
+    )
+    os: str | None = pydantic.Field(
+        description="The name of the host's OS, as podman gives it.",
+        examples=["ubuntu"],
+    )
+    release: str | None = pydantic.Field(
+        description="The release of the OS.", examples=["26.04"]
+    )
+    kernel: str = pydantic.Field(description="The release of Linux.")
+    started: float = pydantic.Field(
+        description="When the agent started, in seconds since the epoch."
+    )
+
+
 class HostView(Model):
     """A host, as the engine holds it."""
 
@@ -362,6 +473,16 @@ class HostView(Model):
         description="What ssh takes to reach it, such as farm@render07, as"
         " penumbra host add recorded it. None for a host whose agent was"
         " started by hand.",
+    )
+    system: HostSystem | None = pydantic.Field(
+        default=None,
+        description="Its software; none until its agent has said, as one of"
+        " an older build does not.",
+    )
+    devices: Devices | None = pydantic.Field(
+        default=None,
+        description="Its devices, as umbra describes them; none until its"
+        " agent has asked umbra, or when umbra's image is too old to say.",
     )
 
 
@@ -413,6 +534,12 @@ class Introduction(Model):
         " 0 before umbra has said."
     )
     memory: int
+    system: HostSystem | None = None
+    devices: Devices | None = pydantic.Field(
+        default=None,
+        description="The host's devices, if umbra has described them. None"
+        " leaves those that the engine has.",
+    )
 
 
 class Welcome(Model):
@@ -452,6 +579,12 @@ class Heartbeat(Model):
         default=None,
         description="The GPUs that umbra can use on the host. None leaves the"
         " count that the engine has.",
+    )
+    devices: Devices | None = pydantic.Field(
+        default=None,
+        description="The host's devices, as umbra described them. The agent"
+        " sends them once umbra has answered. None leaves those that the"
+        " engine has.",
     )
 
 

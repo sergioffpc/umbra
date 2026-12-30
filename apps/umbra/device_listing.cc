@@ -20,7 +20,9 @@
 //
 //    An unusable GPU gets one line, named "-", with the reason.
 // 3. The object for programs has the devices of RenderDevices by name, and the
-//    unusable GPUs with the reason of step 2.
+//    unusable GPUs with the reason of step 2. Then it has each CPU node with
+//    its caches, each GPU with the same reason when it is unusable, and the
+//    driver's version.
 // 4. The start block gets one line per chosen device. The line holds a CPU
 //    node's model and threads, or a GPU's name and memory.
 //
@@ -297,6 +299,111 @@ base::bridge::json::Array UnusableGpus(const GpuDevices& gpus) {
   return unusable;
 }
 
+// The caches of `group` for HardwareObject, in the order that the topology
+// lists them.
+base::bridge::json::Array CachesObject(const CoreGroup& group) {
+  base::bridge::json::Array caches;
+  for (const CacheLevel& cache : group.caches) {
+    caches.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = CacheName(cache)},
+        {.name = "size_bytes", .value = cache.size_bytes},
+        {.name = "cores_per_instance", .value = cache.cores_per_instance},
+        {.name = "instances", .value = cache.instances},
+    });
+  }
+  return caches;
+}
+
+// The CPU node `node` for HardwareObject: what the listing shows of it, but
+// for the ISAs.
+base::bridge::json::Object CpuObject(const CpuNode& node) {
+  base::bridge::json::Array groups;
+  for (const CoreGroup& group : node.core_groups) {
+    groups.emplace_back(base::bridge::json::Object{
+        {.name = "cores", .value = group.cores},
+        {.name = "caches", .value = CachesObject(group)},
+    });
+  }
+  return {
+      {.name = "name", .value = DeviceName(node.node)},
+      {.name = "model", .value = node.model},
+      {.name = "numa_node", .value = std::to_underlying(node.node)},
+      {.name = "cores", .value = node.cores},
+      {.name = "threads", .value = node.threads},
+      {.name = "memory_bytes", .value = node.memory_bytes},
+      {.name = "cache_line_bytes", .value = node.cache_line_bytes},
+      {.name = "core_groups", .value = std::move(groups)},
+  };
+}
+
+// The GPU `gpu`, one of `gpus`, for HardwareObject. Only a usable GPU has a
+// device name; another has the reason of UnusableReason.
+base::bridge::json::Object GpuObject(const GpuDevice& gpu,
+                                     const GpuDevices& gpus) {
+  const bool usable = gpu.usability == GpuUsability::kUsable;
+  return {
+      {
+          .name = "name",
+          .value = usable ? base::bridge::json::Value(DeviceName(gpu.ordinal))
+                          : base::bridge::json::Value(nullptr),
+      },
+      {.name = "ordinal", .value = std::to_underlying(gpu.ordinal)},
+      {.name = "product", .value = gpu.name},
+      {
+          .name = "compute_capability",
+          .value =
+              std::format("{}.{}", gpu.capability.major, gpu.capability.minor),
+      },
+      {.name = "memory_bytes", .value = gpu.memory_bytes},
+      {
+          .name = "numa_node",
+          .value = gpu.numa_node.has_value()
+                       ? base::bridge::json::Value(
+                             std::to_underlying(*gpu.numa_node))
+                       : base::bridge::json::Value(nullptr),
+      },
+      {.name = "usable", .value = usable},
+      {
+          .name = "reason",
+          .value = usable
+                       ? base::bridge::json::Value(nullptr)
+                       : base::bridge::json::Value(UnusableReason(gpu, gpus)),
+      },
+  };
+}
+
+// The devices that --devices can name, by name and kind, for HardwareObject.
+base::bridge::json::Array DevicesObject(const Hardware& hardware) {
+  base::bridge::json::Array devices;
+  for (const RenderDevice& device : RenderDevices(hardware)) {
+    devices.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = device.name},
+        {
+            .name = "kind",
+            .value =
+                std::string(contract::metric::DeviceKindName(device.kind())),
+        },
+    });
+  }
+  return devices;
+}
+
+// Every GPU of `gpus` for HardwareObject, in CUDA order.
+base::bridge::json::Array GpusObject(const GpuDevices& gpus) {
+  base::bridge::json::Array objects;
+  for (const GpuDevice& gpu : gpus.gpus) {
+    objects.emplace_back(GpuObject(gpu, gpus));
+  }
+  return objects;
+}
+
+// The driver's version for HardwareObject, or null when it is unknown.
+base::bridge::json::Value DriverValue(const GpuDevices& gpus) {
+  return gpus.driver_version.empty()
+             ? base::bridge::json::Value(nullptr)
+             : base::bridge::json::Value(gpus.driver_version);
+}
+
 }  // namespace
 
 std::string FormatHardware(const Hardware& hardware) {
@@ -309,28 +416,31 @@ std::string FormatHardware(const Hardware& hardware) {
 }
 
 base::bridge::json::Object HardwareObject(const Hardware& hardware) {
-  base::bridge::json::Array devices;
-  for (const RenderDevice& device : RenderDevices(hardware)) {
-    devices.emplace_back(base::bridge::json::Object{
-        {.name = "name", .value = device.name},
-        {
-            .name = "kind",
-            .value =
-                std::string(contract::metric::DeviceKindName(device.kind())),
-        },
-    });
+  base::bridge::json::Array devices = DevicesObject(hardware);
+  base::bridge::json::Array cpus;
+  for (const CpuNode& node : hardware.cpus) {
+    cpus.emplace_back(CpuObject(node));
   }
-  base::bridge::json::Array unusable;
-  base::bridge::json::Value error(nullptr);
-  if (hardware.gpus.has_value()) {
-    unusable = UnusableGpus(*hardware.gpus);
-  } else {
-    error = std::string(hardware.gpus.error().message());
+  if (!hardware.gpus.has_value()) {
+    return {
+        {.name = "devices", .value = std::move(devices)},
+        {.name = "unusable_gpus", .value = base::bridge::json::Array{}},
+        {
+            .name = "gpu_error",
+            .value = std::string(hardware.gpus.error().message()),
+        },
+        {.name = "cpus", .value = std::move(cpus)},
+        {.name = "gpus", .value = base::bridge::json::Array{}},
+        {.name = "driver", .value = nullptr},
+    };
   }
   return {
       {.name = "devices", .value = std::move(devices)},
-      {.name = "unusable_gpus", .value = std::move(unusable)},
-      {.name = "gpu_error", .value = std::move(error)},
+      {.name = "unusable_gpus", .value = UnusableGpus(*hardware.gpus)},
+      {.name = "gpu_error", .value = nullptr},
+      {.name = "cpus", .value = std::move(cpus)},
+      {.name = "gpus", .value = GpusObject(*hardware.gpus)},
+      {.name = "driver", .value = DriverValue(*hardware.gpus)},
   };
 }
 
