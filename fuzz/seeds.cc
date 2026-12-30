@@ -93,10 +93,12 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -524,14 +526,19 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .message = "out of memory",
                       .figures = std::nullopt});
   WriteLearningSeeds(dir);
-  const std::vector<float> counts(2, 4.0F);
-  std::vector<float> means(8, 0.5F);
+  // Five image tiles of one pixel each, in a row: those of TwoZones().
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {5, 1}}, {1, 1},
+      contract::product::ImageTileOrder::kScanline);
+  const std::vector<float> counts(5, 4.0F);
+  std::vector<float> means(20, 0.5F);
   const std::array planes = {contract::product::FilmVar{
       .source = contract::product::VarSource::kColor,
       .pixels = means,
       .channels = base::quantity::ChannelCount(4),
   }};
-  network::protocol::FilmSender film(product, TwoZones(), counts, planes);
+  network::protocol::FilmSender film(product, TwoZones(), tiles, counts,
+                                     planes);
   for (const auto& [name, kind] :
        {std::pair{"film-header", MessageKind::kFilmHeader},
         std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
