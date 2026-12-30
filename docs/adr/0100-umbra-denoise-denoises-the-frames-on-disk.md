@@ -83,7 +83,7 @@ What the later issues decide:
   to denoise the frames of a product with one kind while other frames of it hold
   the attribute of the other kind, since the CPU and the GPU need not give the
   same result.
-- **Figures (#1567).** The command writes `stats.denoise.json` in the settings'
+- **Figures (#1567, built).** The command writes `stats.denoise.json` in the settings'
   directory: one entry for each product and frame that it denoised, with the
   time, the device and whether the frame was not finished, at schema version 1.
   It joins with the file that is there, drops the entries of frames that it

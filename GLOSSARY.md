@@ -1130,6 +1130,14 @@ before it replaces it
 (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 _Owner:_ `include/umbra/denoise/denoise.h`
 
+**Denoise stats**:
+The denoise stats are the figures of denoised frames, in `stats.denoise.json`
+in the settings' directory: one entry per product and frame that a `umbra
+denoise` denoised, with its time, its device and whether it was finished. Each
+command joins its frames into the file. `umbra stats` shows them after the
+frames.
+_Owner:_ `include/umbra/denoise/denoise_stats.h`
+
 **Movie**:
 A movie is one HDR10 AV1 file in MP4, for people to play. `umbra encode`
 makes it from a sequence of render products

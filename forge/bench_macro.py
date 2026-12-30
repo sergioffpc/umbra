@@ -73,9 +73,11 @@ the slowest:
 
 The denoise has cases of its own, on the Cornell box and the forest. Their
 ``/Render/denoise`` settings render frames 1 to 5 of a 1920 × 1080 image,
-or 1536 × 1536 for the box. The coordinator node denoises the color on its
-CPU. Here too the first time is cold: a new process has to set the denoiser
-up. The two cases:
+or 1536 × 1536 for the box. Then ``umbra denoise`` denoises the color of
+those frames on the CPU, and writes the time of each frame into
+``stats.denoise.json``: the read of the frame's file, its denoise and the
+write of its layer. Here too the first time is cold: a new process has to
+set the denoiser up. The two cases:
 
 - ``macro/<scene>/<devices>/denoise/cold``: the first frame's denoise, with
   that cost;
@@ -131,6 +133,9 @@ PHASES = (
 # run renders of them. The first frame is cold, the others warm.
 DENOISE_SCENES = ("cornell_box", "forest")
 DENOISE_FRAMES = 5
+# The file of figures that `umbra denoise` writes in the settings' directory
+# (include/umbra/denoise/denoise_stats.h).
+DENOISE_STATS = "stats.denoise.json"
 # Triangles or pixels in a million.
 MILLION = 1e6
 # The case of the frames after the first.
@@ -359,28 +364,33 @@ def fold(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
 
 def denoise_figures(frames: Run) -> tuple[float, float | None]:
-    """Returns how fast the frames of `frames` denoised their products.
+    """Returns how fast `umbra denoise` denoised the frames of `frames`.
+
+    Each frame holds, under ``denoised``, the entries of stats.denoise.json
+    of its time code (see `denoise`).
 
     Returns:
         The mean seconds a frame took to denoise its products, and the
         pixels denoised per second, in millions.
 
     Raises:
-        MacroError: A product of these frames did not denoise.
+        MacroError: A frame was not denoised.
     """
     seconds = 0.0
     pixels = 0
-    for product in products(frames):
-        if "denoise" not in product:
-            file = product.get("file", "a product")
-            raise MacroError(f"{file} did not denoise")
-        seconds += product["denoise"]["seconds"]
-        pixels += product["pixels"]
+    for frame in frames:
+        if not frame["denoised"]:
+            time_code = frame.get("frame")
+            raise MacroError(f"frame {time_code} was not denoised")
+        seconds += sum(entry["seconds"] for entry in frame["denoised"])
+        pixels += sum(product["pixels"] for product in products([frame]))
     return seconds / len(frames), rate(pixels, seconds)
 
 
 def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     """Returns the denoise's cases of a scene's runs of several frames.
+
+    Each run is denoised by `umbra denoise` after its render, in one process.
 
     The two cases:
 
@@ -400,10 +410,11 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     Args:
         prefix: The cases' name before cold or warm:
             "macro/forest/cpu/denoise".
-        runs: The report's frames of each run kept.
+        runs: The report's frames of each run kept, each with its entries
+            of stats.denoise.json (see `denoise`).
 
     Raises:
-        MacroError: A frame's product did not denoise.
+        MacroError: A frame was not denoised.
     """
     cases = []
     for name, part in (("cold", slice(0, 1)), ("warm", slice(1, None))):
@@ -605,13 +616,64 @@ def shown(path: pathlib.Path) -> str:
     )
 
 
+def denoise(
+    root: pathlib.Path,
+    scene: pathlib.Path,
+    options: Sequence[str],
+    frames: Sequence[dict[str, Any]],
+) -> None:
+    """Runs `umbra denoise` on the frames that a render wrote under `root`.
+
+    `options` are the render's: --render-settings and --frames. Each of
+    `frames`, the frames of the render's report, gains ``denoised``: the
+    entries of stats.denoise.json of its time code, one per product.
+
+    Raises:
+        MacroError: umbra failed, or wrote no stats.denoise.json.
+    """
+    args = [
+        str(UMBRA.relative_to(git.REPO_ROOT)),
+        "-q",
+        "denoise",
+        shown(scene),
+        f"--root={shown(root)}",
+        *options,
+    ]
+    print(f"+ {shlex.join(args)}", file=sys.stderr)
+    sys.stdout.flush()
+    status = subprocess.run(
+        args, cwd=git.REPO_ROOT, env=umbra_environment(), check=False
+    ).returncode
+    if status:
+        raise MacroError(
+            f"umbra denoise {scene.name} exited with status {status}"
+        )
+    # <root>/<scene>/<settings>/stats.denoise.json: the settings' directory.
+    files = list(root.glob(f"*/*/{DENOISE_STATS}"))
+    if len(files) != 1:
+        raise MacroError(f"umbra denoise {scene.name} wrote no {DENOISE_STATS}")
+    try:
+        entries = json.loads(files[0].read_text(encoding="utf-8"))["frames"]
+    except (OSError, json.JSONDecodeError, KeyError) as error:
+        raise MacroError(f"{files[0]}: unreadable figures: {error}") from error
+    for frame in frames:
+        frame["denoised"] = [
+            entry for entry in entries if entry["frame"] == frame.get("frame")
+        ]
+
+
 def render(
-    scene: pathlib.Path, options: Sequence[str], devices: str | None
+    scene: pathlib.Path,
+    options: Sequence[str],
+    devices: str | None,
+    then_denoise: bool = False,
 ) -> list[dict[str, Any]]:
     """Renders `scene` once, into a run directory of its own.
 
     The scene renders on `devices`. For None, it renders on a cluster of
-    render nodes on this machine (forge/bench_cluster.py).
+    render nodes on this machine (forge/bench_cluster.py). With
+    `then_denoise`, `umbra denoise` denoises the frames after the render
+    (see `denoise`).
 
     Returns:
         The frames of the render's report, in their order.
@@ -656,7 +718,10 @@ def render(
             raise MacroError(
                 f"umbra render {scene.name} wrote no run directory"
             )
-        return read_report(runs[0])
+        frames = read_report(runs[0])
+        if then_denoise:
+            denoise(root, scene, options, frames)
+        return frames
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -704,11 +769,16 @@ def measure(suite: str, pattern: str | None) -> list[dict[str, Any]]:
     devices = cpu_devices()
 
     def kept_runs(
-        path: pathlib.Path, options: Sequence[str], on: str | None
+        path: pathlib.Path,
+        options: Sequence[str],
+        on: str | None,
+        then_denoise: bool = False,
     ) -> list[Run]:
         if suite != "smoke":
-            render(path, options, on)
-        return [render(path, options, on) for _ in range(RUNS[suite])]
+            render(path, options, on, then_denoise)
+        return [
+            render(path, options, on, then_denoise) for _ in range(RUNS[suite])
+        ]
 
     renders: list[tuple[str, pathlib.Path, list[str], str | None]] = [
         (f"macro/{name}/{CPU}", path, options, devices)
@@ -742,7 +812,7 @@ def measure(suite: str, pattern: str | None) -> list[dict[str, Any]]:
             + bench_scenes.settings_name(bench_scenes.DENOISE_SETTINGS),
             f"--frames=1..{DENOISE_FRAMES}",
         ]
-        runs = kept_runs(path, options, devices)
+        runs = kept_runs(path, options, devices, then_denoise=True)
         cases += [
             found
             for found in fold_denoise(prefix, runs)

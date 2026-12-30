@@ -846,6 +846,19 @@ A failure midway, such as a file that cannot be read or written, or a denoiser
 that fails, ends the command with exit status 1. The frames already denoised
 keep their layer.
 
+When it ends, `umbra denoise` writes the figures of the frames it denoised into
+`stats.denoise.json`, in the settings' directory, beside the run directories:
+one entry per product and frame, with the time of its denoise, the kind of
+device and whether the frame was not finished. Each command joins its frames
+into the file and keeps those of the commands before it, so the file covers
+every frame denoised, whichever command denoised it. A frame that the command
+takes and that ends without the layer, because its file changed or was gone,
+loses its entry. `umbra stats` shows the figures after the frames
+([apps/umbra/diagnostics.md](diagnostics.md#the-figures-of-the-denoise)
+describes the file). A file of figures that cannot be written ends the command
+with exit status 1, after the frames are denoised. A failure midway, and a
+refusal, leave the file as it was.
+
 ## Making a movie
 
 ```sh
@@ -1356,6 +1369,22 @@ hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while
       in 47 of 48 frames, as in frame 2, the slowest
 ```
 
+When `umbra denoise` has denoised frames, a section of the denoise follows the
+frames, from `stats.denoise.json` (see [Denoising the
+frames](#denoising-the-frames)). Each line gives a product, its frames
+denoised and how many of them were not finished, the time of their denoise
+summed, and the kinds of device:
+
+```text
+Denoise
+  /Render/beauty: 48 frames, all finished, 1 min 55 s, cpu
+```
+
+With `--frame`, the section shows the entries of that frame, one line per
+product: the time, the device, and whether the frame was finished. `--node` and
+`--compare` leave the section out. A settings' directory without the file has
+no section.
+
 When `umbra encode` has made movies of the frames, a section of the movies
 ends the text, from `stats.encode.json` (see [The figures of the
 movies](#the-figures-of-the-movies)). Each line gives a movie's name, the layer
@@ -1401,7 +1430,9 @@ frame has:
 
 `encode` follows them when the settings' directory holds `stats.encode.json`:
 the file's `movies`, each entry under its movie's name. Like the section of the
-movies, it is left out with `--frame`.
+movies, it is left out with `--frame`. `denoise` follows when the settings'
+directory holds `stats.denoise.json`: the file's `frames`, the array of its
+entries, or with `--frame` the entries of that frame alone.
 
 `umbra stats` works while a run is still rendering, and shows the frames that
 are finished. It uses no device. Without `--render-settings`, it reads the
@@ -1415,7 +1446,8 @@ error (exit status 2) in these cases:
   makes one;
 - the runs have no stats file;
 - a file is not JSON, or another build of umbra wrote it in a form that this
-  one does not know. This holds for `stats.encode.json` too;
+  one does not know. This holds for `stats.encode.json` and
+  `stats.denoise.json` too;
 - the runs lack the frame or the render node you ask for.
 
 ### Comparing two runs
