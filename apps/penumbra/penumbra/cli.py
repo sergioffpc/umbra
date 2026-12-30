@@ -22,6 +22,7 @@ from penumbra.commands import completion
 from penumbra.commands import host
 from penumbra.commands import log
 from penumbra.commands import render
+from penumbra.commands import setup
 from penumbra.commands import status
 from penumbra.commands import stop
 from penumbra.engine import command as engine_command
@@ -39,7 +40,7 @@ def parser() -> argparse.ArgumentParser:
         version=f"penumbra {penumbra.__version__}",
     )
     commands = program.add_subparsers(dest="command", metavar="COMMAND")
-    for command in (render, status, log, stop, host):
+    for command in (render, status, log, stop, host, setup):
         command.add_parser(commands)
     engine_command.add_parser(commands)
     agent_command.add_parser(commands)
@@ -57,7 +58,8 @@ def main(argv: Sequence[str] | None = None, **given: object) -> int:
             instead, as tests give them. They are ``client``, the engine's
             client, ``podman``, the submitting machine's podman, and for
             ``host add``, ``shell``, the host's shell, and ``token``, the
-            farm token.
+            farm token. ``setup`` takes ``shell``, this machine's,
+            ``prompt``, the terminal, and ``clock`` and ``sleep``.
 
     Returns:
         The process exit status.

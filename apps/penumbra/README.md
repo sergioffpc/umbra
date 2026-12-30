@@ -58,6 +58,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [What a farm needs](#what-a-farm-needs)
 - [Making the farm token](#making-the-farm-token)
 - [Starting the engine](#starting-the-engine)
+- [Starting the engine by hand](#starting-the-engine-by-hand)
 - [Choosing the database](#choosing-the-database)
 - [Upgrading the farm](#upgrading-the-farm)
 - [Adding a host](#adding-a-host)
@@ -103,7 +104,9 @@ proxy with TLS in front of it.
 
 ## Making the farm token
 
-Make the farm token once, with a random text that nobody can guess:
+`penumbra setup` makes the farm token on the engine's machine when there is
+none (see [Starting the engine](#starting-the-engine)). To make it yourself,
+make it once, with a random text that nobody can guess:
 
 ```sh
 mkdir -p ~/.config/penumbra
@@ -132,7 +135,114 @@ podman secret create penumbra-token ~/.config/penumbra/token
 
 ## Starting the engine
 
-First write the engine's configuration, `engine.toml`. Every key has a
+On the engine's machine, install the command line (see [Installing the
+command line](#installing-the-command-line)), and run, as the user whose
+podman runs the engine:
+
+```sh
+penumbra setup
+```
+
+It asks what the farm needs, one question at a time, with the default in
+brackets. Press Enter to take it:
+
+1. **The farm's mounts**, separated by commas. Each has to be a directory of
+   this machine.
+2. **The umbra image** of the farm. The default is the image of the command
+   line's own release, `ghcr.io/sergioffpc/umbra:X.Y.Z`.
+3. **The database**: `sqlite`, the default, for a file in the engine's volume,
+   or the URL of a PostgreSQL or MariaDB server (see [Choosing the
+   database](#choosing-the-database)). Leave the password out of the URL: the
+   command asks for it, and does not show what you type. It then checks that
+   the server answers, with the URL's user and password.
+4. **The address and the port** that the engine listens on, `0.0.0.0:8740` by
+   default, which is every address of the machine.
+5. **The address by which hosts and users reach the engine**, such as
+   `http://engine.example:8740`. penumbra refuses `localhost`, since a host's
+   agent calls the same address.
+
+With `--advanced`, it asks the times too (see below). Then it checks the
+configuration with the engine's own code, before anything changes, and does
+these steps, one line each:
+
+1. It makes the farm token, `~/.config/penumbra/token`, if there is none.
+2. It writes the configuration, `~/.config/penumbra/engine.toml`, which only
+   you can read.
+3. It checks that podman is of version 4.6 or later.
+4. It makes the podman secrets `penumbra-token`, of the token, and
+   `penumbra-config`, of the configuration, which may hold the database's
+   password.
+5. It enables lingering for the user, so that the engine starts at boot. If
+   the user may not, the command says so, with the command to run:
+   `sudo loginctl enable-linger <user>`.
+6. It downloads the penumbra image of its own version.
+7. It writes the engine's unit,
+   `~/.config/containers/systemd/penumbra-engine.container`. systemd starts
+   the engine from it, again after the engine ends, and at boot. The engine
+   runs on the machine's network, so it listens at the address of step 4 of
+   the questions itself, and reaches a database server of the machine at
+   `localhost`.
+8. It starts the engine, and waits until it answers. If that takes longer
+   than two minutes, it fails, and prints the engine's last lines of log.
+
+At the end, it prints what to do next: copy the token to each machine that
+submits jobs or adds hosts, run `penumbra host add` for each host, and the
+`PENUMBRA_ENGINE` line for the users.
+
+Run the command again whenever you like. It shows the configuration, and asks
+whether to change it. It starts the engine again only if a secret or the unit
+changed. While the engine restarts, the agents cannot reach it. An agent that
+cannot reach the engine for F seconds stops its task (see below), so a
+restart that takes longer than that sends the running tasks back into the
+queue.
+
+Each question has an option: `--mounts`, `--image`, `--database`, `--listen`
+and `--address`, and `--grace`, `--heartbeat`, `--fence`, `--loss`,
+`--retries`, `--quarantine` and `--retention` for the times. `--yes` takes
+the defaults, or the current values, of the rest, and asks nothing. So a
+script runs the command without a terminal. The script gives the database's
+password in `PENUMBRA_DATABASE_PASSWORD`, rather than in the URL, where
+other users of the machine could read it on the command line:
+
+```sh
+PENUMBRA_DATABASE_PASSWORD=… penumbra setup --yes \
+  --mounts=/mnt/renders,/mnt/shots \
+  --database=postgresql+psycopg://penumbra@db.example/penumbra \
+  --address=http://engine.example:8740
+```
+
+systemd runs the engine as the service `penumbra-engine` of the user:
+
+```sh
+systemctl --user status penumbra-engine    # whether it runs
+journalctl --user -u penumbra-engine       # what it printed
+```
+
+An engine that you started by hand, as below, has the container's name that
+the unit uses. Remove it first, with `podman rm -f penumbra-engine`. The
+volume `penumbra` keeps the queue.
+
+**The times.** Each agent sends the engine a **heartbeat** every H seconds, a
+small message that says that its host is alive. If a host falls silent, the
+engine gives its task to another one. But the first host may only have lost
+the network, and still be rendering. Two hosts would then write into one run
+directory. So an agent that gets no answer from the engine for F seconds stops
+its own task, and the engine waits longer than that, L seconds, before it
+gives the task away. The engine refuses a configuration unless:
+
+- L is longer than F, H and the grace period together. With the defaults,
+  that is 420 s against 60 + 10 + 300 = 370 s;
+- F is longer than H, so that one lost heartbeat does not stop a task.
+
+An agent also sends heartbeats while it downloads an image. So a download may
+take longer than L, and the host keeps its task. The download itself has no
+time limit. If one hangs, stop the task with `penumbra stop`.
+
+## Starting the engine by hand
+
+`penumbra setup` does these steps. To do them yourself, first make the farm
+token and its podman secret (see [Making the farm token](#making-the-farm-token)).
+Then write the engine's configuration, `engine.toml`. Every key has a
 default, but a farm needs at least its `image` and its `mounts`. Without
 mounts, penumbra refuses every scene. The keys that start with `#` show their
 defaults:
@@ -164,22 +274,6 @@ podman run -d --name penumbra-engine --restart=always -p 8740:8740 \
 
 The queue is in the volume `penumbra`, in a file of SQLite. So a new engine
 started with the same volume goes on where the last one stopped.
-
-**The times.** Each agent sends the engine a **heartbeat** every H seconds, a
-small message that says that its host is alive. If a host falls silent, the
-engine gives its task to another one. But the first host may only have lost
-the network, and still be rendering. Two hosts would then write into one run
-directory. So an agent that gets no answer from the engine for F seconds stops
-its own task, and the engine waits longer than that, L seconds, before it
-gives the task away. The engine refuses a configuration unless:
-
-- L is longer than F, H and the grace period together. With the defaults,
-  that is 420 s against 60 + 10 + 300 = 370 s;
-- F is longer than H, so that one lost heartbeat does not stop a task.
-
-An agent also sends heartbeats while it downloads an image. So a download may
-take longer than L, and the host keeps its task. The download itself has no
-time limit. If one hangs, stop the task with `penumbra stop`.
 
 ## Choosing the database
 
@@ -220,7 +314,9 @@ needs to talk to either. The nightly tests run on PostgreSQL 18 and MariaDB
    GRANT ALL ON penumbra.* TO penumbra;
    ```
 
-2. Write the URL into `engine.toml`. The password goes between the `:` and the
+2. Give `penumbra setup` the URL without its password, and the password when
+   it asks. It does the rest of these steps. By hand, write the URL into
+   `engine.toml`. The password goes between the `:` and the
    `@`. In a URL, some characters mean something else. Write them by their
    code in the password: `%40` for `@`, `%2F` for `/`, `%3A` for `:`, `%25` for
    `%`.

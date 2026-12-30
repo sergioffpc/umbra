@@ -675,6 +675,8 @@ engine serves them over HTTP to the agents and to clients. The engine never
 connects to a host
 (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md,
 docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+`penumbra setup` sets it up on its machine
+(`apps/penumbra/penumbra/commands/setup.py`).
 _Owner:_ `apps/penumbra/penumbra/engine/__init__.py`
 _Avoid:_ server, scheduler, master
 
