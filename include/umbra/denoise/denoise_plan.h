@@ -15,13 +15,17 @@
 // thousands of frames takes hours, and a mistake found at the last frame wastes
 // them.
 //
-// The solution. The plan reads the header of every frame's file within
+// The solution. The plan checks the products' vars first, which needs no file:
+// a product with a color var and without a var of the albedo or of the normal
+// is refused there. Then it reads the header of every frame's file within
 // --frames, a few kilobytes each, and decides about every frame first:
 //
 //   every product of the settings
 //   ├── left out by --exclude-product              named in the summary
 //   ├── without a color var                        named in the summary
-//   └── with a color var: each frame in the run directories
+//   ├── without a var of the albedo or the normal  refused, before any file
+//   │                                              is read
+//   └── with the three vars: each frame in the run directories
 //       ├── outside --frames                       not looked at
 //       ├── not on disk                            counted as not found
 //       ├── without the color, the albedo or the
@@ -198,11 +202,23 @@ struct DenoisePlan {
 // "<scene-stem>.$FF.exr".
 [[nodiscard]] std::string ImplicitProductName(std::string_view scene);
 
-// Plans the denoise of `request`. It reads the header of every frame's file of
-// the products that have a color var. Fails with kInvalidArgument, a usage
-// error, when:
+// Checks the products of `request` as PlanDenoise does before it reads a
+// file, for `umbra denoise --dry-run`. It reads only the products, the scene
+// and the settings' directory of `request`, and no file. Fails with
+// kInvalidArgument, a usage error, when:
 // - a name of --exclude-product names no product, naming it and the
 //   products;
+// - a product with a color var, not left out, has no var of the albedo or of
+//   the normal, naming each such product, what it lacks, and
+//   --exclude-product.
+[[nodiscard]] std::expected<void, base::core::Error> CheckDenoiseProducts(
+    const DenoiseRequest& request);
+
+// Plans the denoise of `request`. It checks the products first, as
+// CheckDenoiseProducts does, then reads the header of every frame's file of the
+// products that have a color var. Fails with kInvalidArgument, a usage error,
+// when:
+// - CheckDenoiseProducts fails, with its error;
 // - two run directories hold one frame of a product, naming the frames and
 //   the directories;
 // - a frame within --frames of a product with a color var lacks the color, the

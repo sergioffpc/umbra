@@ -53,6 +53,15 @@
 // ends the denoise. The frames that are denoised by then keep their layer.
 // The other denoisers finish the frame that each holds, and take no other.
 // The frames left are left as they were.
+//
+// A stop. A render farm stops a job with SIGTERM, and runs it again later
+// (docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md). Once a
+// stop is requested, each denoiser finishes the frame that it is denoising,
+// writes it, and takes no other. The frames left keep their files as they
+// were, and the next command denoises them, since it skips the frames that
+// have the umbraDenoise layer. A frame's file is replaced only once its
+// result is whole, so a process that ends at once leaves every file whole too,
+// and its frames in progress are denoised again by the next command.
 
 #pragma once
 
@@ -62,6 +71,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,6 +141,8 @@ struct DenoiseSummary {
   base::quantity::FrameCount changed;
   // The frames whose file was gone when their denoise started.
   base::quantity::FrameCount not_found;
+  // The frames that a stop request left before their denoise started.
+  base::quantity::FrameCount left;
   // The time from the first frame to the last.
   std::chrono::duration<double> time{};
   // Each frame that the denoise took, in the order of the plan.
@@ -152,15 +164,18 @@ struct Denoisers {
 // Fails at the first frame whose file cannot be read or written, or whose
 // denoise fails, with the error, the file named: kUnavailable when the system
 // or OpenImageIO fails, and the denoiser's code when it fails. The frames
-// denoised by then stay denoised.
+// denoised by then stay denoised. Once `stop` is requested, no denoiser takes
+// another frame, and the summary counts the frames left.
 [[nodiscard]] std::expected<DenoiseSummary, base::core::Error> DenoiseFrames(
-    std::span<const PlannedFrame> frames, const Denoisers& denoisers);
+    std::span<const PlannedFrame> frames, const Denoisers& denoisers,
+    const std::stop_token& stop);
 
 // Denoises `frames` in order with `denoise`, one denoiser on the CPU, as the
 // overload above does. It serves a caller with a single denoiser, such as a
 // test's stand-in.
 [[nodiscard]] std::expected<DenoiseSummary, base::core::Error> DenoiseFrames(
-    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise);
+    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise,
+    const std::stop_token& stop);
 
 }  // namespace umbra::denoise
 

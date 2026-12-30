@@ -9,7 +9,9 @@
 //    of the implicit product's files.
 // 2. Check that every name of --exclude-product is among them.
 // 3. Leave out the products that --exclude-product names, and those without a
-//    color var.
+//    color var. Refuse the others that lack a var of the albedo or the normal,
+//    all in one error. CheckDenoiseProducts stops here, before any file is
+//    read.
 // 4. Find the frames of each other product in the run directories.
 // 5. Read the header of each frame. Within --frames, note what it lacks of
 //    the color, the albedo and the normal. Skip it when it has the
@@ -273,6 +275,60 @@ Error Lacking(std::span<const LackingProduct> lacking) {
                       products)};
 }
 
+// Whether --exclude-product of `request` leaves out `product`.
+bool IsExcluded(const DenoiseRequest& request, const Product& product) {
+  return std::ranges::contains(request.excluded, product.exclusion);
+}
+
+// What the vars of `layers` lack of the albedo and the normal, in the order of
+// Input. A product with a color var has its color.
+std::vector<Input> VarsLacking(const VarLayers& layers) {
+  std::vector<Input> lacks;
+  if (!layers.albedo.has_value()) {
+    lacks.push_back(Input::kAlbedo);
+  }
+  if (!layers.normal.has_value()) {
+    lacks.push_back(Input::kNormal);
+  }
+  return lacks;
+}
+
+// Checks `products`, those of `request`, before any frame is read: that
+// --exclude-product names each, and that each product that is not left out and
+// has a color var has a var of the albedo and of the normal. Fails with
+// kInvalidArgument, naming every product that lacks a var.
+std::expected<void, Error> CheckProducts(const DenoiseRequest& request,
+                                         std::span<const Product> products) {
+  if (auto checked =
+          CheckExcluded(products, request.excluded, request.settings);
+      !checked.has_value()) {
+    return checked;
+  }
+  std::string lacking;
+  for (const Product& product : products) {
+    if (IsExcluded(request, product) || !product.layers.color.has_value()) {
+      continue;
+    }
+    const std::vector<Input> lacks = VarsLacking(product.layers);
+    if (lacks.empty()) {
+      continue;
+    }
+    lacking += std::format(
+        "{}{} has no var of the {}: render it with the missing vars, or leave "
+        "it out with --exclude-product='{}'",
+        lacking.empty() ? "" : "; ", product.framed.name, Joined(lacks),
+        product.exclusion);
+  }
+  if (lacking.empty()) {
+    return {};
+  }
+  return std::unexpected(
+      Error(ErrorCode::kInvalidArgument,
+            std::format("denoise: a denoise reads the color, the albedo and "
+                        "the normal of each frame, and {}",
+                        lacking)));
+}
+
 // Whether `run`, the run of a frame at `time_code`, holds the frame's
 // checkpoint, and so has not finished it.
 FrameState StateOf(std::span<const coordinator::directory::FoundRun> runs,
@@ -509,17 +565,19 @@ std::string ImplicitProductName(std::string_view scene) {
   return coordinator::directory::ImplicitFramedProduct(scene).pattern;
 }
 
+std::expected<void, Error> CheckDenoiseProducts(const DenoiseRequest& request) {
+  return CheckProducts(request, ProductsOf(request));
+}
+
 std::expected<DenoisePlan, Error> PlanDenoise(const DenoiseRequest& request) {
   const std::vector<Product> products = ProductsOf(request);
-  if (auto checked =
-          CheckExcluded(products, request.excluded, request.settings);
-      !checked.has_value()) {
+  if (auto checked = CheckProducts(request, products); !checked.has_value()) {
     return std::unexpected(checked.error());
   }
   Planning planning;
   planning.plan.settings = request.settings;
   for (const Product& product : products) {
-    if (std::ranges::contains(request.excluded, product.exclusion)) {
+    if (IsExcluded(request, product)) {
       planning.plan.left_out.push_back({
           .product = product.framed.name,
           .reason = LeftOutReason::kExcluded,

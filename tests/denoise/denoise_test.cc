@@ -22,7 +22,11 @@
 // - several denoisers share the frames, each frame denoised once, and the file
 //   records the kind of their device;
 // - a denoiser that fails among several ends the denoise: the others finish
-//   the frame that each holds, and take no other.
+//   the frame that each holds, and take no other;
+// - a stop request finishes and writes the frame in progress, starts no other,
+//   and counts the frames left, which the plan of the next command holds;
+// - a stop among several denoisers leaves the frames that none took, each
+//   frame either denoised or left.
 
 #include "umbra/denoise/denoise.h"
 
@@ -41,6 +45,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -56,6 +61,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise_plan.h"
 
@@ -151,7 +157,7 @@ TEST_F(DenoiseTest, AddsTheLayerAndKeepsTheRestOfTheFile) {
   WriteFrame(file, 1.0);
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->denoised, FrameCount(1));
@@ -190,7 +196,7 @@ TEST_F(DenoiseTest, ASecondDenoiseReplacesTheLayer) {
   WriteFrame(file, 1.0, {.other = kDenoiseLayer});
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   const auto header = base::bridge::oiio::ReadExrHeader(file.string());
@@ -222,7 +228,7 @@ TEST_F(DenoiseTest, AColorWithoutAlphaGivesALayerOfThreeChannels) {
   ASSERT_TRUE(added.has_value()) << added.error().message();
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   const auto header = base::bridge::oiio::ReadExrHeader(file.string());
@@ -243,7 +249,7 @@ TEST_F(DenoiseTest, CountsAFrameThatIsNotFinishedApart) {
   const std::array frames{FrameAt(first),
                           FrameAt(second, FrameState::kUnfinished)};
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->denoised, FrameCount(2));
@@ -263,7 +269,7 @@ TEST_F(DenoiseTest, GivesEachFramesResult) {
   frames.at(1).time_code = base::quantity::TimeCode(2.0);
   frames.at(2).time_code = std::nullopt;
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   ASSERT_EQ(summary->results.size(), 3U);
@@ -294,7 +300,7 @@ TEST_F(DenoiseTest, KeepsAFileThatChangesDuringItsDenoise) {
         return Halve(images, phase);
       };
 
-  const auto summary = DenoiseFrames(frames, rewrite);
+  const auto summary = DenoiseFrames(frames, rewrite, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->changed, FrameCount(1));
@@ -316,7 +322,7 @@ TEST_F(DenoiseTest, AFileThatIsGoneCountsAsNotFound) {
   WriteFrame(second, 2.0);
   const std::array frames{FrameAt(gone), FrameAt(second)};
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->not_found, FrameCount(1));
@@ -334,7 +340,7 @@ TEST_F(DenoiseTest, EachPhaseNamesItsFrameAndItsPlace) {
   const std::array frames{FrameAt(first), FrameAt(second)};
   const ProgressCapture shown;
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   std::vector<std::string> began;
@@ -368,7 +374,7 @@ TEST_F(DenoiseTest, AFailureEndsTheDenoiseAndKeepsTheFramesBefore) {
     return Halve(images, phase);
   };
 
-  const auto summary = DenoiseFrames(frames, failing);
+  const auto summary = DenoiseFrames(frames, failing, std::stop_token());
 
   ASSERT_FALSE(summary.has_value());
   EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);
@@ -389,7 +395,7 @@ TEST_F(DenoiseTest, AFileThatCannotBeReadIsAFailure) {
   }
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, Halve);
+  const auto summary = DenoiseFrames(frames, Halve, std::stop_token());
 
   ASSERT_FALSE(summary.has_value());
   EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);
@@ -451,7 +457,8 @@ TEST_F(DenoiseTest, SeveralDenoisersShareTheFrames) {
 
   const auto summary = DenoiseFrames(
       frames,
-      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions});
+      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions},
+      std::stop_token());
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->denoised, FrameCount(6));
@@ -502,7 +509,8 @@ TEST_F(DenoiseTest, AFailureAmongSeveralDenoisersEndsTheDenoise) {
 
   const auto summary = DenoiseFrames(
       frames,
-      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions});
+      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions},
+      std::stop_token());
 
   ASSERT_FALSE(summary.has_value());
   EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);
@@ -520,6 +528,118 @@ TEST_F(DenoiseTest, AFailureAmongSeveralDenoisersEndsTheDenoise) {
       EXPECT_FALSE(has_layer) << file;
     }
   }
+}
+
+// Whether the file at `file` has the umbraDenoise layer.
+bool HasDenoiseLayer(const std::filesystem::path& file) {
+  const auto header = base::bridge::oiio::ReadExrHeader(file.string());
+  EXPECT_TRUE(header.has_value()) << header.error().message();
+  return header.has_value() &&
+         std::ranges::contains(header->layers, kDenoiseLayer,
+                               &base::bridge::oiio::ExrHeaderLayer::name);
+}
+
+// A stop is requested during the denoise of the first of three frames. The
+// first is finished and written, the two others are left as they were and
+// counted, and the plan of the next command holds them alone.
+TEST_F(DenoiseTest, AStopFinishesTheFrameInProgressAndLeavesTheRest) {
+  const std::filesystem::path settings = PathOf("final");
+  const coordinator::directory::FoundRun run = RunOf(settings, 1.0, 3.0);
+  std::vector<PlannedFrame> frames;
+  for (const double frame : {1.0, 2.0, 3.0}) {
+    const std::filesystem::path file =
+        run.directory / std::format("beauty.000{}.exr", frame);
+    WriteFrame(file, frame);
+    frames.push_back(FrameAt(file));
+  }
+  std::stop_source stop;
+  const DenoiseFunction stopping =
+      [&stop](const coordinator::image::DenoiseImages& images,
+              base::diagnostic::ProgressPhase& phase) {
+        static_cast<void>(stop.request_stop());
+        return Halve(images, phase);
+      };
+
+  const auto summary = DenoiseFrames(frames, stopping, stop.get_token());
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  EXPECT_EQ(summary->denoised, FrameCount(1));
+  EXPECT_EQ(summary->left, FrameCount(2));
+  EXPECT_TRUE(HasDenoiseLayer(frames.at(0).file));
+  EXPECT_FALSE(HasDenoiseLayer(frames.at(1).file));
+  EXPECT_FALSE(HasDenoiseLayer(frames.at(2).file));
+  const std::array runs{run};
+  const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
+  const auto next = PlanDenoise({
+      .products = products,
+      .scene = "scenes/shot010.usda",
+      .settings = settings,
+      .runs = runs,
+      .frames = std::nullopt,
+      .excluded = {},
+      .overwrite = Overwrite::kSkip,
+  });
+  ASSERT_TRUE(next.has_value()) << next.error().message();
+  EXPECT_EQ(next->skipped, FrameCount(1));
+  ASSERT_EQ(next->frames.size(), 2U);
+  EXPECT_EQ(next->frames.at(0).file, frames.at(1).file);
+  EXPECT_EQ(next->frames.at(1).file, frames.at(2).file);
+}
+
+// A stop requested before the denoise starts no frame, and counts them all as
+// left.
+TEST_F(DenoiseTest, AStopBeforeTheFirstFrameLeavesThemAll) {
+  const std::filesystem::path file = PathOf("beauty.0001.exr");
+  WriteFrame(file, 1.0);
+  const std::array frames{FrameAt(file)};
+  std::stop_source stop;
+  static_cast<void>(stop.request_stop());
+
+  const auto summary = DenoiseFrames(frames, Halve, stop.get_token());
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  EXPECT_EQ(summary->denoised, FrameCount());
+  EXPECT_EQ(summary->left, FrameCount(1));
+  EXPECT_FALSE(HasDenoiseLayer(file));
+}
+
+// The first of two denoisers requests a stop during its first frame. Each of
+// the six frames is then either denoised, with its layer, or left as it was,
+// and the frames left are those that no denoiser took.
+TEST_F(DenoiseTest, AStopAmongSeveralDenoisersLeavesTheFramesNoneTook) {
+  std::vector<std::filesystem::path> files;
+  for (int frame = 1; frame <= 6; ++frame) {
+    files.push_back(PathOf(std::format("beauty.000{}.exr", frame)));
+  }
+  const std::vector<PlannedFrame> frames = FramesAt(files);
+  std::stop_source stop;
+  const std::array<DenoiseFunction, 2> functions{
+      [&stop](const coordinator::image::DenoiseImages& images,
+              base::diagnostic::ProgressPhase& phase) {
+        static_cast<void>(stop.request_stop());
+        return Halve(images, phase);
+      },
+      Halve,
+  };
+
+  const auto summary = DenoiseFrames(
+      frames,
+      {.kind = contract::metric::DeviceKind::kGpu, .functions = functions},
+      stop.get_token());
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  EXPECT_GE(summary->denoised, FrameCount(1));
+  EXPECT_GT(summary->left, FrameCount());
+  EXPECT_EQ(summary->denoised + summary->left, FrameCount(6));
+  EXPECT_EQ(summary->results.size(),
+            static_cast<std::size_t>(summary->denoised.Value()));
+  FrameCount with_layer;
+  for (const std::filesystem::path& file : files) {
+    if (HasDenoiseLayer(file)) {
+      with_layer += FrameCount(1);
+    }
+  }
+  EXPECT_EQ(with_layer, summary->denoised);
 }
 
 }  // namespace

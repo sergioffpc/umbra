@@ -35,15 +35,17 @@ umbra encode     the movie
    `coordinator/image`, as a run does: one on the CPU, or one on each GPU,
    each taking the next frame. Each frame is a phase of the progress,
    `Denoising <file> (3 of 24)`. A frame whose file is gone by then counts as
-   not found.
+   not found. Once a stop is requested, each denoiser finishes its frame and
+   takes no other, and the frames that none took are counted as left.
 3. **Write.** It adds the denoised color to the same file, as the layer
    `umbraDenoise`, with the attribute `umbra:denoiseDevice`, which is `cpu` or
    `gpu`. Every other layer and attribute keeps its value. The new file replaces the old one through a
    temporary file, and only when the old one is still the file that the module
    read.
-4. **Record.** When every frame is done, it joins the figures of each frame
-   into `stats.denoise.json`, in the settings' directory: the time, the device
-   and whether the frame was not finished. It keeps the entries of the frames
+4. **Record.** When every frame is done, or a stop request leaves the rest, it
+   joins the figures of each frame denoised into `stats.denoise.json`, in the
+   settings' directory: the time, the device and whether the frame was not
+   finished. It keeps the entries of the frames
    that it did not take, and drops those of the frames that ended without the
    layer.
 

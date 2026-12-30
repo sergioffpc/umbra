@@ -12,7 +12,6 @@
 #include <filesystem>
 #include <format>
 #include <optional>
-#include <print>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -22,7 +21,6 @@
 #include "commands/command.h"
 #include "commands/render_request.h"
 #include "umbra/base/bridge/json/json.h"
-#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
@@ -221,24 +219,8 @@ std::expected<base::bridge::json::Object, Error> CheckpointKinds(
   return kinds;
 }
 
-// `directory` as an absolute, normal path, or as it is when the working
-// directory cannot be read.
-std::string AbsoluteOrAsIs(const std::filesystem::path& directory) {
-  std::error_code error;
-  const std::filesystem::path absolute =
-      std::filesystem::absolute(directory, error);
-  return (error ? directory : absolute).lexically_normal().string();
-}
-
 // The line that `umbra render --dry-run` prints for `run` of `request`.
-// The README documents it. penumbra reads it, from its own release alone,
-// and refuses a line of another build than its own. So the line carries no
-// schema (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). It
-// holds:
-// - umbra's version, and the commit it is built from, in full;
-// - the scene's name;
-// - the settings' name;
-// - the settings' directory, as an absolute path;
+// The README documents it. It holds the members of DryRunHead, then:
 // - the run directory, as an absolute path, which ends in the crop's suffix
 //   when the run has one;
 // - the crop, as --crop gives it, or null;
@@ -255,25 +237,20 @@ base::bridge::json::Value DryRunLine(const RenderRequest& request,
                          ? base::bridge::json::Value(time_code->Value())
                          : base::bridge::json::Value(nullptr));
   }
-  std::string scene = std::filesystem::path(request.scene).stem().string();
-  base::core::Build build = base::core::ThisBuild();
-  return base::bridge::json::Object{
-      {.name = "version", .value = std::move(build.version)},
-      {.name = "commit", .value = std::move(build.commit)},
-      {.name = "scene", .value = std::move(scene)},
-      {.name = "settings", .value = run.settings},
-      {.name = "directory", .value = AbsoluteOrAsIs(run.settings_directory)},
-      {.name = "run_directory", .value = AbsoluteOrAsIs(run.directory)},
-      {
-          .name = "crop",
-          .value = request.crop.has_value()
-                       ? base::bridge::json::Value(
-                             contract::product::CropText(*request.crop))
-                       : base::bridge::json::Value(nullptr),
-      },
-      {.name = "frames", .value = std::move(frames)},
-      {.name = "checkpoints", .value = std::move(checkpoints)},
-  };
+  base::bridge::json::Object line =
+      DryRunHead(request.scene, run.settings, run.settings_directory);
+  line.push_back(
+      {.name = "run_directory", .value = AbsoluteText(run.directory)});
+  line.push_back({
+      .name = "crop",
+      .value = request.crop.has_value()
+                   ? base::bridge::json::Value(
+                         contract::product::CropText(*request.crop))
+                   : base::bridge::json::Value(nullptr),
+  });
+  line.push_back({.name = "frames", .value = std::move(frames)});
+  line.push_back({.name = "checkpoints", .value = std::move(checkpoints)});
+  return line;
 }
 
 }  // namespace
@@ -328,13 +305,7 @@ int DryRun(const RenderRequest& request) {
   if (!checkpoints.has_value()) {
     return Failure(checkpoints.error());
   }
-  const auto line = base::bridge::json::Serialize(
-      DryRunLine(request, *run, *std::move(checkpoints)));
-  if (!line.has_value()) {
-    return Failure(line.error());
-  }
-  std::print(stdout, "{}\n", *line);
-  return kExitSuccess;
+  return PrintDryRunLine(DryRunLine(request, *run, *std::move(checkpoints)));
 }
 
 }  // namespace umbra::commands

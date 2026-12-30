@@ -18,7 +18,8 @@
 // Several denoisers share the frames through an atomic counter, the index of
 // the next frame to take. Each runs on a thread of its own, and adds its
 // frames to the summary under a lock, once per frame. A failure raises a flag
-// that the others read before they take a frame.
+// that the others read before they take a frame. A stop request is read there
+// too, and the frames that no denoiser took are counted as left.
 
 #include "umbra/denoise/denoise.h"
 
@@ -39,6 +40,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -373,6 +375,8 @@ struct SharedFrames {
   std::atomic<std::size_t> next{0};
   // Whether a denoiser failed, so that the others take no frame.
   std::atomic<bool> failed{false};
+  // Requested when the denoise is to stop, so that no denoiser takes a frame.
+  std::stop_token stop;
   // Guards `summary`, `results` and `error`.
   std::mutex mutex;
   // What the frames denoised so far did.
@@ -396,10 +400,10 @@ void Fail(SharedFrames& shared, const Error& error) {
 }
 
 // Denoises the frames of `shared` with `denoise`, one after another, until
-// none is left or a denoiser fails.
+// none is left, a denoiser fails or a stop is requested.
 void TakeFrames(SharedFrames& shared, const DenoiseFunction& denoise) {
   const FrameCount count(static_cast<FrameCount::Rep>(shared.frames.size()));
-  while (!shared.failed.load()) {
+  while (!shared.failed.load() && !shared.stop.stop_requested()) {
     const std::size_t index = shared.next.fetch_add(1);
     if (index >= shared.frames.size()) {
       return;
@@ -442,11 +446,13 @@ void TakeFramesOnThreads(SharedFrames& shared,
 }  // namespace
 
 std::expected<DenoiseSummary, Error> DenoiseFrames(
-    std::span<const PlannedFrame> frames, const Denoisers& denoisers) {
+    std::span<const PlannedFrame> frames, const Denoisers& denoisers,
+    const std::stop_token& stop) {
   const auto start = std::chrono::steady_clock::now();
   SharedFrames shared;
   shared.frames = frames;
   shared.kind = denoisers.kind;
+  shared.stop = stop;
   shared.results.resize(frames.size());
   if (denoisers.functions.size() == 1) {
     TakeFrames(shared, denoisers.functions.front());
@@ -461,18 +467,23 @@ std::expected<DenoiseSummary, Error> DenoiseFrames(
   for (std::optional<FrameResult>& result : shared.results) {
     if (result.has_value()) {
       shared.summary.results.push_back(*std::move(result));
+    } else {
+      shared.summary.left += FrameCount(1);
     }
   }
   return std::move(shared.summary);
 }
 
 std::expected<DenoiseSummary, Error> DenoiseFrames(
-    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise) {
+    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise,
+    const std::stop_token& stop) {
   const std::array functions{denoise};
-  return DenoiseFrames(frames, {
-                                   .kind = contract::metric::DeviceKind::kCpu,
-                                   .functions = functions,
-                               });
+  return DenoiseFrames(frames,
+                       {
+                           .kind = contract::metric::DeviceKind::kCpu,
+                           .functions = functions,
+                       },
+                       stop);
 }
 
 }  // namespace umbra::denoise

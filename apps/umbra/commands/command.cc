@@ -34,8 +34,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,6 +47,7 @@
 #include "command_line.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/bridge/ffmpeg/ffmpeg.h"
+#include "umbra/base/bridge/json/json.h"
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/oidn/oidn.h"
 #include "umbra/base/bridge/oiio/oiio.h"
@@ -54,6 +57,7 @@
 #include "umbra/base/bridge/osl/osl.h"
 #include "umbra/base/bridge/sodium/sodium.h"
 #include "umbra/base/bridge/usd/usd.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -358,6 +362,34 @@ void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end) {
                     "--cluster-token-file on every machine of it, and keep "
                     "it on a private network or VPN",
                     *options.cluster, open, kClusterTokenVariable);
+}
+
+base::bridge::json::Object DryRunHead(std::string_view scene,
+                                      std::string settings,
+                                      const std::filesystem::path& directory) {
+  base::core::Build build = base::core::ThisBuild();
+  return {
+      {.name = "version", .value = std::move(build.version)},
+      {.name = "commit", .value = std::move(build.commit)},
+      {.name = "scene", .value = std::filesystem::path(scene).stem().string()},
+      {.name = "settings", .value = std::move(settings)},
+      {.name = "directory", .value = AbsoluteText(directory)},
+  };
+}
+
+std::string AbsoluteText(const std::filesystem::path& path) {
+  std::error_code error;
+  const std::filesystem::path absolute = std::filesystem::absolute(path, error);
+  return (error ? path : absolute).lexically_normal().string();
+}
+
+int PrintDryRunLine(const base::bridge::json::Value& line) {
+  const auto serialized = base::bridge::json::Serialize(line);
+  if (!serialized.has_value()) {
+    return Failure(serialized.error());
+  }
+  std::print(stdout, "{}\n", *serialized);
+  return kExitSuccess;
 }
 
 }  // namespace umbra::commands
