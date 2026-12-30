@@ -47,10 +47,12 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/bridge/cuda/runtime.h"
+#include "umbra/base/bridge/optix/host.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/prototype.h"
@@ -160,10 +162,45 @@ enum class GasBuild : std::uint8_t {
   kRefit,
 };
 
+// The flags of every triangle of a GAS: no any-hit program runs for it
+// (pipeline.h).
+constexpr unsigned kTriangleFlags = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
+
+// The build input of a GAS of `triangle_count` triangles at `triangles`, over
+// `point_count` points in each motion key, the points of each key at the
+// address that `keys` gives for it. It has a single SBT record. The input
+// points to `keys`, which must outlive it.
+OptixBuildInput TriangleInput(std::span<const CUdeviceptr> keys,
+                              std::uint32_t point_count, CUdeviceptr triangles,
+                              std::uint32_t triangle_count) {
+  OptixBuildInputTriangleArray input{};
+  input.vertexBuffers = keys.data();
+  input.numVertices = point_count;
+  input.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
+  input.vertexStrideInBytes = sizeof(contract::prim::Float3);
+  input.indexBuffer = triangles;
+  input.numIndexTriplets = triangle_count;
+  input.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
+  input.indexStrideInBytes = sizeof(contract::prim::Triangle);
+  input.flags = &kTriangleFlags;
+  input.numSbtRecords = 1;
+  return {
+      .type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES,
+      .triangleArray = input,
+  };
+}
+
+// The build flags of a GAS that deforms as `deformation` says. One that
+// refits carries OPTIX_BUILD_FLAG_ALLOW_UPDATE.
+unsigned GasFlags(Deformation deformation) {
+  return deformation == Deformation::kDeforms
+             ? OPTIX_BUILD_FLAG_PREFER_FAST_TRACE |
+                   OPTIX_BUILD_FLAG_ALLOW_UPDATE
+             : OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
+}
+
 // Builds the GAS of `held`, or refits it. The build has one triangle build
-// input, and one vertex buffer per motion key. It has a single SBT record, and
-// no any-hit program runs for it (pipeline.h). A GAS that refits also carries
-// OPTIX_BUILD_FLAG_ALLOW_UPDATE.
+// input (TriangleInput), and one vertex buffer per motion key.
 Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
   // The address of each motion key's points within `held.points`. OptiX
   // takes one vertex buffer per key, all with the same triangles.
@@ -174,31 +211,13 @@ Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
   for (std::uint32_t key = 0; key < held.motion_keys; ++key) {
     keys.push_back(held.points.address() + (key * key_bytes));
   }
-  const unsigned flags = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
-  OptixBuildInputTriangleArray triangles{};
-  triangles.vertexBuffers = keys.data();
-  triangles.numVertices = held.point_count;
-  triangles.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
-  triangles.vertexStrideInBytes = sizeof(contract::prim::Float3);
-  triangles.indexBuffer = held.triangles.address();
-  triangles.numIndexTriplets = held.triangle_count;
-  triangles.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
-  triangles.indexStrideInBytes = sizeof(contract::prim::Triangle);
-  triangles.flags = &flags;
-  triangles.numSbtRecords = 1;
   const std::array inputs = {
-      OptixBuildInput{
-          .type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES,
-          .triangleArray = triangles,
-      },
+      TriangleInput(keys, held.point_count, held.triangles.address(),
+                    held.triangle_count),
   };
-  const unsigned build_flags =
-      held.deformation == Deformation::kDeforms
-          ? OPTIX_BUILD_FLAG_PREFER_FAST_TRACE | OPTIX_BUILD_FLAG_ALLOW_UPDATE
-          : OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
   return BuildAccel(
       gpu,
-      BuildOptions(build_flags,
+      BuildOptions(GasFlags(held.deformation),
                    build == GasBuild::kRefit ? OPTIX_BUILD_OPERATION_UPDATE
                                              : OPTIX_BUILD_OPERATION_BUILD,
                    held.motion_keys),
@@ -298,14 +317,64 @@ Result<void> UploadInstancePrimvars(
   return {};
 }
 
+// The bytes that UploadInstancePrimvars holds of the primvars of `ordered`:
+// one value of each name per instance, of the components of the name's first
+// primvar. A float and an integer take 4 bytes alike.
+base::quantity::Bytes InstancePrimvarBytes(
+    std::span<const contract::prim::Instance* const> ordered) {
+  base::quantity::Bytes bytes;
+  for (const contract::prim::Primvar* const first : FirstOfEachName(ordered)) {
+    static_assert(sizeof(float) == sizeof(std::int32_t));
+    bytes += base::quantity::BytesOf<float>(first->components.Value() *
+                                            ordered.size());
+  }
+  return bytes;
+}
+
+// The instances of `ordered`, still ones first, as their records lie.
+std::vector<const contract::prim::Instance*> InRecordOrder(
+    const OrderedInstances<base::math::Object>& ordered) {
+  std::vector<const contract::prim::Instance*> all = ordered.still;
+  all.insert(all.end(), ordered.moving.begin(), ordered.moving.end());
+  return all;
+}
+
+// The bytes that AddPrototype uploads of `prototype`'s arrays, and of the
+// records and primvars of its instances: all it holds but its GAS.
+contract::metric::HeldByKind ArrayBytes(
+    const contract::prim::Prototype& prototype) {
+  using enum contract::metric::MemoryKind;
+  using base::quantity::BytesOf;
+  const std::size_t points =
+      prototype.points.empty() ? 0 : prototype.points.front().size();
+  contract::metric::HeldByKind kinds;
+  kinds.at(kPoints) =
+      BytesOf<contract::prim::Float3>(points * prototype.points.size());
+  kinds.at(kIndices) =
+      BytesOf<contract::prim::Triangle>(prototype.triangles.size()) +
+      BytesOf<std::uint32_t>(prototype.source_faces.size() +
+                             prototype.face_vertex_counts.size() +
+                             prototype.triangle_materials.size()) +
+      BytesOf<contract::prim::MaterialId>(prototype.materials.size());
+  kinds += PrimvarBytes(prototype.normals);
+  for (const contract::prim::Primvar& primvar : prototype.primvars) {
+    kinds += PrimvarBytes(primvar);
+  }
+  const OrderedInstances<base::math::Object> ordered =
+      Order(prototype.instances);
+  kinds.at(kInstances) = RecordsBytes(ordered);
+  kinds.at(kPrimvars) += InstancePrimvarBytes(InRecordOrder(ordered));
+  return kinds;
+}
+
 // Uploads the records of every instance of `instances`, and their primvars,
 // and waits for them.
 Result<void> UploadInstances(
     std::span<const contract::prim::Instance> instances, GpuPrototype& held,
     const Gpu& gpu) {
   const OrderedInstances<base::math::Object> ordered = Order(instances);
-  std::vector<const contract::prim::Instance*> all = ordered.still;
-  all.insert(all.end(), ordered.moving.begin(), ordered.moving.end());
+  const std::vector<const contract::prim::Instance*> all =
+      InRecordOrder(ordered);
   const RecordKind kind{
       .prim = std::to_underlying(held.id),
       .sbt_offset = kTriangleHitGroup,
@@ -471,6 +540,33 @@ Result<void> UpdatePrototype(const contract::prim::UpdatedPrototype& update,
       .and_then([&] {
         return base::bridge::cuda::Synchronize(gpu.stream,
                                                "cannot update a prototype");
+      });
+}
+
+Result<contract::metric::RangeByKind> EstimatePrototype(
+    const contract::prim::Prototype& prototype, OptixDeviceContext context) {
+  const std::size_t points =
+      prototype.points.empty() ? 0 : prototype.points.front().size();
+  const auto motion_keys = static_cast<std::uint32_t>(prototype.points.size());
+  contract::metric::HeldByKind kinds = ArrayBytes(prototype);
+  if (prototype.triangles.empty()) {
+    return contract::metric::RangeByKind::Exactly(kinds);
+  }
+  // OptiX sizes the GAS from the counts alone, so the input points at no
+  // memory. A prototype is first built for tracing alone.
+  const std::vector<CUdeviceptr> keys(motion_keys, CUdeviceptr{0});
+  const std::array inputs = {
+      TriangleInput(keys, static_cast<std::uint32_t>(points), CUdeviceptr{0},
+                    static_cast<std::uint32_t>(prototype.triangles.size())),
+  };
+  return base::bridge::optix::AccelMemoryUsage(
+             context,
+             BuildOptions(GasFlags(Deformation::kRigid),
+                          OPTIX_BUILD_OPERATION_BUILD, motion_keys),
+             inputs, "cannot size the GAS of {}", prototype.path)
+      .transform([&](const base::bridge::optix::AccelMemory& sizes) {
+        kinds.at(contract::metric::MemoryKind::kStructures) = sizes.output;
+        return contract::metric::RangeByKind::Exactly(kinds);
       });
 }
 

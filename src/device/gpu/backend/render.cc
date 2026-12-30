@@ -282,6 +282,43 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
       });
 }
 
+contract::metric::HeldByKind Renderer::HeldFor(
+    std::span<const contract::product::FrameParameters> products) {
+  using enum contract::metric::MemoryKind;
+  using base::quantity::BytesOf;
+  contract::metric::HeldByKind kinds;
+  if (products.empty()) {
+    return kinds;
+  }
+  // The film and the table of image tiles only grow, to the largest
+  // product's. A product with more vars than a film holds does not render.
+  base::quantity::Bytes film;
+  base::quantity::Bytes image_tiles;
+  for (const contract::product::FrameParameters& product : products) {
+    const std::optional<contract::film::FilmLayout> layout =
+        contract::film::PlanFilm(product);
+    if (!layout.has_value()) {
+      continue;
+    }
+    film = std::max(film, BytesOf<float>(layout->floats.Value()));
+    image_tiles =
+        std::max(image_tiles,
+                 BytesOf<ImageTileSpan>(contract::product::NumberImageTiles(
+                                            product.image.window,
+                                            contract::product::kImageTileSize,
+                                            product.image_tile_order)
+                                            .size()));
+  }
+  kinds.at(kFilms) =
+      BytesOf<std::byte>(render::backend::sampler::kSamplerCacheSize) +
+      BytesOf<render::backend::spectrum::SpectralTables>(1) + film +
+      image_tiles;
+  kinds.at(kPaths) = base::quantity::Bytes(kPathCapacity * kPathBytes) +
+                     BytesOf<WaveControl>(1) + Pipeline::RecordBytes() +
+                     BytesOf<LaunchParams>(1);
+  return kinds;
+}
+
 Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
                                const Scene& scene, OptixDeviceContext context,
                                cudaStream_t stream) {

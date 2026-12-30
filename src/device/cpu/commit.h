@@ -35,8 +35,10 @@
 #include <string_view>
 
 #include "bvh.h"
+#include "copies.h"
 #include "held.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/change_set.h"
 
@@ -59,6 +61,21 @@ namespace umbra::device::cpu::internal {
                             const contract::prim::ChangeSet& changes,
                             RTCDevice device, std::string_view name,
                             contract::metric::CommitFigures& figures);
+
+// Returns the bytes of the record of a prototype that holds `copy`, by kind:
+// each storage of the copy under its kind. The materials of a prototype are
+// the indices of its material networks, as the host copies count them. Its
+// record and its path count with its indices.
+[[nodiscard]] contract::metric::HeldByKind PrototypeBytes(
+    const PrototypeCopy& copy);
+
+// Returns the bytes of the record of a light whose copy is `copy`, with
+// `storage` bytes in the copy's storage, by kind. A light's instances count as
+// instances, as the host copies count them. The rest of its copy and its
+// record count as lights. Only the sizes of the copy's arrays count, so an
+// estimate passes the light that it measures in place of its copy.
+[[nodiscard]] contract::metric::HeldByKind LightBytes(
+    const contract::prim::Light& copy, base::quantity::Bytes storage);
 
 // Returns the bytes of the copies and records `held` holds, and of its
 // TLAS's placements, by kind. That is what the device allocates itself,

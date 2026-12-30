@@ -62,6 +62,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/ray_counts.h"
@@ -405,6 +406,20 @@ struct ModuleApi {
   // NVML says them now. Any thread calls it, even while the device renders.
   // The share throttled spans the time since the call before.
   void (*live_figures)(const ModuleDevice* gpu, ModuleLiveFigures* figures);
+
+  // Estimates the bytes that a commit of `changes`, a whole change set, would
+  // hold on `gpu`, and a render of `products` after it, without a commit
+  // (include/umbra/device/pipeline/memory_estimate.h). It writes the bytes of
+  // each prim the change set adds into `prims`, which has an entry per prim,
+  // in the order of device::pipeline::ListPrims, and the bytes of no prim
+  // into *unowned. It allocates and uploads nothing, and changes nothing that
+  // `gpu` holds. It reads `changes` and `products` only during the call.
+  // Fails with the cause when it cannot.
+  ModuleStatus (*estimate_memory)(
+      ModuleDevice* gpu, const contract::prim::ChangeSet* changes,
+      std::span<const contract::product::FrameParameters> products,
+      std::span<contract::metric::RangeByKind> prims,
+      contract::metric::RangeByKind* unowned);
 };
 
 // The type of the module's entry point. It returns the module's table, or

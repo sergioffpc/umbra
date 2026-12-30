@@ -11,6 +11,7 @@ umbra_add_module(
   copies.cc
   cpu_device.cc
   embree_memory.cc
+  estimate.cc
   render.cc
   split_image_tiles.cc
   stages.cc

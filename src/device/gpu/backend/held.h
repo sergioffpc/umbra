@@ -28,6 +28,8 @@
 #include "support.h"
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -61,6 +63,11 @@ struct HeldPrimvar {
 [[nodiscard]] Result<HeldPrimvar> UploadPrimvar(
     const contract::prim::Primvar& primvar, cudaStream_t stream);
 
+// The bytes that UploadPrimvar holds of `primvar`: its values under
+// kPrimvars, and its indices under kIndices.
+[[nodiscard]] contract::metric::HeldByKind PrimvarBytes(
+    const contract::prim::Primvar& primvar);
+
 // Where each instance of a prim is, in a GPU's memory. A key is an
 // object-to-world transform at one moment of the shutter, as RowsOf gives it.
 // An instance that moves has more than one key, at equal steps from the
@@ -89,6 +96,12 @@ template <typename Space>
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
     std::span<const contract::prim::Placement<Space>> instances,
     base::bridge::cuda::BufferAccount account, cudaStream_t stream);
+
+// The bytes that UploadPlacements holds of `instances`: a KeyRange each, and
+// 12 floats per key.
+template <typename Space>
+[[nodiscard]] base::quantity::Bytes PlacementsBytes(
+    std::span<const contract::prim::Placement<Space>> instances);
 
 }  // namespace umbra::device::gpu::backend
 

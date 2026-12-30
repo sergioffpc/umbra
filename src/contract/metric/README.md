@@ -32,6 +32,10 @@ Public headers (`include/umbra/contract/metric/`):
   kept, refitted and rebuilt, and the instances of the TLAS. It also holds the
   bytes that the device's memory holds, by `MemoryKind`. The figures are plain
   data, and cross the GPU module's ABI as they are.
+- `byte_range.h`: `ByteRange`, the fewest and the most bytes that a size may
+  be, and `RangeByKind`, one range per `MemoryKind`. This file owns what a
+  range of bytes means. A device's memory estimate gives them
+  (`include/umbra/device/pipeline/memory_estimate.h`).
 - `device_kind.h`: `DeviceKind`, the two kinds of device, and the name of each
   device: `cpu<node>` or `gpu<ordinal>`. This file owns why a run renders on one
   kind alone. The header is apart from the `Device`

@@ -14,6 +14,7 @@
 #include <driver_types.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -26,6 +27,7 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/prim/render_data.h"
 
@@ -54,6 +56,29 @@ Result<HeldPrimvar> UploadPrimvar(const contract::prim::Primvar& primvar,
                        stream);
       })
       .transform([&] { return std::move(held); });
+}
+
+contract::metric::HeldByKind PrimvarBytes(
+    const contract::prim::Primvar& primvar) {
+  using enum contract::metric::MemoryKind;
+  contract::metric::HeldByKind kinds;
+  kinds.at(kPrimvars) =
+      base::quantity::BytesOf<float>(primvar.floats.size()) +
+      base::quantity::BytesOf<std::int32_t>(primvar.integers.size());
+  kinds.at(kIndices) =
+      base::quantity::BytesOf<std::uint32_t>(primvar.indices.size());
+  return kinds;
+}
+
+template <typename Space>
+base::quantity::Bytes PlacementsBytes(
+    std::span<const contract::prim::Placement<Space>> instances) {
+  std::size_t keys = 0;
+  for (const contract::prim::Placement<Space>& instance : instances) {
+    keys += instance.to_world.size();
+  }
+  return base::quantity::BytesOf<KeyRange>(instances.size()) +
+         base::quantity::BytesOf<std::array<float, 12>>(keys);
 }
 
 template <typename Space>
@@ -95,5 +120,11 @@ template Result<HeldPlacements> UploadPlacements(
 template Result<HeldPlacements> UploadPlacements(
     std::span<const contract::prim::Placement<base::math::Camera>> instances,
     base::bridge::cuda::BufferAccount account, cudaStream_t stream);
+// The bytes of the placements uploaded, of lights and of cameras.
+template base::quantity::Bytes PlacementsBytes(
+    std::span<const contract::prim::LightInstance> instances);
+// See the bytes of the placements of lights.
+template base::quantity::Bytes PlacementsBytes(
+    std::span<const contract::prim::Placement<base::math::Camera>> instances);
 
 }  // namespace umbra::device::gpu::backend

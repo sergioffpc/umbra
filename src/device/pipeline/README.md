@@ -80,6 +80,8 @@ Public headers (`include/umbra/device/pipeline/`):
   counted of its last commit, and `Device::live` what it says of itself now.
   `Device::Guide` hands the device the frame's guiding field, and
   `Device::Learn` traces a pass of a learning phase's small image.
+  `Device::EstimateMemory` says what a frame would take of the device's
+  memory, without a commit.
 - `device_choice.h`: which devices of a machine a render runs on. This file
   owns the values of `--devices`. `ParseDevices`
   reads a value, and `ResolveDevices` finds its devices among those that a
@@ -87,6 +89,12 @@ Public headers (`include/umbra/device/pipeline/`):
 - `device_threads.h`: `OnEachDevice`, which runs one piece of work on every
   device at the same time, each on a host thread of its own. Once every device
   is done, it reports the first failure in the devices' order.
+- `memory_estimate.h`: `MemoryEstimate`, what a frame would take of a
+  device's memory: a range of bytes for each prim and kind, the bytes of no
+  prim, and the device's capacity. This file owns the memory estimate.
+  `ListPrims` lists the prims of a whole change set, each with the prims that
+  use it, and the devices fill in the bytes. The range of bytes is
+  `include/umbra/contract/metric/byte_range.h`.
 - `frame_render.h`: `FramePipeline`, which renders the frames on every device.
   This file owns the frame pipeline, and what it is for a device to sit out.
   `ProductRender` is what the devices read and write of one product.

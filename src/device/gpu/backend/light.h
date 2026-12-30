@@ -41,6 +41,7 @@
 #pragma once
 
 #include <driver_types.h>
+#include <optix_types.h>
 
 #include <array>
 #include <cstdint>
@@ -60,6 +61,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
@@ -102,6 +104,15 @@ struct GpuLight {
   // commit joins every light's emitters into the device's table.
   render::backend::light::EmitterArrays emitters;
 };
+
+// The bytes that UploadLight would hold of `light`, by kind, with no upload:
+// its record, its placements and tilt factors and, when it has a shape, its
+// GAS, whose size OptiX gives on `context` without a build, and the records
+// of its instances. Every one is known to the byte. Its emitters join the
+// device's table, which belongs to no light. Fails when OptiX cannot size the
+// GAS.
+[[nodiscard]] Result<contract::metric::RangeByKind> EstimateLight(
+    const contract::prim::Light& light, OptixDeviceContext context);
 
 // Uploads `light`, and makes its emitters. When the light has a shape, also
 // builds its GAS and the records of its instances. Waits for all of it, so
@@ -184,6 +195,11 @@ struct GpuCamera {
 // while `held` is.
 [[nodiscard]] contract::prim::Camera ViewOf(
     const GpuCamera& held UMBRA_LIFETIMEBOUND);
+
+// The bytes that UploadCamera would hold of `camera`: its record and its
+// transform's keys, known to the byte.
+[[nodiscard]] contract::metric::RangeByKind EstimateCamera(
+    const contract::prim::Camera& camera);
 
 // Uploads `camera`, and keeps a host copy of it. The upload is queued on
 // `stream`. The commit waits for the stream before `camera` ends.

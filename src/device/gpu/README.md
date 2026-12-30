@@ -120,6 +120,7 @@ programs](#compiling-the-programs)). The module describes the GPUs, and which of
 | `light.h`, `light_record.h` | Lights and cameras, and a light's parameters as a program reads them |
 | `held.h`, `instances.h`, `rows.h` | Primvars and placements, the records of the IAS, and OptiX's layout of a transform |
 | `accel.h` | The build of a GAS or an IAS |
+| `estimate.cc` | The estimate of a frame's memory, without a commit |
 | `pipeline.h` | The OptiX pipeline and its shader binding table |
 | `paths.h` | The paths, their queues and the stages |
 | `launch.h` | The parameters that every launch of a step reads |
@@ -222,6 +223,19 @@ kind, with motion blur, up to three levels deep.
 
 The commit logs each GAS built, refitted or rebuilt, and the IAS, at trace
 level.
+
+### What a frame would take
+
+A device estimates what a frame would take of the GPU's memory without a
+commit (`ModuleDevice::EstimateMemory`, through the ABI's `estimate_memory`;
+`include/umbra/device/pipeline/memory_estimate.h`). It allocates and uploads
+nothing. Each buffer that a commit uploads has the size of an array of the
+change set, and OptiX gives the size of each GAS and of the IAS from the counts
+of their inputs, without a build (`optixAccelComputeMemoryUsage`). So the
+estimate is known to the byte, all but the running sums of the emitters'
+powers, which are there only when some light emits. The file that uploads each
+buffer gives its bytes too, beside the upload. The temporary memory of a build
+is freed once the build is done, and is left out.
 
 ### The path tracer
 

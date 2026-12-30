@@ -34,6 +34,7 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
+#include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 
@@ -98,6 +99,13 @@ struct GpuPrototype {
   // their records.
   std::vector<HeldPrimvar> instance_primvars;
 };
+
+// The bytes that AddPrototype would hold of `prototype`, by kind, with no
+// upload: its arrays, the records and the primvars of its instances, and its
+// GAS, whose size OptiX gives on `context` without a build. Every one is
+// known to the byte. Fails when OptiX cannot size the GAS.
+[[nodiscard]] Result<contract::metric::RangeByKind> EstimatePrototype(
+    const contract::prim::Prototype& prototype, OptixDeviceContext context);
 
 // Uploads `prototype`, and builds its GAS and the records of its instances.
 // Waits for all of it, so `prototype` may end when AddPrototype returns.

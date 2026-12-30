@@ -15,6 +15,7 @@ umbra_add_test(
   SOURCES
   cpu_copies_test.cc
   cpu_device_test.cc
+  cpu_estimate_test.cc
   cpu_path_tracer_test.cc
   embree_memory_test.cc
   id_fault_test.cc
@@ -32,10 +33,12 @@ umbra_add_test(
   contract::prim
   contract::product
   device::cpu
+  device::pipeline
   render::backend::guiding
   render::backend::material
   render::backend::spectrum)
 target_link_libraries(umbra_device_cpu_tests PRIVATE
+                      umbra_device_pipeline_test_support
                       umbra_render_backend_guiding_test_support
                       umbra_render_backend_integrator_test_support)
 
