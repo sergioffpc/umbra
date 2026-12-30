@@ -69,6 +69,22 @@ order is the one above. A task never changes its kind. So a GPU job waits for a
 host with a GPU, even while other hosts are free. When no enabled host has one,
 the job's view says so.
 
+A job that follows another. A job may follow another job, as a denoise job
+follows the render job whose frames it denoises (penumbra.models). No host
+takes its tasks until the job that it follows has finished. The job followed
+decides as it finishes: when it completed, the tasks may be taken; when it was
+stopped or failed, the tasks that follow it end at once, stopped or failed, and
+never run. Each job so ended ends the jobs that follow it in turn. A stop of a
+job stops the jobs that follow it at once, those that wait and those that run,
+also once the job itself has ended. The engine refuses a job that follows a
+job that it does not know, one of another scene, settings or root, and one
+that ended without completing:
+
+    job 12, render  ──▶  job 13, denoise, after 12  ──▶  job 14, after 13
+    12 completed:        13 may run
+    12 stopped:          13 stopped                       14 stopped
+    12 failed:           13 failed, "job 12 ... failed"   14 failed
+
 A task whose render was cut short goes first of its job, so that what was
 begun is finished first. That is a task that was suspended, or that was lost,
 or whose host had a fault. A task that failed, and gets a retry, goes
@@ -76,9 +92,9 @@ back to its own place among the frames.
 
 What ends an invocation. One of four things does:
 
-- umbra ends. Its exit status alone decides what becomes of the task
-  (penumbra.exit_status). A task that fails leaves the rest of its job
-  running.
+- umbra ends. Its exit status and the kind of the task's job alone decide
+  what becomes of the task (penumbra.exit_status). A task that fails leaves
+  the rest of its job running.
 - The host has a fault, as above.
 - The host is lost: its agent has sent no heartbeat for more than L seconds.
   The engine queues the task again, and counts no retry. By then the agent
@@ -238,6 +254,65 @@ def job_state(states: Sequence[models.TaskState]) -> models.JobState:
     return models.JobState.STOPPED
 
 
+def tasks_of(job: models.JobSubmission) -> list[dict[str, object]]:
+    """Returns the columns of a submitted job's tasks.
+
+    A render job gives its tasks. Any other kind of job has one task, named
+    after the kind, with no frames and no run directory of its own. Its
+    columns hold 0, 0 and 1, and an empty directory (penumbra.engine.schema).
+    """
+    if job.kind == models.JobKind.RENDER:
+        return [
+            {
+                "name": task.name,
+                "first": task.first,
+                "last": task.last,
+                "step": task.step,
+                "directory": task.directory,
+            }
+            for task in job.tasks
+        ]
+    return [
+        {
+            "name": str(job.kind),
+            "first": 0,
+            "last": 0,
+            "step": 1,
+            "directory": "",
+        }
+    ]
+
+
+def arguments_of(job: sa.Row, task: sa.Row) -> list[str]:
+    """Returns the arguments of umbra that run a task of a job."""
+    if job.kind == models.JobKind.DENOISE:
+        return frames.denoise_arguments(
+            job.scene,
+            job.root,
+            job.settings,
+            job.device_kind,
+            job.frames,
+            job.overwrite == 1,
+        )
+    return frames.render_arguments(
+        job.scene,
+        job.root,
+        job.settings,
+        job.device_kind,
+        task.first,
+        task.last,
+        task.step,
+    )
+
+
+def describe(scene: str, settings: str | None, root: str) -> str:
+    """Returns how a message names a job's scene, settings and root."""
+    named = (
+        "the stage's settings" if settings is None else f"settings {settings}"
+    )
+    return f"{scene}, {named} and root {root}"
+
+
 def task_reference(job: int, task: str) -> str:
     """Returns how the command line names a task: ``<job>/<task>``."""
     return f"{job}/{task}"
@@ -394,19 +469,25 @@ class Farm:
     def submit(self, job: models.JobSubmission) -> models.JobView:
         """Queues a resolved job, which its client has checked.
 
+        A denoise job gets its one task here.
+
         Raises:
             Invalid: Two of its tasks share a name or a run directory.
             Conflict: A run directory of its tasks belongs to a job still in
-                the queue. The message names that job.
+                the queue. The message names that job. Or the job that it
+                follows is unknown, of another scene, settings or root, or
+                ended without completing.
         """
-        names = [task.name for task in job.tasks]
-        directories = [task.directory for task in job.tasks]
+        tasks = tasks_of(job)
+        names = [task["name"] for task in tasks]
+        directories = [task["directory"] for task in tasks if task["directory"]]
         if len(set(names)) != len(names):
             raise Invalid("two tasks of the job have the same name")
         if len(set(directories)) != len(directories):
             raise Invalid("two tasks of the job have the same run directory")
         with self._lock, self._db.begin() as c:
             self._refuse_busy_directories(c, directories)
+            self._refuse_after(c, job)
             now = self._clock()
             job_id = c.execute(
                 schema.jobs.insert().values(
@@ -416,6 +497,10 @@ class Farm:
                     settings=job.settings,
                     root=job.root,
                     image=job.image,
+                    kind=job.kind,
+                    after_job=job.after,
+                    frames=job.frames,
+                    overwrite=int(job.overwrite),
                     device_kind=job.device_kind,
                     submitted=now,
                     finished=None,
@@ -427,23 +512,25 @@ class Farm:
                     {
                         "job_id": job_id,
                         "position": position,
-                        "name": task.name,
-                        "first": task.first,
-                        "last": task.last,
-                        "step": task.step,
-                        "directory": task.directory,
+                        **task,
                         "state": models.TaskState.QUEUED,
                         "front": 0,
                         "attempts": 0,
                         "stop": 0,
+                        "reason": None,
                     }
-                    for position, task in enumerate(job.tasks)
+                    for position, task in enumerate(tasks)
                 ],
             )
             self._event(
                 c,
                 f"job {job_id} '{job.name}' of {job.user} queued:"
-                f" {len(job.tasks)} tasks",
+                + (
+                    f" {len(tasks)} tasks"
+                    if job.kind == models.JobKind.RENDER
+                    else f" a {job.kind}"
+                )
+                + ("" if job.after is None else f", after job {job.after}"),
                 job=job_id,
             )
             return self._job_view(c, self._job_row(c, job_id))
@@ -485,31 +572,31 @@ class Farm:
             return self._task_view(c, self._task_row(c, job_id, name))
 
     def stop_job(self, job_id: int) -> models.JobView:
-        """Stops a job.
+        """Stops a job, and the jobs that follow it.
 
         The queued tasks leave the queue. The running tasks stop once their
         agents hear of it, at their next heartbeat. The job that the method
-        returns may thus still be running.
+        returns may thus still be running. The jobs that follow it stop in the
+        same way, also when the job itself has ended, and those that follow
+        them in turn.
 
         Raises:
             NotFound: The engine keeps no such job.
-            Conflict: No task of it is queued or running.
+            Conflict: No task of it, nor of a job that follows it, is queued
+                or running.
         """
         with self._lock, self._db.begin() as c:
             row = self._job_row(c, job_id)
-            active = c.execute(
-                schema.tasks.select().where(
-                    schema.tasks.c.job_id == job_id,
-                    schema.tasks.c.state.in_(ACTIVE),
-                )
-            ).all()
-            if not active:
-                state = self._job_view(c, row).state
-                raise Conflict(f"job {job_id} is {state}: nothing to stop")
+            active = self._active_tasks(c, job_id)
             for task in active:
                 self._stop(c, task)
-            self._event(c, f"job {job_id} stopped", job=job_id)
-            self._update_finished(c, job_id)
+            followers = self._stop_followers(c, job_id)
+            if not active and not followers:
+                state = self._job_view(c, row).state
+                raise Conflict(f"job {job_id} is {state}: nothing to stop")
+            if active:
+                self._event(c, f"job {job_id} stopped", job=job_id)
+                self._update_finished(c, job_id)
             return self._job_view(c, row)
 
     def stop_task(self, job_id: int, name: str) -> models.TaskView:
@@ -866,28 +953,30 @@ class Farm:
                 task=task.name,
                 image=job.image,
                 device_kind=models.DeviceKind(job.device_kind),
-                arguments=frames.render_arguments(
-                    job.scene,
-                    job.root,
-                    job.settings,
-                    job.device_kind,
-                    task.first,
-                    task.last,
-                    task.step,
-                ),
+                arguments=arguments_of(job, task),
             )
 
     def _next_task(self, c: sa.Connection, host: sa.Row) -> sa.Row | None:
         """Returns the queued task that a host takes next, if there is one.
 
         A host with a GPU takes the tasks of GPU jobs first. One without takes
-        none of them.
+        none of them. No host takes the task of a job that follows a job that
+        has not finished. A job followed that finished without completing
+        leaves no task queued after it (_end_followers), and one that the
+        engine forgot had finished.
         """
         on_gpus = schema.jobs.c.device_kind == models.DeviceKind.GPU
+        followed = schema.jobs.alias("followed")
         query = (
             sa.select(schema.tasks)
             .join(schema.jobs)
-            .where(schema.tasks.c.state == models.TaskState.QUEUED)
+            .outerjoin(followed, schema.jobs.c.after_job == followed.c.id)
+            .where(
+                schema.tasks.c.state == models.TaskState.QUEUED,
+                sa.or_(
+                    followed.c.id.is_(None), followed.c.finished.is_not(None)
+                ),
+            )
             .order_by(
                 sa.case((on_gpus, 0), else_=1),
                 schema.jobs.c.id,
@@ -1024,6 +1113,46 @@ class Farm:
                 + ", still in the queue: stop it, or wait for it to end"
             )
 
+    def _refuse_after(
+        self, c: sa.Connection, job: models.JobSubmission
+    ) -> None:
+        """Refuses a job that cannot follow the job that it names.
+
+        A job follows only a job that the engine keeps, of the same scene,
+        settings and root, since it works on that job's frames. It never
+        follows one that ended without completing, since it would never run.
+
+        Raises:
+            Conflict: The job cannot follow it. The message says why.
+        """
+        if job.after is None:
+            return
+        row = c.execute(
+            schema.jobs.select().where(schema.jobs.c.id == job.after)
+        ).first()
+        if row is None:
+            raise Conflict(
+                f"no job {job.after} to follow: the engine does not know it"
+            )
+        if (row.scene, row.settings, row.root) != (
+            job.scene,
+            job.settings,
+            job.root,
+        ):
+            followed = describe(row.scene, row.settings, row.root)
+            this = describe(job.scene, job.settings, job.root)
+            raise Conflict(
+                f"job {job.after} is of {followed}, and this job of {this}: a"
+                " job follows only a job of the same scene, settings and root"
+            )
+        state = self._job_state(c, row.id)
+        if row.finished is not None and state != models.JobState.COMPLETED:
+            raise Conflict(
+                f"job {job.after} is {state}, so a job after it would never"
+                " run: submit it again, or submit this job without after to"
+                " work on the frames on disk"
+            )
+
     def _job_row(self, c: sa.Connection, job_id: int) -> sa.Row:
         """Returns a job's row, or raises NotFound."""
         row = c.execute(
@@ -1102,15 +1231,106 @@ class Farm:
                 schema.tasks.c.state.in_(ACTIVE),
             )
         ).scalar()
-        if active == 0:
-            c.execute(
-                schema.jobs.update()
-                .where(
-                    schema.jobs.c.id == job_id,
-                    schema.jobs.c.finished.is_(None),
-                )
-                .values(finished=self._clock())
+        if active != 0:
+            return
+        ended = c.execute(
+            schema.jobs.update()
+            .where(
+                schema.jobs.c.id == job_id,
+                schema.jobs.c.finished.is_(None),
             )
+            .values(finished=self._clock())
+        ).rowcount
+        if ended:
+            state = self._job_state(c, job_id)
+            if state != models.JobState.COMPLETED:
+                self._end_followers(c, job_id, state)
+
+    def _active_tasks(self, c: sa.Connection, job_id: int) -> list[sa.Row]:
+        """Returns the tasks of a job that are queued or running."""
+        return c.execute(
+            schema.tasks.select().where(
+                schema.tasks.c.job_id == job_id,
+                schema.tasks.c.state.in_(ACTIVE),
+            )
+        ).all()
+
+    def _stop_followers(self, c: sa.Connection, job_id: int) -> int:
+        """Stops the jobs that follow a job, and those that follow them.
+
+        A queued task of theirs leaves the queue, with the reason. A running
+        one gets the mark of a stop, as _stop gives it.
+
+        Returns:
+            How many jobs it stopped.
+        """
+        stopped = 0
+        reason = f"job {job_id}, which it follows, was stopped"
+        followers = c.execute(
+            sa.select(schema.jobs.c.id)
+            .where(schema.jobs.c.after_job == job_id)
+            .order_by(schema.jobs.c.id)
+        ).scalars()
+        for follower in list(followers):
+            active = self._active_tasks(c, follower)
+            for task in active:
+                self._stop(c, task)
+                if task.state == models.TaskState.QUEUED:
+                    self._set_task(c, task.id, reason=reason)
+            if active:
+                stopped += 1
+                self._event(
+                    c, f"job {follower} stopped: {reason}", job=follower
+                )
+            stopped += self._stop_followers(c, follower)
+            self._update_finished(c, follower)
+        return stopped
+
+    def _end_followers(
+        self, c: sa.Connection, job_id: int, state: models.JobState
+    ) -> None:
+        """Ends the jobs that follow a job that did not complete, without
+        running them.
+
+        A job followed that is stopped leaves them stopped. One that failed
+        leaves them failed. Their queued tasks take that state, with the
+        reason. Each job so ended ends the jobs that follow it in turn.
+
+        Args:
+            c: The transaction.
+            job_id: The job followed.
+            state: Its state, stopped or failed.
+        """
+        if state == models.JobState.STOPPED:
+            task_state, why = models.TaskState.STOPPED, "was stopped"
+        elif models.TaskState.FAILED in self._task_states(c, job_id):
+            task_state, why = models.TaskState.FAILED, "failed"
+        else:
+            task_state, why = models.TaskState.FAILED, "had a task cancelled"
+        reason = f"job {job_id}, which it follows, {why}"
+        followers = c.execute(
+            sa.select(schema.jobs.c.id)
+            .where(schema.jobs.c.after_job == job_id)
+            .order_by(schema.jobs.c.id)
+        ).scalars()
+        for follower in list(followers):
+            ended = c.execute(
+                schema.tasks.update()
+                .where(
+                    schema.tasks.c.job_id == follower,
+                    schema.tasks.c.state == models.TaskState.QUEUED,
+                )
+                .values(
+                    state=task_state,
+                    stop=int(task_state == models.TaskState.STOPPED),
+                    reason=reason,
+                )
+            ).rowcount
+            if ended:
+                self._event(
+                    c, f"job {follower} {task_state}: {reason}", job=follower
+                )
+                self._update_finished(c, follower)
 
     def _beat_invocation(
         self, c: sa.Connection, host_id: int, beat: models.Heartbeat
@@ -1205,7 +1425,12 @@ class Farm:
             state=models.InvocationState.EXITED,
             exit_status=status,
         )
-        state, front, attempts, text = self._after_exit(task, status)
+        kind = c.execute(
+            sa.select(schema.jobs.c.kind).where(schema.jobs.c.id == task.job_id)
+        ).scalar_one()
+        state, front, attempts, text = self._after_exit(
+            task, status, models.JobKind(kind)
+        )
         self._set_task(c, task.id, state=state, front=front, attempts=attempts)
         self._event(
             c,
@@ -1225,11 +1450,12 @@ class Farm:
         )
 
     def _after_exit(
-        self, task: sa.Row, status: int
+        self, task: sa.Row, status: int, kind: models.JobKind
     ) -> tuple[models.TaskState, int, int, str]:
         """Returns what an invocation's exit status makes of its task.
 
-        penumbra.exit_status explains the rules.
+        penumbra.exit_status explains the rules, which depend on the kind of
+        the task's job.
 
         Returns:
             The task's state, front and attempts, as the table of tasks holds
@@ -1239,6 +1465,8 @@ class Farm:
             return models.TaskState.COMPLETED, 0, task.attempts, "completed"
         if task.stop:
             return models.TaskState.STOPPED, 0, task.attempts, "stopped"
+        if kind == models.JobKind.DENOISE and status == exit_status.SUSPENDED:
+            return models.TaskState.STOPPED, 0, task.attempts, "stopped"
         if status == exit_status.SUSPENDED:
             return (
                 models.TaskState.QUEUED,
@@ -1246,7 +1474,7 @@ class Farm:
                 task.attempts,
                 "suspended, queued again first of its job",
             )
-        if status == exit_status.CANCELLED:
+        if kind == models.JobKind.RENDER and status == exit_status.CANCELLED:
             return models.TaskState.CANCELLED, 0, task.attempts, "cancelled"
         if status == exit_status.USAGE:
             return (
@@ -1389,18 +1617,36 @@ class Farm:
             .order_by(schema.invocations.c.id)
         )
 
-    def _job_view(self, c: sa.Connection, row: sa.Row) -> models.JobView:
-        """Returns the view of a job's row."""
-        states = [
+    def _task_states(
+        self, c: sa.Connection, job_id: int
+    ) -> list[models.TaskState]:
+        """Returns the states of a job's tasks."""
+        return [
             models.TaskState(state)
             for state in c.execute(
                 sa.select(schema.tasks.c.state).where(
-                    schema.tasks.c.job_id == row.id
+                    schema.tasks.c.job_id == job_id
                 )
             ).scalars()
         ]
+
+    def _job_state(self, c: sa.Connection, job_id: int) -> models.JobState:
+        """Returns a job's state, from those of its tasks."""
+        return job_state(self._task_states(c, job_id))
+
+    def _job_view(self, c: sa.Connection, row: sa.Row) -> models.JobView:
+        """Returns the view of a job's row."""
+        states = self._task_states(c, row.id)
         counts = collections.Counter(states)
         state = job_state(states)
+        reason = c.execute(
+            sa.select(schema.tasks.c.reason)
+            .where(
+                schema.tasks.c.job_id == row.id,
+                schema.tasks.c.reason.is_not(None),
+            )
+            .limit(1)
+        ).scalar()
         return models.JobView(
             id=row.id,
             name=row.name,
@@ -1409,9 +1655,14 @@ class Farm:
             settings=row.settings,
             root=row.root,
             image=row.image,
+            kind=models.JobKind(row.kind),
+            after=row.after_job,
+            frames=row.frames,
+            overwrite=row.overwrite == 1,
             device_kind=models.DeviceKind(row.device_kind),
             state=state,
             waits=self._waits(c, row, state),
+            reason=reason,
             submitted=row.submitted,
             finished=row.finished,
             tasks=len(states),
@@ -1425,13 +1676,20 @@ class Farm:
     ) -> str | None:
         """Returns why no host can take a job's queued tasks, if none can.
 
-        That is a queued GPU job while no enabled host has a GPU that umbra
-        can use.
+        That is a queued job that follows a job that has not finished, or a
+        queued GPU job while no enabled host has a GPU that umbra can use.
         """
-        if (
-            state != models.JobState.QUEUED
-            or row.device_kind != models.DeviceKind.GPU
-        ):
+        if state != models.JobState.QUEUED:
+            return None
+        if row.after_job is not None:
+            followed = c.execute(
+                sa.select(schema.jobs.c.finished).where(
+                    schema.jobs.c.id == row.after_job
+                )
+            ).first()
+            if followed is not None and followed.finished is None:
+                return f"job {row.after_job} has to complete first"
+        if row.device_kind != models.DeviceKind.GPU:
             return None
         host = c.execute(
             sa.select(schema.hosts.c.id)
@@ -1454,14 +1712,24 @@ class Farm:
             .order_by(schema.invocations.c.id)
         ).scalars()
         hosts = list(invocations)
+        # Only the tasks of a render job have frames and a run directory.
+        rendered = (
+            c.execute(
+                sa.select(schema.jobs.c.kind).where(
+                    schema.jobs.c.id == row.job_id
+                )
+            ).scalar_one()
+            == models.JobKind.RENDER
+        )
         return models.TaskView(
             job=row.job_id,
             name=row.name,
-            first=row.first,
-            last=row.last,
+            first=row.first if rendered else None,
+            last=row.last if rendered else None,
             step=row.step,
-            directory=row.directory,
+            directory=row.directory if rendered else None,
             state=models.TaskState(row.state),
+            reason=row.reason,
             host=hosts[-1] if hosts else None,
             attempts=row.attempts,
             invocations=len(hosts),

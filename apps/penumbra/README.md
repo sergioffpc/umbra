@@ -28,6 +28,9 @@ These words name the parts of a farm:
   runs them.
 - An **invocation** is one time that a host runs a task. A task that is
   interrupted and goes on later has several.
+- A **denoise job** takes the noise out of the frames that a render job left,
+  with `umbra denoise`. It has one task, and may **follow** the render job:
+  it then waits until that job completed.
 
 ```text
 your machine             the engine's machine      each host
@@ -68,6 +71,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [Installing the command line](#installing-the-command-line)
 - [Rendering a job](#rendering-a-job)
 - [What happens to a task](#what-happens-to-a-task)
+- [Denoising a job](#denoising-a-job)
 - [Following a job](#following-a-job)
 - [Stopping and resuming a job](#stopping-and-resuming-a-job)
 - [Looking at the farm](#looking-at-the-farm)
@@ -785,6 +789,77 @@ on. umbra refuses its run directory, since it cannot tell whose files these
 are, and the task fails with exit status 2. Remove the run directory, and
 render the job again.
 
+## Denoising a job
+
+```sh
+penumbra render  /mnt/shots/shot010.usda --frames=1..240 --root=/mnt/renders
+# job 12 queued: 240 tasks
+penumbra denoise /mnt/shots/shot010.usda --root=/mnt/renders --after=12
+# job 13 queued, after job 12
+```
+
+A render job leaves each frame with its noise. `penumbra denoise` submits a job
+that takes the noise out, with `umbra denoise` (see
+[Denoising the frames](../umbra/README.md#denoising-the-frames)). The job has
+one task, which runs `umbra denoise` once, on one host, over every frame of the
+scene's run directories under the root. It has no run directory of its own.
+
+The options are:
+
+- `--after=<job>`, the job to follow. Without it, the job may run at once, on
+  the frames that are on disk;
+- `--render-settings`, `--root`, `--frames` and `--overwrite`, which mean the
+  same as for `umbra denoise`. They have to be those of the job that it
+  follows: its scene, its `--render-settings` and its `--root`. `--overwrite`
+  denoises again the frames that have the layer `umbraDenoise`. Without it,
+  penumbra replaces nothing that exists, as umbra does;
+- `--devices`, `--image`, `--name` and `--wait`, as for `penumbra render`. The
+  kind of device of a denoise need not be that of its render: a CPU render may
+  be denoised on GPUs.
+
+Before it queues the job, penumbra checks it on your machine, in the job's
+image, with `umbra denoise --dry-run` (see
+[Checking a denoise without denoising](../umbra/README.md#checking-a-denoise-without-denoising)).
+The dry run reads no frame, so the job can be checked before its frames are
+rendered. If umbra refuses it, penumbra refuses the job with umbra's message.
+The engine refuses an `--after` that it does not know, a job of another scene,
+settings or root, and a job that was stopped or failed, since the new job would
+never run.
+
+**The job that it follows.** While that job is queued or running, the denoise
+job waits, and `penumbra status` says on which job. Once that job ends:
+
+| The job that it follows | The denoise job |
+| --- | --- |
+| completed | its task may be taken by a host of its kind of device |
+| is stopped | is stopped, without running |
+| failed, or a task of it was cancelled | fails, without running; the reason names the job |
+
+`penumbra stop` of the render job stops the denoise job too, whether it waits
+or runs, also once the render job has completed. A job may follow a
+denoise job in the same way.
+
+**The task.** `umbra denoise`'s exit status decides what comes next:
+
+| `umbra denoise` exits with | The task |
+| --- | --- |
+| 0 | is completed |
+| 75 | is stopped. The frames that it denoised keep their layer |
+| 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
+| 2 | has failed: a usage error, which another try would repeat |
+
+A task that goes back into the queue runs `umbra denoise` again. It skips the
+frames that have the layer `umbraDenoise`, so it goes on where the last
+invocation stopped. With `--overwrite`, it denoises every frame again.
+
+To go on with a render job that was stopped, render it again (see [Stopping and
+resuming a job](#stopping-and-resuming-a-job)), and submit the denoise job
+again, after the new job's number.
+
+With `--wait`, `penumbra denoise` waits for the job, and exits as
+`penumbra render --wait` does: 0 when the denoise completed, 75 when it was
+stopped, 1 when it failed, and 2 when it was refused.
+
 ## Following a job
 
 ```sh
@@ -796,22 +871,35 @@ penumbra log -f 12         # job 12's output as it comes; every job without one
 ```
 
 `penumbra status` shows how many tasks of each job are done, out of all, and
-how many have failed or were cancelled. `KIND` is the job's kind of device. Here
-job 12 has 24 frames, 8 per task:
+how many have failed or were cancelled. `KIND` is the job's kind, `render` or
+`denoise`, `DEVICES` its kind of device, and `AFTER` the job that it follows.
+Here job 12 has 24 frames, 8 per task, and job 13 denoises them once job 12
+completed:
 
 ```text
-JOB  NAME           USER  KIND  STATE    DONE  FAILED
-12   shot010/final  ana   gpu   running  1/3   0
+JOB  NAME           USER  KIND     DEVICES  STATE    DONE  FAILED  AFTER
+12   shot010/final  ana   render   gpu      running  1/3   0       -
+13   shot010/final  ana   denoise  gpu      queued   0/1   0       12
+job 13 waits: job 12 has to complete first
 ```
 
-If a GPU job waits, and no enabled host has a GPU that umbra can use, a line
-below the table says so:
+A line below the table says why a job waits: for the job that it follows, or,
+for a GPU job, for a host with a GPU:
 
 ```text
-job 13 waits: no enabled host has a GPU that umbra can use
+job 14 waits: no enabled host has a GPU that umbra can use
 ```
 
-For one job, it shows each task with the host that ran it last. `ATTEMPTS`
+Another says why a job ended without running, when the job that it follows did
+not complete:
+
+```text
+job 13 failed: job 12, which it follows, failed
+```
+
+For one job, it shows each task with the host that ran it last. The one task
+of a denoise job is named `denoise`, and its frames are those of its
+`--frames`, or `all`. `ATTEMPTS`
 counts how often the task failed in a way that is worth a retry:
 
 ```text
@@ -840,7 +928,8 @@ penumbra stop 12           # every task of job 12
 penumbra stop 12/1-8       # one task
 ```
 
-The tasks that wait leave the queue at once. A task that runs hears of the stop
+A stop of a job also stops the jobs that follow it, at once (see [Denoising a
+job](#denoising-a-job)). The tasks that wait leave the queue at once. A task that runs hears of the stop
 with the next heartbeat of its host. umbra then gets the signal SIGTERM,
 writes its checkpoint, and exits with 75. If it takes longer than the grace
 period, podman ends it at once. The task then resumes from its last periodic
@@ -852,7 +941,8 @@ them, and the same `--chunk`. These give the same run directories, and what
 each holds says where its task goes on (see [Rendering a
 job](#rendering-a-job)). The tasks that completed are left out. This also
 works after a task failed and you corrected the cause, and after the engine
-has forgotten the job.
+has forgotten the job. A denoise job that was stopped with it is submitted
+again too, after the new job's number.
 
 ## Looking at the farm
 
@@ -1037,6 +1127,36 @@ JSON
 choice to the scene. `device_kind` is `cpu` or `gpu`, and `cpu` if it is left
 out.
 
+**Submit a denoise job.** It has `"kind": "denoise"` and no `tasks`: the engine
+makes its one task. `after` is the id of the job that it follows, or `null`.
+`frames` is the `--frames` of `umbra denoise`, or `null` for every frame on
+disk, and `overwrite` is `true` or `false`. Check it first with
+`umbra denoise --dry-run`, in the job's image, as a render is checked with its
+own dry run:
+
+```sh
+api -X POST -H 'Content-Type: application/json' \
+  "${PENUMBRA_ENGINE}/api/v1/jobs" -d @- <<'JSON'
+{
+  "kind": "denoise",
+  "after": 12,
+  "name": "shot010/final",
+  "user": "ana",
+  "scene": "/mnt/shots/shot010.usda",
+  "settings": null,
+  "root": "/mnt/renders",
+  "image": "ghcr.io/sergioffpc/umbra@sha256:…",
+  "device_kind": "gpu",
+  "frames": null,
+  "overwrite": false
+}
+JSON
+```
+
+The engine answers 409 to an `after` that it does not know, to a job of another
+`scene`, `settings` or `root`, and to a job that was stopped or failed. It
+answers 422 to a render without `tasks`, and to a denoise with them.
+
 **Follow its state and its output:**
 
 ```sh
@@ -1049,7 +1169,10 @@ api -N "${PENUMBRA_ENGINE}/api/v1/output?job=12"      # its output as it comes
 ```
 
 `waits` in a job says why no host can take its queued tasks, and is `null` when
-one can. The `state` of a job is `queued`, `running`, `completed`, `failed` or
+one can. `kind` is `render` or `denoise`, and `after` the job that it follows.
+`reason` says why it ended without running, when the job that it follows did
+not complete. The task of a denoise job has no `first`, `last` or `directory`:
+they are `null`. The `state` of a job is `queued`, `running`, `completed`, `failed` or
 `stopped`. That of a task may also be `cancelled`. A job with a cancelled
 task, and with none that waits or runs, is `failed`.
 

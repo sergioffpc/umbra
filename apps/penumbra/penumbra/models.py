@@ -23,7 +23,30 @@ chooses and which never changes. Every invocation of the job renders on that
 kind, also one that goes on with the work of another
 (docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md).
 
-An invocation. An invocation is one process of umbra that renders a task on
+A kind of job. A job renders, or denoises
+(docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md). A render
+job is split into tasks, as above. A denoise job has one task, with no
+run directory and no frames of its own: one run of ``umbra denoise``, which
+denoises the frames of the job's scene, settings and root that are on disk.
+
+A job that follows another. A job may name another job that it follows, by the
+other's number. Its task waits while that job is queued or running, and no host
+takes it. Once that job has ended:
+
+    the job it follows        the job
+    ──────────────────        ──────────────────────────────────────
+    completed                 its task may be taken by a host
+    stopped                   is stopped, and never runs
+    failed                    fails, and never runs; the reason names
+                              the job it follows
+
+A job follows only a job of the same scene, settings and root. Stopping a job
+stops the jobs that follow it too. For example:
+
+    job 12, render of shot010, frames 1 to 240
+    └── job 13, denoise of shot010, after job 12: waits until job 12 completed
+
+An invocation. An invocation is one process of umbra that runs a task on
 a host. Most tasks need one. But a task may be suspended and go on later, or
 fail and be tried again, or lose its host. Each time, another invocation
 goes on with it, perhaps on another host. For example:
@@ -79,6 +102,14 @@ class DeviceKind(enum.StrEnum):
     GPU = "gpu"
 
 
+class JobKind(enum.StrEnum):
+    """What a job runs: umbra render for each of its tasks, or umbra denoise
+    once."""
+
+    RENDER = "render"
+    DENOISE = "denoise"
+
+
 class TaskState(enum.StrEnum):
     """Where a task is in its life."""
 
@@ -86,13 +117,14 @@ class TaskState(enum.StrEnum):
     QUEUED = "queued"
     # An invocation of the task runs on a host.
     RUNNING = "running"
-    # It rendered every frame: umbra exited with 0.
+    # It did all its work: umbra exited with 0.
     COMPLETED = "completed"
     # umbra exited with 2, a usage error. Or umbra failed in another way more
-    # often than the farm retries.
+    # often than the farm retries. Or the job that its job follows failed.
     FAILED = "failed"
-    # Someone stopped it. If it ran, umbra wrote its checkpoint. If it was
-    # queued, it left the queue. Rendering the job again resumes it.
+    # Someone stopped it, or the job that its job follows. If it ran, umbra
+    # kept its work. If it was queued, it left the queue. Submitting the job
+    # again goes on with it.
     STOPPED = "stopped"
     # Someone on its host cancelled it: umbra exited with 130.
     CANCELLED = "cancelled"
@@ -235,8 +267,35 @@ class TaskSubmission(Model):
 class JobSubmission(Model):
     """A job that its client resolved.
 
-    The engine checks only what its own state shows.
+    The engine checks only what its own state shows. A render job gives its
+    tasks. A denoise job gives none, and the engine makes its one task.
     """
+
+    kind: JobKind = pydantic.Field(
+        default=JobKind.RENDER,
+        description="What the job runs: umbra render for each of its tasks,"
+        " or umbra denoise once.",
+    )
+    after: int | None = pydantic.Field(
+        default=None,
+        description="The id of the job that this one follows, if any. Its"
+        " tasks wait until that job completed. They are stopped when it is"
+        " stopped, and fail when it fails. The engine refuses an id that it"
+        " does not know, a job of another scene, settings or root, and a job"
+        " that ended without completing.",
+    )
+    frames: str | None = pydantic.Field(
+        default=None,
+        description="For a denoise job, the --frames of umbra denoise:"
+        " <start>..<end>. None denoises every frame on disk. A render job"
+        " gives its frames in its tasks.",
+        examples=["1..240"],
+    )
+    overwrite: bool = pydantic.Field(
+        default=False,
+        description="For a denoise job, whether umbra denoise denoises again"
+        " the frames that have the layer umbraDenoise.",
+    )
 
     name: str = pydantic.Field(min_length=1, description="The job's name.")
     user: str = pydantic.Field(
@@ -264,20 +323,54 @@ class JobSubmission(Model):
         " on. Only a host with a GPU takes a task of a GPU job.",
     )
     tasks: list[TaskSubmission] = pydantic.Field(
-        min_length=1, description="Its tasks, in the order of their frames."
+        default=[],
+        description="The tasks of a render job, at least one, in the order"
+        " of their frames. A denoise job gives none.",
     )
+
+    @pydantic.model_validator(mode="after")
+    def _fits_its_kind(self) -> "JobSubmission":
+        """Refuses the fields that the job's kind does not take."""
+        if self.kind == JobKind.RENDER:
+            if not self.tasks:
+                raise ValueError("a render job needs at least one task")
+            if self.frames is not None or self.overwrite:
+                raise ValueError(
+                    "a render job gives its frames in its tasks, and takes"
+                    " no frames and no overwrite"
+                )
+        elif self.tasks:
+            raise ValueError(
+                f"a {self.kind} job has one task, which the engine makes:"
+                " it takes no tasks"
+            )
+        return self
 
 
 class TaskView(Model):
     """A task, as the engine holds it."""
 
     job: int
-    name: str
-    first: float
-    last: float
+    name: str = pydantic.Field(
+        description="The name of its run directory, or its job's kind for the"
+        " one task of a denoise job."
+    )
+    first: float | None = pydantic.Field(
+        description="Its first time code; none for a denoise task."
+    )
+    last: float | None = pydantic.Field(
+        description="Its last time code; none for a denoise task."
+    )
     step: float
-    directory: str
+    directory: str | None = pydantic.Field(
+        description="Its run directory; none for a denoise task."
+    )
     state: TaskState
+    reason: str | None = pydantic.Field(
+        default=None,
+        description="Why it ended without running, when the job that its job"
+        " follows did not complete.",
+    )
     host: str | None = pydantic.Field(
         description="The host of its last invocation, if any."
     )
@@ -297,12 +390,34 @@ class JobView(Model):
     settings: str | None
     root: str
     image: str
+    kind: JobKind = pydantic.Field(
+        default=JobKind.RENDER, description="What the job runs."
+    )
+    after: int | None = pydantic.Field(
+        default=None, description="The id of the job that it follows, if any."
+    )
+    frames: str | None = pydantic.Field(
+        default=None,
+        description="The --frames of a denoise job, if given.",
+    )
+    overwrite: bool = pydantic.Field(
+        default=False,
+        description="Whether a denoise job denoises again the frames that"
+        " have the layer umbraDenoise.",
+    )
     device_kind: DeviceKind = pydantic.Field(
-        description="The kind of device that its tasks render on."
+        description="The kind of device that its tasks run on."
     )
     state: JobState
     waits: str | None = pydantic.Field(
-        description="Why no host can take its queued tasks, if none can."
+        description="Why no host can take its queued tasks, if none can: the"
+        " job that it follows has not completed, or no enabled host has the"
+        " kind of device."
+    )
+    reason: str | None = pydantic.Field(
+        default=None,
+        description="Why it ended without running, when the job that it"
+        " follows did not complete.",
     )
     submitted: float = pydantic.Field(description="Seconds since the epoch.")
     finished: float | None = pydantic.Field(

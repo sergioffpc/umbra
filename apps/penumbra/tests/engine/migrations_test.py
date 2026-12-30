@@ -248,6 +248,98 @@ class MigrationsTest(unittest.TestCase):
             kinds = connection.execute(sa.select(schema.jobs.c.device_kind))
             self.assertEqual(kinds.scalars().all(), ["cpu"])
 
+    def test_the_jobs_there_are_renders_that_follow_none(self):
+        """The revision that adds a job's kind and the job that it follows
+        keeps the jobs and tasks that are there.
+
+        A job of the revision before it is a render, follows no job, and has
+        no options of a denoise. Its task has no reason. If the revision stops
+        after its first change, it can run again.
+        """
+        database.migrate(self.engine, "0005")
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.insert(
+                    sa.table(
+                        "jobs",
+                        *(
+                            sa.column(name)
+                            for name in (
+                                "id",
+                                "name",
+                                "user",
+                                "scene",
+                                "root",
+                                "image",
+                                "submitted",
+                            )
+                        ),
+                    )
+                ).values(
+                    id=1,
+                    name="shot",
+                    user="ana",
+                    scene="/a.usda",
+                    root="/r",
+                    image="i",
+                    submitted=1.0,
+                )
+            )
+            connection.execute(
+                sa.insert(
+                    sa.table(
+                        "tasks",
+                        *(
+                            sa.column(name)
+                            for name in (
+                                "job_id",
+                                "position",
+                                "name",
+                                "first",
+                                "last",
+                                "step",
+                                "directory",
+                                "state",
+                                "front",
+                                "attempts",
+                                "stop",
+                            )
+                        ),
+                    )
+                ).values(
+                    job_id=1,
+                    position=0,
+                    name="1-1",
+                    first=1,
+                    last=1,
+                    step=1,
+                    directory="/r/a/final/1-1",
+                    state="queued",
+                    front=0,
+                    attempts=0,
+                    stop=0,
+                )
+            )
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = '0005'")
+            )
+            connection.execute(sa.text("ALTER TABLE tasks DROP COLUMN reason"))
+        database.migrate(self.engine)
+        self.assertEqual(self.differences(), [])
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                sa.select(
+                    schema.jobs.c.kind,
+                    schema.jobs.c.after_job,
+                    schema.jobs.c.frames,
+                    schema.jobs.c.overwrite,
+                    schema.tasks.c.reason,
+                ).join_from(schema.jobs, schema.tasks)
+            ).one()
+        self.assertEqual(tuple(row), ("render", None, None, 0, None))
+
     def test_the_hosts_there_get_no_destination(self):
         """The revision that adds a host's destination keeps the hosts there.
 

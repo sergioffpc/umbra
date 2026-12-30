@@ -119,6 +119,26 @@ def job(
     )
 
 
+def denoise(
+    name: str = "shot010",
+    after: int | None = None,
+    root: str = "/mnt/renders",
+    device_kind: models.DeviceKind = models.DeviceKind.CPU,
+) -> models.JobSubmission:
+    """Returns a resolved denoise job of the scene that job() renders."""
+    return models.JobSubmission(
+        kind=models.JobKind.DENOISE,
+        after=after,
+        name=name,
+        user="artist",
+        scene=f"/mnt/shots/{name}.usda",
+        settings=None,
+        root=root,
+        image=IMAGE,
+        device_kind=device_kind,
+    )
+
+
 # The software of the tests' hosts.
 SYSTEM = models.HostSystem(
     podman="5.4.2",

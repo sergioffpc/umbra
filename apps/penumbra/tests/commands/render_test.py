@@ -60,10 +60,10 @@ class LocalPodmanTest(unittest.TestCase):
 class FakePodman:
     """podman on the user's machine, faked.
 
-    Every image has the digest of fixtures.IMAGE. The dry run prints the time
-    codes that the test sets, and the build that it sets: penumbra's own by
-    default, or none. With ``refusal`` set, umbra refuses the job with that
-    message.
+    Every image has the digest of fixtures.IMAGE. The dry run of umbra render
+    prints the time codes that the test sets. Each dry run prints the build
+    that the test sets: penumbra's own by default, or none. With ``refusal``
+    set, umbra refuses the job with that message.
     """
 
     def __init__(self):
@@ -92,9 +92,9 @@ class FakePodman:
             "scene": scene,
             "settings": "final",
             "directory": f"{root}/{scene}/final",
-            "frames": self.time_codes,
-            "checkpoints": self.checkpoints,
         }
+        if arguments[0] == "render":
+            line |= {"frames": self.time_codes, "checkpoints": self.checkpoints}
         if self.build is not None:
             line = {**self.build, **line}
         return subprocess.CompletedProcess(arguments, 0, json.dumps(line), "")

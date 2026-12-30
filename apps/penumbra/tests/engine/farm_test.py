@@ -277,6 +277,276 @@ class ExitStatusTest(fixtures.FarmTestCase):
         self.assertEqual(self.state(self.job, "1-1"), TaskState.COMPLETED)
 
 
+class FollowTest(fixtures.FarmTestCase):
+    """A job that follows another waits until that job completed."""
+
+    def denoise_after(self, render: int, **options) -> int:
+        """Submits the denoise of the tests' scene after a job, and returns
+        its id."""
+        return self.farm.submit(fixtures.denoise(after=render, **options)).id
+
+    def test_a_job_after_another_waits_until_it_completed(self):
+        """No host takes the task of a denoise job before its render job
+        completed.
+
+        The render job has one frame. While it is queued and running, a
+        second host gets nothing, and the denoise job says what it waits for.
+        Once the frame completed, a host takes the denoise task.
+        """
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        denoise = self.denoise_after(render)
+        self.introduce("h1")
+        self.introduce("h2")
+        self.assertEqual(
+            self.farm.job(denoise).waits, f"job {render} has to complete first"
+        )
+        rendering = self.take("h1")
+        self.assertIsNone(self.farm.take("h2"))
+        self.report(rendering, exit_status.SUCCESS)
+        self.assertIsNone(self.farm.job(denoise).waits)
+        assignment = self.take("h2")
+        self.assertEqual(
+            (assignment.job, assignment.task), (denoise, "denoise")
+        )
+
+    def test_the_denoise_task_runs_umbra_denoise_with_the_jobs_options(self):
+        """A denoise task runs umbra denoise on the job's scene, settings and
+        root, with its frames, its kind of device and its overwrite."""
+        submission = fixtures.denoise(device_kind=models.DeviceKind.GPU)
+        submission.settings = "final"
+        submission.frames = "1..240"
+        submission.overwrite = True
+        self.farm.submit(submission)
+        self.introduce()
+        self.assertEqual(
+            self.take().arguments,
+            [
+                "denoise",
+                "--frames=1..240",
+                "--render-settings=final",
+                "--devices=all,gpu",
+                "--overwrite",
+                "--root=/mnt/renders",
+                "/mnt/shots/shot010.usda",
+            ],
+        )
+
+    def test_a_denoise_job_has_one_task_without_frames_or_directory(self):
+        """A denoise job's view gives its kind, the job it follows, and one
+        task named denoise, with no frames and no run directory."""
+        render = self.farm.submit(fixtures.job()).id
+        job = self.farm.job(self.denoise_after(render))
+        self.assertEqual(
+            (job.kind, job.after, job.tasks), ("denoise", render, 1)
+        )
+        task = job.task_list[0]
+        self.assertEqual(
+            (task.name, task.first, task.last, task.directory),
+            ("denoise", None, None, None),
+        )
+        self.assertEqual(self.farm.job(render).kind, models.JobKind.RENDER)
+
+    def test_a_job_after_a_completed_one_may_run_at_once(self):
+        """A job may follow a job that completed already, and runs at once."""
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.introduce()
+        self.report(self.take(), exit_status.SUCCESS)
+        denoise = self.denoise_after(render)
+        self.assertEqual(self.take().job, denoise)
+
+    def test_a_job_without_after_may_run_at_once(self):
+        """A denoise job without after runs on the frames that are on disk,
+        though a render of its scene waits."""
+        self.farm.submit(
+            fixtures.job(frames=(1,), device_kind=models.DeviceKind.GPU)
+        )
+        denoise = self.farm.submit(fixtures.denoise()).id
+        self.introduce(gpus=0)
+        self.assertEqual(self.take().job, denoise)
+
+    def test_a_stopped_job_leaves_the_job_after_it_stopped(self):
+        """A render job that ends stopped stops its denoise job, which never
+        runs.
+
+        The render's one task is stopped while it runs, and exits with 75.
+        """
+        render = self.farm.submit(fixtures.job(frames=(1, 2))).id
+        denoise = self.denoise_after(render)
+        self.introduce()
+        rendering = self.take()
+        self.farm.stop_task(render, rendering.task)
+        self.report(rendering, exit_status.SUSPENDED)
+        self.farm.stop_task(render, "2-2")
+        job = self.farm.job(denoise)
+        self.assertEqual(job.state, models.JobState.STOPPED)
+        self.assertEqual(
+            job.reason, f"job {render}, which it follows, was stopped"
+        )
+        self.assertIsNone(self.farm.take("h1"))
+
+    def test_a_failed_job_fails_the_job_after_it_naming_it(self):
+        """A render job that fails, or whose task is cancelled, fails its
+        denoise job, which never runs. The reason names the render job."""
+        for status in (exit_status.USAGE, exit_status.CANCELLED):
+            with self.subTest(status=status):
+                render = self.farm.submit(
+                    fixtures.job(root=f"/mnt/renders/{status}", frames=(1,))
+                ).id
+                denoise = self.farm.submit(
+                    fixtures.denoise(
+                        after=render, root=f"/mnt/renders/{status}"
+                    )
+                ).id
+                self.introduce()
+                self.report(self.take(), status)
+                job = self.farm.job(denoise)
+                self.assertEqual(job.state, models.JobState.FAILED)
+                why = (
+                    "failed"
+                    if status == exit_status.USAGE
+                    else "had a task cancelled"
+                )
+                self.assertEqual(
+                    job.reason, f"job {render}, which it follows, {why}"
+                )
+                self.assertIsNone(self.farm.take("h1"))
+
+    def test_stopping_a_job_stops_the_jobs_after_it(self):
+        """penumbra stop of a render job stops the jobs that follow it, and
+        those that follow them, at once.
+
+        The render's task still runs. A job follows the denoise job.
+        """
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        denoise = self.denoise_after(render)
+        after_denoise = self.denoise_after(denoise)
+        self.introduce()
+        self.take()
+        self.farm.stop_job(render)
+        for job in (denoise, after_denoise):
+            self.assertEqual(self.farm.job(job).state, models.JobState.STOPPED)
+        self.assertEqual(self.farm.job(render).state, models.JobState.RUNNING)
+
+    def test_stopping_a_completed_job_stops_the_running_job_after_it(self):
+        """penumbra stop of a render job that completed stops the denoise job
+        that runs after it: its agent hears of the stop at its next
+        heartbeat."""
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        denoise = self.denoise_after(render)
+        self.introduce()
+        self.report(self.take(), exit_status.SUCCESS)
+        denoising = self.take()
+        self.farm.stop_job(render)
+        answer = self.farm.heartbeat(
+            models.Heartbeat(host="h1", invocation=denoising.invocation)
+        )
+        self.assertTrue(answer.stop)
+        self.report(denoising, exit_status.SUSPENDED)
+        self.assertEqual(self.farm.job(denoise).state, models.JobState.STOPPED)
+        self.assertEqual(self.farm.job(render).state, models.JobState.COMPLETED)
+        with self.assertRaisesRegex(farm_module.Conflict, "nothing to stop"):
+            self.farm.stop_job(render)
+
+    def test_a_cpu_render_and_a_gpu_denoise_take_hosts_of_their_kind(self):
+        """A CPU render job runs on a host without a GPU, and the GPU denoise
+        job after it on the host with one."""
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        denoise = self.denoise_after(render, device_kind=models.DeviceKind.GPU)
+        self.introduce("cpu01", gpus=0)
+        self.introduce("gpu01", gpus=1)
+        self.report(self.take("cpu01"), exit_status.SUCCESS, host="cpu01")
+        self.assertIsNone(self.farm.take("cpu01"))
+        assignment = self.take("gpu01")
+        self.assertEqual(assignment.job, denoise)
+        self.assertEqual(assignment.device_kind, models.DeviceKind.GPU)
+
+    def test_an_unknown_job_to_follow_is_refused(self):
+        """The engine refuses a job after one that it does not know."""
+        with self.assertRaisesRegex(farm_module.Conflict, "no job 7 to follow"):
+            self.denoise_after(7)
+        self.assertEqual(self.farm.jobs(), [])
+
+    def test_a_job_of_another_scene_settings_or_root_is_refused(self):
+        """A job follows only a job of its own scene, settings and root."""
+        render = self.farm.submit(fixtures.job()).id
+        settings = fixtures.denoise(after=render)
+        settings.settings = "final"
+        for submission in (
+            fixtures.denoise("shot020", after=render),
+            settings,
+            fixtures.denoise(after=render, root="/mnt/renders/other"),
+        ):
+            with self.subTest(submission=submission):
+                with self.assertRaisesRegex(
+                    farm_module.Conflict, "same scene, settings and root"
+                ):
+                    self.farm.submit(submission)
+
+    def test_a_job_after_one_that_ended_without_completing_is_refused(self):
+        """A job after a job that was stopped would never run, and is
+        refused."""
+        render = self.farm.submit(fixtures.job()).id
+        self.farm.stop_job(render)
+        with self.assertRaisesRegex(farm_module.Conflict, "stopped"):
+            self.denoise_after(render)
+
+    def test_a_job_after_one_forgotten_runs(self):
+        """A job whose followed job completed, and was forgotten since, runs."""
+        render = self.farm.submit(fixtures.job(frames=(1,))).id
+        self.introduce()
+        self.report(self.take(), exit_status.SUCCESS)
+        denoise = self.denoise_after(render)
+        self.clock.advance(self.configuration.retention + 1)
+        self.farm.sweep()
+        self.introduce()
+        self.assertEqual(self.take().job, denoise)
+
+
+class DenoiseExitStatusTest(fixtures.FarmTestCase):
+    """How umbra denoise's exit status decides its task's state."""
+
+    def run_denoise(self, status: int) -> models.TaskState:
+        """Runs the task of a denoise job, which exits with a status, and
+        returns the task's state."""
+        job = self.farm.submit(fixtures.denoise()).id
+        self.introduce()
+        self.report(self.take(), status)
+        return self.state(job, "denoise")
+
+    def test_zero_completes(self):
+        """0 completes the task."""
+        self.assertEqual(
+            self.run_denoise(exit_status.SUCCESS), TaskState.COMPLETED
+        )
+
+    def test_seventy_five_stops(self):
+        """75 stops the task: it is not queued again."""
+        self.assertEqual(
+            self.run_denoise(exit_status.SUSPENDED), TaskState.STOPPED
+        )
+
+    def test_two_fails_at_once(self):
+        """2, a usage error, fails the task."""
+        self.assertEqual(self.run_denoise(exit_status.USAGE), TaskState.FAILED)
+
+    def test_one_a_signal_or_any_other_retries_then_fails(self):
+        """1, 137 for SIGKILL, and 130 queue the task again, up to retries
+        times, then fail it."""
+        for status in (exit_status.FAILURE, 137, exit_status.CANCELLED):
+            with self.subTest(status=status):
+                job = self.farm.submit(
+                    fixtures.denoise(root=f"/mnt/renders/{status}")
+                ).id
+                self.introduce()
+                for _ in range(self.configuration.retries):
+                    self.report(self.take(), status)
+                    self.assertEqual(
+                        self.state(job, "denoise"), TaskState.QUEUED
+                    )
+                self.report(self.take(), status)
+                self.assertEqual(self.state(job, "denoise"), TaskState.FAILED)
+
+
 class StopTest(fixtures.FarmTestCase):
     """What a stop does to tasks that run, and to tasks that wait."""
 

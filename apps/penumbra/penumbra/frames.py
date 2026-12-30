@@ -2,6 +2,11 @@
 # Copyright The Umbra Authors
 """The names of umbra's run directories and files, and a task's command.
 
+A task's command. A task of a render job runs ``umbra render`` on its frames,
+and the task of a denoise job runs ``umbra denoise`` on the frames of its job's
+scene, settings and root (penumbra.models). Each command takes the job's kind
+of device, so that it runs on every device of that kind on its host.
+
 The problem. penumbra has to find the files that umbra writes, without
 asking umbra. It names a task before umbra renders it, and it looks for the
 stats files of a run that ended. So this file writes the same names as umbra
@@ -128,6 +133,42 @@ def render_arguments(
         arguments.append(f"--render-settings={settings}")
     arguments += [f"--devices=all,{device_kind}", f"--root={root}", scene]
     return arguments
+
+
+def denoise_arguments(
+    scene: str,
+    root: str,
+    settings: str | None,
+    device_kind: str,
+    frames: str | None,
+    overwrite: bool,
+) -> list[str]:
+    """Returns the arguments of ``umbra`` that denoise a job's frames.
+
+    Args:
+        scene: The path of the scene's USD file.
+        root: The root of the run directories.
+        settings: The name of the RenderSettings prim of --render-settings,
+            if any.
+        device_kind: The kind of the job's devices, ``cpu`` or ``gpu``.
+        frames: The --frames of the job, as its user wrote them, if any.
+            Without it, umbra denoises every frame on disk.
+        overwrite: Whether umbra denoises again the frames that have the
+            layer umbraDenoise.
+
+    Returns:
+        ``denoise [--frames=...] [--render-settings=...]
+        --devices=all,<device_kind> [--overwrite] --root=<root> <scene>``.
+    """
+    arguments = ["denoise"]
+    if frames:
+        arguments.append(f"--frames={frames}")
+    if settings:
+        arguments.append(f"--render-settings={settings}")
+    arguments.append(f"--devices=all,{device_kind}")
+    if overwrite:
+        arguments.append("--overwrite")
+    return [*arguments, f"--root={root}", scene]
 
 
 def chunks(time_codes: Sequence[float], size: int) -> list[list[float]]:
