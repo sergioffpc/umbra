@@ -59,6 +59,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -198,7 +199,8 @@ class WholePasses final : public contract::pass::ProductPasses {
     ProductPlanes kept;
     static_cast<void>(
         films->Take([&kept](const contract::film::FilmBuffers& film,
-                            const contract::film::ZonePasses& passes) {
+                            const contract::film::ZonePasses& passes,
+                            const contract::film::FilmImageTiles& /*tiles*/) {
           for (const contract::product::FilmVar& plane : film.vars) {
             kept.planes[plane.source].assign(plane.pixels.begin(),
                                              plane.pixels.end());

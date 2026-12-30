@@ -904,7 +904,8 @@ machine. They work with these things:
   left of its image tiles.
 - A **partial film** is what the devices of a render node rendered of a product
   frame since its last one, merged. The render node sends one about every T,
-  the film interval.
+  the film interval. It crosses the network as a **film of zones**: the pixels
+  of the image tiles of its zones, and no other.
 - The **product film** is the fold of all the partial films: the image so far.
 
 ```text
@@ -1168,6 +1169,35 @@ They go in chunks of at most 256 KiB, and each chunk ends at the end of a
 pixel. The requests and heartbeats posted meanwhile go between two chunks. So
 none of them waits behind a whole film.
 
+**The film of zones** (`include/umbra/contract/film/zone_pixels.h`). A render
+node renders the zones that it is handed, each a patch of the image. Its
+partial film holds samples in the image tiles of those zones, and a count of 0
+in every other pixel. So the film that crosses the network holds the pixels of
+those image tiles alone:
+
+```text
+ the image, 4 image tiles          the film of the zone of image tiles 1 and 2
+ ┌─────┬─────┐
+ │  0  │  1  │                     header: zone [1, 3), its passes
+ ├─────┼─────┤                     counts:  the rows of 1 │ the rows of 2
+ │  3  │  2  │                     color:   the rows of 1 │ the rows of 2
+ └─────┴─────┘
+```
+
+- The header names the zones and their passes (`film::ZonePasses`). Both ends
+  number the image tiles of the product alike, by its window and its image
+  tile order (`film::FilmImageTiles`). So the header says which pixels follow, and
+  no chunk carries a position.
+- Each plane goes zone by zone, image tile by image tile along the image tile
+  order, and row by row within an image tile.
+- The bytes of a film follow what its render node rendered. With N render
+  nodes, each sends about an Nth of the image at a time, and the cost C of a
+  film falls with it. So the film interval T = N · C / f stays about the same
+  as render nodes join, and does not grow with their number.
+- The render node's own films cover the whole data window, since a zone may
+  lie anywhere in it. The sender gathers the rows of the film's image
+  tiles out of them.
+
 The chunks wait in umbra's queues, and not in the operating system. A byte that
 the socket has taken leaves before every byte written after it. So the socket
 of each connection, at both ends, holds at most about one chunk not yet sent
@@ -1187,9 +1217,10 @@ film has two buffers:
 
 ```text
  current buffer ──┐
-                  ├── fold ──► second buffer      for each chunk
- chunk ───────────┘
- current buffer ◄── swap ──► second buffer        after the last chunk
+                  ├── fold ──► second buffer      for each chunk, in the
+ chunk ───────────┘                               film's image tiles
+ current buffer ◄── copy ─── second buffer        after the last chunk, the
+                                                  film's image tiles
 ```
 
 - Each plane folds as its fold kind says (`film::FoldPixels`). The counts add
@@ -1198,9 +1229,12 @@ film has two buffers:
   the current buffer's.
 - The result is the mean of all the films, weighted by their counts of each
   pixel. The order in which they arrive changes it only by float rounding.
-- A film that stops halfway is dropped with the second buffer. The current
-  buffer is intact, and the film's passes return. So no pass counts twice, and
-  none is missing.
+- A fold reads and writes the image tiles of the film's zones, and no other
+  pixel. So a film costs the coordinator node what its zones hold, whatever
+  the size of the image.
+- A film that stops halfway leaves what it wrote in the second buffer, which
+  nothing reads. The current buffer is intact, and the film's passes return.
+  So no pass counts twice, and none is missing.
 - Each chunk folds as it arrives, on the coordinator node's thread. No buffer
   holds a whole film that arrives. Films of different products may arrive at
   the same time, each into its own product film.
@@ -1387,7 +1421,7 @@ no render node for anything.
 
 - The display (`include/umbra/coordinator/image/display.h`, which tev
   implements) shows one product at a time: the first of the frame that does not
-  hold every pass. The two buffers of the product film swap at every fold. So
+  hold every pass. The product film changes at every fold. So
   after each fold, the coordinator node copies the image into pixels of the
   display's own (`src/coordinator/run/film_display.h`). A denoised var shows
   nothing there. It is computed once the product is whole and off the display.

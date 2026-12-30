@@ -24,10 +24,12 @@
 //
 // - Small ones: requests for passes, heartbeats, commits, and requests to send
 //   a film.
-// - Partial films, the pixels that its devices rendered. A film of 48 bytes per
-//   pixel has 398 MB at 4K. A network of 1 Gbit/s carries it in 3.2 s.
+// - Partial films, the pixels that its devices rendered. A film holds the
+//   image tiles of its zones (include/umbra/contract/film/zone_pixels.h). At
+//   48 bytes per pixel, a film of a quarter of a 4K image has 100 MB. A
+//   network of 1 Gbit/s carries it in 0.8 s.
 //
-// If a film were one message, a small message behind it would wait those 3.2 s.
+// If a film were one message, a small message behind it would wait those 0.8 s.
 // The devices would run out of passes, since the request for more is stuck. And
 // the coordinator node hears a message only once it is whole. On a network that
 // needs longer than kSilence for the film, it would hear nothing for that long,

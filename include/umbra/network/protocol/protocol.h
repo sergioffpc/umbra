@@ -69,19 +69,23 @@
 // zone received counts, and kFirstFilmInterval before the first.
 //
 // Chunks. A partial film holds what a render node rendered of a product frame
-// since its last one (include/umbra/contract/pass/product_passes.h). It is
-// large. Take 1920 × 1080 pixels with a color and a depth: with the count of
-// samples, that is 6 numbers of 4 bytes per pixel, or 50 MB. A link of
-// 1 Gbit/s needs 0.4 s for it. As one message, it would hold up every message
-// behind it. So it crosses as a header, then chunks of at most 256 KiB, here
-// 190 of 2 ms each. Other messages slip in between:
+// since its last one (include/umbra/contract/pass/product_passes.h). It
+// crosses as the film of its zones, the pixels of the image tiles of the zones
+// that its header names (include/umbra/contract/film/zone_pixels.h). So its
+// size follows what the render node rendered, not the size of the image. It
+// is still large. Take half the image tiles of 1920 × 1080 pixels, with a
+// color and a depth: with the count of samples, that is 6 numbers of 4 bytes
+// per pixel, or 25 MB. A link of 1 Gbit/s needs 0.2 s for it. As one message,
+// it would hold up every message behind it. So it crosses as a header, then
+// chunks of at most 256 KiB, here 95 of 2 ms each, and others slip in between:
 //
 //   header │ chunk 1 │ chunk 2 │ kZoneRequest │ chunk 3 │ ...
 //
-// The chunks carry the planes of the film, float32 numbers in the order of
-// include/umbra/contract/film/film_layout.h: the counts, then each var. Each
-// chunk ends at the end of a pixel, because some planes fold all the numbers
-// of a pixel together.
+// The chunks carry the planes of the film of zones, float32 numbers in the
+// order of include/umbra/contract/film/film_layout.h: the counts, then each
+// var. In each plane, the pixels go zone by zone, image tile by image tile,
+// and row by row. Each chunk ends at the end of a pixel, because some planes
+// fold all the numbers of a pixel together.
 //
 // The film grant. The coordinator node folds one film of a product at a time
 // (include/umbra/contract/film/product_film.h). If two render nodes sent theirs
@@ -371,9 +375,9 @@ struct FilmHead {
   // The passes the film holds, in each zone
   // (include/umbra/contract/film/zone_passes.h).
   contract::film::ZonePasses passes;
-  // How many floats the count plane and the vars' planes hold together. The
-  // chunks that follow carry them, so the last chunk is the one that reaches
-  // this number.
+  // How many floats the count plane and the vars' planes hold together, for
+  // the pixels of the zones of `passes`. The chunks that follow carry them, so
+  // the last chunk is the one that reaches this number.
   contract::film::FilmFloatCount floats;
 };
 

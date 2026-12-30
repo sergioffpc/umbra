@@ -12,6 +12,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/network/protocol/film_sender.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
@@ -21,8 +22,9 @@ namespace umbra::network::protocol {
 std::expected<void, base::core::Error> SendFilm(
     transport::Connection& connection, ProductFrame product,
     const contract::film::ZonePasses& ranges,
+    const contract::film::FilmImageTiles& tiles,
     const contract::film::FilmBuffers& film) {
-  FilmSender sender(product, ranges, film.counts, film.vars);
+  FilmSender sender(product, ranges, tiles, film.counts, film.vars);
   while (true) {
     const auto sent = sender.SendNext(connection);
     if (!sent.has_value()) {

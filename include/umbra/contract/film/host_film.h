@@ -54,6 +54,14 @@
 //
 // So every pass that is handed over is in one partial film, whole.
 //
+// Zones. A device renders the zones that it is handed, each a patch of the
+// image (include/umbra/contract/film/zone_passes.h). Its film, the HostFilm
+// and the merge cover the whole data window, since a zone may lie
+// anywhere in it. A pixel outside the zones of a film has a count of 0, so the
+// merge takes nothing from it. What a render node sends is smaller: the pixels
+// of the partial film's zones, and no other
+// (include/umbra/contract/film/zone_pixels.h).
+//
 // Memory from frame to frame. A film of 48 bytes per pixel takes 398 MB at 4K.
 // The operating system gives such memory page by page, as the program first
 // touches it. That takes longer than the copy from a GPU that fills the film.

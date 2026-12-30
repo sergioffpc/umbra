@@ -70,6 +70,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -482,15 +483,15 @@ class FakeRenderNode {
                        const contract::film::ZonePasses& passes, float count,
                        std::uint32_t index = 0,
                        const std::function<void()>& after_header = {}) {
-    std::vector<float> counts(pixels_, count);
-    std::vector<float> means(pixels_ * 4, 0.5F);
+    std::vector<float> counts(pixels(), count);
+    std::vector<float> means(pixels() * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
     network::protocol::FilmSender film(ProductFrameOf(frame, index), passes,
-                                       counts, planes);
+                                       tiles_, counts, planes);
     auto sent = film.SendNext(*control());
     EXPECT_TRUE(sent.has_value());
     if (after_header) {
@@ -524,9 +525,13 @@ class FakeRenderNode {
     SendGrantedFilm(frame, passes, count, 0, pause);
   }
 
-  // Sets the pixels of the stage's product, kPixels unless the test's stage
-  // has another resolution.
-  void SetPixels(std::size_t pixels) { pixels_ = pixels; }
+  // Sets the resolution of the stage's product, 2 × 2 pixels unless the
+  // test's stage has another. The render node's films hold the pixels of
+  // the image tiles of their zones, as the coordinator node numbers them
+  // over that resolution.
+  void SetResolution(Resolution resolution) {
+    tiles_ = ImageTilesOf(resolution);
+  }
 
   // Announces a partial film of frame `frame` that holds passes
   // [first, end), and makes it cost the coordinator node `cost`. The cost runs
@@ -558,9 +563,9 @@ class FakeRenderNode {
       clock.Advance(std::min(left, kBeat));
       Beat(frame);
     }
-    std::vector<float> counts(pixels_,
+    std::vector<float> counts(pixels(),
                               static_cast<float>(passes.size().Value()));
-    std::vector<float> means(pixels_ * 4, 0.5F);
+    std::vector<float> means(pixels() * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
@@ -568,7 +573,7 @@ class FakeRenderNode {
     }};
     EXPECT_TRUE(network::protocol::SendFilm(
                     *control(), product,
-                    contract::film::ZonePasses(zone_, passes.size()),
+                    contract::film::ZonePasses(zone_, passes.size()), tiles_,
                     {.counts = counts, .vars = planes})
                     .has_value());
   }
@@ -585,15 +590,16 @@ class FakeRenderNode {
             *control(), network::protocol::FilmReady{.product = product})
             .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
-    std::vector<float> counts(pixels_, static_cast<float>(passes.Value()));
-    std::vector<float> means(pixels_ * 4, 0.5F);
+    std::vector<float> counts(pixels(), static_cast<float>(passes.Value()));
+    std::vector<float> means(pixels() * 4, 0.5F);
     const std::array planes = {contract::product::FilmVar{
         .source = contract::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
     network::protocol::FilmSender film(
-        product, contract::film::ZonePasses(zone_, passes), counts, planes);
+        product, contract::film::ZonePasses(zone_, passes), tiles_, counts,
+        planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 
@@ -906,8 +912,22 @@ class FakeRenderNode {
   // The image tiles of the last zone that the render node read, or kZone
   // before any. Its films and losses name their passes in it.
   contract::product::Zone zone_ = kZone;
-  // The pixels of the stage's product (SetPixels).
-  std::size_t pixels_ = kPixels;
+  // The image tiles of a product of `resolution`, whose data window is its
+  // whole image, in the default image tile order.
+  static contract::film::FilmImageTiles ImageTilesOf(Resolution resolution) {
+    return {{.first = {0, 0},
+             .end = {static_cast<std::int32_t>(resolution.width),
+                     static_cast<std::int32_t>(resolution.height)}},
+            contract::product::ImageTileOrder::kHilbert};
+  }
+
+  // The pixels of the stage's product.
+  [[nodiscard]] std::size_t pixels() const {
+    return static_cast<std::size_t>(tiles_.pixels().Value());
+  }
+
+  // The image tiles of the stage's product (SetResolution).
+  contract::film::FilmImageTiles tiles_ = ImageTilesOf(Resolution{});
 };
 
 // The passes of `folded`, which holds one zone. Fails the test when it holds
@@ -1080,7 +1100,7 @@ inline std::unique_ptr<FakeRenderNode> RowNode(CoordinatorNodeRun& run,
                                                std::uint32_t image_tiles,
                                                std::string host) {
   auto node = std::make_unique<FakeRenderNode>(run, 1, 0, std::move(host));
-  node->SetPixels(std::size_t{image_tiles} * 16 * 16);
+  node->SetResolution({.width = image_tiles * 16, .height = 16});
   EXPECT_TRUE(node->Join().has_value());
   EXPECT_EQ(node->AwaitFrame(), 0U);
   return node;

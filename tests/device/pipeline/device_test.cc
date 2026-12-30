@@ -64,6 +64,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/image.h"
@@ -730,7 +731,8 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   const contract::film::FilmLayout layout = TwoPixels();
   std::vector<float> buffer(kMeans, 0.0F);
   const std::array vars = {ColorOf(buffer)};
-  contract::pass::PartialFilms partial(films, layout, vars, requests);
+  const contract::film::FilmImageTiles tiles(kWindow, frame.image_tile_order);
+  contract::pass::PartialFilms partial(films, layout, tiles, vars, requests);
   // The product film, and the passes it holds, which the devices'
   // threads fold into, one at a time.
   std::mutex folding;
@@ -740,7 +742,8 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   std::uint64_t partial_films = 0;
   const contract::pass::FilmSink send =
       [&](const contract::film::FilmBuffers& film,
-          const contract::film::ZonePasses& passes) {
+          const contract::film::ZonePasses& passes,
+          const contract::film::FilmImageTiles& /*tiles*/) {
         const std::scoped_lock lock(folding);
         ++partial_films;
         ASSERT_EQ(film.vars.size(), 1U);

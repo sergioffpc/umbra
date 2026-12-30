@@ -44,6 +44,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
@@ -356,9 +357,11 @@ base::quantity::PassCount PassesAsked(
 
 void HandOut(ProductFrameState& product_frame,
              std::optional<base::quantity::PassCount> to_pass,
-             contract::metric::DeviceKind kind) {
+             contract::metric::DeviceKind kind,
+             contract::product::ImageTileOrder order) {
   const base::quantity::PassCount end =
       PassesAsked(product_frame.product.samples_per_pixel, to_pass);
+  product_frame.image_tile_order = order;
   product_frame.zone =
       contract::product::WholeImageOf(product_frame.product.window);
   // The ledger has one zone, the whole image, from which TakeZone cuts zones
@@ -387,7 +390,10 @@ std::expected<void, Error> StartFilm(
               std::format("no film is reserved for product {}", index)));
   }
   product_frame.product_film = &product_films.at(index);
-  auto started = product_frame.product_film->Start(product_frame.layout);
+  auto started = product_frame.product_film->Start(
+      product_frame.layout,
+      contract::film::FilmImageTiles(product_frame.product.window,
+                                     product_frame.image_tile_order));
   if (started.has_value() && product_frame.resumed != nullptr) {
     started = product_frame.product_film->Resume(product_frame.resumed->passes,
                                                  ResumedFilmOf(product_frame));

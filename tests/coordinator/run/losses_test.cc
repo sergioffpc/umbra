@@ -386,7 +386,7 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   FakeRenderNode lost(run, 1, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
   for (FakeRenderNode* const node : {&lost, &other}) {
-    node->SetPixels(std::size_t{kRow.width} * kRow.height);
+    node->SetResolution(kRow);
     ASSERT_TRUE(node->Join().has_value());
     ASSERT_EQ(node->AwaitFrame(), 0U);
   }
@@ -959,7 +959,7 @@ TEST_F(LossesTest, ARenderNodeThatJoinsAfterItsFirstLineGivesNoOther) {
   const auto rendering_node = scripted::RowNode(run, 128, "render-01");
   FakeRenderNode& rendering = *rendering_node;
   FakeRenderNode slow(run, 1, 0, "render-02");
-  slow.SetPixels(std::size_t{128} * 16 * 16);
+  slow.SetResolution({.width = 128 * 16, .height = 16});
   EXPECT_EQ(rendering.Ask(0), (Passes{0, 2}));
   ASSERT_TRUE(slow.Connect().has_value());
 
@@ -1102,7 +1102,7 @@ TEST_F(LossesTest, AStalledSendLosesOnlyItsRenderNode) {
   const auto other_node = scripted::RowNode(run, 128, "render-01");
   FakeRenderNode& other = *other_node;
   FakeRenderNode stalled(run, 1, 0, "render-02");
-  stalled.SetPixels(std::size_t{128} * 16 * 16);
+  stalled.SetResolution({.width = 128 * 16, .height = 16});
   run.network().SetRoom(base::quantity::Bytes(
       std::uint64_t{2 * network::transport::kFrameHeaderBytes}));
   ASSERT_TRUE(stalled.Join().has_value());

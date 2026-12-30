@@ -50,6 +50,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/product/image.h"
@@ -231,6 +232,14 @@ void TakePasses(network::transport::Connection& connection,
   }
 }
 
+// The image tiles of a product of `width` × `height` pixels, whose data
+// window is its whole image.
+contract::film::FilmImageTiles ImageTilesOf(std::int32_t width,
+                                            std::int32_t height) {
+  return {{.first = {0, 0}, .end = {width, height}},
+          contract::product::ImageTileOrder::kHilbert};
+}
+
 // Sends a partial film of `product` once the coordinator node grants it. Each
 // of the kPixels pixels holds the passes of `passes`. Each of the `floats`
 // floats of the var plane is `value`.
@@ -249,11 +258,12 @@ void SendFilm(network::transport::Connection& connection,
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = means,
-       .channels = base::quantity::ChannelCount(1)}};
+       .channels = base::quantity::ChannelCount(
+           static_cast<std::uint32_t>(floats / kPixels))}};
   ASSERT_TRUE(network::protocol::SendFilm(
                   connection, product,
                   contract::film::ZonePasses(kZone, passes.size()),
-                  {.counts = counts, .vars = planes})
+                  ImageTilesOf(4, 2), {.counts = counts, .vars = planes})
                   .has_value());
 }
 
@@ -383,7 +393,7 @@ void SendWideFilm(network::transport::Connection& connection,
   ASSERT_TRUE(network::protocol::SendFilm(
                   connection, product,
                   contract::film::ZonePasses(kZone, passes.size()),
-                  {.counts = counts, .vars = planes})
+                  ImageTilesOf(8, 4), {.counts = counts, .vars = planes})
                   .has_value());
 }
 

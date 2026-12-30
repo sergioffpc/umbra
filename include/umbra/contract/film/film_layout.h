@@ -31,7 +31,9 @@
 //   (include/umbra/contract/film/host_film.h).
 // - A partial film joins the device films of one render node, a machine that
 //   renders. The render node sends it to the coordinator node, the machine that
-//   leads the render (include/umbra/contract/pass/product_passes.h).
+//   leads the render (include/umbra/contract/pass/product_passes.h). It crosses
+//   the network as the pixels of the zones that the render node rendered, laid
+//   out as this file says (include/umbra/contract/film/zone_pixels.h).
 // - The product film joins all the partial films
 //   (include/umbra/contract/film/product_film.h).
 //
@@ -267,6 +269,13 @@ struct FilmLayout {
 // An empty window takes no floats. Host code, once per product.
 [[nodiscard]] std::optional<FilmLayout> PlanFilm(
     const product::FrameParameters& frame);
+
+// The layout of the planes of `layout` over `pixels` pixels, rather than
+// over the data window: the same planes in the same order, each with its
+// channels, its source and its fold. A film of zones is laid out so, over the
+// pixels of its zones (include/umbra/contract/film/zone_pixels.h). Host code.
+[[nodiscard]] FilmLayout LayoutOver(const FilmLayout& layout,
+                                    base::quantity::PixelCount pixels);
 
 // Whether `layout` holds a plane of `source`. Host code, once per product.
 [[nodiscard]] bool HasPlaneOf(const FilmLayout& layout,
