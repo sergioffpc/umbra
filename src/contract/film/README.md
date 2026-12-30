@@ -42,6 +42,14 @@ concepts in full:
   that an image tile of a zone holds, `Without` and `OutsideOf` take passes or
   zones out, and `ImageTilePasses` adds up the passes of every image tile. A
   partial film, a loss, the product film and a checkpoint carry them.
+- `zone_pixels.h`: the film of zones, which holds the pixels of the image
+  tiles of its zones and no other. A partial film crosses the network as one.
+  - `FilmImageTiles` holds the image tiles of a product's data window. It counts
+    the pixels of a film of zones (`PixelsOf`), and gives them run by run, in
+    the film's order (`Take`). A run is a row of an image tile. A `ZoneWalk`
+    says how far a reader has come.
+  - `LayoutOver`, of `film_layout.h`, lays the planes of a film out over the
+    pixels of its zones.
 - `host_film.h`: the copy of a device film in host memory, and the merge.
   - `HostFilm` is the copy. A lock guards it, and its count of passes is read
     without the lock.
@@ -64,8 +72,10 @@ concepts in full:
   begins while the frame before still renders, so its films wait for the memory.
 - `product_film.h`: `ProductFilm`, the film of the whole image.
   - It has two buffers, reserved as the run starts. Each chunk of a partial film
-    is folded with the current buffer into the second one. The two swap after
-    the last chunk.
+    is folded with the current buffer into the second one, in the image tiles
+    of the film's zones. After the last chunk, those image tiles are copied
+    into the current buffer. So a film costs what its zones hold, whatever the
+    size of the image.
   - If a partial film is cut short, the current buffer is untouched, and the
     passes of that film are rendered again.
   - One render node at a time may send a film of the product. The others wait in

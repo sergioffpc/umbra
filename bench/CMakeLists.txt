@@ -6,7 +6,8 @@
 # each (umbra_add_benchmark, in cmake/UmbraModules.cmake):
 #
 #   network/transport/        the connections between machines;
-#   network/service/          a render node's heartbeats while films cross;
+#   network/service/          a render node's heartbeats while films cross,
+#                             and what a partial film costs;
 #   render/frontend/session/  a session opened on a scene;
 #   device/pipeline/          the films' merge and the pass counter;
 #   device/cpu/               the CPU device;

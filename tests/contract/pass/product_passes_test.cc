@@ -33,6 +33,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/product/film_schedule.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
@@ -77,7 +78,9 @@ class PartialFilmsTest : public ::testing::Test {
   const film::FilmLayout layout_ = CountsOnly();
   std::array<film::HostFilm, 2> films_;
   product::CopyRequest requests_;
-  PartialFilms partial_{films_, layout_, {}, requests_};
+  // The image tiles of the product: none, since no test sends a film.
+  const film::FilmImageTiles tiles_;
+  PartialFilms partial_{films_, layout_, tiles_, {}, requests_};
 };
 
 // HandedOver counts the passes of every device film until a take sends them.
@@ -89,9 +92,9 @@ TEST_F(PartialFilmsTest, HandedOverCountsEveryFilmUntilTheTake) {
   EXPECT_EQ(partial_.HandedOver(), PassCount(5));
 
   PassCount sent;
-  const PassCount taken =
-      partial_.Take([&sent](const film::FilmBuffers& /*film*/,
-                            const film::ZonePasses& passes) {
+  const PassCount taken = partial_.Take(
+      [&sent](const film::FilmBuffers& /*film*/, const film::ZonePasses& passes,
+              const film::FilmImageTiles& /*tiles*/) {
         sent = film::ImageTilePasses(passes);
       });
   EXPECT_EQ(taken, PassCount(5));

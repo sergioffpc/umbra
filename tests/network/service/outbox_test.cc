@@ -27,6 +27,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -157,19 +158,28 @@ TEST(OutboxTest, APostReturnsWhileASendStalls) {
 // heartbeat posted after the second chunk goes out before the third.
 TEST(OutboxTest, HeartbeatsAndZoneRequestsCrossBetweenAFilmsChunks) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  // Enough floats for three chunks.
-  std::vector<float> color(3 * protocol::kFilmChunkBytes / sizeof(float), 0.5F);
+  // Enough floats for three chunks: a count and a depth for each pixel of
+  // the film's one image tile.
+  constexpr std::size_t kPixels =
+      3 * protocol::kFilmChunkBytes / (2 * sizeof(float));
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {static_cast<std::int32_t>(kPixels), 1}},
+      {static_cast<std::int32_t>(kPixels), 1},
+      contract::product::ImageTileOrder::kScanline);
+  std::vector<float> counts(kPixels, 1.0F);
+  std::vector<float> depth(kPixels, 0.5F);
   const std::vector<contract::product::FilmVar> planes{
-      {.source = contract::product::VarSource::kColor,
-       .pixels = color,
-       .channels = base::quantity::ChannelCount(4)},
+      {.source = contract::product::VarSource::kDepth,
+       .pixels = depth,
+       .channels = base::quantity::ChannelCount(1)},
   };
   const contract::film::ZonePasses passes(
       {.first = base::quantity::ImageTileIndex(0),
        .end = base::quantity::ImageTileIndex(1)},
       PassCount(1));
   Outbox outbox(*pair.render_node);
-  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), passes, {}, planes));
+  outbox.Begin(protocol::FilmSender(ProductFrameOf(0, 0), passes, tiles, counts,
+                                    planes));
 
   // The header goes out, then a heartbeat and a zone request posted
   // meanwhile, then the first chunk.
@@ -201,9 +211,13 @@ TEST(OutboxTest, HeartbeatsAndZoneRequestsCrossBetweenAFilmsChunks) {
 }
 
 // SendFilm sends a film whole, as its header and its chunks. A film of 5
-// depth floats fits one chunk, so a header and one chunk go out.
+// counts and 5 depth floats fits one chunk, so a header and one chunk go out.
 TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {5, 1}},
+      contract::product::ImageTileOrder::kScanline);
+  std::vector<float> counts(5, 2.0F);
   std::vector<float> depth(5, 1.0F);
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kDepth,
@@ -218,7 +232,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
                           {.first = base::quantity::ImageTileIndex(0),
                            .end = base::quantity::ImageTileIndex(1)},
                           PassCount(2)),
-                      {}, planes))
+                      tiles, counts, planes))
                   .has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator_node, 2),
             (std::vector<MessageKind>{MessageKind::kFilmHeader,

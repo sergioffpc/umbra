@@ -9,6 +9,7 @@ umbra_add_test(
   host_film_test.cc
   product_film_test.cc
   zone_passes_test.cc
+  zone_pixels_test.cc
   DEPENDS
   base::core
   base::identity

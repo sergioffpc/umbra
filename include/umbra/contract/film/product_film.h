@@ -29,26 +29,36 @@
 // arrive changes it by no more than float rounding.
 //
 // The solution: two buffers. The product film has two buffers, each as large as
-// the whole film. The current buffer holds every film folded so far. Each chunk
-// is folded with the same part of the current buffer, and the result goes into
-// the second buffer:
+// the whole film. The current buffer holds every film folded so far. A partial
+// film arrives as the film of its zones: it holds the pixels of the image tiles
+// that its render node rendered, and no other
+// (include/umbra/contract/film/zone_pixels.h). Each chunk is folded with the
+// same pixels of the current buffer, and the result goes into the second
+// buffer, at those pixels:
 //
 //   current buffer ──┐
 //                    ├── fold ──▶ second buffer      for each chunk
 //   chunk ───────────┘
 //
-//   current buffer ◀── swap ──▶ second buffer        after the last chunk
+//   current buffer ◀── copy ─── second buffer        after the last chunk
 //
-// After the last chunk, the second buffer holds the new film everywhere, and
-// the two buffers trade places. Until then, nothing has changed the current
-// buffer. So if the connection drops halfway through a film:
+// After the last chunk, the second buffer holds the new film in the image
+// tiles of the partial film. Those image tiles are copied into the current
+// buffer, and the rest of it stays as it is. Until then, nothing has changed
+// the current buffer. So if the connection drops halfway through a film:
 //
-// 1. The coordinator node forgets the film, and the second buffer with it.
+// 1. The coordinator node forgets the film. What the second buffer holds of
+//    it stays there, and the next film of those image tiles writes over it.
 // 2. The current buffer still holds every film folded before.
 // 3. The passes of the lost film go back, to be rendered again.
 //
 // So no pass counts twice, and none is missing. And since each chunk folds as
 // it arrives, no third buffer has to hold a whole partial film.
+//
+// What a film costs. The fold reads and writes the pixels of the film's image
+// tiles, and the copy writes them once more. A film of a sixteenth of the
+// image costs a sixteenth of what a film of the whole image costs, however
+// large the image is.
 //
 // Two rules about chunks. They let each chunk fold as it arrives:
 //
@@ -95,6 +105,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -123,12 +134,13 @@ class ProductFilm {
   // The bytes both buffers hold.
   [[nodiscard]] base::quantity::Bytes reserved_bytes() const;
 
-  // Starts a product frame whose film is laid out as `layout`. No pass is
-  // folded, every count and mean is 0, no film is arriving, and no render node
-  // waits. Fails with kInvalidArgument when the layout needs more floats than
-  // are reserved.
+  // Starts a product frame whose film is laid out as `layout`, over the data
+  // window of `tiles`, the frame's image tiles. No pass is folded, every count
+  // and mean is 0, no film is arriving, and no render node waits. Fails with
+  // kInvalidArgument when the layout needs more floats than are reserved, or
+  // when `tiles` hold other pixels than the layout's.
   [[nodiscard]] std::expected<void, base::core::Error> Start(
-      const FilmLayout& layout);
+      const FilmLayout& layout, FilmImageTiles tiles);
 
   // Loads `film`, the counts and means of the checkpoint's film, into the
   // product frame just started. `film` holds the passes of `folded`, in each
@@ -168,10 +180,15 @@ class ProductFilm {
   // Whether `sender` has a film ready and waits for GrantNext.
   [[nodiscard]] bool IsWaiting(base::identity::RenderNodeId sender) const;
 
-  // Begins the film of `sender`, which holds the passes of `passes`, in each
-  // zone. Its chunks carry `floats` floats. Fails with kInvalidArgument unless
-  // `sender` is granted, has no film arriving, and `floats` is the frame's
-  // size. The caller checks that the film holds no pass folded already: the
+  // Begins the film of `sender`, the film of the zones of `passes`: it holds
+  // the passes of `passes` in each zone, and the pixels of those zones' image
+  // tiles. Its chunks carry `floats` floats. Fails with kInvalidArgument
+  // unless:
+  // - `sender` is granted, and has no film arriving;
+  // - `passes` hold a pass, and every zone of them lies within the frame's
+  //   image tiles;
+  // - `floats` is the size of the film of those zones.
+  // The caller checks that the film holds no pass folded already: the
   // coordinator node asks its ledger
   // (include/umbra/contract/pass/pass_ledger.h).
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
@@ -180,8 +197,8 @@ class ProductFilm {
 
   // Folds the next chunk of the film of `sender` into the second buffer.
   // `bytes` holds float32 counts and means. Each pixel folds as its plane's
-  // fold kind says. Returns true once the film is whole: the buffers are
-  // swapped, and the grant is released.
+  // fold kind says. Returns true once the film is whole: its image tiles are
+  // copied into the current buffer, and the grant is released.
   //
   // Fails with kInvalidArgument in three cases. `sender` has no film
   // arriving. The chunk goes beyond the film's floats. The chunk ends inside
@@ -205,7 +222,7 @@ class ProductFilm {
   // span is valid until the next Fold or Start.
   [[nodiscard]] std::span<const float> film() const UMBRA_LIFETIMEBOUND;
   // The passes folded into the current buffer, in each zone. A pixel that no
-  // zone holds has a count of 0.
+  // zone holds has a count of 0, unless a checkpoint's film gave it one.
   [[nodiscard]] const ZonePasses& folded() const UMBRA_LIFETIMEBOUND {
     return folded_;
   }
@@ -222,26 +239,40 @@ class ProductFilm {
     base::identity::RenderNodeId sender{};
     // The passes the film holds, in each zone.
     ZonePasses passes;
+    // How the film lays out its planes: those of the frame's layout, over
+    // the pixels of the film's zones.
+    FilmLayout layout;
     // The film's floats folded so far.
     FilmFloatCount folded_floats;
+    // How far the chunks have come through the pixels of the plane that
+    // they are in.
+    ZoneWalk walk;
   };
 
   // Copies `bytes` into chunk_. `bytes` holds a chunk's float32 values, at
   // whatever alignment the message left them.
   void CopyChunk(std::span<const std::byte> bytes);
-  // Folds chunk_, the film's floats from `start` on, into the second buffer.
-  // It folds one segment per plane the chunk crosses. Each segment is whole
-  // pixels of its plane.
-  void FoldChunk(FilmFloatIndex start);
-  // Writes the counts n + m into the second buffer, for the pixels from the
-  // count plane's float `offset` on. The floats of `chunk` are the m.
-  void FoldCounts(FilmFloatIndex offset, std::span<const float> chunk);
-  // Folds the floats of `chunk` into the second buffer, from the film's float
-  // `offset` on. They are whole pixels of the render var's `plane`, and fold
-  // as its fold kind says. A pixel's m is its count in the second buffer less
+  // Folds chunk_, the floats of the film `arriving` from `start` on, into the
+  // second buffer. It folds one segment per plane the chunk crosses. Each
+  // segment is whole pixels of its plane.
+  void FoldChunk(Arriving& arriving, FilmFloatIndex start);
+  // Folds `segment`, the next whole pixels of one plane of the film
+  // `arriving`, run by run. `plane` is that plane in the frame's layout, or
+  // none for the count plane.
+  void FoldSegment(Arriving& arriving, const std::optional<FilmPlane>& plane,
+                   std::span<const float> segment);
+  // Writes the counts n + m into the second buffer, for the pixels of `run`.
+  // The floats of `chunk` are the m.
+  void FoldCounts(const PixelRun& run, std::span<const float> chunk);
+  // Folds the floats of `chunk` into the second buffer. They are the pixels
+  // of `run` in the render var's `plane` of the frame's layout, and fold as
+  // its fold kind says. A pixel's m is its count in the second buffer less
   // its n in the current buffer.
-  void FoldMeans(const FilmPlane& plane, FilmFloatIndex offset,
+  void FoldMeans(const FilmPlane& plane, const PixelRun& run,
                  std::span<const float> chunk);
+  // Copies the image tiles of the zones of `passes` from the second buffer
+  // into the current one: their counts, and their means in every plane.
+  void Accept(const ZonePasses& passes);
 
   // The two buffers, each of the reserved size.
   std::array<std::vector<float>, 2> buffers_;
@@ -269,6 +300,9 @@ class ProductFilm {
   // How the frame's film lays out its count plane and its render vars'
   // planes. Its size is the frame's.
   FilmLayout layout_;
+  // The frame's image tiles, which say where the pixels of a film of zones
+  // lie in the frame's film.
+  FilmImageTiles tiles_;
   // A chunk's floats, copied out of its bytes. Reused from chunk to chunk.
   std::vector<float> chunk_;
   // The m of each pixel whose means the chunk folds. Reused from chunk to

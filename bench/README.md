@@ -138,7 +138,7 @@ executable, in `bin/` of the build tree, named by its path:
 | Executable | What its cases time |
 |---|---|
 | `umbra_network_transport_benchmarks` | messages between two machines of a cluster |
-| `umbra_network_service_benchmarks` | a render node's heartbeats while its films cross a slow link |
+| `umbra_network_service_benchmarks` | a render node's heartbeats while its films cross a slow link, and what a partial film costs the coordinator node |
 | `umbra_render_backend_guiding_benchmarks` | reading a guiding field, against Open PGL's own code |
 | `umbra_render_frontend_session_benchmarks` | opening a scene and its first sync |
 | `umbra_device_pipeline_benchmarks` | the merge of the devices' films, and how devices share the work |
@@ -193,6 +193,17 @@ Some cases need a word here. Their files explain the rest:
   10 Gbit/s the render node merges each film more slowly than the link
   carries it, so the films' rate falls below the link's, and the send buffer
   is seldom full. The counter shows it.
+- **`BM_PartialFilm`** (`bench/network/service/film_benchmark.cc`) measures
+  what one partial film costs the coordinator node, from the render node's
+  first message until the film is folded whole. The film interval T follows
+  from that cost (`include/umbra/coordinator/run/film_interval.h`). Each case
+  is a run of 2, 8 or 16 render nodes, and its film holds one of that many
+  equal zones of a 4K image of 48 bytes per pixel. The film crosses a played
+  link of 1 Gbit/s as `FilmSender` sends it, and a `ProductFilm` folds its
+  chunks as they arrive. The case reports the film's megabytes, the part of
+  the cost spent in the fold, and T. The film holds the image tiles of its
+  zone alone, so its bytes and its cost fall as the render nodes grow in
+  number.
 
 ### What the cases share
 

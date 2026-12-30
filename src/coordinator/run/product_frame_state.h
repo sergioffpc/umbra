@@ -79,6 +79,13 @@ struct ProductFrameState {
   // The zone of the whole image of the product's window
   // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
   contract::product::Zone zone;
+  // The path along which the image tiles of the product's window are
+  // numbered, from the settings' umbra:imageTileOrder. A zone names its image
+  // tiles by those numbers, so the product film finds the pixels of a film's
+  // zones with it (include/umbra/contract/film/zone_pixels.h). HandOut sets
+  // it.
+  contract::product::ImageTileOrder image_tile_order =
+      contract::product::ImageTileOrder::kHilbert;
   // The image tiles of the first zone that a render node with no rate yet
   // gets (FramePasses::TakeZone): kCpuZoneImageTiles in a run on CPU devices,
   // and kGpuZoneImageTiles in a run on GPUs, whose wave a zone of that size
@@ -203,8 +210,9 @@ std::expected<void, base::core::Error> Resume(
 
 // Decides which passes the run renders of `product_frame`, and makes the
 // ledger that hands them out. Call it after Resume. The zones are those of a
-// run on devices of `kind` (ProductFrameState::zones). The run
-// renders the passes that the checkpoint lacks, image tile by image tile. With
+// run on devices of `kind` (ProductFrameState::zones), over image tiles
+// numbered in `order`. The run renders the passes that the checkpoint lacks,
+// image tile by image tile. With
 // `to_pass`, it renders none from that pass on, and none at all in an image
 // tile that holds that many already. For example, a product has 1024 passes,
 // and its checkpoint holds [0, 64) of each image tile:
@@ -220,13 +228,15 @@ std::expected<void, base::core::Error> Resume(
 // the others.
 void HandOut(ProductFrameState& product_frame,
              std::optional<base::quantity::PassCount> to_pass,
-             contract::metric::DeviceKind kind);
+             contract::metric::DeviceKind kind,
+             contract::product::ImageTileOrder order);
 
 // Starts the product film of `product_frame`: the one of its product among
-// `product_films`, which nothing else reads. It holds the passes of the
-// checkpoint that the product goes on from, if any. Fails with kInternal when
-// no product film was reserved for the product, or when the frame is larger
-// than what was reserved.
+// `product_films`, which nothing else reads. The film gets the image tiles
+// of the product's window, in the order that HandOut set. It holds the
+// passes of the checkpoint that the product goes on from, if any. Fails with
+// kInternal when no product film was reserved for the product, or when the
+// frame is larger than what was reserved.
 std::expected<void, base::core::Error> StartFilm(
     ProductFrameState& product_frame,
     std::vector<contract::film::ProductFilm>& product_films);

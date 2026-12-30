@@ -86,6 +86,7 @@
 #include "umbra/contract/film/film_carry.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/batch_log.h"
 #include "umbra/contract/pass/image_tile_counter.h"
@@ -401,11 +402,12 @@ struct RenderPass::Prepared {
             .runs = runs,
         },
         frame(FrameOf(*pass.product_, *pass.frame_, rendered, copies)),
-        partial(render.films, layout, rendered, copies),
+        partial(render.films, layout, tiles, rendered, copies),
         // The devices plan the same layout. Without one, for too many vars,
         // they all fail, and no film goes.
         layout(contract::film::PlanFilm(frame).value_or(
-            contract::film::FilmLayout())) {
+            contract::film::FilmLayout())),
+        tiles(frame.image.window, frame.image_tile_order) {
     // The devices swap and zero into their host films. The films go as
     // partial films to whoever handed out the passes.
     frame.partial_films = &product_passes->Rendering(index, partial);
@@ -429,8 +431,8 @@ struct RenderPass::Prepared {
 
   // The members are in the order that packs them best. Each is built from
   // those before it. The exceptions are the pointers that the render and the
-  // partial films keep to the frame parameters and the film's layout. Those
-  // are read only once the product renders.
+  // partial films keep to the frame parameters, the film's layout and the
+  // image tiles. Those are read only once the product renders.
   //
   // The counter that the devices take the passes from, fed by the feed.
   contract::pass::ImageTileCounter passes;
@@ -458,6 +460,9 @@ struct RenderPass::Prepared {
   std::optional<base::diagnostic::ProgressPhase> phase;
   // How the films lay out the vars.
   contract::film::FilmLayout layout;
+  // The product's image tiles, as the coordinator node numbers them. A
+  // partial film goes as the pixels of the image tiles of its zones.
+  contract::film::FilmImageTiles tiles;
 };
 
 RenderPass::RenderPass(pxr::HdRenderIndex* index,

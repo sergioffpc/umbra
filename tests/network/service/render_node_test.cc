@@ -64,6 +64,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -226,9 +227,13 @@ struct ProductRender {
             .pixels = buffer,
             .channels = base::quantity::ChannelCount(2),
         }},
-        partial(hosts, layout, vars, requests) {}
+        partial(hosts, layout, tiles, vars, requests) {}
 
   contract::film::FilmLayout layout = LayoutOfFilm();
+  // The image tiles of the film's two pixels: one image tile, that of kZone.
+  contract::film::FilmImageTiles tiles{
+      {.first = {0, 0}, .end = {static_cast<std::int32_t>(kPixels), 1}},
+      contract::product::ImageTileOrder::kHilbert};
   std::vector<float> buffer = std::vector<float>(kMeans, 0.0F);
   std::array<contract::product::FilmVar, 1> vars;
   contract::product::CopyRequest requests;

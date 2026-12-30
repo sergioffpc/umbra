@@ -13,12 +13,16 @@
 // 3. Lay out the vars' planes after it, in the order of the vars. Each plane
 //    starts where the one before ends, and takes w·h·c floats, with c its
 //    channels. The end of the last plane is the size of the film.
+//
+// LayoutOver lays the planes of a layout out again in the same way, over
+// another number of pixels.
 
 #include "umbra/contract/film/film_layout.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -51,6 +55,18 @@ std::optional<FilmLayout> PlanFilm(const product::FrameParameters& frame) {
     layout.floats += FloatsOf(pixels, var.channels);
   }
   return layout;
+}
+
+FilmLayout LayoutOver(const FilmLayout& layout,
+                      base::quantity::PixelCount pixels) {
+  FilmLayout over = layout;
+  over.pixels = pixels;
+  over.floats = FloatsOf(pixels, base::quantity::ChannelCount(1));
+  for (FilmPlane& plane : std::span(over.storage).first(over.count.Value())) {
+    plane.offset = FilmFloatIndex() + over.floats;
+    over.floats += FloatsOf(pixels, plane.channels);
+  }
+  return over;
 }
 
 bool HasPlaneOf(const FilmLayout& layout, product::VarSource source) {

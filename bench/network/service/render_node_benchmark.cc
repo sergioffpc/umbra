@@ -76,7 +76,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -90,8 +89,8 @@
 
 #include "link_emulator.h"
 #include "micro.h"
+#include "played_link.h"
 #include "umbra/base/core/error.h"
-#include "umbra/base/identity/network.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/byte_rate.h"
 #include "umbra/base/quantity/numbered.h"
@@ -101,11 +100,13 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
@@ -113,7 +114,6 @@
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
-#include "umbra/network/transport/tcp_transport.h"
 #include "umbra/network/transport/transport.h"
 
 namespace umbra::network::service {
@@ -126,8 +126,10 @@ using transport::ReceiveStatus;
 using Clock = std::chrono::steady_clock;
 using Milliseconds = std::chrono::duration<double, std::milli>;
 
-// The film of the stage's one product: its pixels, and the channels of its
-// one var. Each pixel also has a count, so it holds 5 floats.
+// The film of the stage's one product: its window, its pixels, and the
+// channels of its one var. Each pixel also has a count, so it holds 5 floats.
+constexpr contract::product::PixelWindow kWindow{.first = {0, 0},
+                                                 .end = {1920, 1080}};
 constexpr std::size_t kPixels = std::size_t{1920} * 1080;
 constexpr std::size_t kChannels = 4;
 constexpr std::size_t kFloats = kPixels * (1 + kChannels);
@@ -148,9 +150,6 @@ constexpr std::chrono::milliseconds kPassTime{5};
 constexpr base::quantity::SampleCount kSamples{std::uint32_t{1} << 30U};
 // T, the film interval, in every zone.
 constexpr std::chrono::milliseconds kFilmInterval{1};
-// How long the coordinator node waits for the handshake, and for a message
-// it expects.
-constexpr std::chrono::seconds kPatience{20};
 // How long one Receive waits before the coordinator node looks at the time.
 constexpr std::chrono::milliseconds kPoll{20};
 // How long a session's films cross, in the quick and the full suite.
@@ -183,9 +182,13 @@ struct ProductRender {
             .pixels = buffer,
             .channels = base::quantity::ChannelCount(kChannels),
         }},
-        partial(hosts, layout, vars, requests) {}
+        partial(hosts, layout, tiles, vars, requests) {}
 
   contract::film::FilmLayout layout = LayoutOfFilm();
+  // The image tiles of the film: the one of kImage, which holds every pixel.
+  // So each film crosses whole.
+  contract::film::FilmImageTiles tiles{
+      kWindow, kWindow.size(), contract::product::ImageTileOrder::kScanline};
   std::vector<float> buffer = std::vector<float>(kPixels * kChannels, 0.0F);
   std::array<contract::product::FilmVar, 1> vars;
   contract::product::CopyRequest requests;
@@ -586,44 +589,6 @@ class CoordinatorNode {
   // The thread of the heartbeats.
   std::jthread beating_;
 };
-
-// The two ends of a session's connection, through a played link.
-struct Ends {
-  std::unique_ptr<transport::TcpListener> listener;
-  std::unique_ptr<LinkEmulator> link;
-  transport::Link render_node;
-  transport::Link coordinator_node;
-};
-
-// Opens a connection between a render node and a coordinator node of this
-// process, over a link of `shape`.
-std::expected<Ends, Error> Open(LinkShape shape) {
-  auto listener = transport::TcpListener::Open(
-      {.address = transport::kLoopback, .port = transport::kAnyPort});
-  if (!listener.has_value()) {
-    return std::unexpected(listener.error());
-  }
-  auto link = LinkEmulator::Open((*listener)->port(), shape);
-  if (!link.has_value()) {
-    return std::unexpected(link.error());
-  }
-  auto dialed = std::async(std::launch::async, [port = (*link)->port()] {
-    transport::TcpDialer dialer(base::identity::HostName("render-node"));
-    return dialer.Connect({.address = transport::kLoopback, .port = port});
-  });
-  auto accepted = (*listener)->Accept(kPatience);
-  auto render_node = dialed.get();
-  if (!render_node.has_value()) {
-    return std::unexpected(render_node.error());
-  }
-  if (!accepted.has_value() || !accepted->has_value()) {
-    return std::unexpected(Error(ErrorCode::kUnavailable, "no handshake"));
-  }
-  return Ends{.listener = std::move(*listener),
-              .link = std::move(*link),
-              .render_node = std::move(*render_node),
-              .coordinator_node = std::move(**accepted)};
-}
 
 // What a session gives: the measures, and what the machine allowed.
 struct Session {

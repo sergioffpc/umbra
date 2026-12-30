@@ -6,9 +6,9 @@
 // (include/umbra/coordinator/image/display.h).
 //
 // The problem. The image so far is in the product film, but the viewer cannot
-// read it there. The film has two buffers, which trade places at the end of
-// each fold (include/umbra/contract/film/product_film.h). So the memory that
-// the viewer reads would change under it. And the film holds light as CIE XYZ,
+// read it there. Each fold writes the image tiles of a partial film into the
+// film (include/umbra/contract/film/product_film.h). So the memory that the
+// viewer reads would change under it. And the film holds light as CIE XYZ,
 // while the display shows ACEScg, two ways to write a color in three numbers
 // (include/umbra/coordinator/image/film_color.h).
 //

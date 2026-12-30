@@ -12,6 +12,8 @@
 //   loses nothing.
 // - The planes of a partial film arrive as one row of floats in the film's
 //   order, wherever its chunks cut them. So each number lands in its pixel.
+// - A partial film carries the pixels of the image tiles of its zones, and
+//   no other.
 // - A payload that is cut short, has bytes left over, or holds a value that
 //   makes no sense is refused. So a broken message is never taken for another.
 // - A zone, a heartbeat and a leave cross as the bytes that the wire format
@@ -40,6 +42,7 @@
 #include "in_memory_transport.h"
 #include "send_film.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/identity/identity.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
@@ -52,6 +55,9 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
+#include "umbra/contract/film/product_film.h"
+#include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
@@ -122,11 +128,6 @@ contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
 contract::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
   return {.first = base::quantity::ImageTileIndex(first),
           .end = base::quantity::ImageTileIndex(end)};
-}
-
-// `passes` passes, in the zone of the image tiles 0 to 9.
-contract::film::ZonePasses InTenImageTiles(std::uint32_t passes) {
-  return {ZoneOf(0, 10), PassCount(passes)};
 }
 
 // Returns the payload of the next message on `connection`. The message
@@ -1174,9 +1175,10 @@ TEST(ProtocolTest, FiguresCutShortAreRefused) {
 }
 
 // A partial film arrives as its planes in order, however its chunks cut
-// them. The film holds a count plane, a color plane and a depth plane. The
-// floats of every chunk, in order, are the three planes, and every chunk
-// ends on a pixel.
+// them. The film holds a count plane, a color plane and a depth plane, and
+// its zones are the whole image: one row of pixels, cut into nine image
+// tiles. The floats of every chunk, in order, are the three planes, and
+// every chunk ends on a pixel.
 TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   // The count plane comes first, then two planes. The color plane is
@@ -1184,6 +1186,11 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   // start of the next. The counts leave the first chunk room for part of a
   // color pixel. The first chunk must not carry that part.
   constexpr std::size_t kPixels = (kFilmChunkBytes / 16) + 3;
+  // Nine image tiles in a row: eight of 2048 pixels, and one of 3.
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {static_cast<std::int32_t>(kPixels), 1}},
+      {2048, 1}, contract::product::ImageTileOrder::kScanline);
+  ASSERT_EQ(tiles.size(), base::quantity::ImageTileCount(9));
   std::vector<float> counts(kPixels);
   std::vector<float> color(kPixels * 4);
   std::vector<float> depth(kPixels);
@@ -1207,7 +1214,7 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   contract::film::ZonePasses passes(ZoneOf(0, 4), PassCount(3));
   passes.Add(ZoneOf(4, 9), PassCount(1));
   const ProductFrame product = At(3, 1);
-  ASSERT_TRUE(SendFilm(*pair.render_node, product, passes,
+  ASSERT_TRUE(SendFilm(*pair.render_node, product, passes, tiles,
                        {.counts = counts, .vars = planes})
                   .has_value());
 
@@ -1243,21 +1250,164 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   EXPECT_EQ(arrived, expected);
 }
 
+// A partial film carries the pixels of the image tiles of its zones, and no
+// other. The image is 6 × 4 pixels, cut into image tiles of 2 × 2 in
+// scanline order:
+//
+//   pixels                      image tiles
+//    0  1 │ 2  3 │ 4  5           0 │ 1 │ 2
+//    6  7 │ 8  9 │10 11
+//   ──────┼──────┼──────         ───┼───┼───
+//   12 13 │14 15 │16 17           3 │ 4 │ 5
+//   18 19 │20 21 │22 23
+//
+// The film holds the zones [1, 2) and [4, 6). Its header counts the floats
+// of their 12 pixels. Its chunks carry the counts of those pixels, zone by
+// zone and image tile by image tile, then their colors in the same order.
+TEST(ProtocolTest, AFilmCarriesOnlyThePixelsOfItsZones) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {6, 4}}, {2, 2},
+      contract::product::ImageTileOrder::kScanline);
+  // A pixel's count is its index, and its color is 100 + its index, then
+  // the negative of that.
+  std::vector<float> counts(24);
+  std::vector<float> color(24 * 2);
+  for (std::size_t pixel = 0; pixel < counts.size(); ++pixel) {
+    counts.at(pixel) = static_cast<float>(pixel);
+    color.at(pixel * 2) = 100.0F + static_cast<float>(pixel);
+    color.at((pixel * 2) + 1) = -100.0F - static_cast<float>(pixel);
+  }
+  const std::vector<contract::product::FilmVar> planes{
+      {.source = contract::product::VarSource::kColor,
+       .pixels = color,
+       .channels = base::quantity::ChannelCount(2)}};
+  contract::film::ZonePasses passes(ZoneOf(1, 2), PassCount(2));
+  passes.Add(ZoneOf(4, 6), PassCount(5));
+  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), passes, tiles,
+                       {.counts = counts, .vars = planes})
+                  .has_value());
+
+  const auto head =
+      ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
+  ASSERT_TRUE(head.has_value()) << head.error().message();
+  EXPECT_EQ(head->passes, passes);
+  EXPECT_EQ(head->floats, contract::film::FilmFloatCount(12 * 3));
+  const std::vector<std::byte> payload =
+      Next(*pair.coordinator_node, MessageKind::kFilmChunk);
+  const auto chunk = ReadFilmChunk(payload);
+  ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
+  std::vector<float> arrived(chunk->bytes.size() / sizeof(float));
+  std::ranges::copy(chunk->bytes,
+                    std::as_writable_bytes(std::span(arrived)).begin());
+
+  const std::vector<std::size_t> pixels = {2,  3,  8,  9,  14, 15,
+                                           20, 21, 16, 17, 22, 23};
+  std::vector<float> expected;
+  for (const std::size_t pixel : pixels) {
+    expected.push_back(static_cast<float>(pixel));
+  }
+  for (const std::size_t pixel : pixels) {
+    expected.push_back(100.0F + static_cast<float>(pixel));
+    expected.push_back(-100.0F - static_cast<float>(pixel));
+  }
+  EXPECT_EQ(arrived, expected);
+}
+
+// A film of some zones, sent as its header and its chunk, folds into the
+// pixels of those zones, and into no other. The image is the one of the test
+// above: 6 × 4 pixels in image tiles of 2 × 2, numbered row after row, and the
+// film holds the zones [1, 2) and [4, 6). Each pixel that the render node
+// rendered arrives in the product film with its count and its color. Every
+// other pixel stays at zero.
+TEST(ProtocolTest, AFilmOfSomeZonesFoldsIntoThePixelsOfItsZones) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  constexpr std::size_t kPixels = 24;
+  constexpr base::identity::RenderNodeId kSender{1};
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {6, 4}}, {2, 2},
+      contract::product::ImageTileOrder::kScanline);
+  // A pixel's count is 1 to 3, and its color is 100 + its index, then the
+  // negative of that.
+  std::vector<float> counts(kPixels);
+  std::vector<float> color(kPixels * 2);
+  for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+    counts.at(pixel) = static_cast<float>(1 + (pixel % 3));
+    color.at(pixel * 2) = 100.0F + static_cast<float>(pixel);
+    color.at((pixel * 2) + 1) = -100.0F - static_cast<float>(pixel);
+  }
+  const std::vector<contract::product::FilmVar> planes{
+      {.source = contract::product::VarSource::kColor,
+       .pixels = color,
+       .channels = base::quantity::ChannelCount(2)}};
+  contract::film::ZonePasses passes(ZoneOf(1, 2), PassCount(3));
+  passes.Add(ZoneOf(4, 6), PassCount(3));
+  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), passes, tiles,
+                       {.counts = counts, .vars = planes})
+                  .has_value());
+
+  // The product film of that image: the count plane, then the color.
+  contract::film::FilmLayout layout;
+  layout.storage.at(0) = {
+      .offset = contract::film::FilmFloatIndex(kPixels),
+      .channels = base::quantity::ChannelCount(2),
+      .source = contract::product::VarSource::kColor,
+  };
+  layout.count = contract::film::PlaneCount(1);
+  layout.pixels = base::quantity::PixelCount(kPixels);
+  layout.floats = contract::film::FilmFloatCount(kPixels * 3);
+  auto product_film = contract::film::ProductFilm::Reserve(layout.floats);
+  ASSERT_TRUE(product_film.has_value()) << product_film.error().message();
+  ASSERT_TRUE(product_film->Start(layout, tiles).has_value());
+  ASSERT_EQ(product_film->Ready(kSender),
+            contract::film::ProductFilm::Answer::kSend);
+
+  const auto head =
+      ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader));
+  ASSERT_TRUE(head.has_value()) << head.error().message();
+  ASSERT_TRUE(
+      product_film->Begin(kSender, head->passes, head->floats).has_value());
+  const std::vector<std::byte> payload =
+      Next(*pair.coordinator_node, MessageKind::kFilmChunk);
+  const auto chunk = ReadFilmChunk(payload);
+  ASSERT_TRUE(chunk.has_value()) << chunk.error().message();
+  const auto whole = product_film->Fold(kSender, chunk->bytes);
+  ASSERT_TRUE(whole.has_value()) << whole.error().message();
+  EXPECT_TRUE(*whole);
+
+  // The pixels of the image tiles 1, 4 and 5.
+  const std::vector<std::size_t> rendered = {2,  3,  8,  9,  14, 15,
+                                             16, 17, 20, 21, 22, 23};
+  std::vector<float> expected(kPixels * 3, 0.0F);
+  for (const std::size_t pixel : rendered) {
+    expected.at(pixel) = counts.at(pixel);
+    expected.at(kPixels + (pixel * 2)) = color.at(pixel * 2);
+    expected.at(kPixels + (pixel * 2) + 1) = color.at((pixel * 2) + 1);
+  }
+  const std::span<const float> film = product_film->film();
+  EXPECT_EQ(std::vector<float>(film.begin(), film.end()), expected);
+}
+
 // A pixel larger than a chunk goes alone in a chunk of its own. The film
 // has one var of two pixels, each of one float more than a chunk holds.
 // The counts go in one chunk, then each pixel in one chunk.
 TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
-  // One var of two pixels, each of more floats than a chunk holds.
+  // One var of two pixels, each of more floats than a chunk holds. Each
+  // pixel is an image tile.
   constexpr std::uint32_t kChannels = (kFilmChunkBytes / sizeof(float)) + 1;
+  const contract::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {2, 1}}, {1, 1},
+      contract::product::ImageTileOrder::kScanline);
   std::vector<float> counts(2, 1.0F);
   std::vector<float> wide(2 * std::size_t{kChannels}, 0.5F);
   const std::vector<contract::product::FilmVar> planes{
       {.source = contract::product::VarSource::kColor,
        .pixels = wide,
        .channels = base::quantity::ChannelCount(kChannels)}};
-  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0), InTenImageTiles(1),
-                       {.counts = counts, .vars = planes})
+  ASSERT_TRUE(SendFilm(*pair.render_node, At(0, 0),
+                       contract::film::ZonePasses(ZoneOf(0, 2), PassCount(1)),
+                       tiles, {.counts = counts, .vars = planes})
                   .has_value());
   ASSERT_TRUE(
       ReadFilmHead(Next(*pair.coordinator_node, MessageKind::kFilmHeader))

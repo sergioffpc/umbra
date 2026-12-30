@@ -71,6 +71,7 @@
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/product_passes.h"
@@ -577,13 +578,14 @@ void FrameFeeds::SendTaken(const Granted& granted) {
 void FrameFeeds::SendMerged(const Granted& granted) {
   const protocol::ProductFrame product = granted.product;
   const auto send = [&](const contract::film::FilmBuffers& film,
-                        const contract::film::ZonePasses& passes) {
+                        const contract::film::ZonePasses& passes,
+                        const contract::film::FilmImageTiles& tiles) {
     UMBRA_LOG_DEBUG(kCluster,
                     "film: frame {}, product {}, {} image tile passes",
                     product.frame, product.product,
                     contract::film::ImageTilePasses(passes));
-    if (auto sent = outbox_->SendFilm(
-            protocol::FilmSender(product, passes, film.counts, film.vars));
+    if (auto sent = outbox_->SendFilm(protocol::FilmSender(
+            product, passes, tiles, film.counts, film.vars));
         !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
                       product.frame, product.product, sent.error().message());

@@ -335,12 +335,25 @@ every film interval T (`pass::PartialFilms`,
 include/umbra/contract/pass/product_passes.h). The render node first says that a
 partial film is ready. It sends the partial film once the coordinator node
 grants it (`kFilmSend`). The coordinator node grants one partial film of a
-product frame at a time, and only once the product film is started.
+product frame at a time, and only once the product film is started. A partial
+film crosses the network as a film of zones.
 _Owner:_ `include/umbra/contract/pass/product_passes.h`
 _Avoid:_ let a film go
 
+**Film of zones**:
+A film of zones holds the pixels of the image tiles of its zones, and no
+other. It has the planes of the whole film, each over those pixels: zone by
+zone, image tile by image tile, and row by row. Its zone passes name the
+zones, so both ends of a connection know which pixels it holds. A partial film
+crosses the network as one, so its bytes follow what its render node rendered,
+not the size of the image. A pixel run is the pixels of one row of an image
+tile, which lie side by side in the whole film too.
+_Owner:_ `include/umbra/contract/film/zone_pixels.h`
+_Avoid:_ packed film, cropped film
+
 **Product film**:
-The product film is the fold of every partial film of one product frame. The
+The product film is the fold of every partial film of one product frame. A
+fold reads and writes the image tiles of the partial film's zones alone. The
 coordinator node holds it, denoises it and writes it
 (`film::ProductFilm`, include/umbra/contract/film/product_film.h).
 _Owner:_ `include/umbra/contract/film/product_film.h`
@@ -411,8 +424,8 @@ its film over after its current step.
 _Owner:_ `include/umbra/contract/product/film_schedule.h`
 
 **Double-buffered fold**:
-A partial film folds into a second buffer, which replaces the first only when
-the partial film is whole.
+A partial film folds into a second buffer, in the image tiles of its zones.
+Those image tiles reach the first buffer only when the partial film is whole.
 _Owner:_ `include/umbra/contract/film/product_film.h`
 
 **Frame pipeline**:

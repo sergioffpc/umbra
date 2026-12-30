@@ -32,7 +32,7 @@ base::quantity::ImageTilePassTotal PartialFilms::Take(const FilmSink& send) {
   const base::quantity::ImageTilePassTotal taken =
       film::TakeFilms(films_, *layout_, buffers, &passes);
   if (taken > base::quantity::ImageTilePassTotal()) {
-    send(buffers, passes);
+    send(buffers, passes, *tiles_);
   }
   return taken;
 }

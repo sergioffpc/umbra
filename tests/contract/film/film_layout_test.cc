@@ -13,6 +13,9 @@
 // - a pixel's index counts row by row from the data window's top left, even
 //   where the window starts at negative coordinates.
 //
+// The same planes laid out over fewer pixels, as a film of zones holds them,
+// keep their order, their channels and their folds.
+//
 // No layout is made for a product that a film cannot hold: too many vars, a var
 // of ranked entries, or more samples than a count holds.
 //
@@ -95,6 +98,33 @@ TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
     EXPECT_EQ(layout.storage.at(index).channels, vars.at(index).channels);
     EXPECT_EQ(layout.storage.at(index).fold, product::FoldKind::kMean);
   }
+}
+
+// A layout over other pixels keeps its planes, and lays them out again one
+// after another. The planes of 4×3 pixels, over 5 pixels, start at 5, 25 and
+// 30, and take 45 floats. Over no pixel they take none.
+TEST(LayoutOverTest, LaysTheSamePlanesOutOverOtherPixels) {
+  const std::array vars = {
+      VarOf(product::VarSource::kColor, 4),
+      VarOf(product::VarSource::kDepth, 1),
+      VarOf(product::VarSource::kNormal, 3),
+  };
+  const FilmLayout whole =
+      Planned(FrameOf({.first = {-1, -1}, .end = {3, 2}}, vars));
+  const FilmLayout over = LayoutOver(whole, base::quantity::PixelCount(5));
+  ASSERT_EQ(over.Planes().size(), 3U);
+  EXPECT_EQ(over.pixels.Value(), 5U);
+  EXPECT_EQ(over.storage.at(0).offset.Value(), 5U);
+  EXPECT_EQ(over.storage.at(1).offset.Value(), 25U);
+  EXPECT_EQ(over.storage.at(2).offset.Value(), 30U);
+  EXPECT_EQ(over.floats.Value(), 45U);
+  for (std::size_t index = 0; index < vars.size(); ++index) {
+    EXPECT_EQ(over.storage.at(index).source, vars.at(index).source);
+    EXPECT_EQ(over.storage.at(index).channels, vars.at(index).channels);
+    EXPECT_EQ(over.storage.at(index).fold, whole.storage.at(index).fold);
+  }
+  EXPECT_EQ(LayoutOver(whole, whole.pixels).floats, whole.floats);
+  EXPECT_EQ(LayoutOver(whole, base::quantity::PixelCount()).floats.Value(), 0U);
 }
 
 // A layout has a plane of a source when one of its vars is of that source.

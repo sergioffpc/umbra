@@ -171,7 +171,7 @@ TEST_F(CheckpointsTest,
   CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
                          WithCheckpoints(directory, std::chrono::seconds(2)));
   FakeRenderNode node(run, 1);
-  node.SetPixels(std::size_t{kRow.width} * kRow.height);
+  node.SetResolution(kRow);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 8}));

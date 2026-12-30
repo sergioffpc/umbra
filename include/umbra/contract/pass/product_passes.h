@@ -33,9 +33,12 @@
 //    is weighted by its number of samples, so 9 samples of one device count
 //    three times as much as 3 of another. The merge then empties those films.
 //    So each pass is in exactly one partial film.
-// 3. The render node sends the partial film. The coordinator node folds it into
-//    the product film (include/umbra/contract/film/product_film.h). When every
-//    pass is there, the coordinator node denoises the image and writes it.
+// 3. The render node sends the partial film, as the film of its zones: the
+//    pixels of the image tiles 0 to 79 above, and no other
+//    (include/umbra/contract/film/zone_pixels.h). The coordinator node folds it
+//    into the product film (include/umbra/contract/film/product_film.h). When
+//    every pass is there, the coordinator node denoises the image and writes
+//    it.
 //
 // The image tiles come the other way, in zones. Each product has a feed that
 // holds them (include/umbra/contract/pass/zone_feed.h), and the devices take
@@ -57,6 +60,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
@@ -66,12 +70,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// What sends a partial film. It gets the film's buffers and its passes in
-// each zone, both valid during the call only. The buffers hold each pixel's
-// count of samples, and one plane per render var in the layout's order. A
-// plane holds each pixel's mean over those passes.
+// What sends a partial film. It gets the film's buffers, its passes in each
+// zone and the product's image tiles, all valid during the call only. The
+// buffers hold each pixel's count of samples, and one plane per render var in
+// the layout's order. A plane holds each pixel's mean over those passes. The
+// buffers cover the whole data window, and only the pixels of the zones of
+// `passes` hold samples. The image tiles say which pixels those are, so the
+// sink sends them alone (include/umbra/contract/film/zone_pixels.h).
 using FilmSink = std::function<void(const film::FilmBuffers& film,
-                                    const film::ZonePasses& passes)>;
+                                    const film::ZonePasses& passes,
+                                    const film::FilmImageTiles& tiles)>;
 
 // The partial films of one render product on a render node, made from one
 // HostFilm per device:
@@ -84,17 +92,23 @@ using FilmSink = std::function<void(const film::FilmBuffers& film,
 // hand over while a take merges. HandedOver waits for neither.
 class PartialFilms {
  public:
-  // The partial films of the devices' `films`, laid out as `layout`. They
-  // merge into the buffers of `vars`, in the layout's order. PartialFilms
-  // asks for the hand-overs through `requests`, which the devices' frame
-  // parameters answer. All four outlive it. The layout is read only from the
-  // first take on.
+  // The partial films of the devices' `films`, laid out as `layout` over the
+  // window of `tiles`, the product's image tiles. They merge into the buffers
+  // of `vars`, in the layout's order. PartialFilms asks for the hand-overs
+  // through `requests`, which the devices' frame parameters answer. All five
+  // outlive it. The layout and the image tiles are read only from the first
+  // take on.
   PartialFilms(std::span<film::HostFilm> films UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const film::FilmLayout& layout UMBRA_LIFETIME_CAPTURE_BY_THIS,
+               const film::FilmImageTiles& tiles UMBRA_LIFETIME_CAPTURE_BY_THIS,
                std::span<const product::FilmVar> vars
                    UMBRA_LIFETIME_CAPTURE_BY_THIS,
                product::CopyRequest& requests UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : films_(films), layout_(&layout), vars_(vars), requests_(&requests) {}
+      : films_(films),
+        layout_(&layout),
+        tiles_(&tiles),
+        vars_(vars),
+        requests_(&requests) {}
 
   // Asks every device to hand its film over after the step it renders.
   void Ask() { requests_->Raise(); }
@@ -120,6 +134,8 @@ class PartialFilms {
   std::span<film::HostFilm> films_;
   // The layout of every film. See the constructor.
   const film::FilmLayout* layout_;
+  // The product's image tiles. See the constructor.
+  const film::FilmImageTiles* tiles_;
   // The vars whose render buffers a take merges into. See the constructor.
   std::span<const product::FilmVar> vars_;
   // What Ask raises for the devices to answer. See the constructor.

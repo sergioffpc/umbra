@@ -289,7 +289,7 @@ TEST_F(ZonesTest, ARenderNodeJoiningMidFrameTakesTheImageTilesLeft) {
   EXPECT_EQ(TilesOf(first->AskProduct(0)), (ImageTiles{0, 64}));
 
   FakeRenderNode second(*run, 2, 0, "render-02");
-  second.SetPixels(std::size_t{kImageTiles} * 16 * 16);
+  second.SetResolution({.width = kImageTiles * 16, .height = 16});
   const auto joined = second.Join();
   ASSERT_TRUE(joined.has_value());
   EXPECT_EQ(joined->current_frame.Value(), 0U);

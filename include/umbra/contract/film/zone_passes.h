@@ -11,8 +11,9 @@
 // one part of the image and more, or none, in another. A film of the whole
 // image still holds one mean and one count per pixel
 // (include/umbra/contract/film/film_layout.h), and a pixel that no zone of the
-// film covers has a count of 0. Two questions need an answer for each image
-// tile:
+// film covers has a count of 0. A film that crosses the network holds the
+// pixels of its zones alone (include/umbra/contract/film/zone_pixels.h). Two
+// questions need an answer for each image tile:
 //
 // - How many passes does a film hold there?
 // - What is still to render, in which part of the image?
