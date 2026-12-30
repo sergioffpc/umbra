@@ -4,14 +4,17 @@
 umbra_add_test(
   umbra_device_pipeline_tests
   SOURCES
+  device_choice_test.cc
   device_test.cc
   device_threads_test.cc
   frame_render_test.cc
   DEPENDS
   base::core
+  base::identity
   base::machine
   base::quantity
   contract::film
+  contract::metric
   contract::pass
   contract::prim
   contract::product

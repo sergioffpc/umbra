@@ -83,7 +83,8 @@ constexpr std::int64_t kMaxDenominator = 1000;
 //   whole number by one millionth of the count plus 1.
 // - Two frames no more than one millionth of a time code apart are the same.
 //
-// umbra rounds the time codes it renders to 10⁻⁹ (apps/umbra/frames.h), far
+// umbra rounds the time codes it renders to 10⁻⁹
+// (include/umbra/coordinator/directory/frames.h), far
 // below one millionth. The frames of a render lie far more than that apart.
 constexpr double kTolerance = 1e-6;
 

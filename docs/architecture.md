@@ -320,7 +320,8 @@ could flicker. The kind belongs to the run, as its scene does
 (`include/umbra/contract/metric/device_kind.h`):
 
 - `--devices` gives it, also when it names no device (`none,gpu`). It is CPU
-  without the option. `apps/umbra/devices.h` owns the values.
+  without the option. `include/umbra/device/pipeline/device_choice.h` owns the
+  values.
 - The coordinator node sends it to each render node that joins (`kRun`). A render
   node of the other kind leaves before it opens the stage.
 - The checkpoint holds it, and a resume on the other kind is refused.
@@ -643,12 +644,12 @@ its headers. In the order of the drawing:
 | `render/backend/integrator` | How a path becomes light: the light at each of its vertices, how it goes on, and what it carries. A guiding field and the material draw a bounce together, weighed by the density of their mix. It uses every other module of the render backend. | [src/render/backend/integrator/README.md](../src/render/backend/integrator/README.md) |
 | `device/validation` | The change set check. It finds a change set that does not fit what the devices hold, and names the prim. The committer runs it when the `device` component logs at debug level. | [src/device/validation/README.md](../src/device/validation/README.md) |
 | `device/memory` | What a device keeps from one commit to the next ([ADR 0013](adr/0013-devices-render-from-their-own-memory.md)): its prims by id, how a change set applies to them, and whether a mesh's acceleration structure is kept, refitted or rebuilt. | [src/device/memory/README.md](../src/device/memory/README.md) |
-| `device/pipeline` | The `Device` interface, and the frame pipeline: the host threads that take each device from product to product and from frame to frame. Between a frame's commit and its products, a device may take the frame's guiding field. | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
+| `device/pipeline` | The `Device` interface, and the frame pipeline: the host threads that take each device from product to product and from frame to frame. Between a frame's commit and its products, a device may take the frame's guiding field. It also reads `--devices`, and finds the devices that it chooses among a machine's. | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node. It finds what rays meet with Embree, in the node's memory, and renders on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX. It also reads each GPU's memory, slowdown and load from NVML, and renders on a machine without NVML too. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
 | `coordinator/checkpoint` | A run's checkpoints, the files from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). Each is one multipart OpenEXR of one unfinished frame. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
-| `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
+| `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings, and finds the frames of a product in them. It owns the frames of a run: the time codes that `--frames` and `--step` give. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
@@ -665,7 +666,7 @@ its headers. In the order of the drawing:
 | `base/math` | Points, vectors, directions, normals and transforms, typed by their coordinate space ([Math](#math)). | [src/base/math/README.md](../src/base/math/README.md) |
 | `base/colorimetry` | A color as three numbers, in ACEScg or in CIE XYZ, and the step from one to the other. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
 | `base/bridge` | One thin layer over each third-party library bridged ([Bridges to third-party libraries](#bridges-to-third-party-libraries)). | [src/base/bridge/README.md](../src/base/bridge/README.md) |
-| `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
+| `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It names the movie, chooses the layer that it shows, and refuses a movie that exists. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 
 ### Level 2: inside the render delegate
 
@@ -2443,15 +2444,16 @@ umbra encode scene.usda
    list the run directories of frames in                 coordinator/
      <root>/<scene>/<settings>; refuse if there is         directory
      none
-   for each product with a frame token in its name:      apps/umbra
-     gather its frames from every run directory;           (movies.h)
+   for each product with a frame token in its name:      coordinator/
+     gather its frames from every run directory;           directory
      refuse a frame that two of them hold, and a
-     directory that lacks a frame its name gives;
+     directory that lacks a frame its name gives
+   for each such product: name its movie, and            movie
      choose its layer: the denoised var, else the
      color var, unless --layer names one
    warn of the frames that have a checkpoint, and        apps/umbra
      put the time into the movies' names
-   refuse if any movie exists, and name each             apps/umbra
+   refuse if any movie exists, and name each             movie
    for each movie: read the header of every frame;       movie,
      refuse frames that differ in rate, display            bridge::oiio
      window or pixel shape, have an odd size, lack
@@ -2492,7 +2494,8 @@ as a depth, is refused here too.
 The two bracketed steps are phases of the progress, `Measuring <movie>` and
 `Encoding <movie>` ([ADR 0023](adr/0023-phases-are-timed-and-reported.md)).
 `include/umbra/movie/encode.h` owns what a movie is and how it is encoded, and
-`apps/umbra/movies.h` how the frames are gathered.
+`include/umbra/coordinator/directory/product_frames.h` how the frames are
+gathered, and `include/umbra/movie/movie_plan.h` how a movie is named.
 [apps/umbra/README.md](../apps/umbra/README.md#making-a-movie) gives the
 command's options and every reason to refuse.
 

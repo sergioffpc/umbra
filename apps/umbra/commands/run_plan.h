@@ -22,9 +22,9 @@
 #include <vector>
 
 #include "commands/render_request.h"
-#include "frames.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -41,7 +41,7 @@ struct RunPlan {
   // run starts anew when the run directory is missing or empty.
   coordinator::run::RunStart start = coordinator::run::RunStart::kNew;
   // The frames the run renders.
-  umbra::Frames frames;
+  coordinator::directory::Frames frames;
   // The path of the run's render settings prim.
   std::string settings_path;
   // The scene's file, as an absolute, normal path. The render nodes open
@@ -62,7 +62,7 @@ struct RunPlan {
 // The time code of each of `frames`, in order. A frame at the default
 // time has none.
 [[nodiscard]] std::vector<std::optional<base::quantity::TimeCode>> TimeCodesOf(
-    const umbra::Frames& frames);
+    const coordinator::directory::Frames& frames);
 
 // Runs `umbra render --dry-run` for `request`. DryRun resolves the run as
 // a render does before it renders, and prints DryRunLine on stdout. It

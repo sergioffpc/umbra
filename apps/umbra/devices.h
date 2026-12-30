@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Which devices umbra can render on, and how it makes them. A device is what a
-// render runs on (include/umbra/device/pipeline/device.h). There are two kinds
-// (docs/adr/0004-render-devices.md):
-//
-// - cpu0, cpu1, …: one per NUMA node with CPUs, a group of cores with memory of
-//   its own (include/umbra/base/machine/cpu_topology.h);
-// - gpu0, gpu1, …: one per GPU that umbra can use. The number is the CUDA
-//   ordinal, the place of the GPU in the list of NVIDIA's library CUDA.
+// Which devices this machine has for a render, and how umbra makes them. A
+// device is what a render runs on (include/umbra/device/pipeline/device.h).
+// include/umbra/device/pipeline/device_choice.h says how --devices names and
+// chooses the devices. This file reads the machine for it, and makes the
+// devices that it chose.
 //
 // A command goes from the machine to its devices in steps:
 //
@@ -17,37 +14,16 @@
 //   machine has      it can offer      --devices picks    ready to render
 //
 // `umbra render` and `umbra join` choose with --devices. `umbra devices` stops
-// after the first step, and shows the hardware (device_listing.h). Names and
-// devices are apart, so that a wrong name in --devices shows before any device
-// is made.
-//
-// One kind. A run renders on CPU devices or on GPU devices, never on both
-// (include/umbra/contract/metric/device_kind.h). So every value of --devices
-// says one kind, also when it names no device:
-//
-//   value                  devices                   kind
-//   not given, all,cpu     every CPU node            CPU
-//   all,gpu                every usable GPU          GPU
-//   cpu0,cpu1              those named               CPU
-//   gpu0,gpu3              those named               GPU
-//   none,cpu               none                      CPU
-//   none,gpu               none                      GPU
-//
-// ParseDevices reads the value, and needs no machine to refuse a wrong one. So
-// the options are checked before anything starts, and a dry run checks them for
-// a render on another machine. ResolveDevices then finds the devices on this
-// machine.
+// after the first step, and shows the hardware (device_listing.h).
 
 #pragma once
 
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 #include "umbra/base/core/error.h"
@@ -57,7 +33,7 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
-#include "umbra/render/frontend/session/session.h"
+#include "umbra/device/pipeline/device_choice.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -66,6 +42,13 @@ namespace umbra::devices {
 // What a render device is: the CPUs of one NUMA node with the memory local to
 // it, or one CUDA GPU with its own memory.
 using contract::metric::DeviceKind;
+
+// What --devices asks for, and the devices that it names. Their owner is
+// include/umbra/device/pipeline/device_choice.h.
+using device::pipeline::DeviceChoice;
+using device::pipeline::DevicePick;
+using device::pipeline::ParseDevices;
+using device::pipeline::RenderDevice;
 
 // The hardware of the machine as umbra sees it. `umbra devices` shows it,
 // and a render chooses its devices from it. A command reads it once.
@@ -99,64 +82,12 @@ struct Hardware {
 [[nodiscard]] std::string DeviceName(base::identity::NumaNode node);
 [[nodiscard]] std::string DeviceName(base::identity::CudaOrdinal ordinal);
 
-// A device of the machine as --devices names it, before it is created.
-struct RenderDevice {
-  // What the device runs on: the NUMA node of a CPU device, or the CUDA
-  // ordinal of a GPU device.
-  std::variant<base::identity::NumaNode, base::identity::CudaOrdinal> id;
-  // The device's DeviceName.
-  std::string name;
-
-  // The device's kind, which `id` decides.
-  [[nodiscard]] DeviceKind kind() const {
-    return std::holds_alternative<base::identity::NumaNode>(id)
-               ? DeviceKind::kCpu
-               : DeviceKind::kGpu;
-  }
-};
-
-// The devices of `hardware` that --devices can name: the CPU nodes, then
-// the usable GPUs.
+// The devices of `hardware` that --devices can name, as
+// device::pipeline::RenderDevices gives them.
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
-// Which devices of its kind a DeviceChoice picks.
-enum class DevicePick : std::uint8_t {
-  // Every CPU node, or every usable GPU.
-  kAll,
-  // None. `umbra render` then forks no render node of its own, and renders with
-  // its cluster's render nodes alone.
-  kNone,
-  // Those that it names.
-  kNamed,
-};
-
-// What a value of --devices asks for. It says nothing of the machine, which may
-// lack the devices.
-struct DeviceChoice {
-  // The kind of every device.
-  DeviceKind kind = DeviceKind::kCpu;
-  // Which devices of the kind.
-  DevicePick pick = DevicePick::kAll;
-  // The names of the devices in the order given, for kNamed. Each is there
-  // once.
-  std::vector<std::string> names;
-};
-
-// Reads `spec`, a value of --devices. An empty `spec` stands for the option not
-// given, and reads as "all,cpu". Fails with kInvalidArgument, with a message
-// that says what to write instead, on:
-// - none or all without a kind, or a kind without either;
-// - a name beside none, all or a kind;
-// - names of both kinds;
-// - an empty or repeated name, or one that is of no device, such as "tpu0".
-[[nodiscard]] std::expected<DeviceChoice, base::core::Error> ParseDevices(
-    std::string_view spec);
-
-// The devices of `hardware` that `choice` asks for: every one of its kind in
-// the order of RenderDevices, those that it names in its order, or none. Fails
-// with kInvalidArgument when the machine has no device of a name. Fails so too
-// when every GPU is asked for and none is usable: a render on GPUs never falls
-// back to the CPUs.
+// The devices of `hardware` that `choice` asks for. Fails as
+// device::pipeline::ResolveDevices does.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, base::core::Error>
 ResolveDevices(const DeviceChoice& choice, const Hardware& hardware);
 

@@ -21,6 +21,10 @@
 // Both ends are part of the range. The last time code gets a frame only when a
 // step falls on it, and 10 does not here.
 //
+// A run directory is named after the range and the step (RunFrames in
+// include/umbra/coordinator/directory/run_directory.h). So the frames of a run
+// that has ended are known from its directory's name.
+//
 // Where the range comes from. The first of these that is there:
 // 1. --frames;
 // 2. the range that the scene itself states, its start and end time codes;
@@ -44,23 +48,27 @@
 
 #pragma once
 
-#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string_view>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/render/frontend/session/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra {
+namespace umbra::coordinator::directory {
 
 // A range of time codes, both ends included. Once parsed, the start never
 // follows the end.
-using FrameRange = render::frontend::session::TimeCodes;
+struct FrameRange {
+  // The first time code.
+  base::quantity::TimeCode start{0.0};
+  // The last time code.
+  base::quantity::TimeCode end{0.0};
+};
 
 // Parses the frames of --frames: "<start>..<end>", both included, or
 // "<frame>" alone. Each is a time code, an integer or a decimal fraction
@@ -84,18 +92,19 @@ class Frames {
   Frames() = default;
 
   // The frames of `range`, `step` apart. Fails with kInvalidArgument when
-  // there are more than 2⁵³. A time code is computed from its frame's index as
-  // a double, which holds every whole number only up to there.
+  // there are more than a FrameCount holds, 2³² − 1. A run numbers its frames
+  // with a FrameIndex (include/umbra/base/quantity/numbered.h), which holds no
+  // more.
   [[nodiscard]] static std::expected<Frames, base::core::Error> Of(
       const FrameRange& range, base::quantity::TimeCodeInterval step);
 
-  // The number of frames: at least 1, at most 2⁵³. Cheap.
-  [[nodiscard]] std::uint64_t count() const { return count_; }
+  // The number of frames: at least 1. Cheap.
+  [[nodiscard]] base::quantity::FrameCount count() const { return count_; }
 
   // The time code of the frame at `index`, which is below count(). None for
   // the default time.
   [[nodiscard]] std::optional<base::quantity::TimeCode> At(
-      std::uint64_t index) const;
+      base::quantity::FrameIndex index) const;
 
   // The range as --frames or the stage gave it. Its end need not be a frame.
   // None for the default time. Cheap.
@@ -110,7 +119,7 @@ class Frames {
   // The `count` frames of `range`, `step` apart. Of has computed `count`, and
   // checked it.
   Frames(const FrameRange& range, base::quantity::TimeCodeInterval step,
-         std::uint64_t count)
+         base::quantity::FrameCount count)
       : range_(range), step_(step), count_(count) {}
 
   // The range, or none for the default time alone.
@@ -118,7 +127,7 @@ class Frames {
   // The time codes between two frames, above 0.
   base::quantity::TimeCodeInterval step_{1.0};
   // How many frames range_ gives, or 1 for the default time.
-  std::uint64_t count_ = 1;
+  base::quantity::FrameCount count_{1};
 };
 
 // The frames that a render renders, `step` apart. They come from
@@ -131,6 +140,6 @@ class Frames {
     const std::optional<FrameRange>& stage,
     base::quantity::TimeCodeInterval step);
 
-}  // namespace umbra
+}  // namespace umbra::coordinator::directory
 
 UMBRA_ASSUME_NONNULL_END

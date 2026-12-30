@@ -7,6 +7,8 @@
 umbra_add_test(
   umbra_coordinator_directory_tests
   SOURCES
+  frames_test.cc
+  product_frames_test.cc
   run_directory_test.cc
   DEPENDS
   base::core

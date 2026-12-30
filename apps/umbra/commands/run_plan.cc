@@ -7,7 +7,6 @@
 
 #include "commands/run_plan.h"
 
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -21,13 +20,14 @@
 
 #include "commands/command.h"
 #include "commands/render_request.h"
-#include "frames.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/render/frontend/session/session.h"
@@ -51,8 +51,20 @@ struct ResolvedRun {
   // The path of the run's render settings prim, such as "/Render/final".
   std::string settings_path;
   // The frames the run renders.
-  umbra::Frames frames;
+  coordinator::directory::Frames frames;
 };
+
+// The stage's range of time codes `codes`, as the frames of a run take a range.
+std::optional<coordinator::directory::FrameRange> StageRange(
+    const std::optional<render::frontend::session::TimeCodes>& codes) {
+  if (!codes.has_value()) {
+    return std::nullopt;
+  }
+  return coordinator::directory::FrameRange{
+      .start = codes->start,
+      .end = codes->end,
+  };
+}
 
 // The run of `request`. ResolveRun reads the scene's render settings, the
 // products' names and the time codes from the scene's layers, without
@@ -70,7 +82,8 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
   if (!read.has_value()) {
     return std::unexpected(read.error());
   }
-  auto frames = umbra::FramesOf(request.frames, read->time_codes, request.step);
+  auto frames = coordinator::directory::FramesOf(
+      request.frames, StageRange(read->time_codes), request.step);
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
@@ -83,7 +96,8 @@ std::expected<ResolvedRun, int> ResolveRun(const RenderRequest& request) {
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
-  const std::optional<umbra::FrameRange> range = frames->range();
+  const std::optional<coordinator::directory::FrameRange> range =
+      frames->range();
   return ResolvedRun{
       .settings_directory = coordinator::directory::SettingsDirectory(
           request.root, request.scene, read->settings),
@@ -230,10 +244,11 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
 }
 
 std::vector<std::optional<base::quantity::TimeCode>> TimeCodesOf(
-    const umbra::Frames& frames) {
+    const coordinator::directory::Frames& frames) {
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
-  time_codes.reserve(frames.count());
-  for (std::uint64_t index = 0; index < frames.count(); ++index) {
+  time_codes.reserve(frames.count().Value());
+  for (base::quantity::FrameIndex index; index.Value() < frames.count().Value();
+       ++index) {
     time_codes.push_back(frames.At(index));
   }
   return time_codes;

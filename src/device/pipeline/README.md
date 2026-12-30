@@ -1,10 +1,12 @@
 # pipeline
 
 The `pipeline` module takes the devices of a render node through the frames of a
-run. It holds two things that every device needs, whatever its kind:
+run. It holds three things that every device needs, whatever its kind:
 
 - the interface that a device implements;
-- the frame pipeline, which has every device commit and render each frame.
+- the frame pipeline, which has every device commit and render each frame;
+- the choice of a run's devices: what `--devices` asks for, and which devices
+  of a machine that is.
 
 ## Devices
 
@@ -66,7 +68,7 @@ depends on these modules:
 - `film`, for the host film a device hands its device film to;
 - `guiding`, for the guiding field a device takes for a frame;
 - `metric`, for the kinds of device and the figures of a commit;
-- `core`, `diagnostic`, `machine`, `quantity` and `thread`.
+- `core`, `diagnostic`, `identity`, `machine`, `quantity` and `thread`.
 
 Public headers (`include/umbra/device/pipeline/`):
 
@@ -78,6 +80,10 @@ Public headers (`include/umbra/device/pipeline/`):
   counted of its last commit, and `Device::live` what it says of itself now.
   `Device::Guide` hands the device the frame's guiding field, and
   `Device::Learn` traces a pass of a learning phase's small image.
+- `device_choice.h`: which devices of a machine a render runs on. This file
+  owns the values of `--devices`. `ParseDevices`
+  reads a value, and `ResolveDevices` finds its devices among those that a
+  machine offers (`MachineDevices`). It creates no device.
 - `device_threads.h`: `OnEachDevice`, which runs one piece of work on every
   device at the same time, each on a host thread of its own. Once every device
   is done, it reports the first failure in the devices' order.

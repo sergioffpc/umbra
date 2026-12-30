@@ -19,9 +19,12 @@ of them, in HDR10 and compressed with AV1, for people to watch
 3. **Encode.** It reads and converts each frame again, turns it into the
    numbers that a movie stores, and compresses it into the movie.
 
-`umbra encode` calls the module. It decides which files are the frames of which
-movie, and where the movie goes (`apps/umbra/movies.h`). It checks the frames of
-every movie before it encodes the first one.
+`umbra encode` calls the module. Before the three steps, it plans each movie.
+The module `directory` finds which files are the frames of which product
+(`include/umbra/coordinator/directory/product_frames.h`). This module names the
+movie, chooses the layer that it shows, and refuses a movie that exists
+(`movie_plan.h`). `umbra encode` checks the frames of every movie before it
+encodes the first one.
 
 ## The module
 
@@ -44,5 +47,9 @@ Public headers (`include/umbra/movie/`):
   movie gets. This file owns chroma subsampling, which keeps one color for each
   block of 2 × 2 pixels, where that color lies, and how MaxCLL and MaxFALL are
   measured.
+- `movie_plan.h`: `PlannedMovie`, a movie to encode. This file owns the name
+  of a movie (`ProductStem`, `MovieName`) and the layer that it shows
+  (`DefaultLayer`). `CheckMovieFile` refuses two products that would make the
+  same movie, and `CheckNoMovieExists` a movie that exists already.
 
 The tests are in `tests/movie/`.

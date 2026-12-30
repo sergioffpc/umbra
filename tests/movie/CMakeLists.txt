@@ -6,6 +6,7 @@ umbra_add_test(
   SOURCES
   encode_test.cc
   hdr10_test.cc
+  movie_plan_test.cc
   DEPENDS
   base::bridge::ffmpeg
   base::bridge::ocio
