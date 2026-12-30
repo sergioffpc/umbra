@@ -38,3 +38,10 @@ umbra_add_test(
 target_link_libraries(umbra_device_cpu_tests PRIVATE
                       umbra_render_backend_guiding_test_support
                       umbra_render_backend_integrator_test_support)
+
+# The tests that include oneTBB keep the default visibility in Release (see
+# umbra_keep_default_visibility in cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(
+  umbra_device_cpu_tests
+  cpu_path_tracer_test.cc
+  embree_memory_test.cc)

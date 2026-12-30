@@ -13,6 +13,7 @@ one run shows every mistake. The validators check:
 - #pragma once in headers;
 - namespaces that match their directory;
 - Imath named only in umbra::base::math and the bridges;
+- the default visibility of the files that reach oneTBB;
 - the limits of lines of sources and headers;
 - prose in the present tense;
 - the size budget of the reference images.
@@ -34,6 +35,7 @@ from collections.abc import Sequence
 import sys
 
 from checks import assume_nonnull
+from checks import default_visibility
 from checks import file_length
 from checks import imath
 from checks import namespace
@@ -55,6 +57,10 @@ VALIDATORS = (
     ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
     ("Imath named outside umbra::base::math", imath),
+    (
+        "default visibility not kept where oneTBB is reached",
+        default_visibility,
+    ),
     ("file over its limit of lines", file_length),
     ("prose about the past or the future", tense),
 )

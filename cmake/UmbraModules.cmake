@@ -23,7 +23,9 @@
 # EXCEPTIONS builds it as a bridge is built, with exceptions and RTTI and
 # default visibility in Release: only the modules of render/frontend that
 # include Hydra's or OpenUSD's headers, or catch what a dependency throws
-# (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+# (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). The files of
+# other modules that reach oneTBB's headers keep the default visibility one
+# by one, through umbra_keep_default_visibility.
 #
 #   umbra_add_bridge(<dependency> [LOADABLE] SOURCES <file>...
 #                    [DEPENDS <module>...] [HEADERS <module>...]
@@ -98,6 +100,17 @@
 # allocations and runs the benchmarks with umbra's defaults; it links the
 # shared fixtures and helpers of bench/ (umbra_benchmark_support).
 # Only bench/CMakeLists.txt, which defines both, calls it.
+#
+#   umbra_keep_default_visibility(<target> <file>...)
+#
+# Compiles the given sources of a target with the default visibility in
+# Release, while the target's other sources keep hidden visibility: the
+# files whose includes reach oneTBB's headers, directly or through umbra's
+# own or OpenUSD's (see UmbraCompiler.cmake). It is called in the CMakeLists.txt that
+# defines the target, after it, with the files relative to that directory.
+# `forge lint --only visibility` fails a file that reaches oneTBB and is not
+# marked, and a mark that is not needed. A bridge, and a target built with
+# exceptions, keep the default visibility for every file already.
 
 include_guard(GLOBAL)
 
@@ -167,6 +180,11 @@ endfunction()
 function(umbra_enable_exceptions target)
   target_compile_options(${target} PRIVATE -fexceptions -frtti
                          $<$<CONFIG:Release>:-fvisibility=default>)
+endfunction()
+
+function(umbra_keep_default_visibility target)
+  set_property(SOURCE ${ARGN} TARGET_DIRECTORY ${target} APPEND PROPERTY
+               COMPILE_OPTIONS "$<$<CONFIG:Release>:-fvisibility=default>")
 endfunction()
 
 function(umbra_add_module module)

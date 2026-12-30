@@ -18,3 +18,7 @@ umbra_add_test(
   base::math
   base::quantity)
 target_link_libraries(umbra_base_bridge_openpgl_tests PRIVATE openpgl::openpgl)
+
+# The test that includes oneTBB keeps the default visibility in Release (see
+# umbra_keep_default_visibility in cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(umbra_base_bridge_openpgl_tests field_test.cc)

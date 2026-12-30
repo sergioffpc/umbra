@@ -16,3 +16,9 @@ umbra_add_test(
   render::frontend::subdivision)
 umbra_see_headers(umbra_render_frontend_subdivision_tests PRIVATE
                   render/frontend/delegate)
+
+# The test that includes oneTBB keeps the default visibility in Release (see
+# umbra_keep_default_visibility in cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(
+  umbra_render_frontend_subdivision_tests
+  subdivision_test.cc)

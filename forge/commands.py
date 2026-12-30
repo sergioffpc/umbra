@@ -202,7 +202,7 @@ class Options:
             whose changes since select the tests to run; None runs every
             test.
         only: The one check of lint that runs: descriptions, modules, tense,
-            or comment-only; None for every check.
+            visibility or comment-only; None for every check.
         json: The file that lint also writes its failures to as JSON
             records, ``-`` for standard output; None for none.
         junit: The file that check has ctest write its JUnit report to;
@@ -1013,6 +1013,13 @@ def tense(options: Options) -> list[Step]:
     return [Call("checks.tense")]
 
 
+def visibility(options: Options) -> list[Step]:
+    """Returns the step that checks which files keep the default
+    visibility."""
+    del options  # Unused: the check takes no options.
+    return [Call("checks.default_visibility")]
+
+
 def comment_only(options: Options) -> list[Step]:
     """Returns the step that checks a change touches no code.
 
@@ -1033,6 +1040,7 @@ ONLY: dict[str, Callable[[Options], list[Step]]] = {
     "descriptions": descriptions,
     "modules": modules,
     "tense": tense,
+    "visibility": visibility,
     "comment-only": comment_only,
 }
 
@@ -2342,7 +2350,8 @@ LINT = Command(
             " with a description block; modules, that the target graph is"
             " acyclic and keeps the layers, and that each module includes"
             " only the modules it depends on; tense, that comments and"
-            " documents say what the code is;"
+            " documents say what the code is; visibility, that the files"
+            " which reach oneTBB keep the default visibility in Release;"
             " comment-only, that a change since --since changes no code.",
             lint,
             "--only descriptions",
@@ -2364,7 +2373,12 @@ LINT = Command(
                 " tense fails on issue numbers in"
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
-                " runs it too. comment-only reads"
+                " runs it too. visibility fails a C++ source that includes"
+                " oneTBB, directly or through umbra's headers or OpenUSD's,"
+                " and that its"
+                " CMakeLists.txt does not mark with"
+                " umbra_keep_default_visibility, and a mark that is not"
+                " needed; the default lint runs it too. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"
                 " a Python file's syntax tree without its docstrings, or a"
