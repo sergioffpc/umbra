@@ -3,7 +3,7 @@
 //
 // How a GPU device's host thread renders the zones of a product: each zone
 // through all its passes, in steps, then the next zone
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 //
 // The problem. A GPU renders many paths at once, about a million
 // (src/device/gpu/backend/paths.h). A CPU thread renders an image tile through

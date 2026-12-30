@@ -94,7 +94,7 @@
 // of 1. So a pixel's value is the plain mean of its samples. This lets the
 // devices of a render share a pixel. Each renders some of its samples, and the
 // films merge knowing only how many samples each one holds
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). The other
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). The other
 // way, called splatting, adds each sample to every pixel within the filter's
 // reach.
 //

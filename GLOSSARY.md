@@ -39,7 +39,7 @@ _Owner:_ `include/umbra/device/pipeline/device.h`
 **Kind of device**:
 A device is of one of two kinds, CPU or GPU. A run renders on one kind, and so
 does a render node
-(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+(docs/adr/0096-a-run-uses-one-kind-of-device.md).
 _Owner:_ `include/umbra/contract/metric/device_kind.h`
 
 **Render data**:
@@ -140,7 +140,7 @@ Pass s draws sample s of each pixel's sequence at the frame. Sample passes are
 the unit of work of the devices. While a product renders, the devices take
 zones of its image tiles, with every pass left of them, from a counter they
 share. They stop once every image tile is taken
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/contract/pass/image_tile_counter.h`
 
 **Batch**:
@@ -157,7 +157,7 @@ CPU device renders an image tile through every pass of its zone, in steps,
 then takes another. The image tiles of a window are numbered along the image
 tile order. The devices share the image tiles of a product, a zone each at a
 time. A GPU renders all the image tiles of its zone at once
-(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ tile alone, which may be a texture tile or a UDIM tile; bucket; image
 tile for a batch
@@ -169,7 +169,7 @@ passes, or fewer when the last pass comes first, and ends at a multiple of 16.
 Between two steps the device may hand its film over, or stop when the run
 stops. A GPU waits once per step, and a step of a whole zone of a GPU fills one
 wave
-(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/contract/pass/pass_feed.h`
 _Avoid:_ batch, which is what a device's log records of one render of a
 product
@@ -181,7 +181,7 @@ or from the middle outwards (`spiral`). A CPU device hands its threads runs of
 consecutive numbers, and each thread renders its run in order. The stage chooses it with `umbra:imageTileOrder` on its render
 settings. The coordinator node reads it, and each render node gets it with the
 run. The image is the same in every order, up to rounding
-(docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ tile order, bucket order, scan order
 
@@ -197,7 +197,7 @@ node's devices take smaller zones from those that it holds, each by its own
 speed. A GPU takes at most 256 image tiles, so that 16 passes of its pixels
 fill its wave. The render node asks for the next zone before its devices run
 out (docs/adr/0035-only-the-render-node-renders.md,
-docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/contract/product/image_tiles.h`
 _Avoid:_ region, which is a region of a guiding field; bucket; block, which
 is 8 × 8 pixels of adaptive sampling
@@ -314,7 +314,7 @@ those samples too. A film layout sets out its planes
 The light becomes ACEScg once the product film is folded
 (include/umbra/coordinator/image/film_color.h). Films merge and fold each
 pixel weighted by its counts. Each render var folds as its fold kind says
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md,
 docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). Say which
 of the three films is meant whenever it matters.
 _Owner:_ `include/umbra/contract/film/film_layout.h`
@@ -369,7 +369,7 @@ _Owner:_ `include/umbra/contract/film/zone_passes.h`
 **Display**:
 The display shows the render products while they render: tev, with
 `--display`. It shows the whole data window, and the product film after each
-fold (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+fold (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `include/umbra/coordinator/image/display.h`
 
 **Image tile counter**:
@@ -562,7 +562,7 @@ _Owner:_ `src/network/service/film_waits.h`
 **Aside wait**:
 The aside wait is the time a render node's devices waited after they stepped
 aside, during a partial film's send. It is summed over the devices. The faster devices render meanwhile, so the frame goes on
-(docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 _Owner:_ `src/network/service/film_waits.h`
 _Avoid:_ idle wait, tail wait
 
@@ -1206,7 +1206,8 @@ _Owner:_ `include/umbra/render/backend/light/light_sampling.h`
 
 **Path guiding**:
 Path guiding learns, from the paths already traced, from which directions
-light reaches each part of the scene. Later bounces go those ways more often.
+light reaches each part of the scene. Later bounces go those ways more often
+(docs/adr/0095-path-guiding-learns-before-the-image-renders.md).
 _Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
 
 **Guiding field**:
@@ -1229,7 +1230,8 @@ A learning phase starts each guided frame. The coordinator node's own render
 node traces small images of the frame through each camera, in a few rounds, and
 the coordinator node trains the frame's guiding field on their light samples.
 Every render node then renders the frame with that field. A display shows the
-small images, enlarged, until the frame's own pixels replace them.
+small images, enlarged, until the frame's own pixels replace them
+(docs/adr/0095-path-guiding-learns-before-the-image-renders.md).
 _Owner:_ `include/umbra/contract/pass/learning.h`
 
 **Light sample**:

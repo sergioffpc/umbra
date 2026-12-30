@@ -20,7 +20,7 @@
 //
 // What the devices share out. An image is rendered in sample passes: each pass
 // adds one sample to every pixel
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). On a
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). On a
 // render node, the passes of a product flow like this:
 //
 // 1. The coordinator node hands them out in blocks.

@@ -15,6 +15,16 @@ docs/adr/0092-the-cpus-path-buffer-grows-with-its-data.md: a thread's
 buffer of paths holds what its paths need, and is not sized to stay in the
 core's L2.
 
+Revised by
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md: the section
+"A batch lasts about 100 ms on every device" no longer holds. A device takes
+zones of image tiles, sized by its share of the work at hand and by what it
+finishes in time.
+
+Revised by
+docs/adr/0096-a-run-uses-one-kind-of-device.md: no frame is shared by a CPU
+device and a GPU, and the `device-share` hint goes.
+
 Built since this record: the lights of the sky. A ray that leaves the scene
 adds the light of the domes and distant lights it sees, weighed by MIS
 (`include/umbra/render/backend/integrator/light_met.h`).

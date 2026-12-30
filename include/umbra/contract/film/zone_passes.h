@@ -19,7 +19,7 @@
 //
 // The solution. A zone has one holder at a time, and a device renders the
 // passes of a pixel in order
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). So the
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). So the
 // passes of an image tile that the image holds are always its first ones,
 // [0, n), and those of a film are the next ones after them. A count says which:
 // a film travels with the number of passes of each of its zones. For example, a

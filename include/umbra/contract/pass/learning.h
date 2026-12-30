@@ -15,7 +15,7 @@
 // guided alike.
 //
 // The solution. Each guided frame starts with a learning phase
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md):
+// (docs/adr/0095-path-guiding-learns-before-the-image-renders.md):
 //
 //   own render node                 coordinator node
 //   traces round 1, unguided  ───▶  trains the field on its samples
@@ -108,7 +108,7 @@ using StepCount = base::quantity::Count<Guidance>;
 // passes. The phase holds every render node of the frame, so a share would
 // cost more the more render nodes a frame has. And a field learns most of what
 // it can from few samples. What these numbers cost and gain, as measured, is
-// in docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md.
+// in docs/adr/0095-path-guiding-learns-before-the-image-renders.md.
 
 // The rounds of a learning phase. A round is guided by the field of the round
 // before it, so a round finds light that the one before it found rarely. Each

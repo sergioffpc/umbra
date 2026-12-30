@@ -15,7 +15,7 @@
 // covers several machines names the render node too.
 //
 // One kind per run. A run renders on CPU devices or on GPU devices, and never
-// on both (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+// on both (docs/adr/0096-a-run-uses-one-kind-of-device.md).
 // The two do not render quite alike, for example at the edge of a curve. A
 // frame that both rendered could show a seam, and an animation could flicker.
 // So the kind belongs to the run, as its scene does. A render node has one kind

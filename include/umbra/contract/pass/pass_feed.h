@@ -82,7 +82,7 @@ struct TakenZone {
 // The passes a device renders of a zone before it looks at what else it has
 // to do: whether the host asks for its film, and whether the run stops. A CPU
 // thread renders an image tile, and a GPU a whole zone, in steps of 16 passes
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). The
 // sampler spreads its samples evenly over each group of 16 passes, so a step
 // holds whole groups. Each step is long enough that the checks between two
 // steps cost nothing next to it, and short enough that a copy of the film
@@ -141,7 +141,7 @@ class PassFeed {
   // Takes a zone from the next one that the feed holds: its first image
   // tiles, as many as `limit` lets, with every pass of them. A device renders
   // each image tile of the zone through all the passes
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). It
+  // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). It
   // gives an empty zone when the feed has no zone to give: for good, or for
   // now (IsOver). It may wait for a zone to arrive. Before it waits, it calls
   // `idle` on the calling thread, with no lock held, then looks again.

@@ -1,5 +1,18 @@
 # An image tile renders all its passes in one go
 
+Superseded by four decisions. This record decided five things under a title
+that names the first, and each of the four holds a part of it:
+
+- docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md: an image
+  tile goes through all its passes in one go, the devices take zones of image
+  tiles, the image tile order, the step of 16 passes, a lost zone, and a GPU.
+- docs/adr/0095-path-guiding-learns-before-the-image-renders.md: path guiding
+  and its learning phase.
+- docs/adr/0096-a-run-uses-one-kind-of-device.md: a run uses CPU devices or GPU
+  devices, and never both.
+- docs/adr/0097-adaptive-sampling-is-decided-by-the-holder-of-a-zone.md: the
+  holder of a zone decides where its pixels stop.
+
 This decision revises five others:
 
 - docs/adr/0004-render-devices.md. A render uses CPU devices or GPU devices, and

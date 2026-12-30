@@ -226,7 +226,7 @@ class Device {
 
   // Renders the render product that `frame` describes, from what the device
   // committed
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md):
+  // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md):
   // 1. It takes zones of image tiles from `passes` until `passes` gives it
   //    none. Other devices take the other image tiles at the same time.
   // 2. It renders each image tile of a zone through all its passes into its

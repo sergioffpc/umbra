@@ -1,5 +1,12 @@
 # A slower device leaves a product's tail to the faster ones
 
+Superseded by
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md. The share and
+the limit that this record decides size a zone of image tiles there, between
+the CPU devices of a render node. The case
+that this record measured, a CPU device beside a GPU, is a run that
+docs/adr/0096-a-run-uses-one-kind-of-device.md forbids.
+
 Revised by
 docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: the limits count
 image tiles in place of passes.

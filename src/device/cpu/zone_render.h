@@ -3,7 +3,7 @@
 //
 // How a CPU device renders the zones of a product: each image tile through all
 // the passes of its zone, then the next image tile
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 //
 // The problem. A thread that renders a batch of passes over the whole image
 // reads, for each image tile, the BVHs and the textures of what the image tile
@@ -44,7 +44,7 @@
 // Near the end, a zone is no larger than the device can render before the
 // faster devices end the rest, and a device that cannot end even one image tile
 // in time steps aside, as
-// docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md
+// docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md
 // says. A device alone takes every image tile at hand.
 //
 // Splits. At the end of a product, threads run out of image tiles while others

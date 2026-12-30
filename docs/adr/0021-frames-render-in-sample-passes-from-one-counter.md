@@ -1,5 +1,11 @@
 # A frame is rendered in sample passes that devices take from one counter
 
+Superseded by
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md. The devices
+share the image of a product, in zones of image tiles, and not its passes. ADR
+0094 restates what stands of this decision: what a sample pass is, the one
+counter, and the ledger of the coordinator node.
+
 This decision supersedes
 docs/adr/0014-frames-render-in-tiles-from-one-counter.md and
 docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md. It settles

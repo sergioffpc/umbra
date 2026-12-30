@@ -13,7 +13,7 @@ There are three films, and they share one layout:
 - the product film, which the coordinator node makes from the partial films.
 
 So the devices, a render node and the coordinator node agree on where every
-number is (`docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md`,
+number is (`docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md`,
 `docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md`).
 
 The module depends on `core`, `quantity`, `identity`, `math` and `product`. The
