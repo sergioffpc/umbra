@@ -519,7 +519,7 @@ class GpuGroup(Model):
         examples=["NVIDIA RTX 6000 Ada"],
     )
     memory_bytes: int = pydantic.Field(description="The memory of each.")
-    count: int
+    count: int = pydantic.Field(description="How many GPUs the group has.")
     reason: str | None = pydantic.Field(
         description="Why umbra cannot use them; none for those it can."
     )
@@ -531,8 +531,10 @@ class DeviceTotals(Model):
     hosts: int = pydantic.Field(
         description="The hosts counted: those that are not offline."
     )
-    cpu_nodes: int
-    cores: int
+    cpu_nodes: int = pydantic.Field(
+        description="The CPU nodes: one per NUMA node of each host."
+    )
+    cores: int = pydantic.Field(description="The cores of the CPU nodes.")
     memory_bytes: int = pydantic.Field(
         description="The memory of the CPU nodes."
     )
@@ -569,11 +571,14 @@ class FarmView(Model):
     database: DatabaseKind = pydantic.Field(
         description="The kind of the engine's database, without its URL."
     )
-    hosts: HostCounts
-    devices: DeviceTotals
-    host_list: list[HostView] = pydantic.Field(
-        description="The hosts, by name."
+    host_counts: HostCounts = pydantic.Field(
+        description="The hosts, counted by what they do."
     )
+    devices: DeviceTotals = pydantic.Field(
+        description="The devices of the hosts that are not offline, added"
+        " up."
+    )
+    hosts: list[HostView] = pydantic.Field(description="The hosts, by name.")
 
 
 class Destination(Model):

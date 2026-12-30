@@ -377,9 +377,9 @@ class Farm:
             image=self._config.image,
             mounts=list(self._config.mounts),
             database=database_module.kind(self._db),
-            hosts=host_counts(hosts),
+            host_counts=host_counts(hosts),
             devices=device_totals(hosts),
-            host_list=hosts,
+            hosts=hosts,
         )
 
     def host_needs(self) -> models.HostNeeds:

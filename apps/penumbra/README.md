@@ -873,7 +873,7 @@ mounts   /mnt/renders, /mnt/shots
 database PostgreSQL
 hosts    12: 10 enabled, 1 disabled, 1 offline
 devices  22 CPU nodes, 1 408 cores, 5.5 TiB, on the 11 hosts online
-         20 GPUs: 16 × NVIDIA RTX 6000 Ada (48 GiB), 4 × NVIDIA L40S (48 GiB)
+         20 GPUs: 16 × NVIDIA RTX 6000 Ada (48 GiB), 4 × NVIDIA L4 (24 GiB)
          2 GPUs that umbra cannot use: 2 × NVIDIA GeForce RTX 4090 (24 GiB), older than sm_120
 unknown  the devices of cpu03, whose agent has not sent them
 
@@ -882,7 +882,7 @@ cpu03  enabled           -        unknown                       unknown         
 gpu01  enabled           -        2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  256 GiB
 gpu02  enabled           12/9-16  2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  256 GiB
 gpu07  disabled          -        2 × AMD EPYC 9354 (64 cores)  none              256 GiB  disabled
-gpu08  enabled, offline  -        2 × AMD EPYC 9354 (64 cores)  2 × L40S          256 GiB  offline; penumbra X.Y.W, not the engine's X.Y.Z
+gpu08  enabled, offline  -        2 × AMD EPYC 9354 (64 cores)  2 × L4            256 GiB  offline; penumbra X.Y.W, not the engine's X.Y.Z
 …
 ```
 
@@ -901,8 +901,8 @@ gpu08  enabled, offline  -        2 × AMD EPYC 9354 (64 cores)  2 × L40S      
   version.
 
 `--json` prints the engine's view, `GET /api/v1/farm/view`, with the engine's
-URL as `engine`. Its `hosts` holds the counts, `devices` the totals, and
-`host_list` each host as `penumbra host --json` shows it.
+URL as `engine`. Its `host_counts` holds the counts, `devices` the totals, and
+`hosts` each host as `penumbra host --json` shows it.
 
 ## Looking at a host
 

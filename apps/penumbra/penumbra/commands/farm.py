@@ -8,9 +8,9 @@ with, what its hosts add up to, and the table of the hosts.
     mounts   /mnt/renders, /mnt/shots
     database PostgreSQL
     hosts    12: 10 enabled, 1 disabled, 1 offline
-    devices  24 CPU nodes, 1 536 cores, 6 TiB, on the 11 hosts online
+    devices  22 CPU nodes, 1 408 cores, 5.5 TiB, on the 11 hosts online
              20 GPUs: 16 × NVIDIA RTX 6000 Ada (48 GiB), 4 × NVIDIA L4 (24 GiB)
-    unknown  the devices of cpu09, whose agent has not sent them
+    unknown  the devices of cpu03, whose agent has not sent them
 
     HOST   STATE    TASK  CPUS                          GPUS              ...
     gpu01  enabled  -     2 × AMD EPYC 9354 (64 cores)  2 × RTX 6000 Ada  ...
@@ -30,6 +30,7 @@ engine's URL as ``engine``.
 """
 
 import argparse
+import collections
 import json
 
 from penumbra import models
@@ -84,7 +85,7 @@ def farm(arguments: argparse.Namespace) -> int:
         )
     )
     print()
-    print(host.host_table(view.host_list, view.version))
+    print(host.host_table(view.hosts, view.version))
     return common.EXIT_SUCCESS
 
 
@@ -127,9 +128,9 @@ def summary(url: str, view: models.FarmView) -> list[tuple[str, str]]:
         ("umbra", view.image),
         ("mounts", ", ".join(view.mounts) or "none"),
         ("database", DATABASE_NAMES[view.database]),
-        ("hosts", host_counts(view.hosts)),
+        ("hosts", host_counts(view.host_counts)),
     ]
-    lines += device_lines(view.devices)
+    lines += total_lines(view.devices)
     if view.devices.unknown:
         names = ", ".join(view.devices.unknown)
         whose = "agent has" if len(view.devices.unknown) == 1 else "agents have"
@@ -156,20 +157,20 @@ def host_counts(counts: models.HostCounts) -> str:
 
 
 def gpu_text(groups: list[models.GpuGroup]) -> str:
-    """Returns groups of GPUs, ``2 × NVIDIA L40S (48 GiB)``, or the text
-    alone for one."""
-    texts = []
+    """Returns groups of GPUs as ``penumbra host`` groups its columns:
+    ``2 × NVIDIA L40S (48 GiB)``, or the text alone for one."""
+    counts = collections.Counter[str]()
     for group in groups:
         text = (
             f"{group.product or "a GPU"} ({host.gibibytes(group.memory_bytes)})"
         )
-        if group.reason:
-            text += f", {group.reason}"
-        texts.append(text if group.count == 1 else f"{group.count} × {text}")
-    return ", ".join(texts)
+        counts[
+            f"{text}, {group.reason}" if group.reason else text
+        ] += group.count
+    return host.grouped(counts, {text: text for text in counts})
 
 
-def device_lines(devices: models.DeviceTotals) -> list[tuple[str, str]]:
+def total_lines(devices: models.DeviceTotals) -> list[tuple[str, str]]:
     """Returns the lines of the devices: the CPU nodes, the GPUs that umbra
     can use, and those that it cannot, if any."""
     if not devices.hosts:

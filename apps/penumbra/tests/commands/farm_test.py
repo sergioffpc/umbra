@@ -151,9 +151,9 @@ class FarmTest(render_test.CommandTestCase):
         view = json.loads("\n".join(self.lines("--json")))
         self.assertEqual(view["engine"], "http://testserver")
         self.assertIn(view["database"], ("sqlite", "postgresql", "mariadb"))
-        self.assertEqual(view["hosts"]["enabled"], 1)
+        self.assertEqual(view["host_counts"]["enabled"], 1)
         self.assertEqual(view["devices"]["cores"], 64)
-        self.assertEqual(view["host_list"][0]["name"], "gpu01")
+        self.assertEqual(view["hosts"][0]["name"], "gpu01")
 
     def test_no_url_or_password_of_the_database_shows(self):
         """Neither the text nor the JSON holds the database's URL, server or

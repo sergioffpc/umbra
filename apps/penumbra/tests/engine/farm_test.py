@@ -587,7 +587,7 @@ class FarmViewTest(fixtures.FarmTestCase):
         self.farm.goodbye("gpu04")
         view = self.farm.view()
         self.assertEqual(
-            view.hosts,
+            view.host_counts,
             models.HostCounts(
                 total=4, enabled=2, disabled=1, quarantined=0, offline=1
             ),
@@ -610,7 +610,7 @@ class FarmViewTest(fixtures.FarmTestCase):
         )
         self.assertEqual(devices.unknown, [])
         self.assertEqual(
-            [host.name for host in view.host_list],
+            [host.name for host in view.hosts],
             ["gpu01", "gpu02", "gpu03", "gpu04"],
         )
 
