@@ -281,11 +281,16 @@ finish before you upgrade.
 
 ## Starting an agent on each host
 
-Log in on the host as the farm's user. The first command starts podman's
-service, through which the agent runs containers. The second starts the agent:
+Log in on the host as the farm's user. The first command keeps the user's
+services running at boot and after a logout, which is called lingering. The
+second starts podman's service, through which the agent runs containers. The
+third makes podman start the user's containers again at boot. The last starts
+the agent:
 
 ```sh
+loginctl enable-linger "$USER"
 systemctl --user enable --now podman.socket
+systemctl --user enable podman-restart.service
 podman run -d --name penumbra-agent --restart=always --network=host \
   --user=0:0 --hostname="$(hostname)" \
   -v "$XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock" \
@@ -311,6 +316,18 @@ podman run -d --name penumbra-agent --restart=always --network=host \
   that they write belong to the farm's user.
 
 The host joins the farm as its agent starts. `penumbra host` then shows it.
+
+**After a reboot.** podman has no daemon that outlives a reboot, so
+`--restart=always` alone does not start the agent again. At boot,
+`podman-restart.service` starts each container of the user whose policy is
+`always`, and the agent is one. It is a service of the user, and lingering
+starts the user's services at boot, before anyone logs in. Without lingering,
+the agent comes back only when the farm's user logs in, and stops when the user
+logs out. podman 4 and podman 5 behave the same. If `loginctl` refuses
+lingering to the farm's user, an administrator gives it with
+`sudo loginctl enable-linger <user>`. To check, run
+`loginctl show-user "$USER" --property=Linger`, which prints `Linger=yes`, and
+after the next reboot `penumbra host` shows the host again.
 
 **The GPUs.** umbra cannot use every GPU: one may be too old, or its driver may
 be. So an agent that sees a GPU asks umbra which ones it can use. It runs
