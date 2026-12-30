@@ -19,7 +19,8 @@
 //
 // What the bridge adds. It returns OpenImageIO's errors and exceptions as
 // errors. It has OpenImageIO run its loops on the oneTBB pool that all of umbra
-// shares (docs/adr/0001-onetbb-thread-pool.md), and turns off the pool that
+// shares (docs/adr/0001-onetbb-thread-pool.md), or on the calling thread where
+// OpenImageIO has no oneTBB loop, and turns off the pools that OpenImageIO and
 // OpenEXR would start beside it.
 //
 // OpenEXR. OpenEXR is an image format for films. A common image file keeps a
@@ -115,8 +116,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::bridge::oiio {
 
-// Initializes OpenImageIO for the process. Its parallel loops run on oneTBB,
-// OpenEXR has no thread pool, and its version is logged at debug. Call it
+// Initializes OpenImageIO for the process. Its parallel loops run on oneTBB
+// or on the calling thread, neither OpenImageIO nor OpenEXR has a thread
+// pool, and its version is logged at debug. Call it
 // once at startup, after diagnostic::SetLogSink. Fails with kUnavailable when
 // OpenImageIO rejects a setting.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
