@@ -35,7 +35,9 @@ only:
 - if a field is missing, unknown or out of range (422);
 - if two tasks share a name or a run directory (422);
 - if a queued or running task of another job has one of its run directories
-  (409).
+  (409);
+- if the job that it follows is unknown, of another scene, settings or root,
+  or ended without completing (409).
 
 Errors. Each error that these calls answer has one shape,
 ``{"error": {"status": ..., "message": ...}}``. The message is a sentence for
@@ -312,9 +314,14 @@ def create_app(
         status_code=201,
         responses={**CONFLICT, 422: {"model": models.ErrorBody}},
         summary="Queue a resolved job",
-        description="Queues a job its client resolved and checked. Refused"
+        description="Queues a job its client resolved and checked: a render"
+        " with its tasks, or a denoise, whose one task the engine makes. A job"
+        " with after waits until the job that it names completed. Refused"
         " with 409 when a run directory of its tasks belongs to a job still"
-        " in the queue, which the message names.",
+        " in the queue, which the message names, and when after names a job"
+        " that the engine does not know, a job of another scene, settings or"
+        " root, or a job that ended without completing. Refused with 422 when"
+        " its fields do not fit its kind.",
     )
     def submit(job: models.JobSubmission) -> models.JobView:
         return farm.submit(job)

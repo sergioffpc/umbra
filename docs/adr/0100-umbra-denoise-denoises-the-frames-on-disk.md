@@ -109,7 +109,10 @@ What the later issues decide:
   read for the choice. A layer named `denoised` is not `umbraDenoise`, and no
   movie shows it unless `--layer` names it.
 - **`stats.encode.json` (#1570)**, and its section in `umbra stats`.
-- **penumbra (#1571)** gains a denoise step in a job.
+- **penumbra (#1571), built.** A denoise is a job of its own, which
+  `penumbra denoise` submits, and which may follow the render job with
+  `--after`
+  (docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md).
 - **A farm (#1572), built.** `umbra denoise` gains `--dry-run`, and the exit
   statuses of a job:
 

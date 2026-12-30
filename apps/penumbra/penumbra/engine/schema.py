@@ -75,6 +75,23 @@ jobs = sa.Table(
         nullable=False,
         server_default="cpu",
     ),
+    # A penumbra.models.JobKind. The default is the kind of the jobs that are
+    # there when the migration adds the column.
+    sa.Column(
+        "kind",
+        sa.String(INDEXED),
+        nullable=False,
+        server_default="render",
+    ),
+    # The id of the job that this one follows. Null for one that follows
+    # none. It is no foreign key: the engine may forget the job followed
+    # before the job that follows it.
+    sa.Column("after_job", sa.Integer, nullable=True),
+    # The --frames of a denoise job, as its user wrote them. Null for every
+    # frame on disk, and for a render job, whose tasks hold their frames.
+    sa.Column("frames", sa.Text, nullable=True),
+    # 1 when a denoise job denoises again the frames that have the layer.
+    sa.Column("overwrite", sa.Integer, nullable=False, server_default="0"),
     sa.Column("submitted", sa.Double, nullable=False),
     # When the job finished. Null while a task is queued or running.
     sa.Column("finished", sa.Double, nullable=True),
@@ -93,6 +110,9 @@ tasks = sa.Table(
     ),
     sa.Column("position", sa.Integer, nullable=False),
     sa.Column("name", sa.String(INDEXED), nullable=False),
+    # The one task of a denoise job has no frames and no run directory of its
+    # own. It holds 0, 0 and 1, and an empty directory, which its view shows
+    # as none.
     sa.Column("first", sa.Double, nullable=False),
     sa.Column("last", sa.Double, nullable=False),
     sa.Column("step", sa.Double, nullable=False),
@@ -107,6 +127,9 @@ tasks = sa.Table(
     # 1 once someone stopped the task. Any end of its invocation but exit 0
     # then leaves it stopped.
     sa.Column("stop", sa.Integer, nullable=False, default=0),
+    # Why the task ended without running: the job that its job follows was
+    # stopped or failed. Null otherwise.
+    sa.Column("reason", sa.Text, nullable=True),
     sa.UniqueConstraint("job_id", "name"),
 )
 

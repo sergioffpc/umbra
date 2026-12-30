@@ -620,7 +620,7 @@ builds none of umbra's C++, and CMake does not configure it.
 | --- | --- | --- |
 | `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. The database is SQLite, PostgreSQL or MariaDB ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
 | `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
-| `penumbra render`, `status`, `log`, `stop`, `host`, `setup` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)), and records the host's SSH destination with the engine. `host sync` runs the steps of `host add` again on every host at its recorded destination, one host at a time unless told otherwise, so that each agent has the engine's configuration. `setup` sets up the engine on its own machine, and shares its Quadlet steps with `host add` (`commands/quadlet.py`). | `penumbra/commands/` |
+| `penumbra render`, `denoise`, `status`, `log`, `stop`, `host`, `setup` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `denoise` checks a denoise job with `umbra denoise --dry-run`, and queues it, after the job of `--after` if given ([ADR 0104](adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)), and records the host's SSH destination with the engine. `host sync` runs the steps of `host add` again on every host at its recorded destination, one host at a time unless told otherwise, so that each agent has the engine's configuration. `setup` sets up the engine on its own machine, and shares its Quadlet steps with `host add` (`commands/quadlet.py`). | `penumbra/commands/` |
 
 The engine's API has a public part and one for the agents alone, which is
 internal to a release. The user's commands use the public part, through
@@ -2843,7 +2843,11 @@ parts and its words:
   over HTTP. The engine never connects to a host
   ([ADR 0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
 - A **job** is the render of a scene's frames. It is split into **tasks**, each
-  a range of frames with a run directory of its own.
+  a range of frames with a run directory of its own. A **denoise job** has one
+  task, which runs `umbra denoise` on the frames on disk
+  ([ADR 0104](adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md)).
+- A job may **follow** another job, by its number. Its tasks wait until that
+  job completed.
 - An **invocation** is one run of umbra for a task, on one host.
 - A job has one **kind of device**, CPU or GPU, for all its invocations
   ([ADR 0089](adr/0089-a-penumbra-job-uses-one-kind-of-device.md)).
@@ -2895,11 +2899,13 @@ preemption. A host that asks gets the first queued task by four keys:
 4. Then the tasks go in the order of the job's frames.
 
 A host gets nothing while it is disabled, quarantined, lacks a mount of the
-farm or runs a task already. A GPU job never moves to CPUs. While no enabled
+farm or runs a task already. No host takes a task of a job that follows a job
+that has not finished. A GPU job never moves to CPUs. While no enabled
 host has a GPU, its view says that it waits for one.
 
 **What becomes of a task.** The exit status of umbra decides
-(`apps/penumbra/penumbra/exit_status.py`):
+(`apps/penumbra/penumbra/exit_status.py`). The task of a denoise job differs:
+75 stops it, and 130 counts as 1.
 
 ```text
             take
@@ -2935,11 +2941,27 @@ decides:
 A job is finished once no task of it is queued or running. The engine forgets
 finished jobs only.
 
+**A job that follows another.** As a job finishes, it decides the jobs that
+follow it. When it completed, their tasks may be taken. When it was stopped,
+they are stopped, and when it failed, they fail, with a reason that names it.
+Neither runs, and each such job decides the jobs that follow it in turn. A stop
+of a job stops the jobs that follow it at once:
+
+```text
+ penumbra render  shot010.usda            job 12: tasks 1-1 … 240-240
+ penumbra denoise shot010.usda --after=12 job 13: one task, waits for 12
+     12 completed ──► 13 may be taken by a host of its kind of device
+     12 stopped   ──► 13 stopped
+     12 failed    ──► 13 failed: "job 12, which it follows, failed"
+```
+
 **What the engine trusts.** A job comes to the engine resolved. The client has
 checked the scene, and gives the image's digest, the tasks, their frames and
 their run directories. The engine refuses only what it can see by itself: a
-malformed job, two tasks with one name or run directory, and a run directory
-that a queued or running task has already. It also refuses an agent of another
+malformed job, two tasks with one name or run directory, a run directory
+that a queued or running task has already, and a job to follow that it does
+not know, that is of another scene, settings or root, or that ended without
+completing. It also refuses an agent of another
 version.
 
 **How the state is kept.** Every change of the farm's state is one transaction

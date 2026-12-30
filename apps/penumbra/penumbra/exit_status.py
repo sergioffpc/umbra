@@ -23,6 +23,23 @@ penumbra reads the number alone, and not what umbra printed:
     1        failed                            goes back into the queue, up to
                                                ``retries`` times, then fails
 
+The task of a denoise job runs ``umbra denoise``, whose statuses differ in two
+places (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md):
+
+    status   umbra denoise                     the task
+    ──────   ───────────────────────────────   ─────────────────────────────
+    0        handled every frame               is completed
+    75       was stopped: the frames it        is stopped. Submitting the
+             denoised keep their layer         job again goes on
+    2        refused the command, a usage      fails
+             error
+    1        failed                            goes back into the queue, up to
+                                               ``retries`` times, then fails
+
+A 130, and any other status that the table lacks, counts as 1. A task
+that goes back into the queue runs the same command again, which skips the
+frames that have the layer: so it goes on where the last invocation stopped.
+
 A signal ended umbra if the status is 128 plus the signal's number. For
 example, 137 is 128 + 9, and signal 9 is SIGKILL. Such a status, and any
 other that the table lacks, counts as 1.

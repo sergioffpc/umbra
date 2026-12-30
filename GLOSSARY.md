@@ -723,13 +723,24 @@ options of `umbra render` that choose its frames, its kind of device and where
 they go. A job
 reaches the engine resolved, split into tasks, and pinned to one image of
 umbra by digest. A job is not a run: it is many runs, one per task
-(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). A job's kind is
+`render` or `denoise`. A denoise job has one task, which runs `umbra denoise`
+(docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md).
 _Owner:_ `apps/penumbra/penumbra/models.py`
 _Avoid:_ run, render, for this
 
+**Job followed**:
+The job followed is the job that another job names with `--after`. The job
+that follows it waits until it completed, is stopped when it is stopped, and
+fails when it fails, without running
+(docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md).
+_Owner:_ `apps/penumbra/penumbra/models.py`
+_Avoid:_ parent, dependency, upstream, for this
+
 **Task**:
-A task is a chunk of a job's consecutive frames, rendered as one run:
-`umbra render --frames=a..b`. Each task has a run directory of its own, named
+A task is a chunk of a render job's consecutive frames, rendered as one run:
+`umbra render --frames=a..b`. A denoise job has one task, with no run
+directory. Each task has a run directory of its own, named
 as umbra names it: `<a>-<b>` or `<a>-<b>x<step>`. A task is queued, running,
 completed, failed, stopped or cancelled. What its run directory holds decides
 whether the task is queued again
