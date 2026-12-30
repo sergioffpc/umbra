@@ -115,6 +115,7 @@ FrameReport ReportOf(std::uint32_t samples,
   report.products.push_back(
       {.file = "beauty.exr",
        .pixels = base::quantity::PixelCount(4),
+       .lit_pixels = base::quantity::PixelCount(3),
        .samples_per_pixel = base::quantity::SampleCount(samples),
        .passes = base::quantity::PassCount(samples),
        .films = contract::film::PartialFilmCount(6),
@@ -327,6 +328,25 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
             std::string::npos)
       << *line;
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
+}
+
+// A product's entry holds its pixels, and the pixels of its color that hold
+// light. A product with no color has no count, which is null.
+TEST(FrameReportTest, AProductHoldsThePixelsOfItsColorThatHoldLight) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 1, 64, PhaseTime(2.0))});
+  ProductReport aux = report.products.front();
+  aux.file = "aux.exr";
+  aux.lit_pixels = std::nullopt;
+  report.products.push_back(aux);
+  const auto line = base::bridge::json::Serialize(FrameLineOf(report));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"({"file":"beauty.exr","pixels":4,"lit_pixels":3,)"),
+            std::string::npos)
+      << *line;
+  EXPECT_NE(line->find(R"({"file":"aux.exr","pixels":4,"lit_pixels":null,)"),
+            std::string::npos)
+      << *line;
 }
 
 // A render node's entry holds the type and the kind of the scene's file

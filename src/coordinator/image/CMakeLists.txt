@@ -9,6 +9,7 @@ umbra_add_module(
   display.cc
   film_color.cc
   frame_rate.cc
+  lit_pixels.cc
   product_file.cc
   DEPENDS
   base::bridge::oidn
