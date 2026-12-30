@@ -77,3 +77,8 @@ find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_coordinator_run_tests PRIVATE sdf work)
 set_source_files_properties(layer_registry.cc PROPERTIES COMPILE_OPTIONS
                                                          "-fexceptions;-frtti")
+
+# The file that includes OpenUSD, and through it oneTBB, keeps the default
+# visibility in Release (see umbra_keep_default_visibility in
+# cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(umbra_coordinator_run_tests layer_registry.cc)

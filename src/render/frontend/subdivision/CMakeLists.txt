@@ -20,3 +20,10 @@ umbra_add_module(
   render::frontend::scene
   LINK
   OpenSubdiv::osdCPU)
+
+# The files that include oneTBB keep the default visibility in Release (see
+# umbra_keep_default_visibility in cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(
+  umbra_render_frontend_subdivision
+  subdivision.cc
+  subdivision_tessellation.cc)

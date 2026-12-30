@@ -627,6 +627,18 @@ rules.
     `include/umbra/base/bridge/`);
   - the modules of the render frontend that include OpenUSD: `delegate`,
     `ies`, `commit` and `session` (under `src/render/frontend/`).
+- A file whose includes reach oneTBB, directly or through umbra's own
+  headers or OpenUSD's, keeps the default visibility in Release. Its `CMakeLists.txt`
+  marks it with `umbra_keep_default_visibility(<target> <file>...)`.
+  - Release compiles umbra with hidden visibility and whole-program
+    vtables. Under them, `tbb::task_group::wait` returns before its tasks
+    have run. `cmake/UmbraCompiler.cmake` says why.
+  - The two kinds of module above keep the default visibility for every
+    file, and need no mark.
+  - `checks/default_visibility.py`, among the shared validators, fails a
+    file that reaches oneTBB and is not marked, and a mark that is not
+    needed. `python3 -m forge lint --only visibility` runs it alone. Pull
+    requests build Debug alone, where a missing mark does not show.
 - docs/adr/0032-a-bridge-is-not-a-gateway.md decides who may call a
   dependency. docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md
   decides what a bridge holds. `src/base/bridge/README.md` describes the bridges

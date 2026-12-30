@@ -10,3 +10,7 @@ umbra_add_module(
   DEPENDS
   base::core
   base::quantity)
+
+# The file that includes oneTBB keeps the default visibility in Release (see
+# umbra_keep_default_visibility in cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(umbra_base_thread thread_setup.cc)

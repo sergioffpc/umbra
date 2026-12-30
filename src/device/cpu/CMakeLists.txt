@@ -43,13 +43,14 @@ umbra_add_module(
   render::backend::sampler
   render::backend::spectrum)
 
-# The workers of a render are tasks of a tbb::task_group, a class of oneTBB
-# whose task classes have virtual functions that libtbb calls. Under the hidden
-# visibility of Release, whole-program vtables take those classes for umbra's
-# own, and break them: the group's wait returns before its tasks have run (see
-# cmake/UmbraCompiler.cmake). The files that name the group keep the default
-# visibility, as the bridges do.
-set_source_files_properties(
-  zone_render.cc split_image_tiles.cc
-  TARGET_DIRECTORY umbra_device_cpu
-  PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-fvisibility=default>")
+# The files that include oneTBB, directly or through arena.h and zone_work.h,
+# keep the default visibility in Release (see umbra_keep_default_visibility in
+# cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(
+  umbra_device_cpu
+  arena.cc
+  commit.cc
+  cpu_device.cc
+  render.cc
+  split_image_tiles.cc
+  zone_render.cc)
