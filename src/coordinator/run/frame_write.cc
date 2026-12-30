@@ -162,7 +162,7 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
 
 std::expected<ProductReport, Error> WriteImage(ProductFrameState& product_frame,
                                                const WrittenFrame& frame) {
-  FrameBuffers buffers =
+  const FrameBuffers buffers =
       BuffersOf(product_frame, product_frame.product_film->film());
   ProductReport report{
       .file = product_frame.product.file,

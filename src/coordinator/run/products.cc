@@ -25,10 +25,10 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "umbra/base/bridge/usd/settings_prim.h"
@@ -57,7 +57,7 @@ bool HasVar(const RenderProduct& product, RenderVarSource source) {
 // What `product` lacks of the layers that umbra denoise reads beside its color:
 // "the albedo", "the normal", "the albedo and the normal", or empty for
 // nothing.
-std::string DenoiseLacks(const RenderProduct& product) {
+std::string_view DenoiseLacks(const RenderProduct& product) {
   const bool albedo = HasVar(product, RenderVarSource::kAlbedo);
   const bool normal = HasVar(product, RenderVarSource::kNormal);
   if (albedo && normal) {
@@ -209,16 +209,14 @@ std::vector<std::string> DenoiseWarnings(
     std::string_view settings) {
   std::vector<std::string> seen;
   std::vector<std::string> warnings;
-  for (const std::vector<RenderProduct>& products : frames) {
-    for (const RenderProduct& product : products) {
-      if (std::ranges::contains(seen, product.path)) {
-        continue;
-      }
-      seen.push_back(product.path);
-      const std::string lacks = DenoiseLacks(product);
-      if (HasVar(product, RenderVarSource::kColor) && !lacks.empty()) {
-        warnings.push_back(DenoiseWarningOf(product, settings, lacks));
-      }
+  for (const RenderProduct& product : frames | std::views::join) {
+    if (std::ranges::contains(seen, product.path)) {
+      continue;
+    }
+    seen.push_back(product.path);
+    const std::string_view lacks = DenoiseLacks(product);
+    if (HasVar(product, RenderVarSource::kColor) && !lacks.empty()) {
+      warnings.push_back(DenoiseWarningOf(product, settings, lacks));
     }
   }
   return warnings;
