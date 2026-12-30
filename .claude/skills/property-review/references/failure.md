@@ -37,6 +37,9 @@ clear error, and leave nothing broken behind?
 - The fuzz targets of `fuzz/` give umbra's own parsers made-up bytes:
   **Fuzz targets** in `CONTRIBUTING.md` lists them.
 
+**Take stock of.** Every call that can fail and every input that the target reads:
+what can go wrong, and what the code does then.
+
 **Look for.**
 
 - An assertion on something that an input can break. An assertion ends the
@@ -96,6 +99,9 @@ does not want?
 - The `asan` preset, and ClusterFuzzLite on the fuzz targets every day.
 - The dependencies are pinned, and CI checks the pins.
 
+**Take stock of.** Every place where bytes from outside enter, and every field decoded
+from them: where the field is checked, and where it is used.
+
 **Look for.** Take each trust boundary of `docs/security.md` that the target
 touches, and follow the bytes from where they enter to where they are used:
 
@@ -147,6 +153,9 @@ to the person who has to fix it?
 
 **Tools already check.** Nothing judges whether a message helps.
 
+**Take stock of.** Every failure path and every phase of the target: what it reports,
+through what, and with which subject.
+
 **Look for.**
 
 - A failure path that reports nothing.
@@ -189,6 +198,10 @@ the run go on with no work lost and none counted twice?
 structures as umbra runs, such as that a render node holds the passes that
 the ledger says it holds. `checkpoint_fuzzer` gives the reader of a
 checkpoint made-up parts.
+
+**Take stock of.** Every piece of state that outlives a stop: each file of the run
+directory and each part of the checkpoint, with who writes it, when, and who
+reads it back.
 
 **Look for.**
 

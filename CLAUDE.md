@@ -110,7 +110,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the arch
 
 ### Property review
 
-`/property-review <module or path> [property ...]` reviews one module against the property map, sixteen properties under four questions, one property per pass, and writes `docs/reviews/property-review-<target>.md`. Its brief is `.claude/skills/property-review/SKILL.md`, and `references/` beside it holds, for each property, umbra's standard, what the tools already check, what to look for and how to prove a finding.
+`/property-review <module or path> [property ...]` reviews one module against the property map, sixteen properties under four questions, one property per pass, and writes `docs/reviews/property-review-<target>.md`. Its brief is `.claude/skills/property-review/SKILL.md`, and `references/` beside it holds, for each property, umbra's standard, what the tools already check, what to list first, what to look for and how to prove a finding.
 
 ## Documents by audience
 

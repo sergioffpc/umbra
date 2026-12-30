@@ -34,6 +34,10 @@ and `device/memory`. Off the hot path: the sync and the commit of
 - *The hot path* says what neither sees, and leaves to review: a page fault,
   and a variable that several threads write.
 
+**Take stock of.** Every loop of the target that runs for each sample, with what it
+reads and writes at each turn. Off the hot path, every step of the sync and
+the commit, with what its time grows with.
+
 **Look for.**
 
 On the hot path:
@@ -98,6 +102,9 @@ twice the scene cost about twice?
 **Tools already check.** Nothing. Only a measurement shows how a render
 grows.
 
+**Take stock of.** Everything that devices, threads or render nodes share: each lock,
+counter, queue and message, with what its cost grows with.
+
 **Look for.**
 
 What grows with the devices, the threads or the render nodes:
@@ -159,6 +166,9 @@ and one reason?
 - A buffer read without a check, outside a `// SAFETY:` region.
 - The `asan` preset: a use after a free, a leak.
 
+**Take stock of.** Every buffer that lives longer than one call: its owner, its size
+in terms of the scene, when it is allocated and freed, and who counts it.
+
 **Look for.**
 
 - A copy that stays alive after the commit and that nothing reads: the
@@ -214,6 +224,10 @@ which the threads can run?
   that takes another lock inside;
 - an access through the no-thread-safety-analysis macro is not checked;
 - ThreadSanitizer sees only the orders that the tests run.
+
+**Take stock of.** Every value that two threads share: the state, who writes it, who
+reads it, and what protects it. Then the locks, with the order in which a
+thread takes two of them.
 
 **Look for.**
 
