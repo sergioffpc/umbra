@@ -34,22 +34,11 @@ FilmWaits::Mark FilmWaits::MarkAt(TimePoint when) const {
   };
 }
 
-void FilmWaits::Waited(const Mark& start, TimePoint now, WaitKind kind) {
-  const Duration overlap = MarkAt(now).sending - start.sending;
-  switch (kind) {
-    case WaitKind::kForPasses:
-      film_wait_ += overlap;
-      return;
-    case WaitKind::kAside:
-      aside_wait_ += overlap;
-      return;
-  }
+void FilmWaits::Waited(const Mark& start, TimePoint now) {
+  film_wait_ += MarkAt(now).sending - start.sending;
 }
 
-void FilmWaits::NewFrame() {
-  film_wait_ = {};
-  aside_wait_ = {};
-}
+void FilmWaits::NewFrame() { film_wait_ = {}; }
 
 }  // namespace umbra::network::service
 

@@ -107,8 +107,8 @@ class BatchLog {
   }
 
   // Adds `wait` to the time the device waited for passes while its feed had
-  // none for it (PassFeed::TakeZone, PassFeed::AwaitChange). When
-  // CountWaitsIn gave a WaitClock, the wait ends there too.
+  // none for it (PassFeed::TakeZone). When CountWaitsIn gave a WaitClock, the
+  // wait ends there too.
   void Waited(std::chrono::steady_clock::duration wait) {
     waited_ += wait;
     if (clock_ != nullptr) {

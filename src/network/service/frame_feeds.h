@@ -93,14 +93,6 @@ class NodeFeed final : public contract::pass::PassFeed,
         board_(std::move(board)),
         zones_(board_.get(), index) {}
 
-  // Has a device that stepped aside wait until something changes, as ZoneFeed
-  // does. It marks the film due before the wait, as TakeZone does.
-  [[nodiscard]] contract::pass::AfterRefusal AwaitChange(
-      contract::pass::FeedIdle& idle) override;
-
-  // See ZoneFeed.
-  void OnTakersChanged() override { zones_.OnTakersChanged(); }
-
   // Halts the render, as a failing device does: the devices take no more.
   void OnCounterStopped() override { zones_.Leave(); }
 
@@ -212,17 +204,12 @@ class FrameFeeds final : public contract::pass::ProductPasses {
   // Now, on the clock of the films' sends.
   [[nodiscard]] FilmWaits::Mark SendMark() const UMBRA_EXCLUDES(mutex_);
 
-  // Records that a device waited for passes, for `kind`, from `start` until now
-  // (src/network/service/film_waits.h).
-  void WaitedSince(const FilmWaits::Mark& start, WaitKind kind)
-      UMBRA_EXCLUDES(mutex_);
+  // Records that a device waited for passes, with none at hand, from `start`
+  // until now (src/network/service/film_waits.h).
+  void WaitedSince(const FilmWaits::Mark& start) UMBRA_EXCLUDES(mutex_);
 
   // The film wait of the frame so far (src/network/service/film_waits.h).
   [[nodiscard]] std::chrono::steady_clock::duration film_wait() const
-      UMBRA_EXCLUDES(mutex_);
-
-  // The aside wait of the frame so far (src/network/service/film_waits.h).
-  [[nodiscard]] std::chrono::steady_clock::duration aside_wait() const
       UMBRA_EXCLUDES(mutex_);
 
   // The heartbeat: the frame, and the passes finished of each of its

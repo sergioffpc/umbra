@@ -6,9 +6,9 @@ umbra_add_module(
   SOURCES
   image_tile_counter.cc
   learning.cc
-  other_devices.cc
   pass_ledger.cc
   product_passes.cc
+  share_by_rate.cc
   takers.cc
   zone_feed.cc
   zone_size.cc

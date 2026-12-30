@@ -28,8 +28,8 @@
 // of each (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md),
 // renders it, and comes back for the next one. A faster device comes back
 // sooner, and takes more image tiles, and no one had to know its speed. Each
-// device sizes its own zones, so that a slow device leaves the last image
-// tiles to the faster ones (include/umbra/contract/pass/zone_size.h).
+// device sizes its own zones by its rate among the others', so that the devices
+// end at about the same time (include/umbra/contract/pass/zone_size.h).
 //
 // What the devices share. They touch the counter once per zone, never per
 // sample. The same goes for all else that they share while a product renders:
@@ -98,8 +98,8 @@ class ImageTileCounter {
     progress_ = &progress;
   }
 
-  // Says that `devices` devices take the product's passes (Takers::Expect).
-  // Called once, before any device takes a pass.
+  // Says that `devices` devices take the product's zones (Takers::Expect).
+  // Called once, before any device takes a zone.
   void ExpectDevices(base::quantity::DeviceCount devices) {
     takers_.Expect(devices);
   }
@@ -161,20 +161,12 @@ class ImageTileCounter {
   // what is left of `image` without one.
   [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand(
       product::Zone image) const;
-  // Waits as PassFeed::AwaitChange does, for a device that stepped aside
-  // from the zones at hand. Without a feed, gives kLeave at once.
-  [[nodiscard]] AfterRefusal AwaitChange(FeedIdle& idle);
   // Has a device that renders zones join the devices that take from the
   // counter, as `taker`, with `time`, its time per pass of an image tile, if
-  // it has one. It wakes the devices that wait on the feed, if any, as it
-  // leaves.
+  // it has one. The device leaves them as `taker` is reset or destroyed.
   void Join(std::optional<Taker>& taker,
             std::optional<std::chrono::duration<double>> time) {
-    taker.emplace(takers_, time, feed_);
-  }
-  // The devices that take now (Takers::count).
-  [[nodiscard]] base::quantity::DeviceCount takers() const {
-    return takers_.count();
+    taker.emplace(takers_, time);
   }
 
   // Says that a device rendered the passes of `step`, some passes of some

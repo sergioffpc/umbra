@@ -649,7 +649,7 @@ and without some of its fields:
                                         "shadow": 1194393600}}],
                  "waiting_seconds": 0.7, "throttled_seconds": 0,
                  "throttle_reason": null}],
-    "film_wait_seconds": 0.02, "aside_wait_seconds": 0.01,
+    "film_wait_seconds": 0.02,
     "system": {"major_faults": 12, "memory_stalled_seconds": 0,
                "memory_limit_bytes": null, "memory_limit_reached": 0,
                "cpu_limit": null, "throttled_seconds": 0,
@@ -766,7 +766,6 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].devices[].commit.tlas_instances` | The instances of the TLAS. The device rebuilds the TLAS at every commit. |
 | `render_nodes[].devices[].commit.tlas_seconds` | The time of that rebuild. |
 | `render_nodes[].film_wait_seconds` | The film wait, summed over the render node's devices. A device waited for passes with none at hand, while a partial film of theirs went out. That send may have held the frame open. The `network-buffer` hint reads it. |
-| `render_nodes[].aside_wait_seconds` | The aside wait, summed over the render node's devices. A device waited after it stepped aside, while a partial film of theirs went out. A slower device steps aside to leave a product's tail to faster ones. They render meanwhile, so no hint reads it. |
 | `render_nodes[].system` | The render node's machine over the frame, as the hints read it. A figure is null where umbra cannot read it. `major_faults` counts umbra's page faults that read their page from the disk. `memory_limit_bytes` is the cgroup's memory limit, null without one, and `memory_limit_reached` the times the cgroup reached it. `cpu_limit` is the cgroup's CPU limit, in CPUs, null without one. `quota_periods` counts the periods of that limit that passed, and `throttled_periods` those in which the limit stopped the cgroup. Both are 0 without a limit. `throttled_seconds` is the time that the limit stopped the cgroup, as Linux gives it: added up over the CPUs. With several CPUs stopped at once, it may be longer than the frame. `cpus` counts the CPUs umbra may run on. `memory_stalled_seconds` and `cpu_pressure_seconds` are the `some` totals of the cgroup's `memory.pressure` and `cpu.pressure` over the frame: the time a task waited for memory, and the time a task was ready to run and had no CPU. `cpu_usage_seconds` is the CPU time the cgroup's threads ran, from its `cpu.stat`, on every CPU. See below. |
 | `render_nodes[].scene_file_system` | The type of the mount the scene's file is on, as the render node sees it: `nfs`, `smb`, `fuse.sshfs`, `virtiofs`. It is null on a local disk. See [File systems](#file-systems) below. |
 | `render_nodes[].scene_file_system_kind` | The kind of that mount: `network` or `other`. It is null on a local disk. |

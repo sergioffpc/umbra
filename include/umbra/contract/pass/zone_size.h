@@ -6,69 +6,31 @@
 // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). A zone is
 // a run of consecutive image tiles
 // (include/umbra/contract/product/image_tiles.h). This file owns the size of a
-// device's zone.
+// device's zone, and the smoothed average of a device's time.
 //
 // The problem. A render node takes zones from the coordinator node, each about
 // as long as the whole render node needs for one film interval
 // (src/coordinator/run/frame_passes.h). A render node may have several
 // devices, such as the CPUs of a machine with two NUMA nodes. If the first
-// device took each zone whole, the others would wait for the next one. And at
-// the end of a product, a slower device that took the last image tiles would
-// end the product last.
+// device took each zone whole, the others would wait for the next one.
 //
 // The solution. The devices of a render node take smaller zones from the zones
-// it holds. The work of a zone is its passes of image tiles: an image tile
-// through 64 passes is 64 of them. A device measures its time per pass of an
-// image tile, and takes the least of two numbers:
+// it holds. A device measures its time per pass of an image tile, and shows it
+// to the others (include/umbra/contract/pass/takers.h). Its rate is one over
+// that time. It takes its share by rate of the work at hand: the faster device
+// takes more, and the slower takes less.
+// include/umbra/contract/pass/share_by_rate.h says what the share is, with an
+// example, and what it is until every device shows a time. The next zones come
+// from less work at hand, so they shrink, down to single image tiles. A device
+// alone takes each zone whole.
 //
-// - its share of the work at hand. While other devices take, the share is one
-//   part in 2D of it, for D devices, until every device shows a time. Then it
-//   follows the rates: L · r / (r + R) of the work L at hand, with r the
-//   device's rate and R the others' rates added up.
-// - the work that it finishes no later than the other devices finish the rest
-//   (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
-//   A slower device leaves the last image tiles to the faster ones.
+// No work at hand. A device may ask while its render node's feed holds no
+// work, and other devices take. Its share of nothing is the least share, one
+// pass of an image tile. So it takes one image tile of the zone that arrives
+// next, and then its share of the rest.
 //
-// A device alone has neither limit, and takes each zone whole. A device that
-// has measured nothing yet takes one image tile for each of its threads.
-//
-// The share. Say that 20 image tiles of 1 pass each are left, and that two
-// devices take them. While the slow one, of 10 ms per pass of an image tile,
-// renders 1, the fast one, of 1 ms, renders 10. So the slow one's share is 1
-// image tile of every 11, and the fast one's 10. With L the work left, r the
-// work that the device renders per second, and R that of all the others
-// together:
-//
-//   share = ⌈L·r / (r + R)⌉
-//
-// A device shows its time to the others after its first zone
-// (include/umbra/contract/pass/takers.h). Until all of them show one, nobody
-// knows the rates, and the share is one part in 2D for D devices. The next
-// zones come from less work left, so they shrink, down to single image tiles.
-//
-// The tail. The tail is the time at the end of a product in which devices
-// without work wait for the last zones. The product ends with its last image
-// tile, so one slow device can make it longer. Let 5 image tiles of 1 pass be
-// left for the two devices above. Each column is 1 ms, and a dot is a device
-// without work:
-//
-//   the slow one takes one:            the slow one takes none:
-//     slow  ██████████                   slow  ·····
-//     fast  ████······                   fast  █████
-//
-// The slow device's one image tile costs the product 5 ms. So a device takes
-// only the work that it finishes before the other devices finish the rest, or
-// at the same moment. Of 5, the slow one takes none, and steps aside
-// (include/umbra/contract/pass/takers.h). With t the device's time per pass of
-// an image tile, b the work it takes, and E(k) the time in which the others end
-// what they render and then k more passes of image tiles
-// (include/umbra/contract/pass/other_devices.h):
-//
-//   b·t ≤ E(L − b)
-//
-// Two devices have no such limit. One is a device that sees no other's time,
-// such as a device alone. The other is the fastest, since no device would
-// render the work that it leaves any sooner.
+// The first zone. A device that has measured nothing yet has no rate. It takes
+// one image tile for each of its threads, and measures its time on them.
 //
 // The start of a product. The devices do not all reach a product at once. The
 // first to come sees no other device, and would take a zone as if it were
@@ -93,21 +55,6 @@
 //
 // The device keeps the average for the whole run. Its time per pass of an image
 // tile is that time multiplied by the pixels of an image tile.
-//
-// Where the share comes from. Guided self-scheduling gives each of D processors
-// 1/D of the work left. Factoring gives them half of that, so that the first to
-// take, which may be slow, does not end last. umbra takes factoring's half
-// until the devices show their times. After that, the share follows the rates,
-// and the limit on the tail keeps a slow device from ending last.
-//
-// Sources:
-// - Constantine D. Polychronopoulos and David J. Kuck, "Guided Self-Scheduling:
-//   A Practical Scheduling Scheme for Parallel Supercomputers", IEEE
-//   Transactions on Computers C-36(12), 1987, doi:10.1109/TC.1987.5009495; the
-//   share of 1/D of what is left.
-// - Susan Flynn Hummel, Edith Schonberg and Lawrence E. Flynn, "Factoring: A
-//   Method for Scheduling Parallel Loops", Communications of the ACM 35(8),
-//   1992, doi:10.1145/135226.135232; half of that share.
 
 #pragma once
 
@@ -119,17 +66,16 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/other_devices.h"
+#include "umbra/contract/pass/share_by_rate.h"
+#include "umbra/contract/pass/takers.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::contract::pass {
 
-// No limit of image tiles, and no limit of work.
+// No limit of image tiles.
 inline constexpr base::quantity::ImageTileCount kAllImageTiles(
     std::numeric_limits<std::uint32_t>::max());
-inline constexpr base::quantity::ImageTilePassTotal kAllWork(
-    std::numeric_limits<std::uint64_t>::max());
 
 // α: the part of the way that a device's smoothed time per sample moves to the
 // time of its newest step, from 0 to 1.
@@ -137,16 +83,10 @@ inline constexpr double kSampleTimeWeight = 0.5;
 
 // How large a zone a device takes, at most: no more image tiles than
 // `image_tiles`, and no more than `work` covers with their passes. A zone
-// holds at least one image tile, unless `work` is none: the device then takes
-// no zone.
+// holds at least one image tile.
 struct ZoneLimit {
   base::quantity::ImageTileCount image_tiles = kAllImageTiles;
   base::quantity::ImageTilePassTotal work = kAllWork;
-
-  // Whether the device takes no zone.
-  [[nodiscard]] bool IsNone() const {
-    return work == base::quantity::ImageTilePassTotal();
-  }
 
   // The image tiles of a zone cut from `available` image tiles whose passes
   // are `passes` each: at most `available`, at least one when there is one.
@@ -169,11 +109,11 @@ struct SharedWork {
   // The passes of image tiles at hand: those of the product left, or those
   // the render node's feed holds.
   base::quantity::ImageTilePassTotal left;
-  // The devices taking zones of the product now, this one included.
-  base::quantity::DeviceCount devices{1};
-  // The devices taking zones of the product now, this one excluded. Their
-  // times are per pass of an image tile.
-  OtherDevices others;
+  // The devices taking zones of the product now, this one excluded, and their
+  // rates.
+  OtherTakers others;
+  // Whether devices the product expects are still to come.
+  Company company = Company::kHere;
 };
 
 // The size of one device's zones, over the whole run, as the file description
@@ -202,11 +142,9 @@ class ZoneSize {
     return *sample_time_ * static_cast<double>(image_tile_pixels_.Value());
   }
 
-  // The largest zone the device takes next, given `shared`: the least of its
-  // share and of the work it finishes in time. Its first zone of the run, and
-  // its first of a product that other devices are still to join, is `first`
-  // image tiles. It may be none: the device then leaves the work to the
-  // others.
+  // The largest zone the device takes next, given `shared`: its share by rate
+  // of the work at hand. Its first zone of the run, and its first of a product
+  // that other devices are still to join, is `first` image tiles.
   [[nodiscard]] ZoneLimit Next(const SharedWork& shared) const;
 
   // Folds into the smoothed time per sample the `time` in which the device
@@ -216,16 +154,6 @@ class ZoneSize {
                 std::chrono::duration<double> time);
 
  private:
-  // The share of the work at hand of a device of `time` per pass of an image
-  // tile. No limit for a device alone, or before any work is at hand.
-  [[nodiscard]] static base::quantity::ImageTilePassTotal ShareOf(
-      const SharedWork& shared, std::chrono::duration<double> time);
-  // The most work of `shared` that a device of `time` finishes no later than
-  // the others finish the rest. It may be none. No limit for the fastest
-  // device, or before any work is at hand.
-  [[nodiscard]] static base::quantity::ImageTilePassTotal InTime(
-      const SharedWork& shared, std::chrono::duration<double> time);
-
   // The image tiles of the first zone.
   base::quantity::ImageTileCount first_;
   // The pixels of an image tile.

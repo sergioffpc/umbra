@@ -30,8 +30,12 @@
 // 2. A product frame starts from the rate of the same product at the frame
 //    before.
 // 3. Beside other render nodes that have committed the frame, a zone holds at
-//    most half of the render node's share of the passes left, by its rate
-//    among theirs. It still holds one image tile at least.
+//    most the render node's share by rate of the passes left
+//    (include/umbra/contract/pass/share_by_rate.h). It still holds one image
+//    tile at least.
+// 4. A zone of a render node with a rate never holds more than the work of T,
+//    whatever is left, and the slower of two render nodes gets the smaller
+//    zone.
 //
 // Who gets which image tiles:
 //
@@ -52,6 +56,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -592,6 +597,166 @@ TEST_F(ZonesTest,
   const auto figures = run->Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->products.front().passes_folded.Value(), 16U);
+}
+
+// A zone of a render node with a rate holds at most the work of its film
+// interval T, whatever is left of the product. The image is 1024 image tiles
+// of 4 passes, and T is 1 s. Two render nodes start with 64 image tiles each,
+// and send them after 1 s: a quarter of a pass of the image per second each.
+// In T, that is 256 passes of image tiles, so 64 image tiles.
+//
+// - With much left, the share is more than the work of T. Of the 3584 passes
+//   of image tiles left, a quarter is 896. The zone holds the 64 image tiles
+//   of T.
+// - With little left, the share is less. Once 192 image tiles are left, with
+//   768 passes, a quarter is 192 passes, so 48 image tiles.
+//
+// So no zone holds more than 64 image tiles, from the first to the last.
+TEST_F(ZonesTest, AZoneOfARenderNodeWithARateHoldsAtMostItsTOfWork) {
+  constexpr std::uint32_t kImageTiles = 1024;
+  constexpr std::uint32_t kImageTilesInT = 64;
+  const auto run = RowRun(4, kImageTiles);
+  ASSERT_NE(run, nullptr);
+  const auto first = RowNode(*run, kImageTiles, "render-01");
+  const auto second = RowNode(*run, kImageTiles, "render-02");
+
+  EXPECT_EQ(TilesOf(first->AskProduct(0)), (ImageTiles{0, 64}));
+  EXPECT_EQ(TilesOf(second->AskProduct(0)), (ImageTiles{64, 128}));
+  run->clock().Advance(std::chrono::milliseconds(1000));
+  first->SendZonesFilm(0, TilePasses(0, 64, 0, 4), 4.0F);
+  second->SendZonesFilm(0, TilePasses(64, 128, 0, 4), 4.0F);
+
+  // Much is left: each zone holds the work of T, and no more.
+  EXPECT_EQ(TilesOf(first->AskProduct(0)), (ImageTiles{128, 192}));
+  EXPECT_EQ(TilesOf(second->AskProduct(0)), (ImageTiles{192, 256}));
+
+  // The render nodes ask in turn until every image tile is handed out. `ask`
+  // hands the next zone to the render node whose turn it is, and keeps its
+  // passes for that render node's last film.
+  std::array<contract::film::ZonePasses, 2> rest{TilePasses(128, 192, 0, 4),
+                                                 TilePasses(192, 256, 0, 4)};
+  const std::array<FakeRenderNode*, 2> nodes{first.get(), second.get()};
+  std::size_t turn = 0;
+  const auto ask = [&] {
+    const ImageTiles tiles = TilesOf(nodes.at(turn % 2)->AskProduct(0));
+    rest.at(turn % 2).Add(TilePasses(tiles.first, tiles.second, 0, 4));
+    ++turn;
+    return tiles;
+  };
+
+  // While 256 image tiles or more are left, a quarter of the passes left is
+  // the work of T or more: every zone holds the 64 image tiles of T.
+  for (std::uint32_t handed = 256; handed < 832; handed += kImageTilesInT) {
+    ASSERT_EQ(ask(), (ImageTiles{handed, handed + kImageTilesInT}));
+  }
+
+  // Little is left: 192 image tiles, with 768 passes of image tiles. A
+  // quarter of those are 192 passes, so 48 image tiles, less than T's 64.
+  ASSERT_EQ(ask(), (ImageTiles{832, 880}));
+
+  // The share shrinks with what is left, down to the last image tile.
+  for (std::uint32_t handed = 880; handed < kImageTiles;) {
+    const ImageTiles tiles = ask();
+    ASSERT_EQ(tiles.first, handed);
+    ASSERT_GT(tiles.second, handed);
+    EXPECT_LT(tiles.second - tiles.first, 48U);
+    handed = tiles.second;
+  }
+
+  first->SendZonesFilm(0, rest.at(0), 4.0F);
+  second->SendZonesFilm(0, rest.at(1), 4.0F);
+  EXPECT_TRUE(first->NextZone().IsEmpty());
+  EXPECT_TRUE(second->NextZone().IsEmpty());
+  EXPECT_EQ(first->Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(second->Next().kind, MessageKind::kEnd);
+  const auto figures = run->Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->products.front().passes_folded.Value(), 4U);
+}
+
+// The image tiles of the zones that a slow render node and a fast one get
+// next, in a run of `image_tiles` image tiles of 4 passes, with T of 1 s.
+struct SlowAndFast {
+  // The image tiles of the slow render node's zone, and of the fast one's.
+  std::uint32_t slow = 0;
+  std::uint32_t fast = 0;
+};
+
+// Plays a run of `image_tiles` image tiles of 4 passes on two render nodes,
+// and returns the sizes of their first zones by rate. Both start with 64 image
+// tiles. After 1 s, the fast one sends all 4 passes of its zone, and the slow
+// one sends 1 pass of its zone: the fast one is 4 times as fast. The slow one
+// then asks first, with more left, and the fast one after it. The fast one
+// takes the rest, and the run ends.
+SlowAndFast ZonesOfASlowAndAFastRenderNode(std::uint32_t image_tiles) {
+  const auto run = RowRun(4, image_tiles);
+  if (run == nullptr) {
+    return {};
+  }
+  const auto fast = RowNode(*run, image_tiles, "render-01");
+  const auto slow = RowNode(*run, image_tiles, "render-02");
+  EXPECT_EQ(TilesOf(fast->AskProduct(0)), (ImageTiles{0, 64}));
+  EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{64, 128}));
+  run->clock().Advance(std::chrono::milliseconds(1000));
+  fast->SendZonesFilm(0, TilePasses(0, 64, 0, 4), 4.0F);
+  slow->SendZonesFilm(0, TilePasses(64, 128, 0, 1), 1.0F);
+
+  const ImageTiles slow_zone = TilesOf(slow->AskProduct(0));
+  const ImageTiles fast_zone = TilesOf(fast->AskProduct(0));
+  EXPECT_EQ(slow_zone.first, 128U);
+  EXPECT_EQ(fast_zone.first, slow_zone.second);
+
+  contract::film::ZonePasses fast_rest =
+      TilePasses(fast_zone.first, fast_zone.second, 0, 4);
+  for (std::uint32_t handed = fast_zone.second; handed < image_tiles;) {
+    const ImageTiles tiles = TilesOf(fast->AskProduct(0));
+    if (tiles.first != handed || tiles.second <= handed) {
+      ADD_FAILURE() << "a zone of image tiles " << tiles.first << " to "
+                    << tiles.second << " after " << handed;
+      return {};
+    }
+    fast_rest.Add(TilePasses(tiles.first, tiles.second, 0, 4));
+    handed = tiles.second;
+  }
+  fast->SendZonesFilm(0, fast_rest, 4.0F);
+  contract::film::ZonePasses slow_rest = TilePasses(64, 128, 1, 4);
+  slow_rest.Add(TilePasses(slow_zone.first, slow_zone.second, 0, 4));
+  slow->SendZonesFilm(0, slow_rest, 4.0F);
+  EXPECT_TRUE(fast->NextZone().IsEmpty());
+  EXPECT_TRUE(slow->NextZone().IsEmpty());
+  EXPECT_EQ(fast->Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(slow->Next().kind, MessageKind::kEnd);
+  EXPECT_TRUE(run->Result().has_value());
+  return {.slow = slow_zone.second - slow_zone.first,
+          .fast = fast_zone.second - fast_zone.first};
+}
+
+// The slower of two render nodes gets the smaller zone while much is left,
+// where each zone is the work of T. The image is 1024 image tiles of 4 passes.
+// The fast one renders a quarter of a pass of the image per second, which is
+// 256 passes of image tiles in T, so 64 image tiles. The slow one renders a
+// sixteenth of a pass per second, which is 64 passes of image tiles in T, so
+// 16 image tiles. The shares of the 3584 passes of image tiles left are more
+// than both.
+TEST_F(ZonesTest, TheSlowerRenderNodeGetsTheSmallerZoneWithMuchLeft) {
+  const SlowAndFast zones = ZonesOfASlowAndAFastRenderNode(1024);
+  EXPECT_EQ(zones.slow, 16U);
+  EXPECT_EQ(zones.fast, 64U);
+}
+
+// The slower of two render nodes gets the smaller zone when little is left,
+// where each zone is a share by rate. The image is 256 image tiles of 4
+// passes. The fast one renders a pass of the image per second, and the slow
+// one a quarter of a pass: the work of T is 64 image tiles for the fast one,
+// and 16 for the slow one. 512 passes of image tiles are left. The slow one's
+// share is ⌈512 × 0.25 / (2 × 1.25)⌉ = 52 passes, so 13 image tiles. Of the
+// 460 passes then left, the fast one's share is 460 × 1 / (2 × 1.25) = 184
+// passes, so 46 image tiles. The slow one asked first, with more left, and
+// still gets less.
+TEST_F(ZonesTest, TheSlowerRenderNodeGetsTheSmallerZoneWithLittleLeft) {
+  const SlowAndFast zones = ZonesOfASlowAndAFastRenderNode(256);
+  EXPECT_EQ(zones.slow, 13U);
+  EXPECT_EQ(zones.fast, 46U);
 }
 
 }  // namespace

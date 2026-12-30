@@ -452,7 +452,6 @@ void AddRenderNodeWork(Lines& lines, const Value& report, const Value& node) {
   lines.Add(1, "film wait",
             lines.Mark(DurationPart(TimeOf(node, "film_wait_seconds")),
                        HintOnNode(report, node, "network-buffer")));
-  lines.Add(1, "aside wait", DurationPart(TimeOf(node, "aside_wait_seconds")));
   lines.Add(1, "time", DurationPart(TimeOf(node, "seconds")));
   if (const Value* const load = Child(node, "load")) {
     AddLoad(lines, *load, HintOnNode(report, node, "load-io"));

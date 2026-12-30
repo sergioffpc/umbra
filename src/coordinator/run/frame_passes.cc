@@ -28,7 +28,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -57,6 +56,7 @@
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/pass/pass_feed.h"
+#include "umbra/contract/pass/share_by_rate.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
@@ -135,6 +135,17 @@ bool IsLosingItsArrivingFilm(const ProductFrameState& product_frame,
   }
   both.Add(lost);
   return !product_frame.ledger->IsHolding(sender, both);
+}
+
+// The rate, in passes of image tiles per second, of a render node that renders
+// `rate` passes of the whole image per second, of an image of `image` image
+// tiles. A pass of the image is a pass of each of its image tiles. `rate` is a
+// raw number, in passes of the whole image per second: the coordinator node
+// measures its rates so (Rates). This is the boundary where a measured rate
+// becomes the typed rate that the share by rate reads.
+contract::pass::WorkRate WorkRateOf(double rate,
+                                    base::quantity::ImageTileCount image) {
+  return contract::pass::WorkRate(rate * static_cast<double>(image.Value()));
 }
 
 }  // namespace
@@ -363,41 +374,32 @@ base::quantity::ImageTilePassTotal FramePasses::ZoneWork(
     return base::quantity::ImageTilePassTotal(
         std::uint64_t{product_frame.first_zone.Value()} * passes.Value());
   }
-  const double rate = own->second;
-  double work = rate * member.film_interval.interval.count() *
-                static_cast<double>(product_frame.zone.size().Value());
-  const OtherRates others = OtherRatesOf(member, product);
-  if (others.count > base::quantity::RenderNodeCount()) {
-    const auto left =
-        static_cast<double>(product_frame.ledger->PassesLeft().Value());
-    const double share =
-        others.rated == others.count
-            ? left * rate / (2.0 * (rate + others.together))
-            : left / (2.0 * static_cast<double>(others.count.Value() + 1));
-    work = std::min(work, share);
-  }
-  // A share that ends within a thousandth above a whole number rounds down,
-  // since the excess is a rounding error.
-  constexpr double kRounding = 1e-3;
-  constexpr double kMost = 0x1p62;
-  return base::quantity::ImageTilePassTotal(static_cast<std::uint64_t>(
-      std::clamp(std::ceil(work - kRounding), 1.0, kMost)));
+  const base::quantity::ImageTileCount image = product_frame.zone.size();
+  const contract::pass::WorkRate rate = WorkRateOf(own->second, image);
+  return std::min(
+      contract::pass::WorkIn(rate, member.film_interval.interval),
+      contract::pass::ShareByRate(product_frame.ledger->PassesLeft(), rate,
+                                  OtherTakersOf(member, product, image)));
 }
 
-FramePasses::OtherRates FramePasses::OtherRatesOf(
-    const Member& member, base::quantity::ProductIndex product) const {
-  OtherRates others;
+contract::pass::OtherTakers FramePasses::OtherTakersOf(
+    const Member& member, base::quantity::ProductIndex product,
+    base::quantity::ImageTileCount image) const {
+  contract::pass::OtherTakers others;
+  // Their rates added up, in passes of the whole image per second.
+  double together = 0.0;
   for (const Member* const other : members_->accepted()) {
     if (other == &member || !other->IsLive() || !other->HasFitDevice()) {
       continue;
     }
-    others.count += base::quantity::RenderNodeCount(1);
+    others.count += contract::pass::TakerCount(1);
     const auto found = pace_->rates.find({other->figures.number, product});
     if (found != pace_->rates.end()) {
-      others.rated += base::quantity::RenderNodeCount(1);
-      others.together += found->second;
+      others.rated += contract::pass::TakerCount(1);
+      together += found->second;
     }
   }
+  others.rate_together = WorkRateOf(together, image);
   return others;
 }
 

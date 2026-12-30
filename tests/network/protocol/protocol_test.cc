@@ -855,7 +855,6 @@ RenderNodeFigures SomeFigures() {
                                    .products = {},
                                    .waiting = {}}};
   figures.film_wait = std::chrono::duration<double>(0.0625);
-  figures.aside_wait = std::chrono::duration<double>(0.03125);
   figures.send_buffer_ceiling = base::quantity::Bytes(212'992);
   figures.time = std::chrono::duration<double>(9.5);
   figures.peak_rss_bytes = base::quantity::Bytes(10'522'669'875);
@@ -920,7 +919,6 @@ void ExpectSomeFigures(const RenderNodeFigures& read) {
   EXPECT_EQ(read.devices.at(1).name, "gpu0");
   EXPECT_EQ(read.devices.at(1).fit, contract::metric::CommitFit::kSatOut);
   EXPECT_EQ(read.film_wait, sent.film_wait);
-  EXPECT_EQ(read.aside_wait, sent.aside_wait);
   EXPECT_EQ(read.send_buffer_ceiling, base::quantity::Bytes(212'992));
   EXPECT_EQ(read.time, sent.time);
   EXPECT_EQ(read.peak_rss_bytes, base::quantity::Bytes(10'522'669'875));
@@ -1015,7 +1013,6 @@ RenderNodeFigures FiguresOfDurations(std::int64_t first, std::int64_t step) {
   device.commit.tlas_time = next();
   figures.devices = {device};
   figures.film_wait = next();
-  figures.aside_wait = next();
   figures.time = next();
   figures.system.memory_stalled = next();
   figures.system.throttled = next();
@@ -1056,7 +1053,6 @@ std::vector<std::optional<contract::metric::PhaseTime>> DurationsOf(
     durations.emplace_back(device.commit.tlas_time);
   }
   durations.emplace_back(figures.film_wait);
-  durations.emplace_back(figures.aside_wait);
   durations.emplace_back(figures.time);
   durations.push_back(figures.system.memory_stalled);
   durations.emplace_back(figures.system.throttled);
@@ -1078,8 +1074,8 @@ TEST(ProtocolTest, EveryDurationOfTheFiguresReadsBackToTheNanosecond) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
   const auto durations = DurationsOf(*figures);
-  // The figures hold 24 durations beside one per prim type.
-  ASSERT_EQ(durations.size(), 24U + contract::metric::kPrimTypes);
+  // The figures hold 23 durations beside one per prim type.
+  ASSERT_EQ(durations.size(), 23U + contract::metric::kPrimTypes);
   for (std::size_t index = 0; index < durations.size(); ++index) {
     ASSERT_TRUE(durations.at(index).has_value()) << index;
     EXPECT_EQ(

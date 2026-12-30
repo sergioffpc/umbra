@@ -220,11 +220,10 @@ class ZoneRender {
   // Takes the next zone from the counter, which may wait, as step 2 says.
   void Fetch() UMBRA_REQUIRES(mutex_);
   // The zone that the device takes next, from the counter, which may wait.
-  // Steps aside while the size gives none. It lets go of the lock while it
-  // asks the counter.
+  // It lets go of the lock while it asks the counter.
   [[nodiscard]] contract::pass::TakenZone TakeZone(Idle& idle)
       UMBRA_REQUIRES(mutex_);
-  // Takes the next zone, when one is at hand and the size gives one.
+  // Takes the next zone, when one is at hand.
   void TryTakeZone() UMBRA_REQUIRES(mutex_);
   // The size of the next zone, from the device's time, which the steps
   // measured, and what the counter and the other devices show.
@@ -232,7 +231,7 @@ class ZoneRender {
   // The device among those that take zones of the product, while Run runs.
   [[nodiscard]] contract::pass::Taker& Taking() UMBRA_REQUIRES(mutex_);
   // Folds the steps measured since the last call into the device's time,
-  // and shows it to the other devices with the end of its queue.
+  // and shows it to the other devices.
   void Measure() UMBRA_REQUIRES(mutex_);
   // Adds `taken` to the queue.
   void Queue(const contract::pass::TakenZone& taken) UMBRA_REQUIRES(mutex_);

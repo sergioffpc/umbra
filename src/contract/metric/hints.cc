@@ -49,8 +49,6 @@
 //       rate is at most the buffer over the round trip. With 208 KiB and
 //       500 µs, that is 426 MB/s, on a link that may carry 12.5 GB/s
 //       (include/umbra/network/transport/tcp_transport.h).
-//    A device that stepped aside leaves the last passes to faster ones by
-//    choice, so its wait does not count (src/network/service/film_waits.h).
 // 7. retransmissions. TCP splits what it sends into segments, and sends again
 //    those that were lost. The rule reads the share sent again. The least count
 //    keeps a few lost segments of a short frame from firing it.

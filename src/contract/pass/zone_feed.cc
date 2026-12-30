@@ -18,11 +18,7 @@
 //       another feed holds work, TakeZone gives none, and the device goes on
 //       to that product. It hands its film over first, as before a wait.
 //    c. Nudge wakes the devices that wait, so that they read the board again.
-// 4. A device that stepped aside waits in AwaitChange. It hands its film over
-//    first, as before any wait. It wakes when a zone comes, when the devices
-//    that take change, when the feed ends, and when the last work held is
-//    taken.
-// 5. Stop and Leave both end the feed at once. Stop drops the zones, and Leave
+// 4. Stop and Leave both end the feed at once. Stop drops the zones, and Leave
 //    keeps them.
 
 #include "umbra/contract/pass/zone_feed.h"
@@ -33,7 +29,6 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/pass/pass_feed.h"
 #include "umbra/contract/pass/zone_size.h"
@@ -98,7 +93,6 @@ void ZoneFeed::Give(const TakenZone& taken) {
       held_.push_back(taken);
       work_ += taken.ImageTilePasses();
     }
-    changes_ += base::quantity::Count<FeedChangeTag>(1);
     Post();
   }
   arrived_.notify_all();
@@ -126,30 +120,6 @@ void ZoneFeed::Stop() {
     Post();
   }
   arrived_.notify_all();
-}
-
-void ZoneFeed::OnTakersChanged() {
-  {
-    const std::scoped_lock lock(mutex_);
-    changes_ += base::quantity::Count<FeedChangeTag>(1);
-  }
-  arrived_.notify_all();
-}
-
-AfterRefusal ZoneFeed::AwaitChange(FeedIdle& idle) {
-  // Reads the changes before the hand-over. So a zone that arrives during
-  // the hand-over ends the wait at once.
-  mutex_.lock();
-  const base::quantity::Count<FeedChangeTag> seen = changes_;
-  mutex_.unlock();
-  idle.BeforeWait();
-  mutex_.lock();
-  while (changes_ == seen &&
-         HandedOut() > base::quantity::ImageTilePassTotal()) {
-    arrived_.wait(mutex_);
-  }
-  mutex_.unlock();
-  return AfterRefusal::kLookAgain;
 }
 
 TakenZone ZoneFeed::TakeZone(product::Zone /*image*/, const ZoneLimit& limit,
@@ -235,10 +205,6 @@ TakenZone ZoneFeed::TakeZoneFromFront(const ZoneLimit& limit) {
     held_.pop_front();
   }
   Post();
-  // A device that refused the work held looks again once none is left.
-  if (work_ == base::quantity::ImageTilePassTotal()) {
-    arrived_.notify_all();
-  }
   return zone;
 }
 

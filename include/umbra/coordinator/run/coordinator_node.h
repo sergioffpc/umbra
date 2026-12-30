@@ -110,10 +110,13 @@
 // image tiles per second and B renders 1. If each got a last zone of 32 image
 // tiles at the same moment, A would be done after 4 s, and B after 32 s. A
 // would stand still for 28 s. With zones for T = 4 s, A gets 32 image tiles and
-// B gets 4, and both take 4 s. Near the end, each zone holds only a share of
-// what is left, by the render node's rate among those that have committed the
-// frame with a device that fits. So the wait at the end of a frame stays within
-// about T, as far as the rate is right.
+// B gets 4, and both take 4 s. Near the end, each zone holds only the render
+// node's share by rate of what is left
+// (include/umbra/contract/pass/share_by_rate.h), among the render nodes that
+// have committed the frame with a device that fits. So, as far as the rates
+// are right, the wait at the end of a frame stays within about T, and shrinks
+// with the last zones to the tail that the share by rate leaves: the time by
+// which the slowest render node ends one image tile after the fastest.
 //
 // The rates are all that tells the render nodes apart. A render node that is
 // free and asks gets a zone of one image tile at least, and the last image

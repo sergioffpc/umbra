@@ -9,7 +9,7 @@
 // - src/network/service/frame_service.cc serves the frames, steps 2, 3, 7 and
 //   8;
 // - src/network/service/frame_feeds.cc holds the feeds, steps 4 to 6, and the
-//   film wait and aside wait of step 8.
+//   film wait of step 8.
 //
 // These threads take part. The names in quotes are those that Linux shows
 // (include/umbra/base/thread/thread_setup.h):
@@ -101,7 +101,7 @@
 //    - the stage's figures of the frame;
 //    - each device's figures. Its waits also count the time from the frame's
 //      finish to the announcement;
-//    - the film wait and the aside wait (src/network/service/film_waits.h);
+//    - the film wait (src/network/service/film_waits.h);
 //    - the memory of the process, and the machine's state from the start of the
 //      frame's sync.
 //

@@ -37,7 +37,7 @@
 //                                                 "seconds": 72.0,
 //                                                 "waiting_seconds": 0.2}],
 //                                   "waiting_seconds": 0.2}],
-//                      "film_wait_seconds": 0.0, "aside_wait_seconds": 0.0,
+//                      "film_wait_seconds": 0.0,
 //                      "system": {...},
 //                      "scene_file_system": null,
 //                      "scene_file_system_kind": null}]}

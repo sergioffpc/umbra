@@ -15,11 +15,12 @@ which are other processes. An image tile goes this way:
 
 1. The coordinator node's ledger gives a render node a zone of the image with
    every pass left of its image tiles, and writes down who holds them
-   (`PassLedger`). A zone holds the image tiles that the render node renders
-   in its share of the time, by its rate, on CPU devices and on GPUs alike.
+   (`PassLedger`). A zone holds at most the image tiles that the render node
+   renders in its film interval, by its rate, and at most its share by rate
+   of what is left (`ShareByRate`), on CPU devices and on GPUs alike.
 2. The render node's feed holds the zone (`ZoneFeed`).
 3. A device takes a smaller zone of it (`ImageTileCounter::TakeZone`). A CPU
-   device takes as many image tiles as its own share says (`ZoneSize`), and
+   device takes as many image tiles as its share by rate says (`ZoneSize`), and
    its threads render each image tile of the zone through all its passes. A
    GPU takes at most `kGpuZoneImageTiles` image tiles, and renders every pixel
    of its zone at once, 16 passes at a time. Both count the passes of image
@@ -58,22 +59,23 @@ Public headers (`include/umbra/contract/pass/`):
     ones of those image tiles. A feed that can take them back (`CanTakeBack`)
     sends them to the coordinator node. A GPU that fails
     may then sit out the rest of the run, while the other devices render on.
+- `share_by_rate.h`: `ShareByRate`, how much of the work left a taker takes
+  next. A taker is a device of a render node, or a render node of a run. The
+  faster takes more, and the slower takes less: a taker takes half of its part
+  by its rate among the rates of all the takers, and one image tile at least.
+  `ZoneSize` and the coordinator's `FramePasses` both size their zones by it.
+  The file also holds `WorkRate`, a taker's rate in passes of image tiles per
+  second, and `WorkIn`, the work of a rate in a time. This file owns the share
+  by rate, and what the tail of a product is
+  ([ADR 0094](../../../docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)).
 - `zone_size.h`: `ZoneSize`, how many image tiles a CPU device's next zone
-  takes. This file owns the rule, and what the tail of a product is. A zone is
-  the least of two amounts of work:
-  - the device's share of the work at hand, by its speed: the image tiles it
-    renders in the time the devices take together, halved until every device
-    has a time;
-  - the work that it finishes before the other devices finish the rest
-    ([ADR 0094](../../../docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)).
-  The first zone of a run, before the device has a time, holds an image tile
-  for each of its threads.
+  takes: its share by rate of the work at hand. The first zone of a run,
+  before the device has a time, holds an image tile for each of its threads,
+  and so does its first zone of a product that other devices are still to
+  join. The file also keeps the smoothed average of the device's time.
 - `takers.h`: `Takers`, the devices that take a product's zones now, and the
-  times they show each other without a lock. This file owns how a slow device
-  steps aside, and why the last one never does.
-- `other_devices.h`: `OtherDevices`, what a device computes from the others'
-  times: how fast they are together, and whether they finish some work before a
-  given time.
+  time per pass of an image tile that each shows the others without a lock.
+  This file owns the seats of a product.
 - `pass_feed.h`: `PassFeed`, where a render node's devices take their zones,
   and `FeedIdle`, what a device does before it waits for one. It owns
   `TakenZone`, a zone with the passes that its image tiles hold, and the steps

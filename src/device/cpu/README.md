@@ -106,9 +106,9 @@ Sources (`src/device/cpu/`):
   pauses while the film goes to the host, when a `CopyRequest` asks, or gives
   its image tile back when the run stops. The film also goes at the end, and
   on a render node before the device waits for a zone. The device takes
-  zones as large as `contract::pass::ZoneSize` says, by the time its steps
-  measure, and steps aside near the end of a product when faster devices end
-  the rest first. An image tile whose thread finds another idle, with nothing
+  zones as large as `contract::pass::ZoneSize` says: its share by rate of the
+  work at hand, by the time its steps measure. An image tile whose thread
+  finds another idle, with nothing
   left to take, splits into parts that the threads render a step at a time
   (`split_image_tiles.cc`, `zone_work.h`). The code within an image tile is
   `[[clang::nonblocking]]`.

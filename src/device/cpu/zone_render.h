@@ -38,14 +38,12 @@
 // Zone sizes. The device takes zones from those it holds, as many image
 // tiles at a time as contract::pass::ZoneSize says. Its first zone of a run
 // holds an image tile for each thread. From then on, the device knows its time
-// per pass of an image tile, which its steps measure, and takes a zone of the
-// image tiles it renders in its share of the time that the work left takes the
-// devices together: a device twice as fast as the others takes twice as many.
-// Near the end, a zone is no larger than the device can render before the
-// faster devices end the rest, and a device that cannot end even one image tile
-// in time steps aside, as
-// docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md
-// says. A device alone takes every image tile at hand.
+// per pass of an image tile, which its steps measure, and takes its share by
+// rate of the work at hand: a device twice as fast as another takes twice as
+// many image tiles (include/umbra/contract/pass/share_by_rate.h,
+// docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). A zone
+// holds at least one image tile. A device alone takes every image tile at
+// hand.
 //
 // Splits. At the end of a product, threads run out of image tiles while others
 // still render theirs, maybe through many passes. A thread that ends a step,

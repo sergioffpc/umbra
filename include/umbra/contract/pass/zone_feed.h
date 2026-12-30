@@ -79,7 +79,6 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/pass/image_tile_counter.h"
@@ -120,12 +119,6 @@ class FeedBoard {
   // set.
   std::vector<base::quantity::ImageTilePassTotal> held_
       UMBRA_GUARDED_BY(mutex_);
-};
-
-// Is the tag of a feed's changes: a zone that arrives, or a change of the
-// devices that take.
-struct FeedChangeTag {
-  using Rep = std::uint64_t;
 };
 
 // The zones that the coordinator node hands a render node for one render
@@ -188,17 +181,6 @@ class ZoneFeed final : public PassFeed {
   // Stop or Leave.
   [[nodiscard]] base::quantity::ImageTilePassTotal WorkAtHand() const override
       UMBRA_EXCLUDES(mutex_);
-
-  // See PassFeed. Waits until a zone arrives, the work at hand runs out, the
-  // devices that take change, or the feed ends. The device waits here even when
-  // another feed of the board holds work. The work that it left is little, and
-  // the faster devices take it soon. Then this feed holds none, and the
-  // device's next TakeZone gives nothing, so it goes on to the other feed.
-  [[nodiscard]] AfterRefusal AwaitChange(FeedIdle& idle) override
-      UMBRA_EXCLUDES(mutex_);
-
-  // See PassFeed. Wakes the devices that wait in AwaitChange.
-  void OnTakersChanged() override UMBRA_EXCLUDES(mutex_);
 
   // The image tiles the devices have taken so far.
   [[nodiscard]] base::quantity::ImageTileCount taken() const
@@ -271,11 +253,6 @@ class ZoneFeed final : public PassFeed {
   std::atomic<bool> stopping_{false};
   // The image tiles handed to the devices.
   base::quantity::ImageTileCount taken_ UMBRA_GUARDED_BY(mutex_);
-  // How many times a zone arrived or the devices that take changed. A device
-  // in AwaitChange waits until the number is another than before. The number
-  // wraps around, so a device would miss exactly 2⁶⁴ changes in one wait, which
-  // never happen.
-  base::quantity::Count<FeedChangeTag> changes_ UMBRA_GUARDED_BY(mutex_);
 };
 
 }  // namespace umbra::contract::pass

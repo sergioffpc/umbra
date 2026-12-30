@@ -186,23 +186,21 @@ TEST(FrameReportTest, DevicesWaitingOnTheirFilmsOverACappedBufferFire) {
   EXPECT_EQ(hints.front().render_node, base::identity::HostName("render-02"));
 }
 
-// Devices that stepped aside while their partial films went out fire no hint,
-// over the same capped buffer. A slow device steps aside at the end of a
-// product, and leaves the last passes to the faster ones, which render
-// meanwhile. So its wait blames no partial film. The frame's line holds both
-// waits.
-TEST(FrameReportTest, DevicesWaitingAsideFireNoHintAndAreReported) {
-  RenderNodeFrame aside = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
-  aside.figures->film_wait = PhaseTime(0.25);
-  aside.figures->aside_wait = PhaseTime(9.0);
-  aside.measures.receive_buffer_ceiling = 208U * kKiB;
+// Devices that wait little for their partial films fire no hint, over the same
+// capped buffer. The two devices render 60 s between them, and wait a quarter
+// of a second of those, less than the tenth from which the hint fires. The
+// frame's line holds the film wait.
+TEST(FrameReportTest,
+     DevicesWaitingLittleOnTheirFilmsFireNoHintAndAreReported) {
+  RenderNodeFrame brief = NodeOf(2, "render-02", 2, 16, PhaseTime(3.0));
+  brief.figures->film_wait = PhaseTime(0.25);
+  brief.measures.receive_buffer_ceiling = 208U * kKiB;
   const FrameReport report =
-      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), aside});
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0)), brief});
   EXPECT_TRUE(ReportHints(report).empty());
   const auto line = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(line.has_value());
-  EXPECT_NE(line->find(R"("film_wait_seconds":0.25,"aside_wait_seconds":9.0,)"),
-            std::string::npos)
+  EXPECT_NE(line->find(R"("film_wait_seconds":0.25,)"), std::string::npos)
       << *line;
 }
 
