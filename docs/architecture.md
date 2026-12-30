@@ -2590,9 +2590,7 @@ umbra encode scene.usda
    read the render settings and the products' names      render/frontend/
      from the stage's layers                               session
    for each product with a frame token in its name:      movie
-     name its movie, and choose its layer: the
-     denoised var, else the color var, unless
-     --layer names one
+     name its movie, and find its color var
    refuse if any movie exists, unless --overwrite,       movie
      and name each; --dry-run prints the movies
      and ends here
@@ -2603,7 +2601,13 @@ umbra encode scene.usda
      run directory; refuse a frame that two of them        directory
      hold, and a directory that lacks a frame its
      name gives
-   warn of the frames that have a checkpoint             apps/umbra
+   for each movie, unless --layer names the layer:       movie,
+     read the header of every frame; show                  bridge::oiio
+     umbraDenoise when all have it, the color var
+     when none has, and refuse the product when
+     some have it, listing those without it
+   warn of the frames that have a checkpoint, and of     apps/umbra
+     each movie that shows the color with its noise
    for each movie: read the header of every frame;       movie,
      refuse frames that differ in rate, display            bridge::oiio
      window or pixel shape, have an odd size, lack

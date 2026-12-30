@@ -74,7 +74,12 @@
 //       same one;
 //    b. no movie's file exists, unless --overwrite is given;
 //    c. every product has its frames, each in one run directory only, and every
-//       frame that the name of a run directory gives has its image.
+//       frame that the name of a run directory gives has its image;
+//    d. the frames of every product have the umbraDenoise layer all or none,
+//       unless --layer is given (include/umbra/movie/movie_plan.h). A product
+//       with the layer in some frames only is refused, and the error lists the
+//       frames without it. A movie of a product without it shows the color, and
+//       a warning says that the movie has its noise.
 //    The dry run stops after b.
 // 3. Encode each movie in two passes. A summary line ends each movie.
 // 4. Write the figures of the movies into `stats.encode.json`, in the
@@ -97,7 +102,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::commands {
 
 // The options of `umbra encode`. ParseEncode checks --root, and
-// movie::ReadSequence checks --layer.
+// movie::ReadSequence checks --layer. --layer, when given, decides the layer of
+// every movie, without movie::ChooseLayer's look at the frames.
 inline constexpr std::array<cli::OptionSpec, 6> kEncodeOptions = {
     cli::ValueOption('\0', "render-settings", "name", {},
                      "the name of the RenderSettings prim the run rendered "
@@ -107,9 +113,9 @@ inline constexpr std::array<cli::OptionSpec, 6> kEncodeOptions = {
                      "<dir>/<scene>/<settings>/<frames> (default: "
                      "output)"),
     cli::ValueOption('\0', "layer", "name", {},
-                     "the layer the movies show (default: the "
-                     "denoised var, or the color var without "
-                     "one)"),
+                     "the layer the movies show (default: "
+                     "umbraDenoise when every frame of a product has "
+                     "it, the color var when none has)"),
     cli::FlagOption('\0', "overwrite",
                     "replace the movies that exist, once each new one is "
                     "complete"),

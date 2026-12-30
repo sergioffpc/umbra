@@ -46,21 +46,18 @@ using ::umbra::coordinator::directory::FramedProduct;
 struct Product {
   // The product, as its frames are searched for.
   FramedProduct framed;
-  // The layer its movie shows by default; see PlannedMovie::layer.
+  // Its color layer; see PlannedMovie::layer.
   std::string layer;
 };
 
 // What the layer of `var` holds, as a movie tells layers apart.
 movie::LayerKind LayerKindOf(const contract::product::PlannedVar& var) {
-  if (var.source == contract::product::RenderVarSource::kDenoisedColor) {
-    return movie::LayerKind::kDenoisedColor;
-  }
   return var.source == contract::product::RenderVarSource::kColor
              ? movie::LayerKind::kColor
              : movie::LayerKind::kOther;
 }
 
-// The layer that the movie of a product with `vars` shows by default.
+// The color layer of a product with `vars`.
 std::string DefaultLayerOf(
     std::span<const contract::product::PlannedVar> vars) {
   std::vector<movie::MovieLayer> layers;

@@ -11,7 +11,7 @@
 // layers, of which a movie shows one.
 //
 // The solution. The movie is named after the scene and the product, and umbra
-// chooses the layer by what it holds. The frames come from the run
+// chooses the layer by what its frames hold. The frames come from the run
 // directories (include/umbra/coordinator/directory/product_frames.h).
 //
 // The movie's name. It is the scene's name, a `-`, and the product's file
@@ -44,10 +44,25 @@
 //
 // What the movie shows. An image file has several layers, one for each render
 // var, such as the color and the depth
-// (include/umbra/contract/product/render_vars.h). A movie shows one. It is the
-// first layer that holds the denoised color, the color cleaned of its grain,
-// or else the first that holds the color. What the layer holds decides, and
-// not the name that the scene gives it.
+// (include/umbra/contract/product/render_vars.h), and the layer of the
+// denoised color that `umbra denoise` adds to the file, `umbraDenoise`
+// (include/umbra/denoise/denoise_plan.h). A movie shows one layer, the same in
+// every frame. ChooseLayer chooses it once for a product, from the headers of
+// all its frames:
+//
+//   the product's frames          the movie shows
+//   ─────────────────────────     ──────────────────────────────────────
+//   all have umbraDenoise         umbraDenoise
+//   none has it                   the first color layer, with its noise,
+//                                 and `umbra encode` warns of it
+//   some have it                  nothing: the product is refused, since
+//                                 its movie would flicker between clean
+//                                 and noisy frames
+//
+// --layer, when given, always decides, and no header is read for the choice.
+// A layer named `denoised`, which a run of an earlier build writes for its
+// denoised var, is not the umbraDenoise layer. What a layer holds decides the
+// color layer, and not the name that the scene gives it.
 
 #pragma once
 
@@ -92,9 +107,9 @@ struct PlannedMovie {
   // The directories that hold the product's frames. The errors about its
   // frames name them.
   std::vector<std::filesystem::path> directories;
-  // The layer the movie shows unless --layer names another. It is the first
-  // denoised layer, else the first color layer, and empty when there is
-  // neither.
+  // The product's color layer: the first layer that holds the color, and
+  // empty when there is none. The movie shows it when no frame has the
+  // umbraDenoise layer and --layer names none.
   std::string layer;
   // How many of the frames are not finished: their run directory still holds
   // their checkpoint.
@@ -119,8 +134,6 @@ struct PlannedMovie {
 // What a layer of a product's images holds, as far as a movie tells layers
 // apart.
 enum class LayerKind : std::uint8_t {
-  // The color, cleaned of its grain.
-  kDenoisedColor,
   // The color.
   kColor,
   // Anything else, such as a depth. A movie shows it only when asked to.
@@ -135,9 +148,45 @@ struct MovieLayer {
   LayerKind kind = LayerKind::kOther;
 };
 
-// The layer of `layers` that a movie shows by default: the first denoised
-// color, else the first color. Empty when there is neither.
+// The color layer of `layers`: the first that holds the color. Empty when there
+// is none.
 [[nodiscard]] std::string DefaultLayer(std::span<const MovieLayer> layers);
+
+// Why a movie shows the layer that ChooseLayer chose.
+enum class LayerChoice : std::uint8_t {
+  // --layer names it.
+  kAsked,
+  // Every frame of the product has the umbraDenoise layer.
+  kDenoised,
+  // No frame has the umbraDenoise layer, so the movie shows the color with its
+  // noise.
+  kNoisy,
+};
+
+// The layer that a movie shows, as ChooseLayer chooses it.
+struct ShownLayer {
+  // The layer's name in the frames' files.
+  std::string name;
+  // Why the movie shows it.
+  LayerChoice choice = LayerChoice::kAsked;
+};
+
+// The layer that the movie of `movie` shows, chosen once for all its frames.
+// `asked` is the layer of --layer, and empty without it. `denoised` is the
+// name of the umbraDenoise layer. With `asked`, ChooseLayer returns it, reads
+// no file, and leaves the check of the frames to ReadSequence. Without it,
+// ChooseLayer reads the header of each frame, and chooses as the file's
+// description says. Fails with kInvalidArgument when:
+// - some frames have the layer `denoised` and others do not. The error lists
+//   the frames without it, and says to run `umbra denoise` or to give
+//   --layer with the color layer;
+// - no frame has it, and the product has no color layer. The error says to
+//   choose a layer with --layer.
+// Fails as base::bridge::oiio::ReadExrHeader does when a header cannot be
+// read.
+[[nodiscard]] std::expected<ShownLayer, base::core::Error> ChooseLayer(
+    const PlannedMovie& movie, std::string_view asked,
+    std::string_view denoised);
 
 // Checks that `movie` shares its file with none of `named`. Fails with
 // kInvalidArgument, naming both products and the file, and saying to give

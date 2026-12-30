@@ -23,7 +23,9 @@ of them, in HDR10 and compressed with AV1, for people to watch
 The module `directory` finds which files are the frames of which product
 (`include/umbra/coordinator/directory/product_frames.h`). This module names the
 movie, chooses the layer that it shows, and refuses a movie that exists unless
-`--overwrite` is given (`movie_plan.h`). `umbra encode` checks the frames of
+`--overwrite` is given (`movie_plan.h`). The layer is `umbraDenoise` when
+every frame of the product has it, and the color when none has. A product with
+it in some frames only is refused, unless `--layer` names the layer. `umbra encode` checks the frames of
 every movie before it encodes the first one. A stop token stops an encode
 before its next frame, and leaves no temporary file.
 
@@ -59,8 +61,10 @@ Public headers (`include/umbra/movie/`):
   and `WriteEncodeStats` and `ReadEncodeStats`, which write and read
   `stats.encode.json`. This file owns what the file holds.
 - `movie_plan.h`: `PlannedMovie`, a movie to encode. This file owns the name
-  of a movie (`ProductStem`, `MovieName`) and the layer that it shows
-  (`DefaultLayer`). `CheckMovieFile` refuses two products that would make the
+  of a movie (`ProductStem`, `MovieName`) and the layer that it shows:
+  `DefaultLayer` finds a product's color layer, and `ChooseLayer` chooses, once
+  for a product, between the layer `umbraDenoise` and the color, from the
+  headers of all its frames. `CheckMovieFile` refuses two products that would make the
   same movie, and `CheckNoMovieExists` a movie that exists already, in the
   words of `OverwriteToEncodeAgain`.
 

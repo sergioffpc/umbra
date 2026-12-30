@@ -929,8 +929,11 @@ anything, when:
 - the frames are not evenly spaced, or some are missing between two run
   directories, such as `1-24/` and `49-72/`. The error lists the missing
   ones with the run directories it searched;
-- the frames lack the layer to show (see below), or the product has neither
-  a denoised nor a color var and there is no `--layer`;
+- some frames of a product have the layer `umbraDenoise` and others do not,
+  and there is no `--layer` (see below). The error lists the frames without
+  it;
+- the frames lack the layer to show, or none has `umbraDenoise`, the product
+  has no color var, and there is no `--layer`;
 - the layer to show lacks one of the channels R, G and B, as `depth` does;
 - a movie it would write exists, without `--overwrite`. The error names each
   movie there and says to give `--overwrite`.
@@ -949,13 +952,23 @@ long as the animation. No option sets the rate.
 
 Each picture is the whole image of its frame, the display window. A frame may
 hold pixels for a part of it only, its data window. The picture is black
-elsewhere. The picture shows one layer of the product, which is one of its
-render vars:
+elsewhere. The picture shows one layer of the product, the same in every
+frame. `--layer=<name>`, when given, names it, and decides alone. Without
+it, `umbra encode` reads which frames of the product have the layer
+`umbraDenoise`, which `umbra denoise` adds (see [Denoising the
+frames](#denoising-the-frames)), before it encodes anything:
 
-1. the layer `--layer=<name>` names, if given;
-2. else the denoised color var, whose `sourceName` is `denoised`, whatever
-   its prim is named;
-3. else the color var.
+| The frames of the product | The movie |
+| --- | --- |
+| all have `umbraDenoise` | shows `umbraDenoise` |
+| none has it | shows the color var, and a warning says that the movie has its noise |
+| some have it | is refused, with exit status 2, since it would flicker between clean and noisy frames |
+
+The refusal lists the frames without the layer, and gives both ways out:
+run `umbra denoise` on them, or give `--layer=color` to show the color with
+its noise. A layer named `denoised`, which a run writes for a `denoised`
+var, is not the layer `umbraDenoise`. The color var is the first var whose
+`sourceName` is the color, whatever its prim is named.
 
 **Colors.** An image of umbra holds light, with no upper limit. A screen has
 one. So umbra maps the light to what a screen can show, with OpenColorIO, a
@@ -1364,7 +1377,7 @@ its file and the time of its encode:
 
 ```text
 Movies
-  shot010-beauty.mp4: denoised, 48 frames from 1 to 48, all finished, 21.4 MiB, 1 min 12 s
+  shot010-beauty.mp4: umbraDenoise, 48 frames from 1 to 48, all finished, 21.4 MiB, 1 min 12 s
 ```
 
 The section shows after one frame too, unless `--frame` chooses it, since a

@@ -912,7 +912,7 @@ directory is named by its path from there, such as
 ```json
 {"schema": 1,
  "movies": {"shot010-beauty.mp4": {
-   "product": "/Render/beauty", "layer": "denoised",
+   "product": "/Render/beauty", "layer": "umbraDenoise",
    "frames": 48, "first_frame": 1, "last_frame": 48, "unfinished_frames": 0,
    "frame_rate": {"numerator": 24, "denominator": 1},
    "width": 1920, "height": 1080, "bytes": 22439012,
