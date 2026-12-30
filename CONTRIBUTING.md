@@ -167,12 +167,12 @@ repository:
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
 | `docker/` | Container image definitions |
-| `docs/` | The architecture and the ADRs (`docs/adr/`). How the repository is maintained (`docs/maintaining.md`: CI, dependencies, releases). The security requirements and assurance case (`docs/security.md`). The rendering references (`docs/references.md`). The architecture review (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
+| `docs/` | The architecture and the ADRs (`docs/adr/`). How the repository is maintained (`docs/maintaining.md`: CI, dependencies, releases). The security requirements and assurance case (`docs/security.md`). The rendering references (`docs/references.md`). The architecture review and the property reviews (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
 | `.clusterfuzzlite/` | The ClusterFuzzLite build of the fuzz targets |
 | `.github/` | Workflows, issue forms and repository metadata |
-| `.claude/` | Claude Code's project settings and the architecture review's skill (see [Claude Code settings](#claude-code-settings)) |
+| `.claude/` | Claude Code's project settings, and the skills of the architecture review and the property review (see [Claude Code settings](#claude-code-settings)) |
 | `.vscode/` | VS Code's settings, tasks and launch configurations |
 | `.out-of-scope/` | The requests decided against, one file each, with the reason |
 

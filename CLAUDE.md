@@ -109,6 +109,10 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the arch
 
 `/architecture-review` reviews umbra as a whole against its documents and writes `docs/reviews/architecture-review.md`. It is run by hand; its brief is `.claude/skills/architecture-review/SKILL.md`.
 
+### Property review
+
+`/property-review <module or path> [property ...]` reviews one module against the property map, sixteen properties under four questions, one property per pass, and writes `docs/reviews/property-review-<target>.md`. Its brief is `.claude/skills/property-review/SKILL.md`, and `references/` beside it holds, for each property, umbra's standard, what the tools already check, what to list first, what to look for and how to prove a finding.
+
 ## Documents by audience
 
 - `README.md` is for users: how to use umbra. The manuals `apps/umbra/README.md`, `apps/umbra/diagnostics.md` and `apps/penumbra/README.md` go with it.
