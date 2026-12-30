@@ -128,10 +128,9 @@ TEST(MemoryCheckTest, GroupThatDoesNotFitShowsItsTree) {
             "much.\n"
             "\n"
             "  18 GiB  /World\n"
-            "  12 GiB  ├── /World/Facade\n"
-            "   6 GiB  └── /World/Trees   1000 triangles\n"
-            "   2 GiB  not of a prim      films 2 GiB\n"
-            "\n");
+            "  12 GiB  ├── Facade\n"
+            "   6 GiB  └── Trees      1000 triangles\n"
+            "   2 GiB  not of a prim  films 2 GiB\n");
 }
 
 // A device of 16 GiB cannot tell of a frame of 12 to 18 GiB. The structures'
@@ -152,8 +151,7 @@ TEST(MemoryCheckTest, GroupThatCannotTellNamesTheKind) {
             "2 – 8 GiB, and decide it.\n"
             "\n"
             "  12 – 18 GiB  /World\n"
-            "  12 – 18 GiB  └── /World/Car\n"
-            "\n");
+            "  12 – 18 GiB  └── Car\n");
 }
 
 // A device that fits the frame shows its line alone, and the check has a
@@ -165,7 +163,7 @@ TEST(MemoryCheckTest, GroupThatFitsShowsItsLineAlone) {
   };
 
   EXPECT_TRUE(HasFittingGroup(GroupDevices(devices)));
-  EXPECT_EQ(TextOf(devices), "cpu0: it fits. 1 GiB, of 16 GiB.\n\n");
+  EXPECT_EQ(TextOf(devices), "cpu0: it fits. 1 GiB, of 16 GiB.\n");
 }
 
 // A device that knows no capacity gets no verdict, and its tree.
@@ -180,8 +178,7 @@ TEST(MemoryCheckTest, DeviceWithoutCapacityGetsNoVerdict) {
             "cpu0: its memory is unknown. 1 GiB.\n"
             "\n"
             "  1 GiB  /World\n"
-            "  1 GiB  └── /World/Box\n"
-            "\n");
+            "  1 GiB  └── Box\n");
 }
 
 // Over two frames, the ball grows from 1 to 2 GiB and the floor stays at
@@ -211,10 +208,22 @@ TEST(MemoryCheckTest, MergedFramesKeepEachNodesLargestRange) {
             "gpu0: it does not fit in frame 2. 5 GiB, of 4 GiB: 1 GiB too "
             "much.\n"
             "\n"
-            "  5 GiB  /World            in frame 2\n"
-            "  3 GiB  ├── /World/Floor  in frame 1\n"
-            "  2 GiB  └── /World/Ball   in frame 2\n"
-            "\n");
+            "  5 GiB  /World     in frame 2\n"
+            "  3 GiB  ├── Floor  in frame 1\n"
+            "  2 GiB  └── Ball   in frame 2\n");
+}
+
+// A range is one number when it is exact, or when its ends are written alike,
+// and its unit is written once when both ends share it.
+TEST(MemoryCheckTest, RangeIsWrittenOnceWhenItsEndsAreAlike) {
+  const Bytes mib(std::uint64_t{1} << 20U);
+  EXPECT_EQ(RangeText(GiB(2, 2)), "2 GiB");
+  EXPECT_EQ(RangeText({.minimum = Bytes(mib.Value() * 327),
+                       .maximum = Bytes(mib.Value() * 327 + 1024)}),
+            "327 MiB");
+  EXPECT_EQ(RangeText({.minimum = Bytes(mib.Value() * 512), .maximum = kGiB}),
+            "512 MiB – 1 GiB");
+  EXPECT_EQ(RangeText(GiB(1, 2)), "1 – 2 GiB");
 }
 
 // Devices of two capacities are two groups, in the order of the devices.
@@ -229,8 +238,7 @@ TEST(MemoryCheckTest, DevicesOfDifferentCapacitiesAreDifferentGroups) {
   EXPECT_EQ(TextOf(devices),
             "gpu0, gpu1: it fits. 1 GiB, of 8 GiB each.\n"
             "\n"
-            "cpu0: it fits. 1 GiB, of 64 GiB.\n"
-            "\n");
+            "cpu0: it fits. 1 GiB, of 64 GiB.\n");
 }
 
 }  // namespace

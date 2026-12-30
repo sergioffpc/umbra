@@ -75,6 +75,7 @@ umbra_apply_settings(umbra_app_devices)
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
                              command_line.cc
+                             commands/check.cc commands/check_json.cc
                              commands/command.cc commands/completion.cc
                              commands/denoise.cc commands/encode.cc
                              commands/help.cc commands/join.cc
@@ -102,6 +103,7 @@ umbra_add_executable(umbra
                              coordinator::image coordinator::run denoise
                              device::cpu
                              device::gpu device::pipeline movie
+                             render::frontend::subdivision
                              network::discovery network::protocol
                              network::service network::transport
                              render::frontend::delegate

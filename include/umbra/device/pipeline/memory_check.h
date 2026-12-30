@@ -44,13 +44,17 @@
 //   gpu0, gpu1: it does not fit. 24.6 GiB, of 16 GiB each: 8.6 GiB too much.
 //
 //     22.1 GiB  /World
-//       12 GiB  ├── /World/Facade
-//      6.3 GiB  ├── /World/Trees           38400000 triangles
-//      2.9 GiB  ├── /World/Ground
-//      0.9 GiB  └── the rest of /World     7 nodes
-//      2.5 GiB  not of a prim              films 1.4 GiB, paths 0.8 GiB
+//       12 GiB  ├── Facade
+//      6.3 GiB  ├── Trees                38400000 triangles
+//      2.9 GiB  ├── Ground
+//      0.9 GiB  └── the rest of /World   7 nodes
+//      2.5 GiB  not of a prim            films 1.4 GiB, paths 0.8 GiB
 //
 //   cpu0, cpu1: it fits. 23.2 – 25.8 GiB, of 128 GiB each.
+//
+// A node whose path lies under its parent's shows the rest of its path,
+// "Facade" under "/World". Any other node, a prototype that a placed node
+// holds or a texture, shows its whole name.
 //
 // A range is "minimum – maximum", and bytes that are known are one number.
 // Bytes are written as every figure of umbra is
@@ -152,13 +156,14 @@ struct DeviceGroup {
 // Whether a device of `groups` fits every frame checked.
 [[nodiscard]] bool HasFittingGroup(std::span<const DeviceGroup> groups);
 
-// `range` for a person: "1.5 GiB" when it is exact, "1.2 – 1.5 GiB"
-// otherwise. The unit is written once when both ends share it.
+// `range` for a person: "1.5 GiB" when it is exact, or when its two ends
+// are written alike, and "1.2 – 1.5 GiB" otherwise. The unit is written once
+// when both ends share it.
 [[nodiscard]] std::string RangeText(const contract::metric::ByteRange& range);
 
 // The text of `groups` (see the top of this file): each group's line, and
 // under the line of a group that does not fit, cannot tell or knows no
-// capacity, its tree cut for a person. A blank line comes after each group.
+// capacity, its tree cut for a person. A blank line comes between two groups.
 // `frames` names the frames checked, in their order ("frame 1001"). With
 // more than one, each line and each node says its frame.
 [[nodiscard]] std::string CheckText(std::span<const DeviceGroup> groups,

@@ -356,7 +356,21 @@ struct PendingRow {
   std::string prefix;
   // How it joins its parent.
   Joint joint = Joint::kTop;
+  // The parent's name, or empty for a node at the top.
+  std::string parent;
 };
+
+// The name of `node` in its row, under a parent named `parent`: the rest of
+// its path when the path lies under the parent's, "Facade" under "/World", and
+// the whole name otherwise.
+std::string RowName(const MemoryNode& node, std::string_view parent) {
+  std::string name = NameOf(node);
+  if (!parent.empty() && name.size() > parent.size() + 1 &&
+      name.starts_with(parent) && name.at(parent.size()) == '/') {
+    return name.substr(parent.size() + 1);
+  }
+  return name;
+}
 
 // The rows of `top`, of `tree`, and of the nodes under it, depth first. A
 // stack holds the nodes still to write, the next one on top.
@@ -364,7 +378,7 @@ std::vector<Row> RowsUnder(const MemoryTree& tree, const MemoryNode& top,
                            std::span<const std::string> frames) {
   std::vector<Row> rows;
   std::vector<PendingRow> pending = {
-      {.node = &top, .prefix = {}, .joint = Joint::kTop},
+      {.node = &top, .prefix = {}, .joint = Joint::kTop, .parent = {}},
   };
   while (!pending.empty()) {
     const PendingRow next = std::move(pending.back());
@@ -372,16 +386,19 @@ std::vector<Row> RowsUnder(const MemoryTree& tree, const MemoryNode& top,
     const MemoryNode& node = *next.node;
     rows.push_back({
         .amount = RangeText(node.bytes.total()),
-        .name = next.prefix + std::string(JointText(next.joint)) + NameOf(node),
+        .name = next.prefix + std::string(JointText(next.joint)) +
+                RowName(node, next.parent),
         .note = NoteOfRow(node, frames),
     });
     const std::string under = next.prefix + std::string(UnderText(next.joint));
+    const std::string name = NameOf(node);
     for (std::size_t child = node.children.size(); child-- > 0;) {
       pending.push_back({
           .node = &tree.at(node.children.at(child)),
           .prefix = under,
           .joint =
               child + 1 == node.children.size() ? Joint::kLast : Joint::kMiddle,
+          .parent = name,
       });
     }
   }
@@ -499,10 +516,10 @@ bool HasFittingGroup(std::span<const DeviceGroup> groups) {
 
 std::string RangeText(const ByteRange& range) {
   std::string maximum = std::format("{}", range.maximum);
-  if (range.IsExact()) {
+  std::string minimum = std::format("{}", range.minimum);
+  if (range.IsExact() || minimum == maximum) {
     return maximum;
   }
-  std::string minimum = std::format("{}", range.minimum);
   const std::size_t space = minimum.rfind(' ');
   if (space != std::string::npos &&
       maximum.ends_with(std::string_view(minimum).substr(space))) {
@@ -519,9 +536,9 @@ std::string CheckText(std::span<const DeviceGroup> groups,
         frames.size() > 1 && group.frame.Position() < frames.size()
             ? std::format(" in {}", NameAt(frames, group.frame))
             : std::string();
-    text += LineOf(group, frame) + "\n\n";
+    text += (text.empty() ? "" : "\n") + LineOf(group, frame) + "\n";
     if (group.judgment.verdict != Verdict::kFits) {
-      text += TextOf(RowsOf(group.tree, frames)) + "\n";
+      text += "\n" + TextOf(RowsOf(group.tree, frames));
     }
   }
   return text;
