@@ -168,6 +168,15 @@ def display_name(url: sa.URL) -> str:
     ).render_as_string()
 
 
+def shown(url: str) -> str:
+    """Returns how messages name the database of a URL: without its password.
+
+    Raises:
+        DatabaseError: The URL cannot be read.
+    """
+    return display_name(_parse(url))
+
+
 def _no_connection(url: sa.URL, error: BaseException) -> DatabaseError:
     """Returns the error of a database that refuses a connection."""
     return DatabaseError(
@@ -193,6 +202,24 @@ def _sqlite_foreign_keys(connection, record) -> None:
     cursor.close()
 
 
+def check(engine: sa.Engine) -> None:
+    """Opens one connection to a database, and closes it.
+
+    For a server, this shows that it answers, and takes the URL's user and
+    password.
+
+    Raises:
+        DatabaseError: The engine cannot connect to the database. The message
+            names the database without its password.
+    """
+    try:
+        engine.connect().close()
+    # A driver raises OSError for a file that an option names, such as a
+    # certificate, and TypeError for an option that it does not know.
+    except (sa.exc.DBAPIError, OSError, TypeError) as error:
+        raise _no_connection(engine.url, error) from error
+
+
 def migrations_config() -> alembic_config.Config:
     """Returns Alembic's configuration of the engine's migrations."""
     configuration = alembic_config.Config()
@@ -215,12 +242,7 @@ def migrate(engine: sa.Engine, revision: str = "head") -> None:
         DatabaseError: The engine cannot connect to the database, or it
             refuses a change of its tables.
     """
-    try:
-        engine.connect().close()
-    # A driver raises OSError for a file that an option names, such as a
-    # certificate, and TypeError for an option that it does not know.
-    except (sa.exc.DBAPIError, OSError, TypeError) as error:
-        raise _no_connection(engine.url, error) from error
+    check(engine)
     configuration = migrations_config()
     try:
         with engine.begin() as connection:

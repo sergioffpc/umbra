@@ -1,0 +1,328 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""What ``penumbra host add`` and ``penumbra setup`` share: they run shell
+scripts on a machine, and install a container as a service of systemd.
+
+The problem. The agent of a host and the engine run as containers of the
+farm's user. Each has to start at boot and again after it ends, and each
+needs secrets that no command line shows. podman alone does not start a
+container at boot.
+
+The solution. Quadlet is the part of podman that turns a unit file, such as
+``~/.config/containers/systemd/penumbra-agent.container``, into a service of
+systemd, which runs the container. systemd starts the services of a user at
+boot only if the user lingers. Without it, the container would run only while
+someone of that user is logged in.
+
+The steps. Each step is one shell script, which prints ``changed`` or
+``unchanged`` last, and the command prints one line for it. ``host add`` runs
+the scripts on a host, over ``ssh`` (penumbra.commands.host_add), and
+``setup`` on its own machine (penumbra.commands.setup), through a Shell. The
+tests give a fake one, which knows each step by its name.
+"""
+
+from collections.abc import Callable
+import dataclasses
+import hashlib
+import subprocess
+
+from penumbra.commands import common
+
+# The oldest podman whose Quadlet reads every key of penumbra's units.
+OLDEST_PODMAN = (4, 6)
+# The directory of the user's Quadlet units, under the home directory.
+UNIT_DIRECTORY = ".config/containers/systemd"
+# The label of a podman secret that holds the SHA-256 of its value.
+DIGEST_LABEL = "penumbra.digest"
+# How many lines of a service's log a failed start shows.
+LOG_LINES = 30
+
+# The start of every script: it stops at the first command that fails, and
+# finds the user's systemd as a login does.
+PREAMBLE = """set -eu
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+"""
+
+
+@dataclasses.dataclass(frozen=True)
+class Ran:
+    """How a script ran on the machine."""
+
+    status: int
+    stdout: str
+    stderr: str
+
+
+class Shell:
+    """Runs shell scripts on a machine. The tests give a fake one."""
+
+    def run(self, step: str, script: str, stdin: str = "") -> Ran:
+        """Runs a script, and returns how it ran.
+
+        Args:
+            step: The name of the step, which the command's module lists.
+            script: The script, for ``sh``.
+            stdin: What the script reads on its stdin.
+        """
+        raise NotImplementedError
+
+
+class Local(Shell):
+    """Runs shell scripts on this machine, with the system's ``sh``."""
+
+    def run(self, step: str, script: str, stdin: str = "") -> Ran:
+        del step  # Unused: sh runs every step alike.
+        try:
+            ran = subprocess.run(
+                ["sh", "-c", script],
+                input=stdin,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as error:
+            raise common.CommandError(
+                common.EXIT_FAILURE, f"cannot run sh: {error.strerror}"
+            ) from error
+        return Ran(ran.returncode, ran.stdout, ran.stderr)
+
+
+@dataclasses.dataclass(frozen=True)
+class Host:
+    """A machine that a command installs, and how it reaches it.
+
+    The destination starts each line that the command prints, and each of
+    its messages.
+    """
+
+    shell: Shell
+    destination: str
+    say: Callable[[str], None] = print
+
+
+def run_step(host: Host, step: str, body: str, stdin: str = "") -> str:
+    """Runs a step's script on the machine, and returns its stdout.
+
+    Raises:
+        CommandError: The script failed. The message gives its stderr.
+    """
+    ran = host.shell.run(step, PREAMBLE + body, stdin)
+    if ran.status == 255:
+        raise common.CommandError(
+            common.EXIT_FAILURE,
+            f"cannot reach {host.destination} over ssh: {ran.stderr.strip()}",
+        )
+    if ran.status != 0:
+        raise common.CommandError(
+            common.EXIT_FAILURE,
+            f"{host.destination}: the step '{step}' failed:"
+            f" {ran.stderr.strip() or f'exit status {ran.status}'}",
+        )
+    return ran.stdout
+
+
+def report(host: Host, step: str, what: str) -> None:
+    """Prints the line of a step."""
+    host.say(f"{host.destination}: {step}: {what}")
+
+
+def outcome(stdout: str) -> bool:
+    """Returns whether a step's script changed the machine.
+
+    A script prints ``changed`` or ``unchanged`` last.
+    """
+    return stdout.split()[-1:] == ["changed"]
+
+
+def fail(host: Host, message: str) -> None:
+    """Ends the command with a message about the machine.
+
+    Raises:
+        CommandError: Always.
+    """
+    raise common.CommandError(
+        common.EXIT_FAILURE, f"{host.destination}: {message}"
+    )
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    """Returns the numbers of a version, as ``(4, 9, 3)`` of ``4.9.3``.
+
+    It stops at the first part that is not a number, as in ``5.0.0-rc1``.
+    """
+    numbers = []
+    for part in version.split("."):
+        digits = part.split("-")[0]
+        if not digits.isdigit():
+            break
+        numbers.append(int(digits))
+    return tuple(numbers)
+
+
+def make_secret(
+    host: Host, step: str, secret: str, value: str, service: str
+) -> bool:
+    """Makes a podman secret of a value, unless it holds that value.
+
+    The value goes on stdin, never on a command line, which other users of a
+    machine can read. The secret carries a label with the value's SHA-256, a
+    number computed from the value, from which the value cannot be found
+    again. So a second run sees whether the secret holds the same value. If
+    the service runs, it stops first, since podman keeps a secret that a
+    container uses.
+
+    Args:
+        host: The machine.
+        step: The name of the step.
+        secret: The name of the secret.
+        value: What the secret holds.
+        service: The service whose container uses the secret.
+
+    Returns:
+        Whether the secret changed.
+    """
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    stdout = run_step(
+        host,
+        step,
+        f"""value=$(cat)
+have=$(podman secret inspect --format \
+'{{{{index .Spec.Labels "{DIGEST_LABEL}"}}}}' {secret} 2>/dev/null || true)
+if [ "$have" = {digest} ]; then echo unchanged; exit 0; fi
+systemctl --user stop {service} 2>/dev/null || true
+podman secret rm {secret} >/dev/null 2>&1 || true
+printf '%s' "$value" | podman secret create \
+--label {DIGEST_LABEL}={digest} {secret} - >/dev/null
+echo changed
+""",
+        stdin=value,
+    )
+    changed = outcome(stdout)
+    report(
+        host, step, f"the secret {secret} {"made" if changed else "unchanged"}"
+    )
+    return changed
+
+
+def enable_lingering(host: Host, user: str, again: str) -> None:
+    """Has the user linger, unless it does.
+
+    Args:
+        host: The machine.
+        user: The user, whom the message names.
+        again: The command that the message says to run again.
+
+    Raises:
+        CommandError: The user may not linger. The message gives the
+            command that an administrator runs.
+    """
+    stdout = run_step(
+        host,
+        "lingering",
+        """user=$(id -un)
+if [ "$(loginctl show-user "$user" --property=Linger --value \
+2>/dev/null || true)" = yes ]; then
+  echo unchanged
+elif loginctl enable-linger "$user" >/dev/null 2>&1; then
+  echo changed
+else
+  echo refused
+fi
+""",
+    )
+    if stdout.split()[-1:] == ["refused"]:
+        fail(
+            host,
+            f"{user} may not linger, so the service would not start at boot:"
+            f" run 'sudo loginctl enable-linger {user}' on the machine, and"
+            f" {again} again",
+        )
+    report(host, "lingering", "enabled" if outcome(stdout) else "unchanged")
+
+
+def escape(value: str) -> str:
+    """Returns a value as a unit holds it: ``%`` starts a specifier there."""
+    return value.replace("%", "%%")
+
+
+def write_unit(host: Host, name: str, text: str, detail: str = "") -> bool:
+    """Writes a Quadlet unit, unless the machine has it already.
+
+    The text goes on stdin, into a file of another name, which then takes the
+    unit's place. So the unit is never half written.
+
+    Args:
+        host: The machine.
+        name: The unit's file, in UNIT_DIRECTORY, such as
+            ``penumbra-agent.container``.
+        text: The unit.
+        detail: What the step's line adds, after a comma.
+
+    Returns:
+        Whether the unit changed.
+    """
+    file = f"{UNIT_DIRECTORY}/{name}"
+    stdout = run_step(
+        host,
+        "unit",
+        f"""file="$HOME/{file}"
+mkdir -p "$(dirname "$file")"
+new=$(mktemp "$(dirname "$file")/.{name}.XXXXXX")
+cat >"$new"
+if cmp -s "$new" "$file"; then rm -f "$new"; echo unchanged; exit 0; fi
+mv "$new" "$file"
+echo changed
+""",
+        stdin=text,
+    )
+    changed = outcome(stdout)
+    report(
+        host,
+        "unit",
+        f"~/{file} {"written" if changed else "unchanged"}"
+        + (f", {detail}" if detail else ""),
+    )
+    return changed
+
+
+def start(
+    host: Host, step: str, service: str, reload: bool, restart: bool
+) -> bool:
+    """Starts a service, or starts it again if something changed.
+
+    Args:
+        host: The machine.
+        step: The name of the step.
+        service: The service, such as ``penumbra-agent.service``.
+        reload: Whether systemd reads the units again first.
+        restart: Whether the service starts again even if it runs.
+
+    Returns:
+        Whether the service started.
+    """
+    stdout = run_step(
+        host,
+        step,
+        f"""{"systemctl --user daemon-reload" if reload else ":"}
+if {"false" if restart else "true"} \
+&& systemctl --user is-active --quiet {service}; then
+  echo unchanged
+else
+  systemctl --user restart {service}
+  echo changed
+fi
+""",
+    )
+    started = outcome(stdout)
+    report(host, step, "started" if started else "runs, unchanged")
+    return started
+
+
+def log(host: Host, service: str) -> str:
+    """Returns a service's last LOG_LINES lines of log."""
+    return run_step(
+        host,
+        "log",
+        f"journalctl --user --unit={service} --lines={LOG_LINES}"
+        " --no-pager 2>&1 || true\n",
+    )

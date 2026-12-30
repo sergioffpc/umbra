@@ -619,7 +619,7 @@ builds none of umbra's C++, and CMake does not configure it.
 | --- | --- | --- |
 | `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. The database is SQLite, PostgreSQL or MariaDB ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
 | `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
-| `penumbra render`, `status`, `log`, `stop`, `host` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)). | `penumbra/commands/` |
+| `penumbra render`, `status`, `log`, `stop`, `host`, `setup` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)). `setup` sets up the engine on its own machine, and shares its Quadlet steps with `host add` (`commands/quadlet.py`). | `penumbra/commands/` |
 
 The engine's API has a public part and one for the agents alone, which is
 internal to a release. The user's commands use the public part, through
@@ -3247,7 +3247,10 @@ what a machine gives it.
   - One engine, `penumbra engine`, on a machine that the hosts reach over
     HTTP. Its data directory holds its database, a file of SQLite, and the
     output of the invocations. The configuration may name a database on a
-    server of PostgreSQL or MariaDB instead.
+    server of PostgreSQL or MariaDB instead. `penumbra setup`, run on that
+    machine, writes the configuration and the podman secrets of it and of the
+    farm token, and runs the engine on the machine's network as a Quadlet unit
+    of the user's systemd.
   - One agent, `penumbra agent`, on every host. It runs in a container that
     gets the rootless podman socket of one of the host's users, the host's
     GPUs, to count them, and the farm's mounts, to check that they are there.

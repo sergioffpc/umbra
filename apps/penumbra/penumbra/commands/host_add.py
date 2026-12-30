@@ -51,12 +51,14 @@ The steps. Each runs one shell script on the host, and prints one line:
 A second run. Each step first looks at what the host has, and changes only
 what differs. Its line then says ``unchanged``. The agent restarts only if the
 token, the image or the unit changed, or if it does not run.
+
+penumbra.commands.quadlet holds the steps that ``penumbra setup`` runs too:
+the secret, lingering, the unit and the start.
 """
 
 import argparse
 from collections.abc import Callable, Sequence
 import dataclasses
-import hashlib
 import ipaddress
 import pathlib
 import shlex
@@ -68,20 +70,18 @@ from penumbra import client as client_module
 from penumbra import models
 from penumbra import token as token_module
 from penumbra.commands import common
+from penumbra.commands import quadlet
 
 # The local tag of the agent's image, which the unit runs.
 AGENT_TAG = "localhost/penumbra-agent:current"
 # The unit, its service and its container.
-UNIT_FILE = ".config/containers/systemd/penumbra-agent.container"
+UNIT = "penumbra-agent.container"
 SERVICE = "penumbra-agent.service"
 CONTAINER = "penumbra-agent"
-# The podman secret of the farm token, and the label of its SHA-256.
+# The podman secret of the farm token.
 SECRET = "penumbra-token"
-DIGEST_LABEL = "penumbra.digest"
 # The file of CDI that a host with NVIDIA GPUs has.
 CDI_FILE = "/etc/cdi/nvidia.yaml"
-# The oldest podman whose Quadlet reads every key of the unit.
-OLDEST_PODMAN = (4, 6)
 # Where the agent's container finds podman's socket.
 SOCKET = "unix:///run/podman/podman.sock"
 # How long the agent may take, past the grace period, to stop: it reports its
@@ -97,47 +97,16 @@ RESTART = 10
 # it asks, in seconds.
 WAIT = 120.0
 POLL = 2.0
-# How many lines of the agent's log a failed start shows.
-LOG_LINES = 30
-
-# The start of every script: it stops at the first command that fails, and
-# finds the user's systemd as a login does.
-PREAMBLE = """set -eu
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-"""
 
 
-@dataclasses.dataclass(frozen=True)
-class Ran:
-    """How a script ran on the host."""
-
-    status: int
-    stdout: str
-    stderr: str
-
-
-class Shell:
-    """Runs shell scripts on a host. The tests give a fake one."""
-
-    def run(self, step: str, script: str, stdin: str = "") -> Ran:
-        """Runs a script, and returns how it ran.
-
-        Args:
-            step: The name of the step, which the module lists.
-            script: The script, for ``sh``.
-            stdin: What the script reads on its stdin.
-        """
-        raise NotImplementedError
-
-
-class Ssh(Shell):
+class Ssh(quadlet.Shell):
     """Runs shell scripts on a host through the system's ``ssh``."""
 
     def __init__(self, destination: str):
         """Reaches a host at a destination, as ``ssh`` takes it."""
         self._destination = destination
 
-    def run(self, step: str, script: str, stdin: str = "") -> Ran:
+    def run(self, step: str, script: str, stdin: str = "") -> quadlet.Ran:
         del step  # Unused: ssh runs every step alike.
         try:
             ran = subprocess.run(
@@ -157,7 +126,7 @@ class Ssh(Shell):
             raise common.CommandError(
                 common.EXIT_FAILURE, f"cannot run ssh: {error.strerror}"
             ) from error
-        return Ran(ran.returncode, ran.stdout, ran.stderr)
+        return quadlet.Ran(ran.returncode, ran.stdout, ran.stderr)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -168,15 +137,6 @@ class Facts:
     user: str
     name: str
     gpus: bool
-
-
-@dataclasses.dataclass(frozen=True)
-class Host:
-    """A host that the command installs, and how it reaches it."""
-
-    shell: Shell
-    destination: str
-    say: Callable[[str], None] = print
 
 
 def run(arguments: argparse.Namespace) -> int:
@@ -196,7 +156,7 @@ def run(arguments: argparse.Namespace) -> int:
     engine = common.client(arguments)
     shell = getattr(arguments, "shell", None) or Ssh(arguments.host)
     install(
-        Host(shell, arguments.host),
+        quadlet.Host(shell, arguments.host),
         engine,
         url,
         farm_token,
@@ -229,7 +189,7 @@ def refuse_loopback(url: str) -> None:
 
 
 def install(
-    host: Host,
+    host: quadlet.Host,
     engine: client_module.Client,
     url: str,
     farm_token: str,
@@ -256,13 +216,18 @@ def install(
     refuse_in_unit(url)
     facts = check_podman(host)
     check_mounts(host, needs.mounts)
-    changed = make_secret(host, farm_token)
+    changed = quadlet.make_secret(
+        host, "farm token", SECRET, farm_token, SERVICE
+    )
     enable_socket(host)
-    enable_lingering(host, facts.user)
+    quadlet.enable_lingering(host, facts.user, "penumbra host add")
     changed |= tag_image(host, needs.image)
     text = unit(url, facts.name, needs.mounts, needs.grace, facts.gpus)
-    written = write_unit(host, text, facts.gpus)
-    start(host, reload=written, restart=changed or written)
+    kind = "with the GPUs" if facts.gpus else "without GPUs"
+    written = quadlet.write_unit(host, UNIT, text, kind)
+    quadlet.start(
+        host, "agent", SERVICE, reload=written, restart=changed or written
+    )
     wait_for_host(host, engine, facts.name, needs.version, clock, sleep)
 
 
@@ -281,47 +246,13 @@ def refuse_in_unit(value: str) -> None:
         )
 
 
-def run_step(host: Host, step: str, body: str, stdin: str = "") -> str:
-    """Runs a step's script on the host, and returns its stdout.
-
-    Raises:
-        CommandError: The script failed. The message gives its stderr.
-    """
-    ran = host.shell.run(step, PREAMBLE + body, stdin)
-    if ran.status == 255:
-        raise common.CommandError(
-            common.EXIT_FAILURE,
-            f"cannot reach {host.destination} over ssh: {ran.stderr.strip()}",
-        )
-    if ran.status != 0:
-        raise common.CommandError(
-            common.EXIT_FAILURE,
-            f"{host.destination}: the step '{step}' failed:"
-            f" {ran.stderr.strip() or f'exit status {ran.status}'}",
-        )
-    return ran.stdout
-
-
-def report(host: Host, step: str, what: str) -> None:
-    """Prints the line of a step."""
-    host.say(f"{host.destination}: {step}: {what}")
-
-
-def outcome(stdout: str) -> bool:
-    """Returns whether a step's script changed the host.
-
-    A script prints ``changed`` or ``unchanged`` last.
-    """
-    return stdout.split()[-1:] == ["changed"]
-
-
-def check_podman(host: Host) -> Facts:
+def check_podman(host: quadlet.Host) -> Facts:
     """Checks podman, and reads the host's name, user and GPUs.
 
     Raises:
         CommandError: podman is missing, not rootless, or too old.
     """
-    stdout = run_step(
+    stdout = quadlet.run_step(
         host,
         "podman",
         f"""command -v podman >/dev/null || {{ echo missing; exit 0; }}
@@ -333,19 +264,21 @@ if [ -e {CDI_FILE} ]; then echo gpus; else echo cpus; fi
     )
     lines = stdout.split("\n")
     if lines[0] == "missing":
-        fail(host, "podman is not installed")
+        quadlet.fail(host, "podman is not installed")
     rootless, _, version = lines[0].partition(" ")
     if rootless != "true":
-        fail(
+        quadlet.fail(
             host,
             f"the podman of {lines[1]} is not rootless: the farm's user"
             " runs the agent without the rights of an administrator",
         )
-    if version_tuple(version) < OLDEST_PODMAN:
-        oldest = ".".join(str(part) for part in OLDEST_PODMAN)
-        fail(host, f"podman {version} is too old: the agent needs {oldest}")
+    if quadlet.version_tuple(version) < quadlet.OLDEST_PODMAN:
+        oldest = ".".join(str(part) for part in quadlet.OLDEST_PODMAN)
+        quadlet.fail(
+            host, f"podman {version} is too old: the agent needs {oldest}"
+        )
     facts = Facts(version, lines[1], lines[2], lines[3] == "gpus")
-    report(
+    quadlet.report(
         host,
         "podman",
         f"{version}, rootless, {"with" if facts.gpus else "without"} GPUs",
@@ -353,39 +286,14 @@ if [ -e {CDI_FILE} ]; then echo gpus; else echo cpus; fi
     return facts
 
 
-def version_tuple(version: str) -> tuple[int, ...]:
-    """Returns the numbers of a version, as ``(4, 9, 3)`` of ``4.9.3``.
-
-    It stops at the first part that is not a number, as in ``5.0.0-rc1``.
-    """
-    numbers = []
-    for part in version.split("."):
-        digits = part.split("-")[0]
-        if not digits.isdigit():
-            break
-        numbers.append(int(digits))
-    return tuple(numbers)
-
-
-def fail(host: Host, message: str) -> None:
-    """Ends the command with a message about the host.
-
-    Raises:
-        CommandError: Always.
-    """
-    raise common.CommandError(
-        common.EXIT_FAILURE, f"{host.destination}: {message}"
-    )
-
-
-def check_mounts(host: Host, mounts: Sequence[str]) -> None:
+def check_mounts(host: quadlet.Host, mounts: Sequence[str]) -> None:
     """Checks that every mount of the farm is a directory on the host.
 
     Raises:
         CommandError: Some are not. The message names them.
     """
     paths = " ".join(shlex.quote(mount) for mount in mounts)
-    stdout = run_step(
+    stdout = quadlet.run_step(
         host,
         "mounts",
         f"for mount in {paths}; do"
@@ -393,51 +301,17 @@ def check_mounts(host: Host, mounts: Sequence[str]) -> None:
     )
     missing = stdout.split("\n")[:-1] if stdout else []
     if missing:
-        fail(
+        quadlet.fail(
             host,
             "the host lacks the farm's mounts "
             + ", ".join(f"'{mount}'" for mount in missing),
         )
-    report(host, "mounts", ", ".join(mounts) or "none")
+    quadlet.report(host, "mounts", ", ".join(mounts) or "none")
 
 
-def make_secret(host: Host, farm_token: str) -> bool:
-    """Makes the podman secret of the farm token, unless it holds it.
-
-    The token goes on stdin. If the agent runs, it stops first, since podman
-    keeps a secret that a container uses.
-
-    Returns:
-        Whether the secret changed.
-    """
-    digest = hashlib.sha256(farm_token.encode("utf-8")).hexdigest()
-    stdout = run_step(
-        host,
-        "farm token",
-        f"""token=$(cat)
-have=$(podman secret inspect --format \
-'{{{{index .Spec.Labels "{DIGEST_LABEL}"}}}}' {SECRET} 2>/dev/null || true)
-if [ "$have" = {digest} ]; then echo unchanged; exit 0; fi
-systemctl --user stop {SERVICE} 2>/dev/null || true
-podman secret rm {SECRET} >/dev/null 2>&1 || true
-printf '%s' "$token" | podman secret create \
---label {DIGEST_LABEL}={digest} {SECRET} - >/dev/null
-echo changed
-""",
-        stdin=farm_token,
-    )
-    changed = outcome(stdout)
-    report(
-        host,
-        "farm token",
-        f"the secret {SECRET} {"made" if changed else "unchanged"}",
-    )
-    return changed
-
-
-def enable_socket(host: Host) -> None:
+def enable_socket(host: quadlet.Host) -> None:
     """Enables and starts podman's service, unless it runs."""
-    stdout = run_step(
+    stdout = quadlet.run_step(
         host,
         "podman.socket",
         """if systemctl --user is-enabled --quiet podman.socket \
@@ -449,47 +323,20 @@ else
 fi
 """,
     )
-    report(host, "podman.socket", "enabled" if outcome(stdout) else "unchanged")
-
-
-def enable_lingering(host: Host, user: str) -> None:
-    """Has the user linger, unless it does.
-
-    Raises:
-        CommandError: The user may not linger. The message gives the
-            command that an administrator runs.
-    """
-    stdout = run_step(
+    quadlet.report(
         host,
-        "lingering",
-        """user=$(id -un)
-if [ "$(loginctl show-user "$user" --property=Linger --value \
-2>/dev/null || true)" = yes ]; then
-  echo unchanged
-elif loginctl enable-linger "$user" >/dev/null 2>&1; then
-  echo changed
-else
-  echo refused
-fi
-""",
+        "podman.socket",
+        "enabled" if quadlet.outcome(stdout) else "unchanged",
     )
-    if stdout.split()[-1:] == ["refused"]:
-        fail(
-            host,
-            f"{user} may not linger, so the agent would not start at boot:"
-            f" run 'sudo loginctl enable-linger {user}' on the host, and"
-            " penumbra host add again",
-        )
-    report(host, "lingering", "enabled" if outcome(stdout) else "unchanged")
 
 
-def tag_image(host: Host, image: str) -> bool:
+def tag_image(host: quadlet.Host, image: str) -> bool:
     """Pulls the agent's image, and names it with the local tag.
 
     Returns:
         Whether the tag moved.
     """
-    stdout = run_step(
+    stdout = quadlet.run_step(
         host,
         "image",
         f"""image={shlex.quote(image)}
@@ -502,8 +349,8 @@ podman tag "$image" {AGENT_TAG}
 echo changed
 """,
     )
-    changed = outcome(stdout)
-    report(
+    changed = quadlet.outcome(stdout)
+    quadlet.report(
         host,
         "image",
         f"{AGENT_TAG} is {image}" if changed else f"{image}, unchanged",
@@ -556,15 +403,18 @@ def unit(
         f"Image={AGENT_TAG}",
         "Pull=never",
         "Network=host",
-        f"HostName={escape(name)}",
+        f"HostName={quadlet.escape(name)}",
         "User=0",
         "Group=0",
         "Volume=%t/podman/podman.sock:/run/podman/podman.sock",
-        *(f"Volume={escape(mount)}:{escape(mount)}" for mount in mounts),
+        *(
+            f"Volume={quadlet.escape(mount)}:{quadlet.escape(mount)}"
+            for mount in mounts
+        ),
         *(["AddDevice=nvidia.com/gpu=all"] if gpus else []),
         f"Secret={SECRET},type=env,target=PENUMBRA_TOKEN",
         f"PodmanArgs=--stop-timeout={stop}",
-        f"Exec=agent --engine={escape(url)} --podman={SOCKET}"
+        f"Exec=agent --engine={quadlet.escape(url)} --podman={SOCKET}"
         f" --follow={AGENT_TAG}",
         "",
         "[Service]",
@@ -578,69 +428,8 @@ def unit(
     return "\n".join(lines) + "\n"
 
 
-def escape(value: str) -> str:
-    """Returns a value as a unit holds it: ``%`` starts a specifier there."""
-    return value.replace("%", "%%")
-
-
-def write_unit(host: Host, text: str, gpus: bool) -> bool:
-    """Writes the unit, unless the host has it already.
-
-    The text goes on stdin, into a file of another name, which then takes the
-    unit's place. So the unit is never half written.
-
-    Returns:
-        Whether the unit changed.
-    """
-    stdout = run_step(
-        host,
-        "unit",
-        f"""file="$HOME/{UNIT_FILE}"
-mkdir -p "$(dirname "$file")"
-new=$(mktemp "$(dirname "$file")/.penumbra-agent.XXXXXX")
-cat >"$new"
-if cmp -s "$new" "$file"; then rm -f "$new"; echo unchanged; exit 0; fi
-mv "$new" "$file"
-echo changed
-""",
-        stdin=text,
-    )
-    changed = outcome(stdout)
-    kind = "with the GPUs" if gpus else "without GPUs"
-    report(
-        host,
-        "unit",
-        f"~/{UNIT_FILE} {"written" if changed else "unchanged"}, {kind}",
-    )
-    return changed
-
-
-def start(host: Host, reload: bool, restart: bool) -> None:
-    """Starts the agent, or starts it again if something changed.
-
-    Args:
-        host: The host.
-        reload: Whether systemd reads the units again first.
-        restart: Whether the agent starts again even if it runs.
-    """
-    stdout = run_step(
-        host,
-        "agent",
-        f"""{"systemctl --user daemon-reload" if reload else ":"}
-if {"false" if restart else "true"} \
-&& systemctl --user is-active --quiet {SERVICE}; then
-  echo unchanged
-else
-  systemctl --user restart {SERVICE}
-  echo changed
-fi
-""",
-    )
-    report(host, "agent", "started" if outcome(stdout) else "runs, unchanged")
-
-
 def wait_for_host(
-    host: Host,
+    host: quadlet.Host,
     engine: client_module.Client,
     name: str,
     version: str,
@@ -659,18 +448,13 @@ def wait_for_host(
             listed.name == name and listed.online and listed.version == version
             for listed in hosts(engine)
         ):
-            report(host, "engine", f"{name} is in the farm")
+            quadlet.report(host, "engine", f"{name} is in the farm")
             return
         if clock() >= deadline:
             break
         sleep(POLL)
-    log = run_step(
-        host,
-        "log",
-        f"journalctl --user --unit={SERVICE} --lines={LOG_LINES}"
-        " --no-pager 2>&1 || true\n",
-    )
-    fail(
+    log = quadlet.log(host, SERVICE)
+    quadlet.fail(
         host,
         f"the engine does not list {name} after {WAIT:g} s. The agent's"
         f" log:\n{log.rstrip()}",

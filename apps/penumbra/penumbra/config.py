@@ -153,10 +153,27 @@ def load(path: pathlib.Path) -> EngineConfig:
         raise ConfigError(f"cannot read '{path}': {error.strerror}") from error
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"'{path}' is not TOML: {error}") from error
+    return validate(values, str(path))
+
+
+def validate(values: dict, source: str) -> EngineConfig:
+    """Returns the configuration of some keys, as the engine accepts them.
+
+    The engine checks its file with this function as it starts, and
+    ``penumbra setup`` before it writes one.
+
+    Args:
+        values: The keys and their values, as TOML gives them.
+        source: What the message names, such as the file.
+
+    Raises:
+        ConfigError: A key is unknown or refused. The message names each such
+            key.
+    """
     try:
         return EngineConfig(**values)
     except pydantic.ValidationError as error:
         problems = "; ".join(
             problem_text(problem) for problem in error.errors()
         )
-        raise ConfigError(f"'{path}': {problems}") from error
+        raise ConfigError(f"'{source}': {problems}") from error

@@ -25,6 +25,7 @@ from penumbra import client as client_module
 from penumbra import token
 from penumbra.commands import common
 from penumbra.commands import host_add
+from penumbra.commands import quadlet
 from penumbra.engine import api
 from tests.engine import fixtures
 
@@ -55,7 +56,7 @@ class FakeHost:
     starts: int = 0
 
 
-class FakeShell(host_add.Shell):
+class FakeShell(quadlet.Shell):
     """A host's shell, which does to a FakeHost what each step's script does.
 
     It records each step's name, script and stdin.
@@ -71,7 +72,7 @@ class FakeShell(host_add.Shell):
         stdout = getattr(self, "_" + step.replace(" ", "_").replace(".", "_"))(
             script, stdin
         )
-        return host_add.Ran(0, stdout, "")
+        return quadlet.Ran(0, stdout, "")
 
     def _podman(self, script, stdin):
         del script, stdin  # Unused: the facts are the host's.
@@ -162,7 +163,7 @@ class HostAddTestCase(fixtures.FarmTestCase):
     def add(self) -> None:
         """Runs ``penumbra host add farm@render07`` on the fake host."""
         host_add.install(
-            host_add.Host(self.shell, "farm@render07", self.lines.append),
+            quadlet.Host(self.shell, "farm@render07", self.lines.append),
             self.client,
             URL,
             TOKEN,
@@ -240,7 +241,7 @@ class StepsTest(HostAddTestCase):
         """A new farm token makes the secret again, and restarts the agent."""
         self.add()
         host_add.install(
-            host_add.Host(self.shell, "farm@render07", self.lines.append),
+            quadlet.Host(self.shell, "farm@render07", self.lines.append),
             self.client,
             URL,
             "an0ther",
@@ -319,7 +320,7 @@ class ChecksTest(HostAddTestCase):
 
     def test_ssh_that_cannot_reach_the_host_fails(self):
         """ssh's own failure, status 255, names the destination."""
-        self.shell.run = lambda step, script, stdin="": host_add.Ran(
+        self.shell.run = lambda step, script, stdin="": quadlet.Ran(
             255, "", "ssh: Could not resolve hostname render07"
         )
         message = self.refused()
@@ -398,8 +399,8 @@ class VersionTest(unittest.TestCase):
 
     def test_versions_compare_by_their_numbers(self):
         """4.10 is later than 4.6, and a release candidate counts as such."""
-        self.assertGreater(host_add.version_tuple("4.10.0"), (4, 6))
-        self.assertEqual(host_add.version_tuple("5.0.0-rc1"), (5, 0, 0))
+        self.assertGreater(quadlet.version_tuple("4.10.0"), (4, 6))
+        self.assertEqual(quadlet.version_tuple("5.0.0-rc1"), (5, 0, 0))
 
 
 if __name__ == "__main__":
