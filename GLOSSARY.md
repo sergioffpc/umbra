@@ -141,6 +141,17 @@ nothing that the device holds
 (docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md).
 _Owner:_ `include/umbra/device/pipeline/memory_estimate.h`
 
+**Memory tree**:
+A memory tree is a memory estimate laid out over the stage's prims, as `du`
+lays out a directory tree. Each node holds the bytes of the prims under its
+path, its own included, and the bytes of no prim are a node of their own, so
+the tree sums to the estimate. An item that several prims share, such as a
+texture, or a prototype of many instances, counts once, at the nearest common
+ancestor of the prims that use it. A view of the tree shows its large nodes,
+and folds the others into the rest of their parent
+(docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md).
+_Owner:_ `include/umbra/device/pipeline/memory_tree.h`
+
 **Frame parameters**:
 Frame parameters are what a device receives for each render product of a
 frame, besides render data

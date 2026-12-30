@@ -95,6 +95,13 @@ Public headers (`include/umbra/device/pipeline/`):
   `ListPrims` lists the prims of a whole change set, each with the prims that
   use it, and the devices fill in the bytes. The range of bytes is
   `include/umbra/contract/metric/byte_range.h`.
+- `memory_tree.h`: `MemoryTree`, an estimate laid out as a tree of the stage's
+  prims, each node with the bytes of its subtree. This file owns the memory
+  tree. `BuildMemoryTree` places each prim by its path, an item that prims
+  share at the nearest common ancestor of its users, and a prototype at that
+  of its instances, which `Places` sums up. `CutForDisplay` folds the small
+  children of each node into one, and `NameOf` and `NoteOf` give a node's
+  name and what it is shared by.
 - `frame_render.h`: `FramePipeline`, which renders the frames on every device.
   This file owns the frame pipeline, and what it is for a device to sit out.
   `ProductRender` is what the devices read and write of one product.

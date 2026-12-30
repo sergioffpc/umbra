@@ -3438,6 +3438,15 @@ of the device, and changes nothing that it holds
   sums of the lights' powers are known to the byte
   (`src/device/gpu/backend/estimate.cc`).
 
+An estimate becomes a tree of the stage's prims, as `du` shows a directory
+tree (`BuildMemoryTree`, `include/umbra/device/pipeline/memory_tree.h`). Each
+node holds the bytes of its subtree, and the bytes of no prim are a node of
+their own, so the tree sums to the device's estimate. A material or a texture
+counts once, at the nearest common ancestor of the prims that use it, and a
+prototype at that of its instances, whose paths the caller gives. The tree is
+the same for a CPU and a GPU, and a view of it folds the small nodes into one
+(`CutForDisplay`).
+
 The devices do not hold everything. As the last device commits a frame, the
 render node reads the RSS, the memory that its process has in RAM. The host
 copies are still held then. The render node reports the RSS, and the part of

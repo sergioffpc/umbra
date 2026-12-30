@@ -30,6 +30,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/contract/metric/byte_range.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 
@@ -102,13 +103,17 @@ PrimEstimate EntryOf(PrimKey key, std::string_view path,
       .bytes = {},
       .users = {},
       .instances = contract::prim::InstanceCount(instances),
+      .triangles = std::nullopt,
   };
 }
 
-// The entries of the kinds: a texture is named by its file, and the
-// prototypes and the lights have instances.
+// The entries of the kinds: a texture is named by its file, the prototypes
+// and the lights have instances, and the prototypes have triangles.
 PrimEstimate EntryOf(const contract::prim::Prototype& prototype) {
-  return EntryOf(prototype.id, prototype.path, prototype.instances.size());
+  PrimEstimate entry =
+      EntryOf(prototype.id, prototype.path, prototype.instances.size());
+  entry.triangles = contract::metric::TriangleCount(prototype.triangles.size());
+  return entry;
 }
 PrimEstimate EntryOf(const contract::prim::Light& light) {
   return EntryOf(light.id, light.path, light.instances.size());

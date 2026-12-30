@@ -5,7 +5,7 @@
 // (include/umbra/device/pipeline/memory_estimate.h). They check that:
 //
 // - each prim of a whole change set is listed once, in the kinds' order, with
-//   its path and the count of its instances;
+//   its path, the count of its instances and the triangles of a prototype;
 // - a texture that two materials and a dome read is listed once, with the
 //   three of them as its users, and a material with the prototype that binds
 //   it;
@@ -29,6 +29,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/commit_figures.h"
+#include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/prim/render_data.h"
 
@@ -65,6 +66,10 @@ TEST(ListPrimsTest, ListsEachPrimOnceInTheKindsOrder) {
   EXPECT_EQ(estimate->prims.at(1).instances, contract::prim::InstanceCount(3));
   EXPECT_EQ(estimate->prims.at(2).instances, contract::prim::InstanceCount(1));
   EXPECT_EQ(estimate->prims.at(4).instances, contract::prim::InstanceCount());
+  EXPECT_EQ(estimate->prims.at(0).triangles,
+            contract::metric::TriangleCount(
+                testing::EstimatedScene::kGroundTriangles));
+  EXPECT_FALSE(estimate->prims.at(4).triangles.has_value());
   EXPECT_EQ(estimate->ByKind(), contract::metric::RangeByKind());
   EXPECT_FALSE(estimate->capacity.has_value());
 }
