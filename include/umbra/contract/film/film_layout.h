@@ -115,8 +115,8 @@
 // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). Adaptive
 // sampling, which gives some pixels more samples than others on purpose, would
 // need the same
-// (docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md). umbra gives
-// every pixel the same number of passes.
+// (docs/adr/0097-adaptive-sampling-is-decided-by-the-holder-of-a-zone.md).
+// umbra gives every pixel the same number of passes.
 //
 // A count is a whole number in a float32. A float32 holds every whole number up
 // to 2²⁴, which is 16,777,216, and skips some beyond. So a film counts at most
@@ -153,10 +153,10 @@
 // (include/umbra/base/core/single_source.h). The code that a device runs does
 // not allocate (docs/adr/0003-no-allocations-on-the-hot-path.md). Each device
 // keeps its film in its own memory
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Passes, and why
-// devices split samples, are in
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Passes, and how
+// the devices share them, are in
 // include/umbra/contract/pass/image_tile_counter.h and
-// docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md.
+// docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md.
 
 #pragma once
 

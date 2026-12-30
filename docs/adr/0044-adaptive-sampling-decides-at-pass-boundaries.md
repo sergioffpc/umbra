@@ -1,5 +1,10 @@
 # Adaptive sampling decides at pass boundaries
 
+Superseded by
+docs/adr/0097-adaptive-sampling-is-decided-by-the-holder-of-a-zone.md. The
+device that holds a zone decides where its pixels stop. The coordinator node
+computes no mask, and no pass is a barrier.
+
 Revised by
 docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: the device that
 holds a part of the image decides where it has converged, every 16 passes. The

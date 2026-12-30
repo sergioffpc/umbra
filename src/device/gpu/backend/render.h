@@ -36,7 +36,7 @@
 // many samples its means hold, so the zones of one film may hold different
 // passes. The host asks for a copy when it needs one, and has the film set to
 // zero after a hand-over
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md).
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 
 #pragma once
 

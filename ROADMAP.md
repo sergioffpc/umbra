@@ -144,16 +144,16 @@ umbra orders its work so that a frame and a sequence show early, and finds the
 light that is hard to find with less noise.
 
 1. A run renders on CPU devices or GPU devices, and never both
-   ([#1424](https://github.com/sergioffpc/umbra/issues/1424), [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). Done.
+   ([#1424](https://github.com/sergioffpc/umbra/issues/1424), [ADR 0096](docs/adr/0096-a-run-uses-one-kind-of-device.md)). Done.
 2. Every frame of a sequence stops at a given pass, with its images written, so
    the sequence is reviewed before the rest renders ([#1416](https://github.com/sergioffpc/umbra/issues/1416),
    [ADR 0090](docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md)). Done.
 3. Each image tile renders through all its passes before the next one, in an
    order that the stage chooses, so a device reads the texture tiles of an image
-   tile once ([#1435](https://github.com/sergioffpc/umbra/issues/1435), [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)).
+   tile once ([#1435](https://github.com/sergioffpc/umbra/issues/1435), [ADR 0094](docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)).
 4. Path guiding with Open PGL. A field learned in a learning phase before each
    frame guides the bounces of every render node
-   ([#1417](https://github.com/sergioffpc/umbra/issues/1417), [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)): on CPU devices, then on GPU
+   ([#1417](https://github.com/sergioffpc/umbra/issues/1417), [ADR 0095](docs/adr/0095-path-guiding-learns-before-the-image-renders.md)): on CPU devices, then on GPU
    devices ([#1449](https://github.com/sergioffpc/umbra/issues/1449)). Its numbers come from measurements
    ([#1448](https://github.com/sergioffpc/umbra/issues/1448)), and a render var shows the direction it learned
    ([#1430](https://github.com/sergioffpc/umbra/issues/1430)).
@@ -196,9 +196,8 @@ light that is hard to find with less noise.
 ### [0.10.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
 
 1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)).
-2. Sampling: adaptive sampling decided at pass boundaries ([#233](https://github.com/sergioffpc/umbra/issues/233),
-   [ADR 0044](docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md),
-   [ADR 0088](docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)), and the variance render vars that say how converged each
+2. Sampling: adaptive sampling decided by the holder of a zone ([#233](https://github.com/sergioffpc/umbra/issues/233),
+   [ADR 0097](docs/adr/0097-adaptive-sampling-is-decided-by-the-holder-of-a-zone.md)), and the variance render vars that say how converged each
    pixel is ([#616](https://github.com/sergioffpc/umbra/issues/616)), which films hold as means ([ADR 0043](docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md)).
 3. Render vars: LPE run as umbra's own tables ([#97](https://github.com/sergioffpc/umbra/issues/97), [ADR 0046](docs/adr/0046-light-path-expressions-run-as-umbras-own-tables.md)).
 4. Compositing, on top of visibility per ray type ([#584](https://github.com/sergioffpc/umbra/issues/584)) and light and

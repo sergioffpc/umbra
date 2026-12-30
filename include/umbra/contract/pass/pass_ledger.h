@@ -108,7 +108,7 @@ class PassLedger {
              const film::ZonePasses& folded = {});
 
   // Hands `render_node` a zone with every pass left of its image tiles
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md): the
+  // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md): the
   // last ones of each, after those that the image holds. The zone holds as
   // many image tiles as `work` covers with those passes, and at least one. It
   // starts at the first image tile with returned passes that no render node

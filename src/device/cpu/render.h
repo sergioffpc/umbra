@@ -36,7 +36,7 @@
 //
 // Why squares, and why small ones, each through all its passes
 // (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md,
-// docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md):
+// docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md):
 //
 // - The camera rays of pixels close together go almost the same way. They meet
 //   the same boxes of the BVHs, and the same textures, which stay in the core's

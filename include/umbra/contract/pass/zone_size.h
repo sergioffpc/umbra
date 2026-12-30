@@ -3,7 +3,7 @@
 //
 // How large a zone a device takes from the work at hand, when it renders each
 // image tile through all its passes, as a CPU device does
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). A zone is
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). A zone is
 // a run of consecutive image tiles
 // (include/umbra/contract/product/image_tiles.h). This file owns the size of a
 // device's zone.
@@ -26,7 +26,7 @@
 //   follows the rates: L · r / (r + R) of the work L at hand, with r the
 //   device's rate and R the others' rates added up.
 // - the work that it finishes no later than the other devices finish the rest
-//   (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+//   (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 //   A slower device leaves the last image tiles to the faster ones.
 //
 // A device alone has neither limit, and takes each zone whole. A device that

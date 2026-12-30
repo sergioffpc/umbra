@@ -57,7 +57,7 @@
 // comes from, before the bounce draws from it (ChosenRegion::TimesCosine, in
 // include/umbra/render/backend/guiding/chosen_region.h). Fewer of its draws
 // then go into the surface or along it, and a guided pass has less noise
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md says how
+// (docs/adr/0095-path-guiding-learns-before-the-image-renders.md says how
 // much).
 //
 // Under the surface. The field has a density over the whole sphere of
@@ -83,7 +83,7 @@
 // judges a guided bounce by the β that the material alone would give its
 // direction, f cos θ over p_BSDF (DrawnOverOwn). That leaves a guided pass
 // with much less noise
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md says how
+// (docs/adr/0095-path-guiding-learns-before-the-image-renders.md says how
 // much).
 //
 // When the field is not used. The bounce draws from the BSDF alone, with the

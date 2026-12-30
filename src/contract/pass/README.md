@@ -5,7 +5,7 @@ into image tiles, squares of 16 × 16 pixels. The devices take zones, runs of
 image tiles, render each image tile through all its sample passes, and come back
 for more. So a fast device renders more of them than a slow one, and all end at
 about the same time
-([ADR 0088](../../../docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)).
+([ADR 0094](../../../docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)).
 
 ## From the counter to the image
 
@@ -65,7 +65,7 @@ Public headers (`include/umbra/contract/pass/`):
     renders in the time the devices take together, halved until every device
     has a time;
   - the work that it finishes before the other devices finish the rest
-    ([ADR 0078](../../../docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md)).
+    ([ADR 0094](../../../docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)).
   The first zone of a run, before the device has a time, holds an image tile
   for each of its threads.
 - `takers.h`: `Takers`, the devices that take a product's zones now, and the

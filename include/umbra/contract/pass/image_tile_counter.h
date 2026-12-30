@@ -4,7 +4,7 @@
 // The counter from which every device takes its work while a render product
 // renders. This file owns what a sample pass is, and how the devices share the
 // passes of a product
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 //
 // Sample passes. A render product is one image file. The color of each of its
 // pixels is the mean of many samples, and a sample is what one path of light
@@ -25,7 +25,7 @@
 // (include/umbra/contract/product/image_tiles.h), and the devices share one
 // counter, which holds the number of the next image tile that no device has
 // taken. A device takes a zone, a run of the next image tiles, with every pass
-// of each (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md),
+// of each (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md),
 // renders it, and comes back for the next one. A faster device comes back
 // sooner, and takes more image tiles, and no one had to know its speed. Each
 // device sizes its own zones, so that a slow device leaves the last image
@@ -146,7 +146,7 @@ class ImageTileCounter {
 
   // The next zone for a device that renders each image tile through all its
   // passes, as a CPU device does
-  // (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md), as
+  // (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md), as
   // large as `limit` lets. `image` is the zone of the product's whole image.
   // - With a feed, a zone from the feed's next one (PassFeed::TakeZone). It
   //   calls `idle` before it waits.

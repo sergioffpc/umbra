@@ -22,7 +22,7 @@
 //
 // Stepping aside. A device may find that the faster devices will render the
 // last passes sooner than it could
-// (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 // It then steps aside: it takes none, and no longer counts among the takers. It
 // has two ways to go on:
 //

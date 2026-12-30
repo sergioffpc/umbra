@@ -40,7 +40,7 @@
 // - The aside wait. The device stepped aside: passes are left, and it leaves
 //   them to faster devices, which render them sooner
 //   (include/umbra/contract/pass/takers.h,
-//   docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
+//   docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md).
 //   The frame goes on, so this wait blames no film.
 //
 // FrameFeeds (src/network/service/frame_feeds.h) keeps one FilmWaits, under its

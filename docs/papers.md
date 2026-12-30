@@ -104,7 +104,7 @@ why umbra runs paths in waves. PBRT, chapters 6.8, 7 and 15.
 | 43 | Eisenacher et al., [*Sorted Deferred Shading for Production Path Tracing*](https://doi.org/10.1111/cgf.12158), CGF 32(4), 2013 | Rays sorted for coherent memory in huge scenes | The wavefront on the CPU |
 | 44 | Wald et al., [*Embree: A Kernel Framework for Efficient CPU Ray Tracing*](https://doi.org/10.1145/2601097.2601199), TOG 33(4), 2014 | The CPU device's SIMD kernels and their API | code: `device/cpu/trace.h` |
 | 45 | Lee et al., [*Vectorized Production Path Tracing*](https://doi.org/10.1145/3105762.3105768), HPG 2017 | MoonRay: a production path tracer vectorized with ISPC | ADR 0071, `device/cpu` |
-| 46 | Polychronopoulos and Kuck, [*Guided Self-Scheduling*](https://doi.org/10.1109/TC.1987.5009495), IEEE Trans. Computers, 1987; Hummel, Schonberg and Flynn, [*Factoring*](https://doi.org/10.1145/135226.135232), CACM, 1992 | Zones that shrink, so no device ends last | code: `contract/pass/zone_size.h`, ADR 0078 |
+| 46 | Polychronopoulos and Kuck, [*Guided Self-Scheduling*](https://doi.org/10.1109/TC.1987.5009495), IEEE Trans. Computers, 1987; Hummel, Schonberg and Flynn, [*Factoring*](https://doi.org/10.1145/135226.135232), CACM, 1992 | Zones that shrink, so no device ends last | code: `contract/pass/zone_size.h`, ADR 0094 |
 
 ## Level 7: production geometry
 
@@ -182,7 +182,7 @@ compares three ways out: guiding the paths, joining them from both ends, or solv
 | 81 | Georgiev et al., [*Light Transport Simulation with Vertex Connection and Merging*](https://doi.org/10.1145/2366145.2366211), TOG 31(6), 2012 | BDPT and photon mapping joined by MIS | Roadmap 0.9.0 |
 | 82 | Hanika, Droske and Fascione, [*Manifold Next Event Estimation*](https://doi.org/10.1111/cgf.12681), CGF 34(4), 2015 | The refracted path to the light, found by Newton's method | Roadmap 0.9.0 |
 | 83 | Müller, Gross and Novák, [*Practical Path Guiding for Efficient Light-Transport Simulation*](https://doi.org/10.1111/cgf.13227), CGF 36(4), 2017 | Learning, during the render, where to send rays | Roadmap 0.7.0 |
-| 84 | Ruppert, Herholz and Lensch, [*Robust Fitting of Parallax-Aware Mixtures for Path Guiding*](https://doi.org/10.1145/3386569.3392421), TOG 39(4), 2020 | The method Open PGL implements | Roadmap 0.7.0, ADR 0044 |
+| 84 | Ruppert, Herholz and Lensch, [*Robust Fitting of Parallax-Aware Mixtures for Path Guiding*](https://doi.org/10.1145/3386569.3392421), TOG 39(4), 2020 | The method Open PGL implements | Roadmap 0.7.0, ADR 0095 |
 | 85 | Schmidt and Budge, [*Simple Nested Dielectrics in Ray Traced Images*](https://doi.org/10.1080/10867651.2002.10487555), JGT 7(2), 2002 | Glass in water: the medium a ray is in | Roadmap 0.14.0 |
 | 86 | Dupuy and Jakob, [*An Adaptive Parameterization for Efficient Material Acquisition and Rendering*](https://doi.org/10.1145/3272127.3275059), TOG 37(6), 2018 | Measured spectral BSDFs, compact | Roadmap 0.13.0 |
 
@@ -193,7 +193,7 @@ umbra decides when a pixel is done, cleans its noise, and splits light by path.
 
 | # | Paper | Why here | In umbra |
 |---|---|---|---|
-| 87 | Zwicker et al., [*Recent Advances in Adaptive Sampling and Reconstruction for Monte Carlo Rendering*](https://doi.org/10.1111/cgf.12592), CGF 34(2), 2015 | Where to sample more, and how to reconstruct | ADR 0043, 0044, roadmap 0.10.0 |
+| 87 | Zwicker et al., [*Recent Advances in Adaptive Sampling and Reconstruction for Monte Carlo Rendering*](https://doi.org/10.1111/cgf.12592), CGF 34(2), 2015 | Where to sample more, and how to reconstruct | ADR 0043, 0097, roadmap 0.10.0 |
 | 88 | Chaitanya et al., [*Interactive Reconstruction of Monte Carlo Image Sequences using a Recurrent Denoising Autoencoder*](https://doi.org/10.1145/3072959.3073601), TOG 36(4), 2017 | Albedo and normal as a learned denoiser's inputs | code: `coordinator/image/denoiser.h` |
 | 89 | Bako et al., [*Kernel-Predicting Convolutional Networks for Denoising Monte Carlo Renderings*](https://doi.org/10.1145/3072959.3073708), TOG 36(4), 2017 | The production denoiser of Pixar and Disney | OIDN follows this line |
 | 90 | Porter and Duff, [*Compositing Digital Images*](https://doi.org/10.1145/964965.808606), SIGGRAPH 1984 | Premultiplied alpha and *over*: the ground of holdouts | Roadmap 0.10.0, 0.12.0 |

@@ -20,7 +20,7 @@
 //
 // 1. The random numbers of a sample are always the same. A frame renders in
 //    sample passes, and pass s takes sample s of every pixel
-//    (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). So two
+//    (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). So two
 //    renders of a scene take the same samples, on any machine.
 // 2. With several passes, a pixel is the mean of its samples. A device adds
 //    them in batches, whose sizes depend on how fast it renders at the time

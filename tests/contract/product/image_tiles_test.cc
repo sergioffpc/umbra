@@ -7,9 +7,10 @@
 // Each order must number every image tile once, on windows of any shape: a
 // square of a power of two, windows of other sizes, a window one image tile
 // high or wide, and windows whose last image tiles the edge cuts. The small
-// grids of docs/adr/0088 are the expected numbers of each order. A Hilbert
-// path also steps from each image tile to one that shares a side with it, on
-// every window up to 40 × 40 image tiles.
+// grids of docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md are
+// the expected numbers of each order. A Hilbert path also steps from each
+// image tile to one that shares a side with it, on every window up to 40 × 40
+// image tiles.
 //
 // A zone is checked against image tiles counted by hand: the whole image of
 // 1920 × 1080 pixels is 120 × 68 image tiles, and two zones overlap only when
@@ -43,7 +44,7 @@ PixelWindow WindowOf(std::int32_t columns, std::int32_t rows) {
 }
 
 // The number of each image tile of 1 pixel of a `columns` × `rows` window,
-// from 1, row by row from the top: as docs/adr/0088 draws a grid.
+// from 1, row by row from the top: as the decision above draws a grid.
 std::vector<std::vector<std::int32_t>> DrawnNumbers(std::int32_t columns,
                                                     std::int32_t rows,
                                                     ImageTileOrder order) {
@@ -95,7 +96,7 @@ const std::vector<std::pair<ImageTileOrder, std::string>>& Orders() {
   return *kOrders;
 }
 
-// Rows go from the top, left to right, as ADR 0088 draws them.
+// Rows go from the top, left to right.
 TEST(NumberImageTilesTest, NumbersRowsFromTheTopLeftToRight) {
   EXPECT_EQ(
       DrawnNumbers(4, 4, ImageTileOrder::kScanline),
@@ -104,7 +105,7 @@ TEST(NumberImageTilesTest, NumbersRowsFromTheTopLeftToRight) {
 }
 
 // The Hilbert path of a square of 4 starts at the top left and ends at the
-// top right, as ADR 0088 draws it.
+// top right.
 TEST(NumberImageTilesTest, NumbersAHilbertPathFromTheTopLeft) {
   EXPECT_EQ(
       DrawnNumbers(4, 4, ImageTileOrder::kHilbert),
@@ -112,8 +113,7 @@ TEST(NumberImageTilesTest, NumbersAHilbertPathFromTheTopLeft) {
           {1, 2, 15, 16}, {4, 3, 14, 13}, {5, 8, 9, 12}, {6, 7, 10, 11}}));
 }
 
-// The spiral starts in the middle, goes right, and turns clockwise, as ADR
-// 0088 draws it.
+// The spiral starts in the middle, goes right, and turns clockwise.
 TEST(NumberImageTilesTest, NumbersASpiralFromTheMiddle) {
   EXPECT_EQ(
       DrawnNumbers(4, 4, ImageTileOrder::kSpiral),

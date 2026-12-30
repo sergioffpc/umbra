@@ -27,7 +27,7 @@
 // thread renders its run in order (src/device/cpu/render.h). The path decides
 // which image tiles render one after another, and so which textures a device
 // needs at the same time, and which part of the image clears first
-// (docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md). The stage
+// (docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). The stage
 // chooses the path with umbra:imageTileOrder on its RenderSettings prim. These
 // are the three paths, on a window of 4 × 4 image tiles, numbered from 1:
 //

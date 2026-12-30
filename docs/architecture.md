@@ -100,7 +100,7 @@ first goal of the table weighs the most:
 | Priority | Goal | What it means |
 | --- | --- | --- |
 | 1 | Physical realism by default | Light behaves as real light does, unless the stage asks for something else. [ADR 0087](adr/0087-lights-take-artistic-controls.md) decides that umbra honors the artistic controls of UsdLux. umbra does not build this: it ignores them, with a warning. Every light lights everything. A stage may link a light to some prims only, and [ADR 0041](adr/0041-lights-link-and-prims-choose-their-rays.md) decides that umbra honors it. umbra does not build this: it ignores the link, with a warning. |
-| 2 | Throughput on all the hardware | Every CPU NUMA node, or every GPU, renders the same frame at once. A run uses one of the two kinds ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). Each device renders from its own memory, so no device waits on another's memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)). |
+| 2 | Throughput on all the hardware | Every CPU NUMA node, or every GPU, renders the same frame at once. A run uses one of the two kinds ([ADR 0096](adr/0096-a-run-uses-one-kind-of-device.md)). Each device renders from its own memory, so no device waits on another's memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)). |
 | 3 | A predictable hot path | The hot path is the code that a device repeats for every sample. It never waits: it allocates no memory, takes no lock and does no IO ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md), [ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)). |
 | 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety. The compiler, the analyzers and CI enforce them. |
 | 5 | Teachability | The code teaches the rendering theory that it implements. Its prose is plain, and explains each concept before its formula ([ADR 0020](adr/0020-code-teaches-rendering-theory.md), [ADR 0072](adr/0072-comments-and-documents-are-plain-and-say-what-is.md)). Its reader knows C++ and school mathematics, and nothing of graphics. |
@@ -200,7 +200,7 @@ How a scene reaches the devices:
 | --- | --- |
 | umbra is a Hydra renderer ([ADR 0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Hydra calls a part of umbra, the render delegate, for each prim of the stage. The render delegate converts the prim into umbra's own types: a host copy. |
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([ADR 0004](adr/0004-render-devices.md), [ADR 0013](adr/0013-devices-render-from-their-own-memory.md)) | For each frame, a commit hands every device the same change set: the prims added, updated and removed. Each device copies what it needs, and builds its own render data from it. |
-| A run renders on one kind of device ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)) | `--devices` gives the run CPU devices or GPU devices, and CPU devices unless told otherwise. Every render node has one kind, and takes no part in a run of the other. A checkpoint resumes on its own kind (**One kind of device**, below). |
+| A run renders on one kind of device ([ADR 0096](adr/0096-a-run-uses-one-kind-of-device.md)) | `--devices` gives the run CPU devices or GPU devices, and CPU devices unless told otherwise. Every render node has one kind, and takes no part in a run of the other. A checkpoint resumes on its own kind (**One kind of device**, below). |
 | The hot path never waits ([ADR 0003](adr/0003-no-allocations-on-the-hot-path.md), [ADR 0086](adr/0086-nothing-on-the-hot-path-waits.md)) | A device allocates at the commit and at its first render. The functions that render are `[[clang::nonblocking]]`, which clang and RealtimeSanitizer check. |
 | Subdivision surfaces are diced in the sync ([ADR 0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | A smooth surface is cut into triangles by its size on screen, before any device sees it. So devices only ever receive triangles. |
 | Materials cross as neutral networks ([ADR 0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
@@ -211,9 +211,8 @@ How the devices render:
 
 | Decision | How umbra realizes it |
 | --- | --- |
-| A frame renders in sample passes taken from one counter ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames render one after another ([ADR 0036](adr/0036-frames-render-one-after-another.md)) | Each device takes the next zone of image tiles, with every pass left of them, when it is done with the last one. So devices of any speed share a product without a scheduler. A display shows the whole image early, and its noise fades as the passes add up. |
-| An image tile renders all its passes in one go ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)) | On CPU devices, the coordinator node hands out zones of the image with all their passes, and a thread takes an image tile from its first pass to its last, in steps of 16. Its textures stay in the caches. The display fills along the image tile order. |
-| Paths are guided, unless the stage says otherwise ([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)) | A guided frame starts with a learning phase. The coordinator node's own render node traces a small image through each camera of the frame, and keeps a sample of the light at each bounce. The coordinator node trains a guiding field on those samples with Open PGL, and sends it to every render node. A bounce then draws its direction from the field and the material together. `umbra:pathGuiding` on the render settings turns guiding off, and a run with `--devices=none,cpu` or `none,gpu` has none, since it has no render node of its own to learn with. |
+| A product renders in zones of image tiles, each image tile through all its passes ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)), and frames render one after another ([ADR 0036](adr/0036-frames-render-one-after-another.md)) | The coordinator node hands out zones of the image with all their passes, and each device takes the next zone when it is done with the last one. So devices of any speed share a product without a scheduler. On CPU devices, a thread takes an image tile from its first pass to its last, in steps of 16, so its textures stay in the caches. The display fills along the image tile order. |
+| Paths are guided, unless the stage says otherwise ([ADR 0095](adr/0095-path-guiding-learns-before-the-image-renders.md)) | A guided frame starts with a learning phase. The coordinator node's own render node traces a small image through each camera of the frame, and keeps a sample of the light at each bounce. The coordinator node trains a guiding field on those samples with Open PGL, and sends it to every render node. A bounce then draws its direction from the field and the material together. `umbra:pathGuiding` on the render settings turns guiding off, and a run with `--devices=none,cpu` or `none,gpu` has none, since it has no render node of its own to learn with. |
 | The path tracer is a wavefront of single-source stages ([ADR 0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | A device takes many paths at once through one step, a wavefront stage, before the next step. What a stage computes for a path is written once, for clang and nvcc (**The path tracer**, below). |
 | CPU and GPU devices run their own execution strategy, and share the math ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
 | Densities are typed by their measure ([ADR 0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density says how likely a random sample is to fall around a place, per steradian, per square meter or per nanometer. The type of a density says which. So comparing two densities of different measures does not compile (`include/umbra/render/backend/density/density.h`). |
@@ -280,7 +279,7 @@ ways:
 
 Both kinds share out the image (`include/umbra/contract/pass/`). The
 coordinator node hands each render node zones of a product's image tiles
-([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)):
+([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)):
 
 - On CPU devices and on GPUs alike, the coordinator node cuts a zone from the
   image as it hands it out: the next image tiles of the product, with every
@@ -335,7 +334,7 @@ image tiles of a zone in order. The path decides
 which image tiles render one after another, and so which textures a device
 needs at once. The stage chooses it with `umbra:imageTileOrder` on its render
 settings: `hilbert`, the default, `scanline` or `spiral`
-([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). The
+([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)). The
 coordinator node reads it, refuses any other value before the run begins, and
 sends it to each render node with the run (`kRun`). The render node gives it to
 its devices in the frame parameters. The numbering and the size of an image
@@ -653,7 +652,7 @@ its headers. In the order of the drawing:
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
-| `contract/pass` | The sample passes of a product ([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)): the counter of image tiles that devices take zones from, the size of a device's zone, the feed of the zones that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
+| `contract/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, the feed of the zones that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
 | `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
 | `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
 | `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
@@ -830,7 +829,7 @@ single-source code for the light: the camera rays, the pixel filter, the
 sampler, the wavelengths, the lights, the materials, the integrator and the
 film. clang compiles that code for the CPU, and nvcc for the GPU. So both draw
 the same samples and compute the same light. A run renders on one kind alone
-([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)), so
+([ADR 0096](adr/0096-a-run-uses-one-kind-of-device.md)), so
 every device of a frame is of that kind. The two kinds differ in how they
 trace rays and how they split the work
 ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)):
@@ -2151,7 +2150,7 @@ end. A fair split would need their speeds beforehand, and those change with the
 scene. So nobody splits the work beforehand. The devices take zones of the
 image with their passes from one counter, and a faster device comes back more
 often
-([ADR 0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md),
+([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md),
 `include/umbra/contract/pass/image_tile_counter.h`):
 
 ```text
@@ -2182,7 +2181,7 @@ often
 pass left of it. Each thread takes an image tile of
 the zone, renders its passes in steps of 16, and then takes the next image
 tile, so an image tile's textures stay in the caches across its passes
-([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md),
+([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md),
 `src/device/cpu/zone_render.h`):
 
 ```text
@@ -3512,7 +3511,7 @@ same samples, whatever their order and its threads. Every render node renders
 every pass of the frame with that field. One case differs: a run that resumes
 a guided frame with `--devices=none,cpu` or `none,gpu` has no render node of
 its own to learn with, so the passes left of that frame render without a field
-([ADR 0088](adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md)). A
+([ADR 0095](adr/0095-path-guiding-learns-before-the-image-renders.md)). A
 difference in rounding moves the samples of
 paths that pass close to a light, and the field moves with them, so two
 processors of other models may learn slightly different fields: the mean of
