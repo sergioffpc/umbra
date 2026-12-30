@@ -3,8 +3,8 @@
 //
 // Tests of the file of figures that `umbra encode` writes,
 // include/umbra/movie/encode_stats.h. The module is right when:
-// - the date and the time of an encode are written in UTC, to the second, as
-//   ISO 8601 writes them;
+// - the date and the time of an encode are kept to the second, and the file
+//   holds them in UTC, as ISO 8601 writes them;
 // - a movie's figures come from its plan, its sequence and what Encode wrote,
 //   and a movie in a subdirectory is named by its path from the settings'
 //   directory;
@@ -12,8 +12,9 @@
 //   the order of the movies included, and a fractional frame stays one;
 // - each write replaces the whole file, and leaves no temporary file;
 // - a settings' directory without the file has no figures, and no error;
-// - a file of another schema, a file that is not JSON, and an entry that lacks
-//   a field are refused, naming the file;
+// - a file of another schema, a file that is not JSON, an entry that lacks a
+//   field, and a time written otherwise are refused, naming the file, and the
+//   movie and the field of an entry;
 // - a file that cannot be written fails with kUnavailable.
 
 #include "umbra/movie/encode_stats.h"
@@ -22,10 +23,12 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,6 +65,14 @@ std::filesystem::path EmptyDirectory(std::string_view name) {
   return directory;
 }
 
+// 27 December 2026 at 15:42:10 UTC, and `extra` after it.
+std::chrono::system_clock::time_point EncodedAt(
+    std::chrono::milliseconds extra = std::chrono::milliseconds(0)) {
+  return std::chrono::sys_days(std::chrono::year(2026) / 12 / 27) +
+         std::chrono::hours(15) + std::chrono::minutes(42) +
+         std::chrono::seconds(10) + extra;
+}
+
 // The figures of a movie named `name`, of frames 1 to 24 at 24000/1001.
 EncodedMovie MovieNamed(std::string name) {
   return {
@@ -81,7 +92,7 @@ EncodedMovie MovieNamed(std::string name) {
               .max_frame_average_light_level = Nits(97),
           },
       .time = std::chrono::duration<double>(42.5),
-      .encoded_at = "2026-12-27T15:42:10Z",
+      .encoded_at = std::chrono::floor<std::chrono::seconds>(EncodedAt()),
   };
 }
 
@@ -111,15 +122,21 @@ void ExpectSame(const EncodedMovie& read, const EncodedMovie& written) {
   EXPECT_EQ(read.encoded_at, written.encoded_at);
 }
 
-// 27 December 2026 at 15:42:10.75 UTC is written to the second, with the Z of
-// UTC.
+// The file holds the date and the time of an encode in UTC, as ISO 8601
+// writes them, and they read back as the same time.
 TEST(EncodeStatsTest, WritesTheTimeOfAnEncodeInUtc) {
-  const std::chrono::system_clock::time_point at =
-      std::chrono::sys_days(std::chrono::year(2026) / 12 / 27) +
-      std::chrono::hours(15) + std::chrono::minutes(42) +
-      std::chrono::seconds(10) + std::chrono::milliseconds(750);
+  const std::filesystem::path settings = EmptyDirectory("encode_stats_time");
 
-  EXPECT_EQ(EncodeTime(at), "2026-12-27T15:42:10Z");
+  ASSERT_TRUE(
+      WriteEncodeStats(settings, std::vector{MovieNamed("a.mp4")}).has_value());
+  std::ifstream file(settings / kEncodeStatsFile);
+  const std::string text((std::istreambuf_iterator<char>(file)), {});
+  const auto read = ReadEncodeStats(settings);
+
+  EXPECT_TRUE(text.contains(R"("encoded_at":"2026-12-27T15:42:10Z")")) << text;
+  ASSERT_TRUE(read.has_value()) << read.error().message();
+  ASSERT_TRUE(read->has_value());
+  EXPECT_EQ((*read)->front().encoded_at, EncodedAt());
 }
 
 // A movie's figures come from its plan, its sequence and what Encode wrote.
@@ -154,7 +171,7 @@ TEST(EncodeStatsTest, TakesAMoviesFiguresFromItsPlanSequenceAndEncode) {
 
   const EncodedMovie movie =
       EncodedMovieOf(planned, sequence, encoded, settings,
-                     std::chrono::system_clock::time_point());
+                     EncodedAt(std::chrono::milliseconds(750)));
 
   EXPECT_EQ(movie.name, "color/shot010-beauty.mp4");
   EXPECT_EQ(movie.product, "/Render/beauty");
@@ -169,7 +186,7 @@ TEST(EncodeStatsTest, TakesAMoviesFiguresFromItsPlanSequenceAndEncode) {
   EXPECT_EQ(movie.bytes, Bytes(4096));
   EXPECT_EQ(movie.light_level.max_content_light_level, Nits(500));
   EXPECT_EQ(movie.time, std::chrono::duration<double>(1.5));
-  EXPECT_EQ(movie.encoded_at, "1970-01-01T00:00:00Z");
+  EXPECT_EQ(movie.encoded_at, EncodedAt());
 }
 
 // The file of two movies reads back as the same two, in their order.
@@ -261,6 +278,29 @@ TEST(EncodeStatsTest, RefusesAnEntryThatLacksAField) {
   ASSERT_FALSE(read.has_value());
   EXPECT_EQ(read.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(read.error().message().contains("'a.mp4'"))
+      << read.error().message();
+  EXPECT_TRUE(read.error().message().contains("'layer'"))
+      << read.error().message();
+}
+
+// A time that is not written as umbra writes it is refused, naming the field.
+TEST(EncodeStatsTest, RefusesATimeWrittenOtherwise) {
+  const std::filesystem::path settings = EmptyDirectory("encode_stats_when");
+  ASSERT_TRUE(
+      WriteEncodeStats(settings, std::vector{MovieNamed("a.mp4")}).has_value());
+  std::ifstream file(settings / kEncodeStatsFile);
+  std::string text((std::istreambuf_iterator<char>(file)), {});
+  file.close();
+  const std::size_t place = text.find("2026-12-27T15:42:10Z");
+  ASSERT_NE(place, std::string::npos);
+  text.replace(place, 20, "2026-02-30T15:42:10Z");
+  WriteFile(settings, text);
+
+  const auto read = ReadEncodeStats(settings);
+
+  ASSERT_FALSE(read.has_value());
+  EXPECT_EQ(read.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(read.error().message().contains("'encoded_at'"))
       << read.error().message();
 }
 

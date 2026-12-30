@@ -12,7 +12,7 @@
 //
 // The solution. A section of the movies follows the frames, one line per
 // movie: its name, the layer that it shows, its frames and how many of them
-// were not finished, the size of its file and the time that its encode took:
+// are not finished, the size of its file and the time that its encode took:
 //
 //   Movies
 //     shot010-beauty.mp4: color, 24 frames from 1 to 24, all finished,

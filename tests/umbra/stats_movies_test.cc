@@ -57,7 +57,7 @@ EncodedMovie MovieNamed(std::string name, std::uint32_t unfinished) {
       .bytes = Bytes(3 * 1024 * 1024),
       .light_level = {},
       .time = std::chrono::duration<double>(42.5),
-      .encoded_at = "2026-12-27T15:42:10Z",
+      .encoded_at = {},
   };
 }
 

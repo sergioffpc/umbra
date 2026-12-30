@@ -305,14 +305,14 @@ std::expected<JoinedRuns, Error> Join(const SettingsRuns& runs) {
 
 // The figures of the movies, as stats.encode.json holds them. None when there
 // is no such file.
-using Movies = std::optional<std::vector<movie::EncodedMovie>>;
+using MaybeMovies = std::optional<std::vector<movie::EncodedMovie>>;
 
 // The movies of `runs` that `request` shows: none with --frame, since a movie
 // is of many frames, none with --node, which shows one render node alone, and
 // none when the settings' directory has no stats.encode.json. Fails as
 // movie::ReadEncodeStats does.
-std::expected<Movies, Error> MoviesOf(const StatsRequest& request,
-                                      const SettingsRuns& runs) {
+std::expected<MaybeMovies, Error> MoviesOf(const StatsRequest& request,
+                                           const SettingsRuns& runs) {
   if (!request.frame.empty() || request.node.has_value()) {
     return std::nullopt;
   }
@@ -328,7 +328,7 @@ std::expected<Movies, Error> MoviesOf(const StatsRequest& request,
 // Prints the JSON of `frames`, with the member `encode` of `movies` when
 // there are any. Fails as the serializer does.
 std::expected<void, Error> PrintJson(std::span<const FrameFile> frames,
-                                     const Movies& movies) {
+                                     const MaybeMovies& movies) {
   const base::bridge::json::Value joined = stats::JoinedReport(frames);
   const auto text = base::bridge::json::Serialize(
       movies.has_value() ? stats::WithMovies(joined, *movies) : joined);
@@ -368,7 +368,7 @@ std::expected<std::string, Error> FramesText(
 std::expected<void, Error> PrintStats(const StatsRequest& request,
                                       const JoinedRuns& joined,
                                       std::span<const FrameFile> frames,
-                                      const Movies& movies) {
+                                      const MaybeMovies& movies) {
   if (request.output == StatsOutput::kJson) {
     return PrintJson(frames, movies);
   }

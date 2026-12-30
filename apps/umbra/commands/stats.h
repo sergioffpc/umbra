@@ -43,8 +43,7 @@
 // 4. With a base, find its runs and join them alike. A base that is the runs
 //    themselves is a usage error.
 // 5. Without a base, --frame or --node, read `stats.encode.json` when it is
-// there. A
-//    file that umbra did not write is a usage error.
+//    there. A file that umbra did not write is a usage error.
 // 6. Print the frames and the movies, or the comparison with the base.
 //
 // The command touches no hardware, and reads no more of the scene than its

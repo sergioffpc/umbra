@@ -13,14 +13,20 @@
 //
 // Reading the file checks its schema first, then each entry. A field that is
 // missing, or of another kind, refuses the whole file, since a script that
-// wrote it is not umbra.
+// wrote it is not umbra. An EntryReader reads every field of an entry once, and
+// keeps the name of the first that it refuses.
+//
+// The date and the time of an encode stay a std::chrono time point in the
+// code. Only the file holds them as text, "2026-12-27T15:42:10Z".
 
 #include "umbra/movie/encode_stats.h"
 
 #include <unistd.h>
 
 #include <cerrno>
+#include <charconv>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -29,6 +35,7 @@
 #include <ios>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -70,6 +77,58 @@ Value TimeCodeValue(base::quantity::TimeCode time_code) {
   return value;
 }
 
+// `when` as the file holds it: in UTC, as ISO 8601 writes it,
+// "2026-12-27T15:42:10Z".
+std::string TimeText(std::chrono::sys_seconds when) {
+  return std::format("{:%FT%TZ}", when);
+}
+
+// The whole number of `digits` characters of `text` from `offset`, or none
+// when they are not all digits.
+std::optional<int> DigitsAt(std::string_view text, std::size_t offset,
+                            std::size_t digits) {
+  const std::string_view part = text.substr(offset, digits);
+  int number = 0;
+  const char* const first = std::to_address(part.begin());
+  const char* const last = std::to_address(part.end());
+  const auto [end, error] = std::from_chars(first, last, number);
+  if (error != std::errc() || end != last || part.size() != digits) {
+    return std::nullopt;
+  }
+  return number;
+}
+
+// The time of `text`, written as TimeText writes it, or none when `text` is
+// written otherwise or names no day of the calendar.
+std::optional<std::chrono::sys_seconds> TimeOf(std::string_view text) {
+  constexpr std::string_view kShape = "0000-00-00T00:00:00Z";
+  for (std::size_t index = 0; index < kShape.size(); ++index) {
+    if (index >= text.size() ||
+        (kShape.at(index) != '0' && kShape.at(index) != text.at(index))) {
+      return std::nullopt;
+    }
+  }
+  const auto year = DigitsAt(text, 0, 4);
+  const auto month = DigitsAt(text, 5, 2);
+  const auto day = DigitsAt(text, 8, 2);
+  const auto hours = DigitsAt(text, 11, 2);
+  const auto minutes = DigitsAt(text, 14, 2);
+  const auto seconds = DigitsAt(text, 17, 2);
+  if (text.size() != kShape.size() || !year || !month || !day || !hours ||
+      !minutes || !seconds || *hours > 23 || *minutes > 59 || *seconds > 59) {
+    return std::nullopt;
+  }
+  const std::chrono::year_month_day date{
+      std::chrono::year(*year),
+      std::chrono::month(static_cast<unsigned>(*month)),
+      std::chrono::day(static_cast<unsigned>(*day))};
+  if (!date.ok()) {
+    return std::nullopt;
+  }
+  return std::chrono::sys_days(date) + std::chrono::hours(*hours) +
+         std::chrono::minutes(*minutes) + std::chrono::seconds(*seconds);
+}
+
 // The entry of `movie`, without its name, which keys it.
 Value EntryOf(const EncodedMovie& movie) {
   return Object{
@@ -102,20 +161,23 @@ Value EntryOf(const EncodedMovie& movie) {
           .value = movie.light_level.max_frame_average_light_level.Value(),
       },
       {.name = "seconds", .value = movie.time.count()},
-      {.name = "encoded_at", .value = movie.encoded_at},
+      {.name = "encoded_at", .value = TimeText(movie.encoded_at)},
   };
 }
 
-// The path of the file in the settings' directory `settings`.
-std::filesystem::path FileIn(const std::filesystem::path& settings) {
-  return settings / kEncodeStatsFile;
+// The error for the file at `path` that cannot be written, for `cause`. Its
+// code is `code`.
+Error CannotWrite(const std::filesystem::path& path, std::string_view cause,
+                  ErrorCode code = ErrorCode::kUnavailable) {
+  return {code, std::format("cannot write the stats file '{}': {}",
+                            path.string(), cause)};
 }
 
-// The error for the file at `path` that cannot be written, for `cause`.
-Error CannotWrite(const std::filesystem::path& path, std::string_view cause) {
-  return {ErrorCode::kUnavailable,
-          std::format("cannot write the stats file '{}': {}", path.string(),
-                      cause)};
+// The error for the file at `path` that cannot be read, for `cause`.
+Error CannotRead(const std::filesystem::path& path, std::string_view cause) {
+  return {
+      ErrorCode::kUnavailable,
+      std::format("cannot read the stats file '{}': {}", path.string(), cause)};
 }
 
 // Writes `text` into the file at `path`, which it creates or empties. Fails
@@ -143,158 +205,161 @@ Error Refused(const std::filesystem::path& path, std::string_view cause) {
           std::format("the stats file '{}' {}", path.string(), cause)};
 }
 
-// The value of the member `name` of `object` as an unsigned integer, if it
-// is one no larger than `largest`.
-std::optional<std::uint64_t> UnsignedOf(const Value& object,
-                                        std::string_view name,
-                                        std::uint64_t largest) {
-  const Value* const value = Find(object, name);
-  if (value == nullptr) {
-    return std::nullopt;
+// Reads the fields of an entry, each once. A field that is missing, or of
+// another kind, gives a value that stands in for it, and the reader keeps the
+// name of the first such field. The entry is then refused, and the values are
+// not used.
+class EntryReader {
+ public:
+  // The member `name` of `object` as text.
+  std::string Text(const Value& object, std::string_view name) {
+    const Value* const value = Find(object, name);
+    const auto* const text =
+        value == nullptr ? nullptr : std::get_if<std::string>(&value->data());
+    if (text == nullptr) {
+      Refuse(name);
+      return {};
+    }
+    return *text;
   }
-  const auto* const whole = std::get_if<std::uint64_t>(&value->data());
-  if (whole == nullptr || *whole > largest) {
-    return std::nullopt;
-  }
-  return *whole;
-}
 
-// The value of the member `name` of `object` as a number, if it is one.
-std::optional<double> NumberOf(const Value& object, std::string_view name) {
-  const Value* const value = Find(object, name);
-  if (value == nullptr) {
-    return std::nullopt;
+  // The member `name` of `object` as an unsigned integer from `smallest` to
+  // `largest`. It stands in with `smallest`.
+  std::uint64_t Unsigned(const Value& object, std::string_view name,
+                         std::uint64_t smallest, std::uint64_t largest) {
+    const Value* const value = Find(object, name);
+    const auto* const whole =
+        value == nullptr ? nullptr : std::get_if<std::uint64_t>(&value->data());
+    if (whole == nullptr || *whole < smallest || *whole > largest) {
+      Refuse(name);
+      return smallest;
+    }
+    return *whole;
   }
-  if (const auto* const whole = std::get_if<std::uint64_t>(&value->data())) {
-    return static_cast<double>(*whole);
-  }
-  if (const auto* const negative = std::get_if<std::int64_t>(&value->data())) {
-    return static_cast<double>(*negative);
-  }
-  if (const auto* const number = std::get_if<double>(&value->data())) {
-    return *number;
-  }
-  return std::nullopt;
-}
 
-// The value of the member `name` of `object` as text, if it is text.
-std::optional<std::string> TextOf(const Value& object, std::string_view name) {
-  const Value* const value = Find(object, name);
-  if (value == nullptr) {
-    return std::nullopt;
+  // The member `name` of `object` as a number, which may be an integer.
+  double Number(const Value& object, std::string_view name) {
+    const Value* const value = Find(object, name);
+    if (value != nullptr) {
+      if (const auto* const whole =
+              std::get_if<std::uint64_t>(&value->data())) {
+        return static_cast<double>(*whole);
+      }
+      if (const auto* const signed_whole =
+              std::get_if<std::int64_t>(&value->data())) {
+        return static_cast<double>(*signed_whole);
+      }
+      if (const auto* const number = std::get_if<double>(&value->data())) {
+        return *number;
+      }
+    }
+    Refuse(name);
+    return 0.0;
   }
-  const auto* const text = std::get_if<std::string>(&value->data());
-  return text == nullptr ? std::nullopt : std::optional<std::string>(*text);
-}
 
-// The frame rate of `entry`, if its numerator and denominator make one: a
-// numerator that an int32 holds, and a denominator from 1.
-std::optional<base::quantity::Rational> FrameRateOf(const Value& entry) {
-  const Value* const rate = Find(entry, "frame_rate");
-  if (rate == nullptr) {
-    return std::nullopt;
+  // The member `name` of `object` as a time, written as TimeText writes it.
+  std::chrono::sys_seconds Time(const Value& object, std::string_view name) {
+    const auto time = TimeOf(Text(object, name));
+    if (!time.has_value()) {
+      Refuse(name);
+      return {};
+    }
+    return *time;
   }
-  constexpr std::uint64_t kLargest = std::numeric_limits<std::int32_t>::max();
-  const auto numerator = UnsignedOf(*rate, "numerator", kLargest);
-  const auto denominator = UnsignedOf(*rate, "denominator", kLargest);
-  if (!numerator.has_value() || !denominator.has_value() || *denominator == 0) {
-    return std::nullopt;
-  }
-  return base::quantity::Rational(static_cast<std::int32_t>(*numerator),
-                                  static_cast<std::int32_t>(*denominator));
-}
 
-// The counts and sizes of an entry, each as its member holds it.
-struct EntryNumbers {
-  // How many frames the movie shows.
-  std::optional<std::uint64_t> frames;
-  // How many of them were not finished.
-  std::optional<std::uint64_t> unfinished;
-  // The width and the height of the picture, in pixels.
-  std::optional<std::uint64_t> width;
-  std::optional<std::uint64_t> height;
-  // The size of the file, in bytes.
-  std::optional<std::uint64_t> bytes;
-  // MaxCLL and MaxFALL, in cd/m².
-  std::optional<std::uint64_t> max_cll;
-  std::optional<std::uint64_t> max_fall;
+  // The member `name` of `object` as an object, or null when it is none.
+  const Value& Child(const Value& object, std::string_view name) {
+    static const Value kNull;
+    const Value* const value = Find(object, name);
+    if (value == nullptr || !std::holds_alternative<Object>(value->data())) {
+      Refuse(name);
+      return kNull;
+    }
+    return *value;
+  }
+
+  // The name of the first field refused, or none.
+  [[nodiscard]] const std::optional<std::string>& refused() const {
+    return refused_;
+  }
+
+ private:
+  // Notes `name` as refused, unless a field before it is.
+  void Refuse(std::string_view name) {
+    if (!refused_.has_value()) {
+      refused_ = std::string(name);
+    }
+  }
+
+  // See refused().
+  std::optional<std::string> refused_;
 };
 
-// The counts and sizes of `entry`, each none when it is missing or does not
-// fit its field.
-EntryNumbers NumbersOf(const Value& entry) {
+// The frame rate of `entry`, read by `reader`.
+base::quantity::Rational FrameRateOf(EntryReader& reader, const Value& entry) {
+  constexpr std::uint64_t kLargest = std::numeric_limits<std::int32_t>::max();
+  const Value& rate = reader.Child(entry, "frame_rate");
+  return base::quantity::Rational(static_cast<std::int32_t>(reader.Unsigned(
+                                      rate, "numerator", 0, kLargest)),
+                                  static_cast<std::int32_t>(reader.Unsigned(
+                                      rate, "denominator", 1, kLargest)));
+}
+
+// MaxCLL and MaxFALL of `entry`, read by `reader`.
+base::bridge::ffmpeg::ContentLightLevel LightLevelOf(EntryReader& reader,
+                                                     const Value& entry) {
+  using Nits = base::quantity::Nits<std::uint16_t>;
+  constexpr std::uint64_t kLargest = std::numeric_limits<std::uint16_t>::max();
+  return {
+      .max_content_light_level = Nits(static_cast<std::uint16_t>(
+          reader.Unsigned(entry, "max_cll_nits", 0, kLargest))),
+      .max_frame_average_light_level = Nits(static_cast<std::uint16_t>(
+          reader.Unsigned(entry, "max_fall_nits", 0, kLargest))),
+  };
+}
+
+// The figures of the movie `name`, whose entry is `entry`, in the file at
+// `path`. Fails with kInvalidArgument, naming the movie and the first field
+// that is missing or of another kind.
+std::expected<EncodedMovie, Error> MovieOf(std::string name, const Value& entry,
+                                           const std::filesystem::path& path) {
   constexpr std::uint64_t kCount = std::numeric_limits<std::uint32_t>::max();
   constexpr std::uint64_t kPixels = std::numeric_limits<std::int32_t>::max();
-  constexpr std::uint64_t kNits = std::numeric_limits<std::uint16_t>::max();
-  return {
-      .frames = UnsignedOf(entry, "frames", kCount),
-      .unfinished = UnsignedOf(entry, "unfinished_frames", kCount),
-      .width = UnsignedOf(entry, "width", kPixels),
-      .height = UnsignedOf(entry, "height", kPixels),
-      .bytes =
-          UnsignedOf(entry, "bytes", std::numeric_limits<std::uint64_t>::max()),
-      .max_cll = UnsignedOf(entry, "max_cll_nits", kNits),
-      .max_fall = UnsignedOf(entry, "max_fall_nits", kNits),
-  };
-}
-
-// Whether `numbers` holds every count and size.
-bool IsComplete(const EntryNumbers& numbers) {
-  return numbers.frames.has_value() && numbers.unfinished.has_value() &&
-         numbers.width.has_value() && numbers.height.has_value() &&
-         numbers.bytes.has_value() && numbers.max_cll.has_value() &&
-         numbers.max_fall.has_value();
-}
-
-// MaxCLL and MaxFALL of `numbers`, which IsComplete accepts.
-base::bridge::ffmpeg::ContentLightLevel LightLevelOf(
-    const EntryNumbers& numbers) {
-  using Nits = base::quantity::Nits<std::uint16_t>;
-  return {
-      .max_content_light_level =
-          Nits(static_cast<std::uint16_t>(numbers.max_cll.value_or(0))),
-      .max_frame_average_light_level =
-          Nits(static_cast<std::uint16_t>(numbers.max_fall.value_or(0))),
-  };
-}
-
-// The figures of the movie `name`, whose entry is `entry`. None when a field
-// is missing or of another kind.
-std::optional<EncodedMovie> MovieOf(std::string name, const Value& entry) {
-  auto product = TextOf(entry, "product");
-  auto layer = TextOf(entry, "layer");
-  auto encoded_at = TextOf(entry, "encoded_at");
-  const auto first = NumberOf(entry, "first_frame");
-  const auto last = NumberOf(entry, "last_frame");
-  const auto seconds = NumberOf(entry, "seconds");
-  const auto rate = FrameRateOf(entry);
-  const EntryNumbers numbers = NumbersOf(entry);
-  if (!product.has_value() || !layer.has_value() || !encoded_at.has_value() ||
-      !first.has_value() || !last.has_value() || !seconds.has_value() ||
-      !rate.has_value() || !IsComplete(numbers)) {
-    return std::nullopt;
-  }
-  return EncodedMovie{
+  constexpr std::uint64_t kBytes = std::numeric_limits<std::uint64_t>::max();
+  EntryReader reader;
+  EncodedMovie movie{
       .name = std::move(name),
-      .product = *std::move(product),
-      .layer = *std::move(layer),
-      .frames = base::quantity::FrameCount(
-          static_cast<std::uint32_t>(numbers.frames.value_or(0))),
-      .first_frame = base::quantity::TimeCode(*first),
-      .last_frame = base::quantity::TimeCode(*last),
-      .unfinished = base::quantity::FrameCount(
-          static_cast<std::uint32_t>(numbers.unfinished.value_or(0))),
-      .frame_rate = *rate,
+      .product = reader.Text(entry, "product"),
+      .layer = reader.Text(entry, "layer"),
+      .frames = base::quantity::FrameCount(static_cast<std::uint32_t>(
+          reader.Unsigned(entry, "frames", 0, kCount))),
+      .first_frame =
+          base::quantity::TimeCode(reader.Number(entry, "first_frame")),
+      .last_frame =
+          base::quantity::TimeCode(reader.Number(entry, "last_frame")),
+      .unfinished = base::quantity::FrameCount(static_cast<std::uint32_t>(
+          reader.Unsigned(entry, "unfinished_frames", 0, kCount))),
+      .frame_rate = FrameRateOf(reader, entry),
       .size =
           {
-              static_cast<std::int32_t>(numbers.width.value_or(0)),
-              static_cast<std::int32_t>(numbers.height.value_or(0)),
+              static_cast<std::int32_t>(
+                  reader.Unsigned(entry, "width", 0, kPixels)),
+              static_cast<std::int32_t>(
+                  reader.Unsigned(entry, "height", 0, kPixels)),
           },
-      .bytes = base::quantity::Bytes(numbers.bytes.value_or(0)),
-      .light_level = LightLevelOf(numbers),
-      .time = std::chrono::duration<double>(*seconds),
-      .encoded_at = *std::move(encoded_at),
+      .bytes =
+          base::quantity::Bytes(reader.Unsigned(entry, "bytes", 0, kBytes)),
+      .light_level = LightLevelOf(reader, entry),
+      .time = std::chrono::duration<double>(reader.Number(entry, "seconds")),
+      .encoded_at = reader.Time(entry, "encoded_at"),
   };
+  if (reader.refused().has_value()) {
+    return std::unexpected(Refused(
+        path, std::format("has an entry '{}' whose '{}' is missing or of "
+                          "another kind",
+                          movie.name, *reader.refused())));
+  }
+  return movie;
 }
 
 // Reads the whole of the file at `path`. None when there is no file. Fails
@@ -302,21 +367,17 @@ std::optional<EncodedMovie> MovieOf(std::string name, const Value& entry) {
 std::expected<std::optional<std::string>, Error> ReadText(
     const std::filesystem::path& path) {
   std::error_code error;
-  if (!std::filesystem::exists(path, error)) {
-    if (error == std::error_code()) {
-      return std::nullopt;
-    }
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot read the stats file '{}': {}", path.string(),
-                          error.message())));
+  const bool exists = std::filesystem::exists(path, error);
+  if (error != std::error_code()) {
+    return std::unexpected(CannotRead(path, error.message()));
+  }
+  if (!exists) {
+    return std::nullopt;
   }
   std::ifstream file(path, std::ios::binary);
   std::string text(std::istreambuf_iterator<char>(file), {});
   if (!file.good() && !file.eof()) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot read the stats file '{}'", path.string())));
+    return std::unexpected(CannotRead(path, "the read failed"));
   }
   return text;
 }
@@ -326,9 +387,10 @@ std::expected<std::optional<std::string>, Error> ReadText(
 // kEncodeStatsSchema or an entry is refused.
 std::expected<std::vector<EncodedMovie>, Error> MoviesOf(
     const Value& report, const std::filesystem::path& path) {
-  const auto schema =
-      UnsignedOf(report, "schema", std::numeric_limits<std::uint64_t>::max());
-  if (schema != std::optional<std::uint64_t>(kEncodeStatsSchema)) {
+  const Value* const schema = Find(report, "schema");
+  const auto* const version =
+      schema == nullptr ? nullptr : std::get_if<std::uint64_t>(&schema->data());
+  if (version == nullptr || *version != kEncodeStatsSchema) {
     return std::unexpected(
         Refused(path, std::format("is not of schema {}", kEncodeStatsSchema)));
   }
@@ -341,12 +403,9 @@ std::expected<std::vector<EncodedMovie>, Error> MoviesOf(
   std::vector<EncodedMovie> read;
   read.reserve(members->size());
   for (const Member& member : *members) {
-    auto movie = MovieOf(member.name, member.value);
+    auto movie = MovieOf(member.name, member.value, path);
     if (!movie.has_value()) {
-      return std::unexpected(Refused(
-          path, std::format("has an entry '{}' that lacks a field, or holds "
-                            "one of another kind",
-                            member.name)));
+      return std::unexpected(movie.error());
     }
     read.push_back(*std::move(movie));
   }
@@ -354,11 +413,6 @@ std::expected<std::vector<EncodedMovie>, Error> MoviesOf(
 }
 
 }  // namespace
-
-std::string EncodeTime(std::chrono::system_clock::time_point when) {
-  return std::format("{:%FT%TZ}",
-                     std::chrono::floor<std::chrono::seconds>(when));
-}
 
 EncodedMovie EncodedMovieOf(const PlannedMovie& movie, const Sequence& sequence,
                             const Encoded& encoded,
@@ -378,7 +432,7 @@ EncodedMovie EncodedMovieOf(const PlannedMovie& movie, const Sequence& sequence,
       .bytes = encoded.written.bytes,
       .light_level = encoded.light_level,
       .time = encoded.time,
-      .encoded_at = EncodeTime(when),
+      .encoded_at = std::chrono::floor<std::chrono::seconds>(when),
   };
 }
 
@@ -394,16 +448,14 @@ Value MoviesObject(std::span<const EncodedMovie> movies) {
 std::expected<void, Error> WriteEncodeStats(
     const std::filesystem::path& settings,
     std::span<const EncodedMovie> movies) {
-  const std::filesystem::path path = FileIn(settings);
+  const std::filesystem::path path = settings / kEncodeStatsFile;
   auto text = base::bridge::json::Serialize(Object{
       {.name = "schema", .value = kEncodeStatsSchema},
       {.name = "movies", .value = MoviesObject(movies)},
   });
   if (!text.has_value()) {
     return std::unexpected(
-        Error(text.error().code(),
-              std::format("cannot write the stats file '{}': {}", path.string(),
-                          text.error().message())));
+        CannotWrite(path, text.error().message(), text.error().code()));
   }
   text->push_back('\n');
   std::filesystem::path temporary = path;
@@ -423,7 +475,7 @@ std::expected<void, Error> WriteEncodeStats(
 
 std::expected<std::optional<std::vector<EncodedMovie>>, Error> ReadEncodeStats(
     const std::filesystem::path& settings) {
-  const std::filesystem::path path = FileIn(settings);
+  const std::filesystem::path path = settings / kEncodeStatsFile;
   const auto text = ReadText(path);
   if (!text.has_value()) {
     return std::unexpected(text.error());

@@ -926,7 +926,7 @@ directory is named by its path from there, such as
 | `layer` | The layer of the frames that the movie shows. |
 | `frames` | How many frames the movie shows, one picture each. |
 | `first_frame`, `last_frame` | The time codes of the first and the last frame: an integer when the time code is whole, and else a number. |
-| `unfinished_frames` | How many of the frames were not finished when they were encoded: their run directory held their checkpoint. |
+| `unfinished_frames` | How many of the frames are not finished: their run directory holds their checkpoint. |
 | `frame_rate` | The movie's pictures per second, as an exact fraction: `{"numerator": 24000, "denominator": 1001}` for NTSC. |
 | `width`, `height` | The size of the movie's picture, in pixels. |
 | `bytes` | The size of the movie's file. |

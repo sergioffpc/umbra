@@ -36,7 +36,8 @@ using movie::PlannedMovie;
 // `settings` is the settings' directory, and `runs` are its runs of frames.
 // `timestamp` ends the name of every movie, unless it is empty.
 // Each product with a frame token gets its frames, its movie's file, and the
-// count of its frames whose run holds their checkpoint. A
+// count of its frames that are not finished, as
+// coordinator::directory::FindProductFrames counts them. A
 // product without a frame token is left out with a warning, since one frame
 // makes no movie. The file of every product lies in the run directory
 // (coordinator::directory::CheckProductFiles). Fails with kInvalidArgument

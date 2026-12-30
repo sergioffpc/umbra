@@ -13,8 +13,6 @@
 
 #include "movies.h"
 
-#include <algorithm>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -27,7 +25,6 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/product_frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -115,24 +112,6 @@ std::optional<std::string> StemOf(const FramedProduct& product,
       coordinator::directory::WithoutFrameTokens(file_name), product.name);
 }
 
-// How many frames of `product` in `runs` are not finished: the checkpoints of
-// each run whose frames of the product lie in one of `directories`.
-base::quantity::FrameCount UnfinishedOf(
-    const FramedProduct& product, std::span<const FoundRun> runs,
-    std::span<const std::filesystem::path> directories) {
-  base::quantity::FrameCount count;
-  for (const FoundRun& run : runs) {
-    const std::filesystem::path held =
-        coordinator::directory::FrameFilesOf(product.pattern, run.directory)
-            .directory;
-    if (std::ranges::find(directories, held) != directories.end()) {
-      count += base::quantity::FrameCount(
-          static_cast<std::uint32_t>(run.checkpoints.size()));
-    }
-  }
-  return count;
-}
-
 // Plans the movie of `product` in `settings`, beside the directories of `runs`
 // that hold its frames. `naming` gives its name. Fails as
 // coordinator::directory::FindProductFrames does.
@@ -148,8 +127,6 @@ std::expected<PlannedMovie, Error> PlanMovie(
   // product's frames is where its movie goes.
   const coordinator::directory::FrameFiles beside =
       coordinator::directory::FrameFilesOf(product.framed.pattern, settings);
-  const base::quantity::FrameCount unfinished =
-      UnfinishedOf(product.framed, runs, frames->directories);
   return PlannedMovie{
       .product = product.framed.name,
       .file = beside.directory /
@@ -157,7 +134,7 @@ std::expected<PlannedMovie, Error> PlanMovie(
       .frames = std::move(frames->frames),
       .directories = std::move(frames->directories),
       .layer = product.layer,
-      .unfinished = unfinished,
+      .unfinished = frames->unfinished,
   };
 }
 

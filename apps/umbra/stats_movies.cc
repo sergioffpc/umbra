@@ -22,7 +22,7 @@ namespace {
 using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
 
-// How many frames of `movie` were not finished: "all finished", or
+// How many frames of `movie` are not finished: "all finished", or
 // "2 not finished".
 std::string UnfinishedText(const movie::EncodedMovie& movie) {
   if (movie.unfinished == base::quantity::FrameCount()) {

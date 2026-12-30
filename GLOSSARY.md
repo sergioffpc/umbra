@@ -1130,9 +1130,9 @@ _Owner:_ `include/umbra/movie/encode.h`
 _Avoid:_ export, transcode, render (which makes the frames)
 
 **Encode stats**:
-The encode stats are the figures of the movies that the last `umbra encode`
-wrote, in `stats.encode.json` beside them: one entry per movie, keyed by its
-name. `umbra stats` shows them after the frames.
+The encode stats are the figures of movies, in `stats.encode.json` beside
+them: one entry per movie that the most recent `umbra encode` of the settings
+makes, keyed by its name. `umbra stats` shows them after the frames.
 _Owner:_ `include/umbra/movie/encode_stats.h`
 
 **Reference image**:

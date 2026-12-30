@@ -28,7 +28,7 @@
 // `color/shot010-beauty.mp4`, is named by its path from there. An entry holds:
 // - the product, as messages name it, and the layer that the movie shows;
 // - the frames: how many, the time codes of the first and the last, and how
-//   many were not finished;
+//   many are not finished;
 // - the movie's pictures per second, as a fraction, and the size of its
 //   picture;
 // - the size of its file, and MaxCLL and MaxFALL
@@ -105,7 +105,8 @@ struct EncodedMovie {
   // The time codes of its first and its last frame.
   base::quantity::TimeCode first_frame;
   base::quantity::TimeCode last_frame;
-  // How many of its frames were not finished.
+  // How many of its frames are not finished: their run directory holds their
+  // checkpoint.
   base::quantity::FrameCount unfinished;
   // Its pictures per second.
   base::quantity::Rational frame_rate;
@@ -117,18 +118,14 @@ struct EncodedMovie {
   base::bridge::ffmpeg::ContentLightLevel light_level;
   // The time that the two passes took together.
   std::chrono::duration<double> time{};
-  // The date and the time of the encode, as EncodeTime writes them.
-  std::string encoded_at;
+  // The date and the time of the encode, to the second. The file holds it in
+  // UTC, as ISO 8601 writes it: "2026-12-27T15:42:10Z".
+  std::chrono::sys_seconds encoded_at;
 };
 
-// `when` as the file holds the date and the time of an encode: in UTC, to the
-// second, as ISO 8601 writes them, such as "2026-12-27T15:42:10Z".
-[[nodiscard]] std::string EncodeTime(
-    std::chrono::system_clock::time_point when);
-
 // The figures of `movie`, whose frames are `sequence`, and which Encode wrote
-// as `encoded` at `when`. `settings` is the settings' directory, which the
-// movie's name starts from.
+// as `encoded` at `when`, kept to the second. `settings` is the settings'
+// directory, which the movie's name starts from.
 [[nodiscard]] EncodedMovie EncodedMovieOf(
     const PlannedMovie& movie, const Sequence& sequence, const Encoded& encoded,
     const std::filesystem::path& settings,
@@ -151,7 +148,8 @@ struct EncodedMovie {
 // Reads the file of the settings' directory `settings`. None when there is no
 // file. Fails with kInvalidArgument, naming the file, when it is not JSON, its
 // schema is not kEncodeStatsSchema, or an entry lacks a field or holds one of
-// another kind. Fails with kUnavailable when the file cannot be read.
+// another kind, naming the movie and the field. Fails with kUnavailable when
+// the file cannot be read.
 [[nodiscard]] std::expected<std::optional<std::vector<EncodedMovie>>,
                             base::core::Error>
 ReadEncodeStats(const std::filesystem::path& settings);

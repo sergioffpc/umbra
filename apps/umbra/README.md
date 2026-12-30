@@ -917,7 +917,7 @@ output/shot010/final/
 The file holds one entry per movie, under the movie's name. A movie in a
 subdirectory, such as `color/shot010-beauty.mp4`, is named by that path. Each
 entry gives the product, the layer that the movie shows, its frames, how many
-of them were not finished, its rate and picture, the size of its file, MaxCLL
+of them are not finished, its rate and picture, the size of its file, MaxCLL
 and MaxFALL, the time of its two passes, and when it was encoded. [The figures
 of the movies](diagnostics.md#the-figures-of-the-movies) describes each field.
 `umbra stats` shows them after the frames (see [Reading a run's
@@ -1208,7 +1208,7 @@ hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while
 When `umbra encode` has made movies of the frames, a section of the movies
 ends the text, from `stats.encode.json` (see [The figures of the
 movies](#the-figures-of-the-movies)). Each line gives a movie's name, the layer
-that it shows, its frames and how many of them were not finished, the size of
+that it shows, its frames and how many of them are not finished, the size of
 its file and the time of its encode:
 
 ```text

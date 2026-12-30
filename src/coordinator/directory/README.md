@@ -74,6 +74,7 @@ Public headers (`include/umbra/coordinator/directory/`):
     share, and the pattern of their paths below it.
   - `FindProductFrames` finds the frames in every run. It refuses a product
     without a frame, a frame that two runs hold, and a run that lacks a frame
-    that its name gives.
+    that its name gives. It counts the frames that are not finished: those
+    whose run holds their checkpoint.
 
 The tests are in `tests/coordinator/directory/`.
