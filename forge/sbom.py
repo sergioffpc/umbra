@@ -14,11 +14,14 @@ scanners of vulnerabilities read.
 
 What it holds. The image contains umbra, and the Ubuntu packages that Chisel
 cut into it. Chisel is the tool that takes from a package only the files that
-the image needs. umbra contains the submodules whose license texts it
-installs in /opt/umbra/share/licenses/<component>/. Those submodules are the
-components of the image:
+the image needs. umbra contains the components whose license texts it
+installs in /opt/umbra/share/licenses/<component>/. A component is a
+submodule, or the code of a release archive of the table of proprietary
+build-time downloads, such as the OptiX Toolkit's headers, which the GPU
+module compiles in:
 
-  the image ──contains──┬──▶ umbra ──contains──▶ each submodule
+  the image ──contains──┬──▶ umbra ──contains──┬──▶ each submodule
+                        │                      └──▶ each release archive
                         └──▶ each Ubuntu package
 
 Where each fact comes from:
@@ -32,6 +35,11 @@ Where each fact comes from:
   short name for each common license. A license without one gets a name that
   starts with LicenseRef-, and the SBOM then holds its text, read from the
   image.
+- Each release archive comes from the table of proprietary build-time
+  downloads of that file, with its name, version and license. Its component
+  is the name of the repository in its Source cell: optix-toolkit for the
+  `NVIDIA/optix-toolkit` release archive. A license folder that is neither a
+  submodule nor a release archive is an error.
 - umbra's version is the CMake project version, and its commit is HEAD. Its
   repository is the image's org.opencontainers.image.source label.
 
@@ -78,6 +86,34 @@ NOT_IN_ID = re.compile(r"[^A-Za-z0-9.-]")
 # The heading of the Ubuntu packages table. A row of that table reads:
 # | Name | Needed by | Packages | License |
 UBUNTU_SECTION = "## Ubuntu packages"
+# The heading of the table of the proprietary build-time downloads. A row of
+# that table reads:
+# | Name | Version | Source | License |
+ARCHIVE_SECTION = "## Proprietary build-time downloads"
+# The kinds of component in the SPDX identifiers of their packages.
+SUBMODULE = "Submodule"
+ARCHIVE = "Archive"
+COMPONENT_KINDS = (SUBMODULE, ARCHIVE)
+# The Source cell of a release archive of GitHub: `owner/repository` release
+# archive.
+ARCHIVE_SOURCE = re.compile(r"`([\w.-]+)/([\w.-]+)` release archive")
+
+
+@dataclasses.dataclass(frozen=True)
+class Archive:
+    """A release archive of the table of proprietary build-time downloads.
+
+    Attributes:
+        name: Its name in the table.
+        version: Its version.
+        repository: Its GitHub repository, owner/name.
+        license: Its license, as the table gives it.
+    """
+
+    name: str
+    version: str
+    repository: str
+    license: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -187,6 +223,29 @@ def ubuntu_licenses() -> dict[str, str]:
     return licenses
 
 
+def release_archives() -> dict[str, Archive]:
+    """Returns the release archives that versions.md lists, by component.
+
+    A component is the name of the archive's repository.
+    """
+    text = (git.REPO_ROOT / third_party.MANIFEST).read_text(encoding="utf-8")
+    section = text.partition(ARCHIVE_SECTION)[2].partition("\n## ")[0]
+    archives = {}
+    for line in section.splitlines():
+        cells = line.split("|")[1:-1]
+        source = ARCHIVE_SOURCE.search(cells[2]) if len(cells) == 4 else None
+        if source is None:
+            continue
+        owner, repository = source.groups()
+        archives[repository] = Archive(
+            third_party.cell(cells[0]),
+            third_party.cell(cells[1]),
+            f"{owner}/{repository}",
+            third_party.cell(cells[3]),
+        )
+    return archives
+
+
 def purl_of_repository(url: str, version: str) -> str | None:
     """Returns the package URL of a GitHub or GitLab repository's version.
 
@@ -286,46 +345,82 @@ def deb_packages(
     return packages
 
 
-def submodule_packages(
+def submodule_package(
+    component: str, entry: third_party.Entry, url: str
+) -> dict[str, Any]:
+    """Returns the SPDX package of a submodule in the image.
+
+    Args:
+        component: The submodule's component, its license folder.
+        entry: The submodule's row of versions.md.
+        url: Its upstream repository, or an empty string when .gitmodules
+            has none.
+    """
+    return package(
+        spdx_id(SUBMODULE, component),
+        entry.name,
+        entry.tag,
+        download=f"git+{url}@{entry.commit}" if url else NOASSERTION,
+        license_=entry.license,
+        purl=purl_of_repository(url, entry.tag) if url else None,
+        comment=(
+            f"Commit {entry.commit}. Its license texts are in"
+            f" {PREFIX}/share/licenses/{component}/."
+        ),
+    )
+
+
+def archive_package(component: str, archive: Archive) -> dict[str, Any]:
+    """Returns the SPDX package of a release archive in the image.
+
+    Args:
+        component: The archive's component, its license folder.
+        archive: The archive's row of versions.md.
+    """
+    return package(
+        spdx_id(ARCHIVE, component),
+        archive.name,
+        archive.version,
+        license_=archive.license,
+        comment=(
+            f"From the {archive.repository} release archive, at version"
+            f" {archive.version}. Its license texts are in"
+            f" {PREFIX}/share/licenses/{component}/."
+        ),
+    )
+
+
+def component_packages(
     components: Iterable[str],
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Returns the SPDX packages of the submodules in the image.
+    """Returns the SPDX packages of the components in the image.
 
     Args:
         components: The components of the image, each the last part of a
-            submodule path.
+            submodule path or the repository of a release archive.
 
     Returns:
-        The packages, and the errors. An error is a component that is no
-        submodule.
+        The packages, and the errors. An error is a component that is
+        neither a submodule nor a release archive.
     """
     entries, errors = third_party.read_manifest()
     by_component = {pathlib.PurePosixPath(e.path).name: e for e in entries}
+    archives = release_archives()
     urls = third_party.submodule_urls()
     packages = []
     for component in components:
         entry = by_component.get(component)
-        if entry is None:
+        archive = archives.get(component)
+        if entry is not None:
+            url = urls.get(entry.path, "")
+            packages.append(submodule_package(component, entry, url))
+        elif archive is not None:
+            packages.append(archive_package(component, archive))
+        else:
             errors.append(
                 f"{PREFIX}/share/licenses/{component} is the license of no"
-                f" submodule in {third_party.MANIFEST}"
+                f" submodule and no release archive in {third_party.MANIFEST}"
             )
-            continue
-        url = urls.get(entry.path, "")
-        packages.append(
-            package(
-                spdx_id("Submodule", component),
-                entry.name,
-                entry.tag,
-                download=f"git+{url}@{entry.commit}" if url else NOASSERTION,
-                license_=entry.license,
-                purl=purl_of_repository(url, entry.tag) if url else None,
-                comment=(
-                    f"Commit {entry.commit}. Its license texts are in"
-                    f" {PREFIX}/share/licenses/{component}/."
-                ),
-            )
-        )
     return packages, errors
 
 
@@ -338,8 +433,9 @@ def extracted_licenses(
     SPDX identifier, that declares the license.
 
     Args:
-        packages: The SPDX packages. Those of submodules have the identifier
-            SPDXRef-Submodule-<component>.
+        packages: The SPDX packages. Those of components have the
+            identifier SPDXRef-Submodule-<component> or
+            SPDXRef-Archive-<component>.
         texts: The license files of the image, by path.
 
     Returns:
@@ -348,7 +444,9 @@ def extracted_licenses(
     """
     found: dict[str, dict[str, str]] = {}
     for spdx in sorted(packages, key=lambda spdx: spdx["SPDXID"]):
-        component = spdx["SPDXID"].removeprefix("SPDXRef-Submodule-")
+        component = spdx["SPDXID"]
+        for kind in COMPONENT_KINDS:
+            component = component.removeprefix(f"SPDXRef-{kind}-")
         files = sorted(
             path
             for path in texts
@@ -421,9 +519,9 @@ def document(
             if path.startswith(f"{LICENSES}/") and path.split("/")[4] != "umbra"
         }
     )
-    submodules, submodule_errors = submodule_packages(components)
-    errors.extend(submodule_errors)
-    licenses, license_errors = extracted_licenses(submodules, files)
+    bundled, bundled_errors = component_packages(components)
+    errors.extend(bundled_errors)
+    licenses, license_errors = extracted_licenses(bundled, files)
     errors.extend(license_errors)
     repository = image_repository(image)
     image_package = package("SPDXRef-Image", repository, version)
@@ -448,8 +546,8 @@ def document(
         ("SPDXRef-Image", "CONTAINS", "SPDXRef-Package-umbra"),
         *(("SPDXRef-Image", "CONTAINS", deb["SPDXID"]) for deb in ubuntu),
         *(
-            ("SPDXRef-Package-umbra", "CONTAINS", submodule["SPDXID"])
-            for submodule in submodules
+            ("SPDXRef-Package-umbra", "CONTAINS", spdx["SPDXID"])
+            for spdx in bundled
         ),
     ]
     image_id = str(config.get("Id", "")).removeprefix("sha256:")
@@ -473,7 +571,7 @@ def document(
             ],
         },
         "packages": sorted(
-            [image_package, umbra, *submodules, *ubuntu],
+            [image_package, umbra, *bundled, *ubuntu],
             key=lambda spdx: spdx["SPDXID"],
         ),
         "relationships": [
