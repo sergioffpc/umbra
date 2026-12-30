@@ -9,6 +9,9 @@ Revised by docs/adr/0098-a-crop-renders-a-rectangle-of-the-image-for-one-run.md.
 `--crop` is a second option, after `--root`, that chooses the run directory. A
 cropped run has a directory of its own, and its contents decide what it does.
 
+Revised by docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md. `umbra encode` has `--overwrite`, and its refusal of a movie
+that exists says to give it.
+
 This decision revises:
 - docs/adr/0023-phases-are-timed-and-reported.md: every run writes its
   stats report, one `stats.<frame>.json` per frame. `--stats` is gone.

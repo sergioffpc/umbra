@@ -129,8 +129,10 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/ffmpeg/movie.h"
@@ -215,13 +217,25 @@ struct Encoded {
   std::chrono::duration<double> time{};
 };
 
+// An encode that a stop request ended before its movie was complete.
+struct Stopped {};
+
+// How Encode ends, when it does not fail: with the movie that it wrote, or
+// stopped.
+using EncodeEnd = std::variant<Encoded, Stopped>;
+
 // Encodes `sequence` into the MP4 movie `file`, in two passes. The progress
 // shows them as the phases "Measuring <file>" and "Encoding <file>"
 // (include/umbra/base/diagnostic/progress.h).
 //
 // Encode writes the movie under its name with .tmp appended. Once the movie is
 // complete, Encode renames it to `file`, in place of any file there. So `file`
-// is never half a movie. When Encode fails, it removes the temporary file.
+// is never half a movie, and a movie that `file` names stays until the new one
+// is complete. When Encode fails, it removes the temporary file.
+//
+// Encode looks at `stop` before each frame of either pass. Once a stop is
+// requested, it reads no more frames, removes the temporary file, leaves any
+// file that `file` names as it is, and ends as Stopped.
 //
 // Fails with:
 // - kNotFound when the OpenColorIO config lacks kDisplay or kView, or when a
@@ -229,8 +243,9 @@ struct Encoded {
 // - kInvalidArgument when the layer lacks one of the channels R, G and B, or
 //   when OpenColorIO cannot convert the frames;
 // - kUnavailable when a frame cannot be read or the movie cannot be written.
-[[nodiscard]] std::expected<Encoded, base::core::Error> Encode(
-    const Sequence& sequence, std::string_view file);
+[[nodiscard]] std::expected<EncodeEnd, base::core::Error> Encode(
+    const Sequence& sequence, std::string_view file,
+    const std::stop_token& stop = {});
 
 }  // namespace umbra::movie
 

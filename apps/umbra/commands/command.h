@@ -23,7 +23,8 @@
 //   3        a render reached the pass of --to-pass,
 //            and left frames with passes to render
 //   75       a render was suspended, and the same
-//            command resumes it
+//            command resumes it; or SIGINT or
+//            SIGTERM stopped an encode
 //   130      a render was cancelled
 //
 // The messages go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md).
@@ -61,9 +62,13 @@ inline constexpr int kExitUsage = 2;
 inline constexpr int kExitUnfinished = 3;
 // The exit statuses of a render that stops early. A suspended render
 // leaves a checkpoint to resume from, and exits with EX_TEMPFAIL of
-// sysexits.h. A render cancelled by SIGINT exits with 128 + SIGINT. A shell
-// reports a process that SIGINT ends with the same status.
+// sysexits.h. A render
+// cancelled by SIGINT exits with 128 + SIGINT. A shell reports a process that
+// SIGINT ends with the same status.
 inline constexpr int kExitSuspended = 75;
+// The exit status of an encode that a stop signal stops. It is a suspended
+// render's: a render farm runs the command again, with --overwrite.
+inline constexpr int kExitStopped = kExitSuspended;
 inline constexpr int kExitCancelled = 130;
 
 // -h, --help, which umbra and every command take.

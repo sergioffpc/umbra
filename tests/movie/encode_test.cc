@@ -25,6 +25,8 @@
 //
 // Encode is right when it does the following:
 // - It writes one picture per frame, and leaves no temporary file.
+// - It stops once a stop is requested, leaves no temporary file, and leaves a
+//   movie that is there as it was. A complete movie replaces it.
 // - It writes the same bytes when it encodes the same frames again.
 // - It measures more light on brighter frames, and none on black ones.
 // - It shows black where a frame has no pixels.
@@ -53,10 +55,12 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 #include "umbra/base/bridge/ffmpeg/ffmpeg.h"
@@ -528,8 +532,9 @@ TEST_F(EncodeTest, WritesOnePicturePerFrame) {
   const auto encoded = Encode(*sequence, PathOf("beauty.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->written.pictures, 3U);
-  EXPECT_GT(encoded->written.bytes, base::quantity::Bytes());
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*encoded));
+  EXPECT_EQ(std::get<Encoded>(*encoded).written.pictures, 3U);
+  EXPECT_GT(std::get<Encoded>(*encoded).written.bytes, base::quantity::Bytes());
   EXPECT_TRUE(Holds("beauty.mp4"));
   EXPECT_FALSE(Holds("beauty.mp4.tmp"));
 }
@@ -544,9 +549,12 @@ TEST_F(EncodeTest, WritesTheSameBytesForTheSameFrames) {
   const auto second = Encode(*sequence, PathOf("second.mp4"));
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*first));
   ASSERT_TRUE(second.has_value()) << second.error().message();
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*second));
   const std::string bytes = BytesOf(PathOf("first.mp4"));
-  EXPECT_EQ(base::quantity::Bytes(bytes.size()), first->written.bytes);
+  EXPECT_EQ(base::quantity::Bytes(bytes.size()),
+            std::get<Encoded>(*first).written.bytes);
   EXPECT_TRUE(bytes == BytesOf(PathOf("second.mp4")));
 }
 
@@ -559,19 +567,21 @@ TEST_F(EncodeTest, MeasuresTheLightOfTheFrames) {
   ASSERT_TRUE(grey.has_value()) << grey.error().message();
   const auto dim = Encode(*grey, PathOf("grey.mp4"));
   ASSERT_TRUE(dim.has_value()) << dim.error().message();
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*dim));
   const auto bright_frames = ReadSequence(
       WriteFrames({3.0, 4.0}, {.time_code = std::nullopt, .value = 0.72F}),
       kLayer);
   ASSERT_TRUE(bright_frames.has_value()) << bright_frames.error().message();
   const auto bright = Encode(*bright_frames, PathOf("bright.mp4"));
   ASSERT_TRUE(bright.has_value()) << bright.error().message();
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*bright));
 
-  const auto& levels = dim->light_level;
+  const auto& levels = std::get<Encoded>(*dim).light_level;
   EXPECT_GT(levels.max_content_light_level,
             base::quantity::Nits<std::uint16_t>());
   EXPECT_EQ(levels.max_frame_average_light_level,
             levels.max_content_light_level);
-  EXPECT_GT(bright->light_level.max_content_light_level,
+  EXPECT_GT(std::get<Encoded>(*bright).light_level.max_content_light_level,
             levels.max_content_light_level);
 }
 
@@ -586,10 +596,12 @@ TEST_F(EncodeTest, MeasuresNoLightInBlackFrames) {
   const auto encoded = Encode(*sequence, PathOf("black.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->light_level.max_content_light_level,
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*encoded));
+  EXPECT_EQ(std::get<Encoded>(*encoded).light_level.max_content_light_level,
             base::quantity::Nits<std::uint16_t>());
-  EXPECT_EQ(encoded->light_level.max_frame_average_light_level,
-            base::quantity::Nits<std::uint16_t>());
+  EXPECT_EQ(
+      std::get<Encoded>(*encoded).light_level.max_frame_average_light_level,
+      base::quantity::Nits<std::uint16_t>());
 }
 
 // The picture is black where the data window does not reach. The data window
@@ -613,12 +625,15 @@ TEST_F(EncodeTest, EncodesADataWindowSmallerThanThePicture) {
 
   // The black pixels change the mean, and not the brightest pixel.
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*encoded));
   ASSERT_TRUE(full.has_value()) << full.error().message();
-  EXPECT_EQ(encoded->written.pictures, 2U);
-  EXPECT_EQ(encoded->light_level.max_content_light_level,
-            full->light_level.max_content_light_level);
-  EXPECT_LT(encoded->light_level.max_frame_average_light_level,
-            full->light_level.max_frame_average_light_level);
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*full));
+  EXPECT_EQ(std::get<Encoded>(*encoded).written.pictures, 2U);
+  EXPECT_EQ(std::get<Encoded>(*encoded).light_level.max_content_light_level,
+            std::get<Encoded>(*full).light_level.max_content_light_level);
+  EXPECT_LT(
+      std::get<Encoded>(*encoded).light_level.max_frame_average_light_level,
+      std::get<Encoded>(*full).light_level.max_frame_average_light_level);
 }
 
 // A data window wholly outside the display window gives a black picture.
@@ -636,7 +651,8 @@ TEST_F(EncodeTest, EncodesADataWindowOutsideThePictureAsBlack) {
   const auto encoded = Encode(*sequence, PathOf("outside.mp4"));
 
   ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
-  EXPECT_EQ(encoded->light_level.max_content_light_level,
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*encoded));
+  EXPECT_EQ(std::get<Encoded>(*encoded).light_level.max_content_light_level,
             base::quantity::Nits<std::uint16_t>());
 }
 
@@ -654,6 +670,48 @@ TEST_F(EncodeTest, FailsAndLeavesNoMovieWhenAFrameIsGone) {
   EXPECT_FALSE(encoded.has_value());
   EXPECT_FALSE(Holds("gone.mp4"));
   EXPECT_FALSE(Holds("gone.mp4.tmp"));
+}
+
+// A stop requested before the first frame stops the encode. Encode gives no
+// movie, and neither the movie nor its .tmp file is there.
+TEST_F(EncodeTest, StopsWhenAStopIsRequested) {
+  const auto sequence = ReadSequence(WriteFrames({1.0, 2.0}), kLayer);
+  ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
+  std::stop_source stop;
+  stop.request_stop();
+
+  const auto encoded =
+      Encode(*sequence, PathOf("stopped.mp4"), stop.get_token());
+
+  ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
+  EXPECT_TRUE(std::holds_alternative<Stopped>(*encoded));
+  EXPECT_FALSE(Holds("stopped.mp4"));
+  EXPECT_FALSE(Holds("stopped.mp4.tmp"));
+}
+
+// A movie that is there stays as it is when the encode that would replace it
+// stops, and is replaced by the movie that an encode completes.
+TEST_F(EncodeTest, ReplacesAMovieOnlyOnceTheNewOneIsComplete) {
+  const auto sequence = ReadSequence(WriteFrames({1.0, 2.0}), kLayer);
+  ASSERT_TRUE(sequence.has_value()) << sequence.error().message();
+  const std::string movie = PathOf("beauty.mp4");
+  std::ofstream(movie) << "an earlier movie\n";
+  std::stop_source stop;
+  stop.request_stop();
+
+  const auto stopped = Encode(*sequence, movie, stop.get_token());
+
+  ASSERT_TRUE(stopped.has_value()) << stopped.error().message();
+  EXPECT_TRUE(std::holds_alternative<Stopped>(*stopped));
+  EXPECT_EQ(BytesOf(movie), "an earlier movie\n");
+
+  const auto encoded = Encode(*sequence, movie);
+
+  ASSERT_TRUE(encoded.has_value()) << encoded.error().message();
+  ASSERT_TRUE(std::holds_alternative<Encoded>(*encoded));
+  EXPECT_EQ(base::quantity::Bytes(BytesOf(movie).size()),
+            std::get<Encoded>(*encoded).written.bytes);
+  EXPECT_FALSE(Holds("beauty.mp4.tmp"));
 }
 
 // Encode fails with kUnavailable when it cannot write the movie. The movie here

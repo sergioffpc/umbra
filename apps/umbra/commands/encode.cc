@@ -3,28 +3,40 @@
 //
 // How `umbra encode` plans and encodes its movies. See
 // apps/umbra/commands/encode.h for the steps.
+//
+// How a stop signal stops the encode. SIGINT and SIGTERM request a stop
+// (apps/umbra/stop_signals.h). A StopWatch, started before the plan, turns the
+// request into the stop of a token. The plan looks at the token between its
+// steps, and the encode of each movie before each frame. A signal after the
+// first changes nothing but a line on stderr. Only Ctrl-\ (SIGQUIT) ends umbra
+// at once.
 
 #include "commands/encode.h"
 
 #include <chrono>
 #include <cstdint>
-#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "command_line.h"
 #include "commands/command.h"
 #include "movies.h"
+#include "stop_signals.h"
 #include "umbra/base/bridge/ffmpeg/movie.h"
+#include "umbra/base/bridge/json/json.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
@@ -54,6 +66,9 @@ struct EncodeRequest {
   std::string_view root = coordinator::directory::kDefaultRoot;
   // The layer from --layer. Empty means the default. It views argv.
   std::string_view layer;
+  // What becomes of a movie that exists: refused, or replaced with
+  // --overwrite.
+  ExistingMovies existing = ExistingMovies::kRefused;
 };
 
 // Reads the scene and options of `umbra encode`. Fails with
@@ -71,6 +86,8 @@ std::expected<EncodeRequest, Error> ParseEncode(
       .root = encode.Count("root") > 0 ? encode.Value("root")
                                        : coordinator::directory::kDefaultRoot,
       .layer = encode.Value("layer"),
+      .existing = encode.Count("overwrite") > 0 ? ExistingMovies::kReplaced
+                                                : ExistingMovies::kRefused,
   };
   if (request.root.empty()) {
     return std::unexpected(
@@ -178,27 +195,23 @@ void WarnOfUnfinished(base::quantity::FrameCount unfinished) {
                     is_one ? "it" : "they", is_one ? "has" : "have");
 }
 
-// The local time now, as the names of movies of unfinished frames hold it:
-// "20261227154210", for 27 December 2026 at 15:42:10.
-std::string LocalTimestamp() {
-  const std::time_t now = std::time(nullptr);
-  std::tm local{};
-  localtime_r(&now, &local);
-  return std::format("{:04}{:02}{:02}{:02}{:02}{:02}", local.tm_year + 1900,
-                     local.tm_mon + 1, local.tm_mday, local.tm_hour,
-                     local.tm_min, local.tm_sec);
-}
+// The movies of `request`, named and checked before any frame is read.
+struct NamedEncode {
+  // The name of the RenderSettings prim, as the dry run's line holds it.
+  std::string settings_name;
+  // The settings' directory, the parent of the run directories.
+  std::filesystem::path settings;
+  // The movies, without their frames.
+  std::vector<NamedMovie> movies;
+};
 
-// The plan of `request`. PlanEncode reads the scene's render settings. It
-// finds the run directories, and each product's frames in them. Frames that are
-// not finished take part with their images so far, and a warning counts them.
-// It checks all of them before anything is encoded. On failure, PlanEncode
-// reports the error and returns the exit status. Settings that the name
-// does not choose, a product whose file leads out of the run directory, and
-// refused runs or frames are usage errors. A scene or file that cannot be read
-// is a failure.
-std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
-  const auto plan = ReadScenePlan(request.scene, request.settings);
+// Reads the scene's render settings, and names and checks its movies, as
+// NameMovies does. It reads no run directory and no frame. On failure, it
+// reports the error and returns the exit status. Settings that the name does
+// not choose, a product whose file leads out of the run directory, and refused
+// movies are usage errors. A scene or file that cannot be read is a failure.
+std::expected<NamedEncode, int> NameEncode(const EncodeRequest& request) {
+  auto plan = ReadScenePlan(request.scene, request.settings);
   if (!plan.has_value()) {
     return std::unexpected(plan.error());
   }
@@ -206,20 +219,55 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
-  const std::filesystem::path settings =
-      coordinator::directory::SettingsDirectory(request.root, request.scene,
-                                                plan->settings);
+  std::filesystem::path settings = coordinator::directory::SettingsDirectory(
+      request.root, request.scene, plan->settings);
+  auto movies = NameMovies(*plan, request.scene, settings, request.existing);
+  if (!movies.has_value()) {
+    return std::unexpected(Refused(movies.error()));
+  }
+  return NamedEncode{
+      .settings_name = std::move(plan->settings),
+      .settings = std::move(settings),
+      .movies = *std::move(movies),
+  };
+}
+
+// Says that a stop signal stopped the encode before it encoded a movie, and
+// returns kExitStopped. Nothing is written.
+int StoppedInPlan() {
+  UMBRA_LOG_WARNING(kCore,
+                    "encode: stopped before any movie was encoded; nothing is "
+                    "written, and the same command encodes them");
+  return kExitStopped;
+}
+
+// The plan of `request`. PlanEncode names and checks the movies (NameEncode).
+// It finds the run directories, and each product's frames in them. Frames that
+// are not finished take part with their images so far, and a warning counts
+// them. It checks all of them before anything is encoded. On failure,
+// PlanEncode reports the error and returns the exit status. Refused runs or
+// frames are usage errors, and a file that cannot be read is a failure. Once
+// `stop` is requested, PlanEncode ends after its step in progress, says so, and
+// returns kExitStopped.
+std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request,
+                                          const std::stop_token& stop) {
+  const auto named = NameEncode(request);
+  if (!named.has_value()) {
+    return std::unexpected(named.error());
+  }
+  if (stop.stop_requested()) {
+    return std::unexpected(StoppedInPlan());
+  }
   const auto runs = coordinator::directory::RunsOfFrames(
-      settings, request.root,
+      named->settings, request.root,
       SceneCommand("render", request.scene, request.settings, request.root));
   if (!runs.has_value()) {
     return std::unexpected(Refused(runs.error()));
   }
-  const base::quantity::FrameCount unfinished = UnfinishedIn(*runs);
-  auto movies =
-      PlanMovies(*plan, request.scene, settings, *runs,
-                 unfinished > base::quantity::FrameCount() ? LocalTimestamp()
-                                                           : std::string());
+  if (stop.stop_requested()) {
+    return std::unexpected(StoppedInPlan());
+  }
+  auto movies = FindMovieFrames(named->movies, named->settings, *runs);
   if (!movies.has_value()) {
     return std::unexpected(Refused(movies.error()));
   }
@@ -227,12 +275,61 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   if (!sequences.has_value()) {
     return std::unexpected(Refused(sequences.error()));
   }
-  WarnOfUnfinished(unfinished);
+  if (stop.stop_requested()) {
+    return std::unexpected(StoppedInPlan());
+  }
+  WarnOfUnfinished(UnfinishedIn(*runs));
   return EncodePlan{
-      .settings = settings,
+      .settings = named->settings,
       .movies = std::move(*movies),
       .sequences = std::move(*sequences),
   };
+}
+
+// `path` as an absolute, normal path, or as it is when it has none.
+std::string AbsoluteText(const std::filesystem::path& path) {
+  std::error_code error;
+  const std::filesystem::path absolute = std::filesystem::absolute(path, error);
+  return error ? path.string() : absolute.lexically_normal().string();
+}
+
+// The line that `umbra encode --dry-run` prints for `request`, whose movies are
+// `named`. It holds umbra's version and commit, the scene's name, the settings'
+// name, the settings' directory and the file of each movie, both as absolute
+// paths.
+base::bridge::json::Value DryRunLine(const EncodeRequest& request,
+                                     const NamedEncode& named) {
+  base::bridge::json::Array movies;
+  for (const NamedMovie& movie : named.movies) {
+    movies.emplace_back(AbsoluteText(movie.file));
+  }
+  std::string scene = std::filesystem::path(request.scene).stem().string();
+  base::core::Build build = base::core::ThisBuild();
+  return base::bridge::json::Object{
+      {.name = "version", .value = std::move(build.version)},
+      {.name = "commit", .value = std::move(build.commit)},
+      {.name = "scene", .value = std::move(scene)},
+      {.name = "settings", .value = named.settings_name},
+      {.name = "directory", .value = AbsoluteText(named.settings)},
+      {.name = "movies", .value = std::move(movies)},
+  };
+}
+
+// Runs `umbra encode --dry-run` for `request`. It names and checks the movies
+// as the encode does before it reads a frame, and prints DryRunLine on stdout.
+// It writes nothing. Returns 0 when the checks pass, 2 with the error reported
+// when they do not, and 1 when the line fails to serialize.
+int DryRun(const EncodeRequest& request) {
+  const auto named = NameEncode(request);
+  if (!named.has_value()) {
+    return kExitUsage;
+  }
+  const auto line = base::bridge::json::Serialize(DryRunLine(request, *named));
+  if (!line.has_value()) {
+    return Failure(line.error());
+  }
+  std::print(stdout, "{}\n", *line);
+  return kExitSuccess;
 }
 
 // Creates the directory of the movie `file`, if it is missing. A movie lies in
@@ -253,33 +350,71 @@ std::expected<void, Error> CreateMovieDirectory(
 }
 
 // What EncodeMovies did: the movies it wrote, and the error of the movie that
-// failed, if one did.
+// failed, or the movie that a stop stopped, if one did.
 struct EncodedMovies {
   // The figures of each movie written, in order.
   std::vector<umbra::movie::EncodedMovie> written;
-  // The error of the movie that failed, or none when every movie is written.
+  // The error of the movie that failed, or none.
   std::optional<Error> failure;
+  // The file of the movie that a stop request stopped, or none.
+  std::optional<std::filesystem::path> stopped;
 };
 
 // Encodes every movie of `plan`, in order, and keeps the figures of each as it
-// completes. Stops at the first movie that fails, with the movies before it.
-EncodedMovies EncodeMovies(const EncodePlan& plan) {
+// completes. Ends at the first movie that fails, or that `stop` stops, with
+// the movies before it.
+EncodedMovies EncodeMovies(const EncodePlan& plan,
+                           const std::stop_token& stop) {
   EncodedMovies movies;
   for (const auto& [movie, sequence] :
        std::views::zip(plan.movies, plan.sequences)) {
     const auto encoded = CreateMovieDirectory(movie.file).and_then([&] {
-      return umbra::movie::Encode(sequence, movie.file.string());
+      return umbra::movie::Encode(sequence, movie.file.string(), stop);
     });
     if (!encoded.has_value()) {
       movies.failure = encoded.error();
       return movies;
     }
-    LogEncoded(movie.file, sequence, *encoded);
+    if (std::holds_alternative<umbra::movie::Stopped>(*encoded)) {
+      movies.stopped = movie.file;
+      return movies;
+    }
+    const auto& written = std::get<umbra::movie::Encoded>(*encoded);
+    LogEncoded(movie.file, sequence, written);
     movies.written.push_back(
-        umbra::movie::EncodedMovieOf(movie, sequence, *encoded, plan.settings,
+        umbra::movie::EncodedMovieOf(movie, sequence, written, plan.settings,
                                      std::chrono::system_clock::now()));
   }
   return movies;
+}
+
+// The exit status of `movies`, whose figures `recorded` wrote. A failure
+// returns 1, and a stop kExitStopped, each after it reports why. A file of
+// figures that cannot be written is a failure too.
+int EndOf(const EncodePlan& plan, const EncodedMovies& movies,
+          const std::expected<void, Error>& recorded) {
+  if ((movies.failure.has_value() || movies.stopped.has_value()) &&
+      !recorded.has_value()) {
+    UMBRA_LOG_ERROR(kCore, "encode: {}", recorded.error().message());
+  }
+  if (movies.failure.has_value()) {
+    return Failure(*movies.failure);
+  }
+  if (movies.stopped.has_value()) {
+    UMBRA_LOG_WARNING(kCore,
+                      "encode: stopped before '{}' was complete; {} of {} "
+                      "movies are written, and the same command with "
+                      "--overwrite encodes them all again",
+                      movies.stopped->string(), movies.written.size(),
+                      plan.movies.size());
+    return kExitStopped;
+  }
+  if (!recorded.has_value()) {
+    return Failure(
+        Error(recorded.error().code(),
+              std::format("encode: {}", recorded.error().message())));
+  }
+  return kExitSuccess;
 }
 
 }  // namespace
@@ -289,28 +424,32 @@ int Encode(const cli::ParsedCommand& encode) {
   if (!request.has_value()) {
     return UsageError(request.error());
   }
+  if (encode.Count("dry-run") > 0) {
+    if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+      return Failure(initialized.error());
+    }
+    return DryRun(*request);
+  }
+  if (auto handled = HandleStopSignals(RepeatedStop::kSaysAlreadyStopping);
+      !handled.has_value()) {
+    return Failure(handled.error());
+  }
+  const StopWatch watch;
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
-  const auto plan = PlanEncode(*request);
+  const auto plan = PlanEncode(*request, watch.stop());
   if (!plan.has_value()) {
     return plan.error();
   }
-  const EncodedMovies movies = EncodeMovies(*plan);
-  const auto recorded =
-      umbra::movie::WriteEncodeStats(plan->settings, movies.written);
-  if (movies.failure.has_value()) {
-    if (!recorded.has_value()) {
-      UMBRA_LOG_ERROR(kCore, "encode: {}", recorded.error().message());
-    }
-    return Failure(*movies.failure);
-  }
-  if (!recorded.has_value()) {
-    return Failure(
-        Error(recorded.error().code(),
-              std::format("encode: {}", recorded.error().message())));
-  }
-  return kExitSuccess;
+  const EncodedMovies movies = EncodeMovies(*plan, watch.stop());
+  // A stop before the first movie is complete writes nothing, as a refusal.
+  const bool is_stopped_before_any =
+      movies.stopped.has_value() && movies.written.empty();
+  return EndOf(*plan, movies,
+               is_stopped_before_any ? std::expected<void, Error>()
+                                     : umbra::movie::WriteEncodeStats(
+                                           plan->settings, movies.written));
 }
 
 }  // namespace umbra::commands

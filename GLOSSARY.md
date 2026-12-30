@@ -751,7 +751,8 @@ _Owner:_ `apps/penumbra/penumbra/exit_status.py`
 
 **Dry run**:
 A dry run makes every check of a render and prints its plan, without
-rendering.
+rendering. The dry run of an encode makes the checks that need no frame, and
+prints the movies (`apps/umbra/commands/encode.h`).
 _Owner:_ `apps/umbra/commands/render.h`
 
 ## What umbra renders

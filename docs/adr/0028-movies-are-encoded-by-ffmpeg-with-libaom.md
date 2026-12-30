@@ -14,6 +14,10 @@ Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. A movie
 is named `<scene>-<product>.mp4`. It may show frames that are not finished, and
 the date and time of the encode are then in its name.
 
+Revised by docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md. A movie's name holds no date and time: it is always
+`<scene>-<product>.mp4`. A movie that exists is replaced only with
+`--overwrite`.
+
 umbra renders a run of frames into one OpenEXR file per frame and render
 product. Those frames hold scene-linear ACEScg
 (docs/adr/0007-spectral-rendering-from-acescg.md). They are right for

@@ -19,6 +19,9 @@ This decision revises seven others:
 - docs/adr/0056-a-tasks-run-directory-decides-its-state.md. The checkpoints that
   penumbra looks for have other names.
 
+Revised by docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md. A movie's name holds no date and time, whether its frames are
+finished or not.
+
 ## Why
 
 Frames render one after another, each to its last pass. A mistake in the motion

@@ -935,9 +935,9 @@ directory is named by its path from there, such as
 | `encoded_at` | The date and the time that the movie was finished, in UTC, as ISO 8601 writes them. |
 
 Each `umbra encode` writes the whole file, with the movies it wrote, and
-nothing of the file before it. When a movie fails, the file holds the movies
-before it. A command refused before it encodes anything leaves the file as it
-was. The file is written under a temporary name that holds the number of the
+nothing of the file before it. When a movie fails, or a signal stops it, the
+file holds the movies before it. A command refused or stopped before it
+encodes anything, and a dry run, leave the file as it was. The file is written under a temporary name that holds the number of the
 process, `stats.encode.json.<pid>.tmp`, then renamed, so a script reads all of
 it or none. Of two encodes at once, the file of the last to end stays.
 

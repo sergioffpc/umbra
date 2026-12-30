@@ -77,7 +77,6 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <regex>
 #include <span>
 #include <sstream>
 #include <string>
@@ -212,6 +211,24 @@ std::string StageOf(int frames, int width, int height, int samples) {
   fill("{frames}", std::to_string(frames));
   fill("{resolution}", std::format("{}, {}", width, height));
   fill("{samples}", std::to_string(samples));
+  return stage;
+}
+
+// `stage`, a stage of StageOf, with a second product, `plate`, beside
+// `beauty`. Its movie is scene-plate.mp4.
+std::string TwoProducts(std::string stage) {
+  const auto replace = [&stage](std::string_view text, std::string_view with) {
+    stage.replace(stage.find(text), text.size(), with);
+  };
+  replace("rel products = </Render/beauty>",
+          "rel products = [</Render/beauty>, </Render/plate>]");
+  replace(R"(    def RenderVar "color")", R"(    def RenderProduct "plate"
+    {
+        token productName = "plate.$F4.exr"
+        rel orderedVars = </Render/color>
+    }
+
+    def RenderVar "color")");
   return stage;
 }
 
@@ -624,6 +641,27 @@ class EndToEndTest : public testing::Test {
     return {std::move(ended), Contents(output)};
   }
 
+  // Runs `umbra encode --dry-run <options> <scene>` on the runs under `root`.
+  // Returns how it ended, and its stdout.
+  std::pair<Ended, std::string> EncodeDryRun(
+      std::string_view root, const std::filesystem::path& scene,
+      std::vector<std::string> options = {}) {
+    std::vector<std::string> arguments{
+        "encode",
+        "--dry-run",
+        std::format("--root={}", (directory_ / root).string()),
+    };
+    std::ranges::move(options, std::back_inserter(arguments));
+    arguments.push_back(scene.string());
+    const std::filesystem::path output =
+        directory_ / std::format("encode-dry-run-{}.json", renders_);
+    Umbra umbra(std::move(arguments),
+                directory_ / std::format("encode-dry-run-{}.log", renders_++),
+                output);
+    Ended ended = umbra.Wait();
+    return {std::move(ended), Contents(output)};
+  }
+
   // Runs `umbra stats <arguments>`. Returns how it ended, and its stdout.
   std::pair<Ended, std::string> Stats(std::vector<std::string> arguments) {
     arguments.insert(arguments.begin(), "stats");
@@ -942,10 +980,12 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
 //
 // 1. A render to pass 4 exits with 3. Each frame has its checkpoint and its
 //    image. The same render again has nothing to do, and ends the same way.
-// 2. An encode makes a movie of those images, whose name ends with the time.
+// 2. An encode makes a movie of those images, under the name of the final
+//    movie, and warns that the frames are not finished.
 // 3. The render without the option goes on and exits with 0. Its images are
 //    those of a run that never stopped, and no checkpoint is left.
-// 4. An encode makes the final movie, whose name has no time.
+// 4. An encode refuses the movie that is there. With --overwrite, it makes the
+//    final movie in its place.
 TEST_F(EndToEndTest, ASequenceIsReviewedAtAPassAndThenFinished) {
   const auto scene = WriteScene(StageOf(3, 24, 16, 8));
   const Ended reference =
@@ -981,14 +1021,8 @@ TEST_F(EndToEndTest, ASequenceIsReviewedAtAPassAndThenFinished) {
   EXPECT_TRUE(noisy.errors.contains("3 frames are not finished"))
       << noisy.errors;
   const std::filesystem::path movie = SettingsOf("run") / "scene-beauty.mp4";
-  EXPECT_FALSE(std::filesystem::exists(movie));
-  const std::regex dated(R"(scene-beauty-\d{14}\.mp4)");
-  int movies = 0;
-  for (const auto& entry :
-       std::filesystem::directory_iterator(SettingsOf("run"))) {
-    movies += std::regex_match(entry.path().filename().string(), dated) ? 1 : 0;
-  }
-  EXPECT_EQ(movies, 1);
+  EXPECT_TRUE(std::filesystem::exists(movie));
+  const std::string review_movie = Contents(movie);
 
   const Ended finished = Render("run", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(finished.status, 0) << finished.errors;
@@ -997,11 +1031,16 @@ TEST_F(EndToEndTest, ASequenceIsReviewedAtAPassAndThenFinished) {
     ExpectSameImage(FrameOf("run", "1-3", frame),
                     FrameOf("reference", "1-3", frame), "color");
   }
-  const Ended final_movie = Encode("run", scene)->Wait();
+  const Ended again = Encode("run", scene)->Wait();
+  EXPECT_EQ(again.status, 2) << again.errors;
+  EXPECT_TRUE(again.errors.contains("give --overwrite to replace it"))
+      << again.errors;
+  EXPECT_EQ(Contents(movie), review_movie);
+  const Ended final_movie = Encode("run", scene, {"--overwrite"})->Wait();
   ASSERT_EQ(final_movie.status, 0) << final_movie.errors;
   EXPECT_FALSE(final_movie.errors.contains("not finished"))
       << final_movie.errors;
-  EXPECT_TRUE(std::filesystem::exists(movie));
+  EXPECT_NE(Contents(movie), review_movie);
 }
 
 // An image of several zones, reviewed at a pass that ends no step, then
@@ -1693,25 +1732,12 @@ TEST_F(EndToEndTest, EncodeTakesACompletedRunOfAnyStep) {
   EXPECT_TRUE(named_movie.errors.contains("3 frames")) << named_movie.errors;
 }
 
-// `umbra encode` never replaces a movie. Here one product's movie is
-// already beside the run directories. The error names that movie and says
-// to remove it, and no product's movie is written. Once the user removes
-// the movie, `umbra encode` writes them all.
-TEST_F(EndToEndTest, EncodeRefusesAMovieThatExistsUntilItIsDeleted) {
-  std::string stage = StageOf(2, 24, 16, 8);
-  const auto replace = [&stage](std::string_view text, std::string_view with) {
-    stage.replace(stage.find(text), text.size(), with);
-  };
-  replace("rel products = </Render/beauty>",
-          "rel products = [</Render/beauty>, </Render/plate>]");
-  replace(R"(    def RenderVar "color")", R"(    def RenderProduct "plate"
-    {
-        token productName = "plate.$F4.exr"
-        rel orderedVars = </Render/color>
-    }
-
-    def RenderVar "color")");
-  const auto scene = WriteScene(stage);
+// `umbra encode` replaces no movie without --overwrite. Here one product's
+// movie is already beside the run directories. The error names that movie and
+// says to give --overwrite, and no product's movie is written. With
+// --overwrite, `umbra encode` writes them all, the one that was there too.
+TEST_F(EndToEndTest, EncodeReplacesAMovieThatExistsOnlyWithOverwrite) {
+  const auto scene = WriteScene(TwoProducts(StageOf(2, 24, 16, 8)));
   const Ended rendered = Render("movie", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(rendered.status, 0) << rendered.errors;
   const std::filesystem::path beauty = SettingsOf("movie") / "scene-beauty.mp4";
@@ -1720,28 +1746,91 @@ TEST_F(EndToEndTest, EncodeRefusesAMovieThatExistsUntilItIsDeleted) {
 
   const Ended refused = Encode("movie", scene)->Wait();
   EXPECT_EQ(refused.status, 2) << refused.errors;
-  EXPECT_TRUE(refused.errors.contains(std::format(
-      "umbra never replaces a movie; remove '{}' to encode it again",
-      beauty.string())))
+  EXPECT_TRUE(refused.errors.contains(
+      std::format("encode: '{}' exists already; give --overwrite to replace it",
+                  beauty.string())))
       << refused.errors;
   EXPECT_EQ(Contents(beauty), "an earlier movie\n");
   EXPECT_FALSE(std::filesystem::exists(plate));
 
-  std::filesystem::remove(beauty);
-  const Ended encoded = Encode("movie", scene)->Wait();
+  const Ended encoded = Encode("movie", scene, {"--overwrite"})->Wait();
   ASSERT_EQ(encoded.status, 0) << encoded.errors;
+  EXPECT_NE(Contents(beauty), "an earlier movie\n");
   EXPECT_GT(std::filesystem::file_size(beauty), 0U);
   EXPECT_GT(std::filesystem::file_size(plate), 0U);
+  EXPECT_FALSE(std::filesystem::exists(beauty.string() + ".tmp"));
 }
 
-// `umbra encode` takes no --overwrite, since it never replaces a movie. The
-// option is unknown, a usage error.
-TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
-  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
-  const Ended ended = Encode("run", scene, {"--overwrite"})->Wait();
-  EXPECT_EQ(ended.status, 2) << ended.errors;
-  EXPECT_TRUE(ended.errors.contains("unknown option '--overwrite'"))
-      << ended.errors;
+// `umbra encode --dry-run` checks the movies without a frame: here nothing is
+// rendered yet. It prints the movies as one line of JSON, and creates nothing.
+// Once a movie is there, the dry run refuses it with the message of the
+// command, and accepts it with --overwrite. The movie stays as it is.
+TEST_F(EndToEndTest, AnEncodeDryRunChecksTheMoviesWithoutAFrame) {
+  const auto scene = WriteScene(TwoProducts(StageOf(2, 24, 16, 8)));
+  const std::filesystem::path beauty = SettingsOf("run") / "scene-beauty.mp4";
+  const std::filesystem::path plate = SettingsOf("run") / "scene-plate.mp4";
+
+  const auto [ended, output] = EncodeDryRun("run", scene);
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  const base::core::Build build = base::core::ThisBuild();
+  EXPECT_EQ(output,
+            std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
+                        "\"scene\":\"scene\",\"settings\":\"final\","
+                        "\"directory\":\"{}\",\"movies\":[\"{}\","
+                        "\"{}\"]}}\n",
+                        build.version, build.commit, SettingsOf("run").string(),
+                        beauty.string(), plate.string()));
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+
+  std::filesystem::create_directories(SettingsOf("run"));
+  std::ofstream(beauty) << "an earlier movie\n";
+  const auto [refused, refused_output] = EncodeDryRun("run", scene);
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(refused.errors.contains(
+      std::format("encode: '{}' exists already; give --overwrite to replace it",
+                  beauty.string())))
+      << refused.errors;
+  EXPECT_EQ(refused_output, "");
+  const auto [replaced, replaced_output] =
+      EncodeDryRun("run", scene, {"--overwrite"});
+  EXPECT_EQ(replaced.status, 0) << replaced.errors;
+  EXPECT_EQ(replaced_output, output);
+  EXPECT_EQ(Contents(beauty), "an earlier movie\n");
+  EXPECT_FALSE(std::filesystem::exists(plate));
+}
+
+// SIGTERM stops an encode. The case has two products, encoded in their order:
+// beauty, then plate. Once plate's temporary file is there, SIGTERM stops the
+// encode, and a SIGINT after it changes nothing but a line. The encode exits
+// with 75, and says so. The first movie stays, and the second one and its
+// temporary file are not there. stats.encode.json holds the first movie
+// alone.
+TEST_F(EndToEndTest, SigtermStopsAnEncodeAndKeepsTheMoviesThatAreComplete) {
+  const auto scene = WriteScene(TwoProducts(StageOf(24, 320, 180, 1)));
+  const Ended rendered = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(rendered.status, 0) << rendered.errors;
+  const std::filesystem::path beauty = SettingsOf("run") / "scene-beauty.mp4";
+  const std::filesystem::path plate = SettingsOf("run") / "scene-plate.mp4";
+
+  auto encode = Encode("run", scene);
+  ASSERT_TRUE(AwaitFile(plate.string() + ".tmp"));
+  encode->Signal(SIGTERM);
+  encode->Signal(SIGINT);
+  const Ended stopped = encode->Wait();
+
+  EXPECT_EQ(stopped.status, 75) << stopped.errors;
+  EXPECT_TRUE(stopped.errors.contains(std::format(
+      "encode: stopped before '{}' was complete; 1 of 2 movies are written",
+      plate.string())))
+      << stopped.errors;
+  EXPECT_TRUE(stopped.errors.contains("already stopping; Ctrl-\\ ends at once"))
+      << stopped.errors;
+  EXPECT_GT(std::filesystem::file_size(beauty), 0U);
+  EXPECT_FALSE(std::filesystem::exists(plate));
+  EXPECT_FALSE(std::filesystem::exists(plate.string() + ".tmp"));
+  const std::string figures = Contents(SettingsOf("run") / "stats.encode.json");
+  EXPECT_TRUE(figures.contains("\"scene-beauty.mp4\"")) << figures;
+  EXPECT_FALSE(figures.contains("scene-plate.mp4")) << figures;
 }
 
 // --devices=none,<kind> without --cluster is a usage error. With it, umbra

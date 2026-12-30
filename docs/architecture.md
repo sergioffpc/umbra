@@ -241,7 +241,7 @@ How umbra is written and shipped:
 | NVIDIA's libraries are used where they exist ([ADR 0091](adr/0091-nvidias-libraries-are-used-where-they-exist.md)) | GPU code calls NVIDIA's library where one does what it needs, such as the OptiX Toolkit's ShaderUtil. Each comes as a pinned download of the toolchain image's NVIDIA stack. |
 | Diagnostic signals are handled in-process ([ADR 0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [ADR 0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes the stack of every thread, and umbra carries on. SIGQUIT writes them, and umbra dies ([Errors and diagnostics](#errors-and-diagnostics)). |
 | Releases are a chiseled image ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)) | The image holds only what umbra loads, with no shell and no package manager. |
-| Movies are encoded by FFmpeg with libaom ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md), [ADR 0084](adr/0084-color-samples-lie-on-the-top-left-pixel.md), [ADR 0090](adr/0090-a-frame-can-be-seen-before-it-is-finished.md)) | `umbra encode` finds the runs of a scene and settings, and joins their frames, finished or not. It encodes each product into one MP4 movie, in two passes: one measures the light, and one encodes. |
+| Movies are encoded by FFmpeg with libaom ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md), [ADR 0084](adr/0084-color-samples-lie-on-the-top-left-pixel.md), [ADR 0090](adr/0090-a-frame-can-be-seen-before-it-is-finished.md), [ADR 0099](adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md)) | `umbra encode` finds the runs of a scene and settings, and joins their frames, finished or not. It encodes each product into one MP4 movie, in two passes: one measures the light, and one encodes. A movie has one name, and replaces one that exists only with `--overwrite`. |
 | `umbra stats` shows a run's report ([ADR 0073](adr/0073-umbra-stats-shows-a-runs-report.md), [ADR 0080](adr/0080-umbra-stats-draws-a-runs-frames.md), [ADR 0081](adr/0081-umbra-stats-takes-the-scene.md)) | A render ends with a short summary, and names the command that shows the rest. `umbra stats` takes the scene as `umbra encode` does. It joins the stats files of every run, lays out their figures one per line, and can compare them with those of other runs. |
 
 **The path tracer.** The problem: no path can visit every light and every
@@ -2507,19 +2507,21 @@ umbra encode scene.usda
  plan
    read the render settings and the products' names      render/frontend/
      from the stage's layers                               session
+   for each product with a frame token in its name:      movie
+     name its movie, and choose its layer: the
+     denoised var, else the color var, unless
+     --layer names one
+   refuse if any movie exists, unless --overwrite,       movie
+     and name each; --dry-run prints the movies
+     and ends here
    list the run directories of frames in                 coordinator/
      <root>/<scene>/<settings>; refuse if there is         directory
      none
-   for each product with a frame token in its name:      coordinator/
-     gather its frames from every run directory;           directory
-     refuse a frame that two of them hold, and a
-     directory that lacks a frame its name gives
-   for each such product: name its movie, and            movie
-     choose its layer: the denoised var, else the
-     color var, unless --layer names one
-   warn of the frames that have a checkpoint, and        apps/umbra
-     put the time into the movies' names
-   refuse if any movie exists, and name each             movie
+   for each product: gather its frames from every        coordinator/
+     run directory; refuse a frame that two of them        directory
+     hold, and a directory that lacks a frame its
+     name gives
+   warn of the frames that have a checkpoint             apps/umbra
    for each movie: read the header of every frame;       movie,
      refuse frames that differ in rate, display            bridge::oiio
      window or pixel shape, have an odd size, lack
@@ -2536,12 +2538,26 @@ umbra encode scene.usda
    log the movie's summary line                          apps/umbra
  write stats.encode.json, the figures of the movies      movie
    written, into <root>/<scene>/<settings>; after a
-   failure, of the movies before it
+   failure or a stop, of the movies before it
 ```
 
 What the plan refuses is a usage error. It costs no more than a read of the
 headers, and nothing is encoded. A layer without the channels R, G and B, such
 as a depth, is refused here too.
+
+- **One name per movie.** A movie has the same name whether its frames are
+  finished or not, so each try of one encode on a render farm writes the same
+  file. A movie that exists is refused unless `--overwrite` is given. With it,
+  the new movie replaces the old one once it is complete.
+- **A dry run.** `--dry-run` makes the checks that need no frame, the plan up
+  to the refusal of a movie that exists, and prints the movies as one line of
+  JSON, for a render farm to check a job before it queues it.
+- **SIGTERM and SIGINT.** The handler sets a flag, and a thread that watches
+  it, started before the plan, stops the token of the encode
+  (`apps/umbra/stop_signals.h`). The plan ends after its step in progress, and
+  an encode before its next frame. The movie in progress loses its temporary
+  file, the complete ones stay, and umbra exits with 75. A second signal
+  changes nothing, and only Ctrl-\ ends umbra at once.
 
 - **Converting.** A frame holds the light of the scene, which has no upper
   limit. A screen has one. OpenColorIO's ACES 2.0 HDR view maps the first to
@@ -3603,7 +3619,7 @@ The threads of a render node:
 | `films` | Merges and sends the partial films |
 | `heartbeat` | Posts a heartbeat every second, from the start of the run |
 | `outbox` | Sends every small message posted, such as a request for passes (`include/umbra/network/service/outbox.h`) |
-| `stop watch` | Turns SIGINT and SIGTERM into a request to leave the run, in `umbra join` |
+| `stop watch` | Turns SIGINT and SIGTERM into a request to leave the run, in `umbra join`, or to stop the encode, in `umbra encode` (`apps/umbra/stop_signals.h`) |
 
 No device waits for the network. A device that needs passes leaves word, and
 goes on: the outbox sends the request. The feeds of a frame share one lock,

@@ -31,14 +31,16 @@
 // The movie of the implicit product, the one image of settings without a
 // product, is `<scene>.mp4`.
 //
-// A movie of unfinished frames has the local time at its end too, as
-// `shot010-beauty-20261227154210.mp4`. So the movies of several reviews lie
-// side by side, and the name without the time is that of the final movie.
+// A movie always has the same name, whether its frames are finished or not. So
+// each try of one encode, as a render farm makes them, writes the same file
+// (docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md).
 //
-// What umbra refuses. It destroys nothing:
+// What umbra refuses:
 //
 // - Two products that would make the same movie.
-// - A movie that exists already. The user deletes it to encode again.
+// - A movie that exists already, unless the user gives --overwrite. With it,
+//   the new movie replaces the old one once it is complete
+//   (include/umbra/movie/encode.h). Until then the old movie stays.
 //
 // What the movie shows. An image file has several layers, one for each render
 // var, such as the color and the depth
@@ -66,13 +68,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::movie {
 
+// The file of a movie, and the product that makes it, as the refusals of a
+// movie name them.
+struct MovieFile {
+  // The product as messages name it: its prim's path, or "the implicit
+  // product".
+  std::string product;
+  // The movie's file, `<scene>-<product>.mp4`.
+  std::filesystem::path file;
+};
+
 // A movie to encode: a product's frames and the file of its movie.
 struct PlannedMovie {
   // The product as messages name it: its prim's path, or "the implicit
   // product".
   std::string product;
-  // The movie's file, `<scene>-<product>.mp4`, with the timestamp before the
-  // extension if there is one.
+  // The movie's file, `<scene>-<product>.mp4`.
   std::filesystem::path file;
   // The paths of the product's frames, in the order of their names as text,
   // which is not that of their time codes. The encoder sorts them by the time
@@ -90,14 +101,6 @@ struct PlannedMovie {
   base::quantity::FrameCount unfinished;
 };
 
-// What the names of the movies of one command share.
-struct MovieNaming {
-  // The scene's name, at their start.
-  std::string scene;
-  // The date and time at their end. Empty when every frame is finished.
-  std::string timestamp;
-};
-
 // A product's part of its movie's name. `file_name` is the name of the
 // product's file, without its extension and its frame tokens: "beauty." for
 // `beauty.$F4.exr`. The result is `file_name` without the separators at its two
@@ -107,11 +110,10 @@ struct MovieNaming {
 [[nodiscard]] std::string ProductStem(std::string_view file_name,
                                       std::string_view product);
 
-// The name of a movie: the scene's name, `product` after a `-`, the timestamp
-// after another when there is one, and ".mp4". `product` is the product's
-// ProductStem. Without it the movie is that of the implicit product, and has
-// the scene's name alone.
-[[nodiscard]] std::string MovieName(const MovieNaming& naming,
+// The name of a movie: the name of the scene `scene`, `product` after a `-`,
+// and ".mp4". `product` is the product's ProductStem. Without it the movie is
+// that of the implicit product, and has the scene's name alone.
+[[nodiscard]] std::string MovieName(std::string_view scene,
                                     const std::optional<std::string>& product);
 
 // What a layer of a product's images holds, as far as a movie tells layers
@@ -137,27 +139,28 @@ struct MovieLayer {
 // color, else the first color. Empty when there is neither.
 [[nodiscard]] std::string DefaultLayer(std::span<const MovieLayer> layers);
 
-// Checks that `movie` shares its file with none of `planned`. Fails with
+// Checks that `movie` shares its file with none of `named`. Fails with
 // kInvalidArgument, naming both products and the file, and saying to give
 // their productNames different file names.
 [[nodiscard]] std::expected<void, base::core::Error> CheckMovieFile(
-    const PlannedMovie& movie, std::span<const PlannedMovie> planned);
+    const MovieFile& movie, std::span<const MovieFile> named);
 
 // The advice that ends the refusal of `umbra encode` when its movies already
-// exist. umbra never replaces a movie, as it never replaces a run directory, so
-// the words follow coordinator::directory::RemoveToRenderAgain:
-// - one movie: "remove 'shot010-beauty.mp4' to encode it again";
-// - several: "remove 'a-beauty.mp4', 'a-albedo.mp4' to encode them again".
+// exist. A movie is replaced only on demand:
+// - one movie: "'shot010-beauty.mp4' exists already; give --overwrite to
+//   replace it";
+// - several: "'a-beauty.mp4', 'a-albedo.mp4' exist already; give --overwrite
+//   to replace them".
 // `movies` holds at least one movie.
-[[nodiscard]] std::string RemoveToEncodeAgain(
+[[nodiscard]] std::string OverwriteToEncodeAgain(
     std::span<const std::filesystem::path> movies);
 
-// Checks that the file of none of `movies` exists, since a movie is never
-// replaced. Fails with kInvalidArgument, naming every movie that exists and
-// saying to remove it, in RemoveToEncodeAgain's words. Fails with kUnavailable
-// when a movie's file cannot be checked.
+// Checks that the file of none of `movies` exists. `umbra encode` checks it
+// unless --overwrite is given. Fails with kInvalidArgument, naming every movie
+// that exists in OverwriteToEncodeAgain's words. Fails with kUnavailable when a
+// movie's file cannot be checked.
 [[nodiscard]] std::expected<void, base::core::Error> CheckNoMovieExists(
-    std::span<const PlannedMovie> movies);
+    std::span<const MovieFile> movies);
 
 }  // namespace umbra::movie
 
