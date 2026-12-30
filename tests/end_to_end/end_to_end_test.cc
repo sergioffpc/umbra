@@ -1072,15 +1072,19 @@ TEST_F(EndToEndTest,
 // The render is suspended once it shows the progress of frame 2, so its image
 // tiles have reached other passes. The resumed render hands out only the
 // passes that the checkpoint lacks.
+//
+// Each pixel takes 32 samples: two steps of 16 passes, so the suspend can
+// leave an image tile between its steps. The samples are few enough that each
+// render of the 2 frames ends well within kPatience under the sanitizers.
 TEST_F(EndToEndTest, ARenderOfSeveralZonesSuspendedMidFrameResumesTheSame) {
-  constexpr int kFrames = 3;
-  const auto scene = WriteScene(StageOf(kFrames, 160, 128, 256));
+  constexpr int kFrames = 2;
+  const auto scene = WriteScene(StageOf(kFrames, 160, 128, 32));
   const Ended reference = Render("reference", scene, {})->Wait();
   ASSERT_EQ(reference.status, 0) << reference.errors;
 
   auto run = Render("run", scene, {});
   ASSERT_TRUE(
-      run->HasWritten(std::format("{}: ", FrameOf("run", "1-3", 2).string())));
+      run->HasWritten(std::format("{}: ", FrameOf("run", "1-2", 2).string())));
   run->Signal(SIGTERM);
   const Ended suspended = run->Wait();
   if (suspended.status == 0) {
@@ -1091,10 +1095,10 @@ TEST_F(EndToEndTest, ARenderOfSeveralZonesSuspendedMidFrameResumesTheSame) {
   ASSERT_EQ(resumed.status, 0) << resumed.errors;
   EXPECT_TRUE(resumed.errors.contains("from its checkpoint, at frame 2"))
       << resumed.errors;
-  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-3")).empty());
+  EXPECT_TRUE(CheckpointsIn(RunOf("run", "1-2")).empty());
   for (int frame = 1; frame <= kFrames; ++frame) {
-    ExpectSameImage(FrameOf("run", "1-3", frame),
-                    FrameOf("reference", "1-3", frame), "color");
+    ExpectSameImage(FrameOf("run", "1-2", frame),
+                    FrameOf("reference", "1-2", frame), "color");
   }
 }
 
