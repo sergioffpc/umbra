@@ -813,7 +813,8 @@ when the run goes on.
 A render that writes a frame again while `umbra denoise` denoises it keeps its
 file. Before `umbra denoise` replaces a frame's file, it checks that the file is
 still the one that it read. When it is not, the command drops its result, and
-counts the frame as changed. Running the command again denoises it.
+counts the frame as changed. Running the command again denoises it. A file that
+is gone when its denoise starts counts as not found.
 
 `umbra denoise` fails with a usage error (exit status 2) before it writes
 anything, when:
@@ -822,8 +823,9 @@ anything, when:
   have it;
 - there is no run directory;
 - a name of `--exclude-product` is no product's `productName`;
-- a product with a color var lacks the albedo or the normal in any of its
-  frames, which the command reads from the header of every frame's file. The
+- a product with a color var lacks the color, the albedo or the normal in any
+  of its frames within `--frames`, which the command reads from the header of
+  each of those frames' files. A frame outside `--frames` is not read. The
   error names the product, what it lacks, and the `--exclude-product` that
   leaves it out;
 - two run directories hold the same frame of a product. The error names the
@@ -832,7 +834,8 @@ anything, when:
 A product without a color var has nothing to denoise. It is left out without an
 error, and the summary names it.
 
-While it runs, `umbra denoise` shows the progress of each frame. It ends with
+While it runs, `umbra denoise` shows the progress of each frame, with its place
+among the frames to denoise, such as `Denoising <file> (3 of 24)`. It ends with
 one line:
 
 ```text

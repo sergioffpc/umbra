@@ -3,7 +3,7 @@
 //
 // The plan of `umbra denoise`: which frames of a scene's runs it denoises, and
 // what it refuses before it writes anything
-// (docs/adr/0098-umbra-denoise-denoises-the-frames-on-disk.md).
+// (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 // include/umbra/denoise/denoise.h denoises the frames of the plan, and
 // include/umbra/coordinator/image/denoiser.h explains what a denoise is.
 //
@@ -15,21 +15,24 @@
 // thousands of frames takes hours, and a mistake found at the last frame wastes
 // them.
 //
-// The solution. The plan reads the header of every frame's file, a few
-// kilobytes each, and decides about every frame first:
+// The solution. The plan reads the header of every frame's file within
+// --frames, a few kilobytes each, and decides about every frame first:
 //
 //   every product of the settings
 //   ├── left out by --exclude-product              named in the summary
 //   ├── without a color var                        named in the summary
-//   └── with a color var
-//       ├── a frame without the albedo or the
+//   └── with a color var: each frame in the run directories
+//       ├── outside --frames                       not looked at
+//       ├── not on disk                            counted as not found
+//       ├── without the color, the albedo or the
 //       │   normal                                 refused, before any write
-//       └── each frame in the run directories
-//           ├── outside --frames                   not looked at
-//           ├── not on disk                        counted as not found
-//           ├── with the umbraDenoise layer        skipped and counted, unless
-//           │                                      --overwrite
-//           └── the rest                           denoised
+//       ├── with the umbraDenoise layer            skipped and counted, unless
+//       │                                          --overwrite
+//       └── the rest                               denoised
+//
+// So the check of the color, the albedo and the normal covers the frames
+// within --frames alone. A frame outside it that lacks one is not read, and
+// refuses nothing.
 //
 // The frames of a product are found as `umbra encode` finds them
 // (include/umbra/coordinator/directory/product_frames.h), with or without a
@@ -182,8 +185,9 @@ struct DenoisePlan {
 //   products;
 // - two run directories hold one frame of a product, naming the frames and
 //   the directories;
-// - a frame of a product with a color var lacks the color, the albedo or the
-//   normal, naming each such product, what it lacks, and --exclude-product.
+// - a frame within --frames of a product with a color var lacks the color, the
+//   albedo or the normal, naming each such product, what it lacks, and
+//   --exclude-product.
 // Fails with kUnavailable when a directory or a file's header cannot be read.
 [[nodiscard]] std::expected<DenoisePlan, base::core::Error> PlanDenoise(
     const DenoiseRequest& request);

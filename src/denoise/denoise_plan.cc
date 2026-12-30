@@ -34,6 +34,7 @@
 
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/word_list.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
@@ -115,13 +116,14 @@ std::vector<Product> ProductsOf(const DenoiseRequest& request) {
   return products;
 }
 
-// `names`, each quoted, and separated by commas: "'a', 'b'".
+// `names`, each quoted, as a sentence lists them: "'a', 'b' and 'c'".
 std::string QuotedList(std::span<const std::string> names) {
-  std::string list;
+  std::vector<std::string> quoted;
+  quoted.reserve(names.size());
   for (const std::string& name : names) {
-    list += std::format("{}'{}'", list.empty() ? "" : ", ", name);
+    quoted.push_back(std::format("'{}'", name));
   }
-  return list;
+  return base::diagnostic::WordList(quoted);
 }
 
 // Checks that each name of `excluded` names one of `products`, of the
@@ -238,16 +240,12 @@ void NoteLacking(const std::filesystem::path& file,
 // `inputs` named as a sentence lists them: "normal", "albedo and normal",
 // "color, albedo and normal".
 std::string Joined(std::span<const Input> inputs) {
-  std::string text;
-  std::size_t left = inputs.size();
+  std::vector<std::string_view> names;
+  names.reserve(inputs.size());
   for (const Input input : inputs) {
-    --left;
-    if (!text.empty()) {
-      text += left == 0 ? " and " : ", ";
-    }
-    text += NameOf(input);
+    names.push_back(NameOf(input));
   }
-  return text;
+  return base::diagnostic::WordList(names);
 }
 
 // The usage error for the products `lacking`, whose frames lack a layer.

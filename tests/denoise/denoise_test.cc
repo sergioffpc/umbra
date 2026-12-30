@@ -13,6 +13,8 @@
 // - it counts a frame that is not finished apart;
 // - a file that changes during its denoise keeps its new content, and the
 //   frame counts as changed;
+// - a file that is gone when its denoise starts counts as not found;
+// - each frame's phase names its file and its place among the frames;
 // - a denoiser that fails ends the denoise, names the file, and leaves the
 //   frames before it denoised.
 
@@ -26,6 +28,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <span>
@@ -34,13 +37,13 @@
 #include <variant>
 #include <vector>
 
+#include "../base/diagnostic/diagnostics_capture.h"
 #include "../coordinator/checkpoint/scratch_directory.h"
 #include "frame_files.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise_plan.h"
 
@@ -49,8 +52,9 @@ namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
+using ::umbra::base::diagnostic::testing::ProgressCapture;
+using ::umbra::base::diagnostic::testing::ProgressEvent;
 using ::umbra::base::quantity::FrameCount;
-using ::umbra::contract::metric::DeviceKind;
 using ::umbra::coordinator::checkpoint::ScratchDirectory;
 
 // The stand-in for the denoiser: each output pixel is the color halved, with
@@ -134,7 +138,7 @@ TEST_F(DenoiseTest, AddsTheLayerAndKeepsTheRestOfTheFile) {
   WriteFrame(file, 1.0);
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, Halve);
+  const auto summary = DenoiseFrames(frames, Halve);
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->denoised, FrameCount(1));
@@ -173,7 +177,7 @@ TEST_F(DenoiseTest, ASecondDenoiseReplacesTheLayer) {
   WriteFrame(file, 1.0, {.other = kDenoiseLayer});
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, Halve);
+  const auto summary = DenoiseFrames(frames, Halve);
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   const auto header = base::bridge::oiio::ReadExrHeader(file.string());
@@ -205,7 +209,7 @@ TEST_F(DenoiseTest, AColorWithoutAlphaGivesALayerOfThreeChannels) {
   ASSERT_TRUE(added.has_value()) << added.error().message();
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, Halve);
+  const auto summary = DenoiseFrames(frames, Halve);
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   const auto header = base::bridge::oiio::ReadExrHeader(file.string());
@@ -226,7 +230,7 @@ TEST_F(DenoiseTest, CountsAFrameThatIsNotFinishedApart) {
   const std::array frames{FrameAt(first),
                           FrameAt(second, FrameState::kUnfinished)};
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, Halve);
+  const auto summary = DenoiseFrames(frames, Halve);
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->denoised, FrameCount(2));
@@ -246,7 +250,7 @@ TEST_F(DenoiseTest, KeepsAFileThatChangesDuringItsDenoise) {
         return Halve(images, phase);
       };
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, rewrite);
+  const auto summary = DenoiseFrames(frames, rewrite);
 
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->changed, FrameCount(1));
@@ -258,6 +262,47 @@ TEST_F(DenoiseTest, KeepsAFileThatChangesDuringItsDenoise) {
       std::ranges::contains(header->layers, kDenoiseLayer,
                             &base::bridge::oiio::ExrHeaderLayer::name));
   EXPECT_FALSE(std::filesystem::exists(file.string() + ".tmp"));
+}
+
+// The file of the first frame is gone before the denoise. It counts as not
+// found, and the second frame is denoised.
+TEST_F(DenoiseTest, AFileThatIsGoneCountsAsNotFound) {
+  const std::filesystem::path gone = PathOf("beauty.0001.exr");
+  const std::filesystem::path second = PathOf("beauty.0002.exr");
+  WriteFrame(second, 2.0);
+  const std::array frames{FrameAt(gone), FrameAt(second)};
+
+  const auto summary = DenoiseFrames(frames, Halve);
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  EXPECT_EQ(summary->not_found, FrameCount(1));
+  EXPECT_EQ(summary->changed, FrameCount());
+  EXPECT_EQ(summary->denoised, FrameCount(1));
+}
+
+// Each frame is a phase of its own, which names the file and the frame's place
+// among the frames.
+TEST_F(DenoiseTest, EachPhaseNamesItsFrameAndItsPlace) {
+  const std::filesystem::path first = PathOf("beauty.0001.exr");
+  const std::filesystem::path second = PathOf("beauty.0002.exr");
+  WriteFrame(first, 1.0);
+  WriteFrame(second, 2.0);
+  const std::array frames{FrameAt(first), FrameAt(second)};
+  const ProgressCapture shown;
+
+  const auto summary = DenoiseFrames(frames, Halve);
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  std::vector<std::string> began;
+  for (const ProgressEvent& event : shown.Events()) {
+    if (event.kind == ProgressEvent::Kind::kBegan) {
+      began.push_back(event.text);
+    }
+  }
+  EXPECT_EQ(began, (std::vector<std::string>{
+                       std::format("Denoising {} (1 of 2)", first.string()),
+                       std::format("Denoising {} (2 of 2)", second.string()),
+                   }));
 }
 
 // The denoiser fails at the second frame. The denoise ends with its error and
@@ -279,7 +324,7 @@ TEST_F(DenoiseTest, AFailureEndsTheDenoiseAndKeepsTheFramesBefore) {
     return Halve(images, phase);
   };
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, failing);
+  const auto summary = DenoiseFrames(frames, failing);
 
   ASSERT_FALSE(summary.has_value());
   EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);
@@ -300,7 +345,7 @@ TEST_F(DenoiseTest, AFileThatCannotBeReadIsAFailure) {
   }
   const std::array frames{FrameAt(file)};
 
-  const auto summary = DenoiseFrames(frames, DeviceKind::kCpu, Halve);
+  const auto summary = DenoiseFrames(frames, Halve);
 
   ASSERT_FALSE(summary.has_value());
   EXPECT_EQ(summary.error().code(), ErrorCode::kUnavailable);

@@ -20,3 +20,5 @@ umbra_add_test(
   coordinator::directory
   coordinator::image
   denoise)
+target_link_libraries(umbra_denoise_tests PRIVATE
+                      umbra_base_diagnostic_test_support)

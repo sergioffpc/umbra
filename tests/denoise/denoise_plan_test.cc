@@ -14,8 +14,9 @@
 // - it marks a frame whose run holds its checkpoint as not finished;
 // - it leaves out a product without a color var, and one that
 //   --exclude-product names, and refuses a name that names no product;
-// - it refuses a product whose frames lack the albedo or the normal, naming
-//   the product, what it lacks and --exclude-product;
+// - it refuses a product whose frames lack the color, the albedo or the
+//   normal, naming the product, what it lacks and --exclude-product. It
+//   reads the headers of the frames within --frames alone;
 // - it refuses a frame that two run directories hold.
 
 #include "umbra/denoise/denoise_plan.h"
@@ -288,6 +289,41 @@ TEST_F(DenoisePlanTest, RefusesAProductWithoutTheNormal) {
       << message;
   EXPECT_TRUE(message.contains("--exclude-product='beauty.$F4.exr'"))
       << message;
+}
+
+// A product with a color var whose file of frame 2 lacks the color's layer is
+// refused, and the error names the color.
+TEST_F(DenoisePlanTest, RefusesAFrameWhoseFileLacksTheColor) {
+  const std::vector<FoundRun> runs = {RunOf(settings(), 1.0, 2.0)};
+  WriteFrame(settings() / "1-2/beauty.0001.exr", 1.0);
+  WriteFrame(settings() / "1-2/beauty.0002.exr", 2.0, {.color = {}});
+  const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
+
+  const auto plan = PlanDenoise(RequestOf(products, runs));
+
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code(), ErrorCode::kInvalidArgument);
+  const std::string message(plan.error().message());
+  EXPECT_TRUE(message.contains("/Render/beauty lacks the color in 1 frame,"))
+      << message;
+  EXPECT_FALSE(message.contains("lacks the albedo")) << message;
+}
+
+// A frame that lacks the albedo outside --frames is not read, and the frames
+// within it are planned.
+TEST_F(DenoisePlanTest, ReadsTheHeadersWithinTheFramesAlone) {
+  const std::vector<FoundRun> runs = {RunOf(settings(), 1.0, 2.0)};
+  WriteFrame(settings() / "1-2/beauty.0001.exr", 1.0, {.albedo = {}});
+  WriteFrame(settings() / "1-2/beauty.0002.exr", 2.0);
+  const std::array products{ProductOf("/Render/beauty", "beauty.$F4.exr")};
+  DenoiseRequest request = RequestOf(products, runs);
+  request.frames = {.start = TimeCode(2.0), .end = TimeCode(2.0)};
+
+  const auto plan = PlanDenoise(request);
+
+  ASSERT_TRUE(plan.has_value()) << plan.error().message();
+  EXPECT_EQ(FilesOf(*plan, settings()),
+            (std::vector<std::string>{"1-2/beauty.0002.exr"}));
 }
 
 // A product whose var of the albedo is in its settings, and whose file of

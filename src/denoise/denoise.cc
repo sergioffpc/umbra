@@ -43,6 +43,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise_plan.h"
 
@@ -61,8 +62,8 @@ struct FileStamp {
   dev_t device{};
   // The file's number on that device.
   ino_t inode{};
-  // Its size in bytes.
-  std::int64_t size{};
+  // Its size.
+  base::quantity::Bytes size;
   // The time of the last change of its content, since the epoch.
   std::chrono::nanoseconds modified{};
   // The time of the last change of its content or its attributes, since the
@@ -93,7 +94,7 @@ std::expected<FileStamp, Error> StampOf(const std::filesystem::path& file) {
   return FileStamp{
       .device = status.st_dev,
       .inode = status.st_ino,
-      .size = status.st_size,
+      .size = base::quantity::Bytes(static_cast<std::uint64_t>(status.st_size)),
       .modified = SinceEpoch(status.st_mtim),
       .changed = SinceEpoch(status.st_ctim),
   };
@@ -224,17 +225,31 @@ enum class FrameOutcome : std::uint8_t {
   kDenoised,
   // Its file changed during its denoise, and was kept as it is.
   kChanged,
+  // Its file was gone when its denoise started.
+  kNotFound,
 };
 
-// Denoises `images` of `frame` with `denoise`, in the phase "Denoising
-// <file>". Fails with the denoiser's error, the file named.
+// Where a frame stands among the frames of a denoise: the third of 24.
+struct FramePosition {
+  // Its index, counted from 0.
+  base::quantity::FrameIndex index;
+  // How many frames the denoise has.
+  FrameCount count;
+};
+
+// Denoises `images` of `frame`, at `position`, with `denoise`, in the phase
+// "Denoising <file> (3 of 24)". Fails with the denoiser's error, the file
+// named.
 std::expected<void, Error> DenoiseImages(const PlannedFrame& frame,
+                                         const FramePosition& position,
                                          FrameImages& images,
                                          const DenoiseFunction& denoise) {
   const auto pixels = static_cast<std::uint64_t>(images.size.x()) *
                       static_cast<std::uint64_t>(images.size.y());
   base::diagnostic::ProgressPhase phase(
-      std::format("Denoising {}", frame.file.string()), "pixels", pixels);
+      std::format("Denoising {} ({} of {})", frame.file.string(),
+                  position.index.Value() + 1, position.count.Value()),
+      "pixels", pixels);
   if (auto denoised = denoise(
           {
               .size = images.size,
@@ -254,15 +269,16 @@ std::expected<void, Error> DenoiseImages(const PlannedFrame& frame,
 }
 
 // Writes the denoised `images` of `frame` into its file, with the device
-// attribute of `device`, unless the file no longer has `stamp`.
-std::expected<FrameOutcome, Error> WriteLayer(
-    const PlannedFrame& frame, const FrameImages& images,
-    contract::metric::DeviceKind device, const FileStamp& stamp) {
+// attribute of the CPU, unless the file no longer has `stamp`.
+std::expected<FrameOutcome, Error> WriteLayer(const PlannedFrame& frame,
+                                              const FrameImages& images,
+                                              const FileStamp& stamp) {
   const std::vector<float> pixels = LayerPixels(images);
   const std::array attributes{
       base::bridge::oiio::ExrAttribute{
           .name = kDenoiseDeviceAttribute,
-          .value = contract::metric::DeviceKindName(device),
+          .value = contract::metric::DeviceKindName(
+              contract::metric::DeviceKind::kCpu),
       },
   };
   const auto written = base::bridge::oiio::AddExrLayer({
@@ -289,12 +305,12 @@ std::expected<FrameOutcome, Error> WriteLayer(
 
 // Denoises `frame` into its file. See DenoiseFrames.
 std::expected<FrameOutcome, Error> DenoiseFrame(
-    const PlannedFrame& frame, contract::metric::DeviceKind device,
+    const PlannedFrame& frame, const FramePosition& position,
     const DenoiseFunction& denoise) {
   const auto stamp = StampOf(frame.file);
   if (!stamp.has_value()) {
     if (stamp.error().code() == ErrorCode::kNotFound) {
-      return FrameOutcome::kChanged;
+      return FrameOutcome::kNotFound;
     }
     return std::unexpected(stamp.error());
   }
@@ -308,35 +324,52 @@ std::expected<FrameOutcome, Error> DenoiseFrame(
     return std::unexpected(
         Error(ErrorCode::kUnavailable, std::string(images.error().message())));
   }
-  if (auto denoised = DenoiseImages(frame, *images, denoise);
+  if (auto denoised = DenoiseImages(frame, position, *images, denoise);
       !denoised.has_value()) {
     return std::unexpected(denoised.error());
   }
-  return WriteLayer(frame, *images, device, *stamp);
+  return WriteLayer(frame, *images, *stamp);
+}
+
+// Counts the `outcome` of a frame in the state `state` into `summary`.
+void Count(FrameOutcome outcome, FrameState state, DenoiseSummary& summary) {
+  switch (outcome) {
+    case FrameOutcome::kChanged:
+      summary.changed += FrameCount(1);
+      return;
+    case FrameOutcome::kNotFound:
+      summary.not_found += FrameCount(1);
+      return;
+    case FrameOutcome::kDenoised:
+      summary.denoised += FrameCount(1);
+      if (state == FrameState::kUnfinished) {
+        summary.unfinished += FrameCount(1);
+      }
+      return;
+  }
 }
 
 }  // namespace
 
 std::expected<DenoiseSummary, Error> DenoiseFrames(
-    std::span<const PlannedFrame> frames, contract::metric::DeviceKind device,
-    const DenoiseFunction& denoise) {
+    std::span<const PlannedFrame> frames, const DenoiseFunction& denoise) {
   const auto start = std::chrono::steady_clock::now();
   DenoiseSummary summary;
+  // A plan holds fewer frames than a FrameCount counts: a run's frames are
+  // FrameCounts too.
+  FramePosition position{
+      .index = {},
+      .count = FrameCount(static_cast<FrameCount::Rep>(frames.size())),
+  };
   for (const PlannedFrame& frame : frames) {
-    const auto outcome = DenoiseFrame(frame, device, denoise);
+    const auto outcome = DenoiseFrame(frame, position, denoise);
+    ++position.index;
     if (!outcome.has_value()) {
       return std::unexpected(
           Error(outcome.error().code(),
                 std::format("denoise: {}", outcome.error().message())));
     }
-    if (*outcome == FrameOutcome::kChanged) {
-      summary.changed += FrameCount(1);
-      continue;
-    }
-    summary.denoised += FrameCount(1);
-    if (frame.state == FrameState::kUnfinished) {
-      summary.unfinished += FrameCount(1);
-    }
+    Count(*outcome, frame.state, summary);
   }
   summary.time = std::chrono::steady_clock::now() - start;
   return summary;

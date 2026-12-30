@@ -1119,7 +1119,7 @@ The umbraDenoise layer is the denoised color that `umbra denoise` adds to a
 frame's own file, beside the layers that the run wrote. Its attribute
 `umbra:denoiseDevice` names the kind of device that denoised it. A layer named
 `denoised`, of the run's denoised var, is another layer
-(docs/adr/0098-umbra-denoise-denoises-the-frames-on-disk.md).
+(docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 _Owner:_ `include/umbra/denoise/denoise_plan.h`
 
 **Denoise (the command)**:
@@ -1127,7 +1127,7 @@ _Owner:_ `include/umbra/denoise/denoise_plan.h`
 disk, each into its own file, as the umbraDenoise layer. It finds the frames
 as `umbra encode` does, and checks that a file is still the one that it read
 before it replaces it
-(docs/adr/0098-umbra-denoise-denoises-the-frames-on-disk.md).
+(docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 _Owner:_ `include/umbra/denoise/denoise.h`
 
 **Movie**:

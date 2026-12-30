@@ -24,8 +24,8 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/progress.h"
+#include "umbra/base/diagnostic/word_list.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/image/denoiser.h"
@@ -150,21 +150,19 @@ std::string Frames(FrameCount count) {
 // /Render/depth (no color var) and /Render/beauty (--exclude-product)", or
 // nothing.
 std::string LeftOut(const denoise::DenoisePlan& plan) {
-  std::string text;
-  std::size_t left = plan.left_out.size();
-  for (const denoise::LeftOutProduct& product : plan.left_out) {
-    --left;
-    if (text.empty()) {
-      text += "; left out ";
-    } else {
-      text += left == 0 ? " and " : ", ";
-    }
-    text += std::format("{} ({})", product.product,
-                        product.reason == denoise::LeftOutReason::kExcluded
-                            ? "--exclude-product"
-                            : "no color var");
+  if (plan.left_out.empty()) {
+    return {};
   }
-  return text;
+  std::vector<std::string> products;
+  products.reserve(plan.left_out.size());
+  for (const denoise::LeftOutProduct& product : plan.left_out) {
+    products.push_back(
+        std::format("{} ({})", product.product,
+                    product.reason == denoise::LeftOutReason::kExcluded
+                        ? "--exclude-product"
+                        : "no color var"));
+  }
+  return "; left out " + base::diagnostic::WordList(products);
 }
 
 // Logs the line that ends the denoise of `plan`, which `summary` sums up:
@@ -181,7 +179,8 @@ void LogDenoised(const denoise::DenoisePlan& plan,
       base::diagnostic::FormatCount(summary.unfinished),
       base::diagnostic::FormatCount(plan.skipped), denoise::kDenoiseLayer,
       base::diagnostic::FormatCount(summary.changed),
-      base::diagnostic::FormatCount(plan.not_found), LeftOut(plan));
+      base::diagnostic::FormatCount(plan.not_found + summary.not_found),
+      LeftOut(plan));
 }
 
 // Denoises the frames of `plan` on the CPU, with a denoiser made for them.
@@ -196,9 +195,8 @@ int DenoiseOnCpu(const denoise::DenoisePlan& plan) {
   }
   coordinator::image::Denoiser& made = **denoiser;
   const auto summary = denoise::DenoiseFrames(
-      plan.frames, contract::metric::DeviceKind::kCpu,
-      [&made](const coordinator::image::DenoiseImages& images,
-              base::diagnostic::ProgressPhase& phase) {
+      plan.frames, [&made](const coordinator::image::DenoiseImages& images,
+                           base::diagnostic::ProgressPhase& phase) {
         return made.Denoise(images, phase);
       });
   if (!summary.has_value()) {

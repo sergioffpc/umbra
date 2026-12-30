@@ -45,7 +45,8 @@ same reasons.
 - **A file that changed is left alone.** Before it replaces a frame's file, the
   command checks that the file is still the one that it read. If it changed, as
   when a resumed render wrote the frame again, the command drops its result and
-  counts the frame as changed. The check is not atomic.
+  counts the frame as changed. The check is not atomic. A file that is gone
+  when its denoise starts counts as not found.
 - **`--frames=<range>`** limits the frames, with the syntax of `umbra render`.
   Frames that are not on disk are counted, and no error.
   **`--exclude-product=<productName>`** leaves a product out, and may be given
@@ -56,8 +57,9 @@ same reasons.
 - **A frame that is not finished is denoised too**, and counted apart: its run
   directory holds its checkpoint, after `--to-pass` or a suspend.
 - **What it refuses, before it writes anything**, with exit status 2: a product
-  that has a color var and lacks the albedo or the normal in any of its frames,
-  which it learns from the header of every frame's file; a name of
+  that has a color var and lacks the color, the albedo or the normal in any of
+  its frames within `--frames`, which it learns from the header of each of
+  those frames' files, and a frame outside `--frames` is not read; a name of
   `--exclude-product` that names no product; a frame that two run directories
   hold.
 - **What it leaves out without an error**: a product without a color var. The

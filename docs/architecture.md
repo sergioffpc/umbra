@@ -158,7 +158,7 @@ with:
 | User | In: the command and its options. Out, on stderr: the devices that a render runs on, its progress, warnings and errors ([ADR 0002](adr/0002-cli-diagnostics-on-stderr.md)). Out, on stdout: results, such as the list of `umbra devices`. Out: the exit status. |
 | USD stage | The prims that Hydra syncs: meshes, lights, cameras, materials, instancers, and the render settings, products and vars. A stage's layers are the files that it is made of: USD files, or Alembic archives (`.abc`, Ogawa only). OpenUSD's usdAbc plugin reads an archive as prims, and umbra builds that plugin against the Alembic submodule. A material may name texture files and `.oso` shaders. They cross as file paths, and no device reads them. |
 | OpenColorIO config | How to convert each color space that the stage's colors are in. Without `$OCIO`, umbra uses OpenColorIO's built-in `ocio://cg-config-latest`. |
-| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. `umbra denoise` adds the layer `umbraDenoise` to each, and keeps the rest of the file ([ADR 0098](adr/0098-umbra-denoise-denoises-the-frames-on-disk.md)). |
+| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. `umbra denoise` adds the layer `umbraDenoise` to each, and keeps the rest of the file ([ADR 0100](adr/0100-umbra-denoise-denoises-the-frames-on-disk.md)). |
 | MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Beside the movies, `stats.encode.json` holds their figures, which `umbra stats` shows. |
 | tev | The whole image of the product that renders, over tev's TCP protocol. umbra sends it again each time that new samples join it. |
 | Other machines of a cluster | How they find each other, and the work of a render (see below). |
@@ -2502,7 +2502,7 @@ at once.
 A render leaves some noise in each frame. `umbra denoise` takes it out of the
 frames on disk, after the render, so that a frame can be denoised again without
 rendering it again
-([ADR 0098](adr/0098-umbra-denoise-denoises-the-frames-on-disk.md)). The result
+([ADR 0100](adr/0100-umbra-denoise-denoises-the-frames-on-disk.md)). The result
 goes into the frame's own file, as the layer `umbraDenoise`.
 
 ```text
@@ -2530,7 +2530,8 @@ umbra denoise scene.usda
    refuse the products whose frames lack a layer         denoise
  make the denoiser on the CPU                            coordinator/image
  for each frame
-   note which file it is: its inode, size and times      denoise
+   note which file it is: its inode, size and times;     denoise
+     count it as not found if it is gone
    read the color, the albedo and the normal             bridge::oiio
    [denoising] denoise them                              coordinator/image
    read the whole file, add umbraDenoise and             bridge::oiio
@@ -2554,7 +2555,8 @@ midway is a failure: the frames denoised by then keep their layer.
   a run uses (`include/umbra/coordinator/image/denoiser.h`), on the threads of
   oneTBB.
 
-The bracketed step is a phase of the progress, `Denoising <file>`.
+The bracketed step is a phase of the progress, `Denoising <file> (3 of 24)`,
+which names the frame's place among the frames to denoise.
 `include/umbra/denoise/denoise_plan.h` owns which frames are denoised, and
 `include/umbra/denoise/denoise.h` how a frame's file is written.
 [apps/umbra/README.md](../apps/umbra/README.md#denoising-the-frames) gives the

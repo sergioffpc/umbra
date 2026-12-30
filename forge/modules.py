@@ -172,7 +172,7 @@ BELOW: dict[str, tuple[str, ...]] = {
     "device": ("render/backend", "contract", "base"),
     "render/frontend": ("device", "render/backend", "contract", "base"),
     "movie": ("base",),
-    "denoise": ("coordinator", "network", "contract", "base"),
+    "denoise": ("coordinator", "contract", "base"),
 }
 
 # What a module of base other than a bridge must not reach: OpenUSD and

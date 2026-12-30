@@ -12,7 +12,7 @@
 // takes a few seconds each, and may be done again with other settings, or once
 // the frames around a frame are rendered too. So the denoise is a step of its
 // own, after the render, and does not render anything again
-// (docs/adr/0098-umbra-denoise-denoises-the-frames-on-disk.md).
+// (docs/adr/0100-umbra-denoise-denoises-the-frames-on-disk.md).
 //
 // The solution. The command takes the scene, the settings' name and the root as
 // `umbra render` does, so it finds the run directories that the runs wrote,
