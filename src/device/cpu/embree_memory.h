@@ -88,6 +88,22 @@ class EmbreeMemory {
 // account, or once the account has gone, Embree's memory is not counted.
 void ChargeThreadTo(EmbreeMemory* UMBRA_NULLABLE account);
 
+// Whether the memory monitor lets Embree's allocations go ahead.
+enum class EmbreeAllocations : std::uint8_t {
+  // Every allocation goes ahead, as it does in a render.
+  kAllowed,
+  // Every allocation charged to an account is refused, as when the memory is
+  // full. Embree then fails with RTC_ERROR_OUT_OF_MEMORY, and the account
+  // does not count the bytes refused.
+  kRefused,
+};
+
+// Has the memory monitor allow or refuse the allocations that Embree charges to
+// an account, from now on, for the whole process. It is kAllowed until a call
+// says otherwise. The tests refuse them, to see what a CPU device does when it
+// runs out of memory.
+void SetEmbreeAllocations(EmbreeAllocations allocations);
+
 // Sets the memory monitor of Embree's `device`, the process's, once for the
 // process. Later calls do nothing, and so does a null device. Every
 // allocation that Embree makes is then charged as ChargeThreadTo says.

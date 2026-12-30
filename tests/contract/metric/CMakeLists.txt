@@ -4,7 +4,9 @@
 umbra_add_test(
   umbra_contract_metric_tests
   SOURCES
+  commit_figures_test.cc
   device_kind_test.cc
+  frame_statistics_test.cc
   hints_test.cc
   peak_rss_test.cc
   report_json_test.cc

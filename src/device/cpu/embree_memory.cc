@@ -17,8 +17,9 @@
 // 4. The monitor takes the table's lock, and looks up the number of the calling
 //    thread. When the account is there, the monitor adds the bytes to it. The
 //    lock also keeps the account from going meanwhile.
-// 5. The monitor always tells Embree to go ahead. It never refuses an
-//    allocation.
+// 5. The monitor tells Embree to go ahead, unless SetEmbreeAllocations has
+//    it refuse. A refused allocation is not made, so the account does not
+//    count it. Embree then fails as out of memory. Frees always go ahead.
 //
 // The monitor belongs to Embree's device, of which the process has one. So the
 // first CPU device that finds Embree initialized sets the monitor, and the
@@ -65,9 +66,17 @@ std::uint64_t& ThreadAccount() {
   return account;
 }
 
+// Whether the monitor refuses the allocations charged to an account. Relaxed:
+// it orders nothing else.
+std::atomic<EmbreeAllocations>& Allocations() {
+  static std::atomic<EmbreeAllocations> allocations{
+      EmbreeAllocations::kAllowed};
+  return allocations;
+}
+
 // Embree's memory monitor. It charges `bytes` to the calling thread's
 // account, if the account is still alive. Negative bytes are freed. It
-// lets every allocation go ahead.
+// lets every allocation go ahead, unless SetEmbreeAllocations refuses them.
 // NOLINTNEXTLINE(custom-umbra-predicate-name): Embree's API.
 bool Charge(void* /*user*/, ssize_t bytes,
             // NOLINTNEXTLINE(custom-umbra-bool-parameter): Embree's API.
@@ -75,6 +84,10 @@ bool Charge(void* /*user*/, ssize_t bytes,
   const std::uint64_t account = ThreadAccount();
   if (account == 0) {
     return true;
+  }
+  if (bytes > 0 && Allocations().load(std::memory_order_relaxed) ==
+                       EmbreeAllocations::kRefused) {
+    return false;
   }
   Accounts& accounts = LiveAccounts();
   const std::scoped_lock lock(accounts.mutex);
@@ -112,6 +125,10 @@ void EmbreeMemory::Add(std::int64_t bytes) {
 
 void ChargeThreadTo(EmbreeMemory* UMBRA_NULLABLE account) {
   ThreadAccount() = account == nullptr ? 0 : account->id();
+}
+
+void SetEmbreeAllocations(EmbreeAllocations allocations) {
+  Allocations().store(allocations, std::memory_order_relaxed);
 }
 
 void MonitorEmbreeMemory(RTCDevice UMBRA_NULLABLE device) {

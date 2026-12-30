@@ -15,8 +15,9 @@
 // 2. When a commit fails, the device drops its TLAS, the tree through which a
 //    ray reaches everything else. Its instances may point to BVHs or copies
 //    that the failed commit has replaced. Without it, a ray meets nothing.
-// 3. When Embree runs out of memory (kResourceExhausted), the device drops all
-//    that it holds. It then sits out the rest of the run
+// 3. When Embree runs out of memory (kResourceExhausted), the device first
+//    counts what it holds, so that its figures say what filled the memory.
+//    Then it drops all that it holds. It sits out the rest of the run
 //    (include/umbra/device/pipeline/device.h).
 // 4. When the device's own copies run out of memory, the process ends. The
 //    device is built without exceptions, so a failed `new` cannot be reported
@@ -151,6 +152,40 @@ contract::metric::HeldByKind CountDevice(const internal::RenderState& render,
   return kinds;
 }
 
+// Sets the bytes held of `figures` to those that `render` and Embree's
+// `structures` hold.
+void CountInto(contract::metric::CommitFigures& figures,
+               const internal::RenderState& render,
+               base::quantity::Bytes structures) {
+  figures.held_by_kind = CountDevice(render, structures);
+  figures.held_bytes = figures.held_by_kind.total();
+}
+
+// Drops what `render` holds after a commit that failed with `error`, on the
+// device's arena. Embree holds `structures` bytes for the device, before the
+// drop. When the commit ran out of memory, `figures` first counts what the
+// device held, to say what filled its memory
+// (include/umbra/device/pipeline/device.h, last_commit).
+void DropAfter(const Error& error, internal::RenderState& render,
+               contract::metric::CommitFigures& figures,
+               base::quantity::Bytes structures) {
+  const bool out_of_memory = error.code() == ErrorCode::kResourceExhausted;
+  if (out_of_memory) {
+    CountInto(figures, render, structures);
+  }
+  // The BVHs may point to copies the failed commit replaced. Nothing traces
+  // them until a commit succeeds. The arena releases the TLAS, so that
+  // Embree's account counts the free.
+  render.held.top = base::bridge::embree::Scene();
+  render.held.placements.clear();
+  if (out_of_memory) {
+    // Out of memory, the device sits out the rest of the run, given nothing
+    // more (include/umbra/device/pipeline/device.h). So it drops the rest of
+    // what it holds too, after the TLAS.
+    render.held = internal::Held();
+  }
+}
+
 }  // namespace
 
 // Everything a CPU device holds. The members are made in their order. The arena
@@ -218,24 +253,15 @@ std::expected<void, Error> CpuDevice::Commit(
     render.field.reset();
     status = internal::Commit(render.held, changes, device, state.name,
                               state.last_commit);
-    if (status.has_value()) {
-      return;
-    }
-    // The BVHs may point to copies the failed commit replaced. Nothing
-    // traces them until a commit succeeds. The arena releases the TLAS, so
-    // that Embree's account counts the free.
-    render.held.top = base::bridge::embree::Scene();
-    render.held.placements.clear();
-    if (status.error().code() == ErrorCode::kResourceExhausted) {
-      // Out of memory, the device sits out the rest of the run, given
-      // nothing more (include/umbra/device/pipeline/device.h). So it drops the
-      // rest of what it holds too, after the TLAS.
-      render.held = internal::Held();
+    if (!status.has_value()) {
+      DropAfter(status.error(), render, state.last_commit,
+                state.embree_memory.bytes());
     }
   });
-  state.last_commit.held_by_kind =
-      CountDevice(render, state.embree_memory.bytes());
-  state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
+  if (status.has_value() ||
+      status.error().code() != ErrorCode::kResourceExhausted) {
+    CountInto(state.last_commit, render, state.embree_memory.bytes());
+  }
   return status;
 }
 
@@ -251,9 +277,7 @@ std::expected<void, Error> CpuDevice::Guide(
       render.field = *field;
     }
   });
-  state.last_commit.held_by_kind =
-      CountDevice(render, state.embree_memory.bytes());
-  state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
+  CountInto(state.last_commit, render, state.embree_memory.bytes());
   return {};
 }
 

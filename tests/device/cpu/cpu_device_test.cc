@@ -15,6 +15,7 @@
 //   A pixel that two image tiles held might be written by two threads at once.
 // - The bytes that the device holds, split by kind, add up to all the bytes
 //   that it holds. Each kind that the scene uses is counted under its own name.
+//   A commit that runs out of memory counts what the device held as it failed.
 // - The guiding field that the device holds for a frame counts with its films,
 //   until the next commit drops it.
 // - A device that waits for its next zone has handed over every pass it
@@ -45,6 +46,7 @@
 #include <utility>
 #include <vector>
 
+#include "embree_memory.h"
 #include "training_samples.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/bridge/embree/errors.h"
@@ -527,6 +529,49 @@ TEST(CpuDeviceMemoryTest,
   EXPECT_EQ(guided.held_by_kind.total(), guided.held_bytes);
   EXPECT_EQ(device.last_commit().held_by_kind.at(kGuiding),
             base::quantity::Bytes());
+}
+
+// Refuses every allocation that Embree makes for a CPU device, for as long
+// as it lives, as when the device's memory is full.
+class FullMemory {
+ public:
+  FullMemory() {
+    internal::SetEmbreeAllocations(internal::EmbreeAllocations::kRefused);
+  }
+  FullMemory(const FullMemory&) = delete;
+  FullMemory& operator=(const FullMemory&) = delete;
+  FullMemory(FullMemory&&) = delete;
+  FullMemory& operator=(FullMemory&&) = delete;
+  ~FullMemory() {
+    internal::SetEmbreeAllocations(internal::EmbreeAllocations::kAllowed);
+  }
+};
+
+// A commit that runs out of memory leaves the figures of what the device held
+// as it failed, before it dropped them, so that a warning can say what took the
+// memory. The device copies the triangle in, and then Embree, its memory full,
+// cannot build the triangle's BVH. The copies are then held: the triangle's
+// points and indices are not 0, and the kinds still sum to the bytes held.
+TEST(CpuDeviceMemoryTest, CountsWhatItHeldWhenItRanOutOfMemory) {
+  const auto embree = base::bridge::embree::Initialize();
+  ASSERT_TRUE(embree.has_value()) << embree.error().message();
+  const LeaningTriangle scene;
+  CpuDevice device(base::identity::NumaNode{0});
+
+  std::expected<void, base::core::Error> committed;
+  {
+    const FullMemory full;
+    committed = device.Commit(scene.changes());
+  }
+
+  ASSERT_FALSE(committed.has_value());
+  EXPECT_EQ(committed.error().code(), base::core::ErrorCode::kResourceExhausted)
+      << committed.error().message();
+  const contract::metric::CommitFigures figures = device.last_commit();
+  using enum contract::metric::MemoryKind;
+  EXPECT_GT(figures.held_by_kind.at(kPoints), base::quantity::Bytes());
+  EXPECT_GT(figures.held_by_kind.at(kIndices), base::quantity::Bytes());
+  EXPECT_EQ(figures.held_by_kind.total(), figures.held_bytes);
 }
 
 // A build failure is worded by its cause. Embree out of memory is

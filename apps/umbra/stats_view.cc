@@ -335,13 +335,13 @@ std::string KindsText(const Value* UMBRA_NULLABLE kinds) {
   return text;
 }
 
-// Adds a device's commit: its time and memory, its acceleration
-// structures, and its TLAS.
-void AddDeviceCommit(Lines& lines, const Value& commit) {
+// Adds a device's commit: its time and memory, its acceleration structures,
+// and its TLAS. `held` marks the bytes held, as for a device that sat out.
+void AddDeviceCommit(Lines& lines, const Value& commit, Attention held) {
   lines.Add(2, "commit",
             Joined({
                 DurationPart(TimeOf(commit, "seconds")),
-                BytesPart(Size(commit, "held_bytes"), "held"),
+                lines.Mark(BytesPart(Size(commit, "held_bytes"), "held"), held),
                 BytesPart(Size(commit, "copied_bytes"), "copied"),
                 DurationPart(TimeOf(commit, "copy_seconds"), "copy"),
             }));
@@ -369,14 +369,15 @@ void AddDeviceCommit(Lines& lines, const Value& commit) {
 void AddDevice(Lines& lines, const Value& report, const Value& node,
                const Value& device) {
   const std::string_view fit = Text(device, "fit");
+  const Attention sat_out =
+      fit == "fits" ? Attention::kNormal : Attention::kMarked;
   lines.Add(
-      1,
-      std::format(
-          "Device {} ({}): {}", Text(device, "name"), Text(device, "kind"),
-          lines.Mark(std::string(fit == "sat_out" ? "sat out" : fit),
-                     fit == "fits" ? Attention::kNormal : Attention::kMarked)));
+      1, std::format("Device {} ({}): {}", Text(device, "name"),
+                     Text(device, "kind"),
+                     lines.Mark(std::string(fit == "sat_out" ? "sat out" : fit),
+                                sat_out)));
   if (const Value* const commit = Child(device, "commit")) {
-    AddDeviceCommit(lines, *commit);
+    AddDeviceCommit(lines, *commit, sat_out);
   }
   lines.Add(2, "passes", BatchesLine(device));
   if (const auto rays = DeviceRaysOf(device, Elements(report, "products"))) {

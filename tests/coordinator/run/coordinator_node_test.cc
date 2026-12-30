@@ -361,9 +361,14 @@ class SessionStage final : public network::service::NodeStage {
                      ? network::protocol::DeviceFit::kFits
                      : network::protocol::DeviceFit::kSatOut,
           .held_bytes = device.figures.held_bytes,
+          .held_by_kind = device.figures.held_by_kind,
       });
     }
     return devices;
+  }
+
+  contract::metric::HeldByKind HostCopies() const override {
+    return contract::metric::KindsOf(session_->synced_host_copies());
   }
 
   std::expected<void, base::core::Error> FinishFrame() override {
@@ -967,14 +972,21 @@ class TightDevice final : public device::pipeline::Device {
     const bool runs_out = renders_.size() == runs_out_;
     renders_.push_back(0);
     if (runs_out) {
+      using enum contract::metric::MemoryKind;
+      full_ = contract::metric::CommitFigures();
+      full_->held_by_kind.at(kTextures) = kMiB * 3U;
+      full_->held_by_kind.at(kPoints) = kMiB;
+      full_->held_bytes = full_->held_by_kind.total();
       return std::unexpected(base::core::Error(
           base::core::ErrorCode::kResourceExhausted, "the frame does not fit"));
     }
     return inner_.Commit(changes);
   }
 
+  // Once the device has run out of memory, what it held as it did: textures
+  // 3 MiB and points 1 MiB.
   [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
-    return inner_.last_commit();
+    return full_.value_or(inner_.last_commit());
   }
 
   std::expected<void, base::core::Error> Render(
@@ -990,9 +1002,12 @@ class TightDevice final : public device::pipeline::Device {
   [[nodiscard]] const std::vector<int>& renders() const { return renders_; }
 
  private:
+  static constexpr base::quantity::Bytes kMiB{std::uint64_t{1} << 20U};
   device::cpu::CpuDevice inner_{base::identity::NumaNode{0}};
   // The number of the commit that fails, counted from 0.
   std::uint32_t runs_out_;
+  // See last_commit(). None until the device runs out of memory.
+  std::optional<contract::metric::CommitFigures> full_;
   // See renders().
   std::vector<int> renders_;
 };
@@ -1065,7 +1080,8 @@ TEST_F(CoordinatorNodeTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
 //
 // Both render nodes meet before their first commit, so both take part in the
 // first frame. Each runs out of memory at the second. The first frame fits, and
-// is written.
+// is written. The error says what each device held as it ran out, and the bytes
+// of the frame's changes, so that the user knows what to cut.
 TEST_F(CoordinatorNodeTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
@@ -1101,6 +1117,18 @@ TEST_F(CoordinatorNodeTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
   ASSERT_FALSE(figures.has_value());
   EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kResourceExhausted);
   EXPECT_TRUE(figures.error().message().contains("frame 2 fits no device"))
+      << figures.error().message();
+  // The error says what filled each device's memory, and what the frame's
+  // changes hold: the sphere that moves syncs again, so they are not 0.
+  for (const std::string_view host : {"render-01", "render-02"}) {
+    EXPECT_TRUE(figures.error().message().contains(std::format(
+        "cpu1 of {} held 4 MiB: textures 3 MiB, points 1 MiB", host)))
+        << figures.error().message();
+  }
+  EXPECT_TRUE(figures.error().message().contains("the frame's changes hold "))
+      << figures.error().message();
+  EXPECT_FALSE(
+      figures.error().message().contains("the frame's changes hold 0 B"))
       << figures.error().message();
   // Each device runs out of memory at frame 2, and gets no change set after
   // it.
@@ -1388,7 +1416,8 @@ TEST_F(CoordinatorNodeTest,
                               network::protocol::CommittedFrame{
                                   .frame = base::quantity::FrameIndex(0),
                                   .devices = {{}},
-                                  .views = {}})
+                                  .views = {},
+                                  .host_copies = {}})
           .has_value());
   ASSERT_TRUE(
       network::protocol::Send(connection,

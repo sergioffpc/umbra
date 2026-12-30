@@ -56,6 +56,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -167,8 +169,27 @@ struct HeldByKind {
   }
 };
 
+// How many kinds HeldText names: as many as a person reads in one line.
+inline constexpr std::size_t kLargestKinds = 3;
+
+// What took a device's memory, as a warning says it: the bytes `held` holds,
+// of the device's `capacity` when it is known, then its largest kinds, at most
+// kLargestKinds of them, largest first. The kinds that hold nothing are left
+// out. For example:
+//
+//   14.1 GiB of its 16 GiB: textures 9.2 GiB, structures 3 GiB, points 1.1 GiB
+//
+// With no capacity, the text begins "14.1 GiB:". A device that holds nothing
+// gives "0 B". The user reads it to learn what to cut, when a device runs out
+// of memory at a commit.
+[[nodiscard]] std::string HeldText(
+    const HeldByKind& held, std::optional<base::quantity::Bytes> capacity);
+
 // What a device's last commit did, as the device counted it. It is zeros
-// before the first commit, and for a device that counts nothing.
+// before the first commit, and for a device that counts nothing. After a
+// commit that ran out of memory, the bytes held are those the device held as
+// it failed, before it dropped anything, and the rest is what the commit did
+// until then.
 struct CommitFigures {
   // The bytes the device's own allocations hold once the commit is done:
   // - on a CPU, what umbra allocates for the device, and what Embree does, as

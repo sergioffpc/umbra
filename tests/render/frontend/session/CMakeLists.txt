@@ -11,6 +11,7 @@ umbra_add_test(
   umbra_render_frontend_session_tests
   SOURCES
   frames_in_progress_test.cc
+  full_gpu.cc
   learning_render_test.cc
   render_settings_reader_test.cc
   session_test.cc
@@ -45,6 +46,11 @@ target_include_directories(umbra_render_frontend_session_tests PRIVATE
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_render_frontend_session_tests PRIVATE work sdf usd)
 umbra_enable_exceptions(umbra_render_frontend_session_tests)
+# The device that runs out of memory derives from a device, and is built as the
+# devices are, without exceptions and RTTI (full_gpu.h).
+set_source_files_properties(
+  full_gpu.cc TARGET_DIRECTORY umbra_render_frontend_session_tests
+  PROPERTIES COMPILE_OPTIONS "-fno-exceptions;-fno-rtti")
 
 # The render end to end on a GPU, against the same render on the CPU,
 # through the GPU module of the build tree: it needs a GPU. It renders the

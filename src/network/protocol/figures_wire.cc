@@ -158,13 +158,11 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
   return sync;
 }
 
-// One device's commit of a frame. The bytes held by kind go in the order of
-// MemoryKind, and their number is fixed, so no count goes before them.
+// One device's commit of a frame, the bytes held by kind as PutKinds writes
+// them.
 void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
   PutBytes(out, commit.held_bytes);
-  for (const base::quantity::Bytes kind : commit.held_by_kind.bytes) {
-    PutBytes(out, kind);
-  }
+  PutKinds(out, commit.held_by_kind);
   PutBytes(out, commit.copied_bytes);
   PutDuration(out, commit.copy_time);
   out.Put(commit.structures_kept);
@@ -179,9 +177,7 @@ void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
 contract::metric::CommitFigures GetCommit(WireReader& wire) {
   contract::metric::CommitFigures commit;
   commit.held_bytes = GetBytes(wire);
-  for (base::quantity::Bytes& kind : commit.held_by_kind.bytes) {
-    kind = GetBytes(wire);
-  }
+  commit.held_by_kind = GetKinds(wire);
   commit.copied_bytes = GetBytes(wire);
   commit.copy_time = GetSeconds(wire);
   commit.structures_kept = wire.Get<contract::metric::StructureCount>();
@@ -347,6 +343,20 @@ RenderNodeFigures GetFigures(WireReader& wire) {
       wire.GetEnum(base::machine::FileSystemKind::kOtherMount);
   figures.scene_file_system.type = wire.GetString();
   return figures;
+}
+
+void PutKinds(WireWriter& out, const contract::metric::HeldByKind& held) {
+  for (const base::quantity::Bytes kind : held.bytes) {
+    PutBytes(out, kind);
+  }
+}
+
+contract::metric::HeldByKind GetKinds(WireReader& wire) {
+  contract::metric::HeldByKind held;
+  for (base::quantity::Bytes& kind : held.bytes) {
+    kind = GetBytes(wire);
+  }
+  return held;
 }
 
 }  // namespace umbra::network::protocol::internal

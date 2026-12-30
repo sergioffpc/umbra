@@ -237,8 +237,11 @@ class Device {
 
   // What the device's last commit did, as the device counted it while it
   // committed (see include/umbra/contract/metric/commit_figures.h). The caller
-  // reads it once Commit has returned, never while the device renders. It is
-  // zeros by default, for a device that counts nothing.
+  // reads it once Commit has returned, never while the device renders. After
+  // a commit that ran out of memory (kResourceExhausted), the bytes held are
+  // those the device held as it failed, by kind, before it dropped anything:
+  // what filled its memory. They stay so for the rest of the run, which the
+  // device sits out. It is zeros by default, for a device that counts nothing.
   [[nodiscard]] virtual contract::metric::CommitFigures last_commit() const;
 
   // Renders the render product that `frame` describes, from what the device

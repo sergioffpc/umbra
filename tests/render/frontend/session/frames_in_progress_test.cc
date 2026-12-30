@@ -15,10 +15,14 @@
 // (docs/adr/0036-frames-render-one-after-another.md). So a third frame cannot
 // begin while two are in progress, until the oldest has ended.
 //
+// Out of memory. A device that runs out of memory at a commit sits the frame
+// out, and its warning says what filled its memory.
+//
 // The tests need no scene. The devices are up to two CPU devices, which commit
-// an empty change set. A vector, mapped memory, or a count stands for the host
-// copies of every prim. The frames free it through the function they are given,
-// so a test sees when they do.
+// an empty change set, or a GPU that runs out of memory at each commit. A
+// vector, mapped memory, or a count stands for the host copies of every prim.
+// The frames free it through the function they are given, so a test sees when
+// they do.
 
 #include "frames_in_progress.h"
 
@@ -31,8 +35,11 @@
 #include <optional>
 #include <vector>
 
+#include "diagnostics_capture.h"
+#include "full_gpu.h"
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
@@ -129,6 +136,36 @@ TEST(FramesInProgressTest, ADeviceThatSitsOutCountsAsCommittedAndSatOut) {
   EXPECT_EQ(statistics.by_device.at(0).fit, contract::metric::CommitFit::kFits);
   EXPECT_EQ(statistics.by_device.at(1).fit,
             contract::metric::CommitFit::kSatOut);
+}
+
+// A device that runs out of memory at a commit warns of what filled it: the
+// bytes it held of its capacity, and its largest kinds, largest first. The
+// cameras, the fourth kind, and the kinds that hold nothing are left out. The
+// device counts as committed, and as sat out.
+TEST(FramesInProgressTest, ADeviceOutOfMemoryWarnsOfWhatFilledIt) {
+  const base::diagnostic::testing::LogCapture log;
+  const std::unique_ptr<device::pipeline::Device> gpu0 = testing::MakeFullGpu();
+  const std::array<device::pipeline::Device*, 1> devices{gpu0.get()};
+  FramesInProgress frames(devices, [] {});
+  const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  (*frame)->StartCommit(nullptr);
+  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+
+  const auto committed = (*frame)->Commit(*gpu0);
+
+  ASSERT_FALSE(committed.has_value());
+  EXPECT_EQ(log.TextAt(base::diagnostic::LogLevel::kWarning),
+            "gpu0 ran out of memory: cudaMalloc failed; it held 13.5 MiB of "
+            "its 16 MiB: textures 9 MiB, structures 3 MiB, points 1 MiB; it "
+            "sits out the rest of the run\n");
+  const contract::metric::CommitStatistics statistics =
+      (*frame)->ReadCommitStatistics();
+  ASSERT_EQ(statistics.by_device.size(), 1U);
+  EXPECT_EQ(statistics.by_device.at(0).fit,
+            contract::metric::CommitFit::kSatOut);
+  EXPECT_EQ(statistics.by_device.at(0).figures.held_bytes,
+            gpu0->last_commit().held_bytes);
 }
 
 // The commit reads the process's RSS, the memory it has in RAM, once every

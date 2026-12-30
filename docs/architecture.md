@@ -1296,7 +1296,8 @@ the write of the last. Both run beside the render:
   (`session::Session::CommitFrame`), on its announcement. The render node first
   compares the products announced with those of its own sync. If they differ,
   it leaves (`kBye`).
-- `kCommitted` says which devices fit, and the memory that each holds. It also
+- `kCommitted` says which devices fit, and the memory that each holds, by
+  kind, with the bytes of the frame's changes by kind. It also
   gives how each product's camera sees the frame, which the files record. The
   coordinator node has no camera. A render node commits a frame once, and the
   coordinator node keeps one commit of a render node for each frame. It drops
@@ -1306,7 +1307,10 @@ the write of the last. Both run beside the render:
   limit (**Figures**, below).
 
 **A frame that does not fit a device.** A device that runs out of memory at its
-commit (`kResourceExhausted`) **sits out** this frame and every later one.
+commit (`kResourceExhausted`) **sits out** this frame and every later one. It
+counts what it held as it failed, by kind, before it drops anything, and the
+render node warns with those bytes and their largest kinds. The render node's
+kCommitted carries them, with the bytes of the frame's changes by kind.
 Sitting out is no error, and the other devices render its share. The device
 cannot come back: its commit stopped halfway, and the host copies that could
 make it whole again are freed. So the frame pipeline keeps it out, and gives it
@@ -1314,7 +1318,8 @@ no change set and no pass again. Only the devices that fit count toward the
 render node's requests and zones. When a frame fits no device of any render
 node in the run, and none is joining, nobody would ask for its passes. The
 coordinator node then writes the frame's checkpoint, fails the run with
-`kResourceExhausted`, and names the frame.
+`kResourceExhausted`, and names the frame, what each device held as it ran out,
+and the bytes of the frame's changes, each with its largest kinds.
 
 **Losing a render node.** The **pass ledger** of a product frame
 (`src/coordinator/run/pass_ledger.h`) says where each pass is, in each

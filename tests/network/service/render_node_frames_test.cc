@@ -167,10 +167,12 @@ class LoggedStage final : public NodeStage {
     };
     return std::vector<protocol::DeviceCommit>{
         {.fit = protocol::DeviceFit::kFits,
-         .held_bytes = base::quantity::Bytes(1000)},
+         .held_bytes = base::quantity::Bytes(1000),
+         .held_by_kind = {}},
         {.fit = sits_out_ == synced_ ? protocol::DeviceFit::kSatOut
                                      : protocol::DeviceFit::kFits,
-         .held_bytes = base::quantity::Bytes()},
+         .held_bytes = base::quantity::Bytes(),
+         .held_by_kind = {}},
     };
   }
 

@@ -32,9 +32,11 @@
 //       and Begin, on two threads, never both free them.
 // 3. Two kinds of device sit a frame out, and count as committed:
 //    a. A device whose commit fails with kResourceExhausted ran out of memory.
-//       The frame warns once. The frame pipeline keeps the device from every
-//       later frame, and calls SitsOut in place of Commit. So the device gets
-//       no change set, and no pass, for the rest of the run.
+//       The frame warns once, with what the device held as it failed: the
+//       bytes, of its capacity when the device knows it, and the largest
+//       kinds (contract::metric::HeldText). The frame pipeline keeps the device
+//       from every later frame, and calls SitsOut in place of Commit. So the
+//       device gets no change set, and no pass, for the rest of the run.
 //    b. A GPU may fail as it renders. The frame pipeline keeps it from every
 //       later frame in the same way.
 // 4. The frame pipeline tells the frame as each product starts, becomes the
@@ -73,6 +75,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/metric/peak_rss.h"
 #include "umbra/contract/pass/learning.h"
@@ -333,10 +336,13 @@ std::expected<void, base::core::Error> FrameInProgress::Commit(
   // committed. The frame pipeline gives it no later frame, so it warns once.
   const bool sits_out = IsOutOfMemory(committed);
   if (sits_out) {
-    UMBRA_LOG_WARNING(kDevice,
-                      "{} ran out of memory: {}; it sits out the rest of the "
-                      "run",
-                      device.name(), committed.error().message());
+    UMBRA_LOG_WARNING(
+        kDevice,
+        "{} ran out of memory: {}; it held {}; it sits out the rest "
+        "of the run",
+        device.name(), committed.error().message(),
+        contract::metric::HeldText(device.last_commit().held_by_kind,
+                                   device.live().memory_total));
   }
   // The last device to commit frees the host copies. Nothing reads them
   // from then on.

@@ -31,7 +31,9 @@ Public headers (`include/umbra/contract/metric/`):
   It holds the time of each part of the commit, the bytes copied, the BLASes
   kept, refitted and rebuilt, and the instances of the TLAS. It also holds the
   bytes that the device's memory holds, by `MemoryKind`. The figures are plain
-  data, and cross the GPU module's ABI as they are.
+  data, and cross the GPU module's ABI as they are. `HeldText` words what took
+  a device's memory, with its largest kinds, for the warning and the error of
+  a device that runs out of it; `commit_figures.cc` holds it.
 - `byte_range.h`: `ByteRange`, the fewest and the most bytes that a size may
   be, and `RangeByKind`, one range per `MemoryKind`. This file owns what a
   range of bytes means. A device's memory estimate gives them

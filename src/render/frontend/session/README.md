@@ -83,7 +83,8 @@ Sources (`src/render/frontend/session/`):
       through it.
     - It frees the host copies once every device has committed the change set.
     - It warns once as a device's commit runs out of memory
-      (`kResourceExhausted`). The frame pipeline keeps the device from every
+      (`kResourceExhausted`), with the bytes the device held as it failed and
+      their largest kinds. The frame pipeline keeps the device from every
       later frame, as it does a GPU that fails as it renders, so the device
       gets no change set and no pass. Its frames count it as sat out.
   - `learning_render.h`: the learning phase of a guided frame on the render

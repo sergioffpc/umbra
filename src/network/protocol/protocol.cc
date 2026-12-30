@@ -47,10 +47,12 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
+#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
+#include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -65,7 +67,9 @@ static_assert(kFilmChunkBytes == transport::kUnsentLimit.Value(),
               "holds one chunk not yet sent");
 
 using internal::GetFigures;
+using internal::GetKinds;
 using internal::PutFigures;
+using internal::PutKinds;
 using internal::PutProduct;
 using internal::PutZonePasses;
 using internal::SendWritten;
@@ -86,8 +90,9 @@ constexpr std::uint64_t kStringBytes = 8;
 constexpr std::uint64_t kTimeCodeBytes = 1;
 // A layer's digest: its identifier's length and its SHA-1's, at least.
 constexpr std::uint64_t kLayerBytes = 2 * kStringBytes;
-// A device's commit: its fit and its bytes held.
-constexpr std::uint64_t kCommitBytes = 1 + 8;
+// A device's commit: its fit, its bytes held, and those of each kind.
+constexpr std::uint64_t kCommitBytes =
+    1 + 8 + (8 * contract::metric::kMemoryKinds);
 // A product's view: two 4 × 4 matrices of doubles and a float.
 constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // A count of passes.
@@ -377,6 +382,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
   for (const DeviceCommit& device : committed.devices) {
     out.Put(device.fit);
     PutBytes(out, device.held_bytes);
+    PutKinds(out, device.held_by_kind);
   }
   out.Put<std::uint64_t>(committed.views.size());
   for (const ProductView& view : committed.views) {
@@ -384,6 +390,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
     PutMatrix(out, view.world_to_ndc.Rows());
     out.Put(view.file_pixel_aspect_ratio);
   }
+  PutKinds(out, committed.host_copies);
   return SendWritten(connection, MessageKind::kCommitted, out);
 }
 
@@ -548,6 +555,7 @@ std::expected<CommittedFrame, Error> ReadCommitted(
     DeviceCommit& device = committed.devices.emplace_back();
     device.fit = wire.GetEnum(DeviceFit::kSatOut);
     device.held_bytes = GetBytes(wire);
+    device.held_by_kind = GetKinds(wire);
   }
   const std::uint64_t views = wire.GetCount(kViewBytes);
   for (std::uint64_t index = 0; index < views && !wire.HasFailed(); ++index) {
@@ -558,6 +566,7 @@ std::expected<CommittedFrame, Error> ReadCommitted(
         base::math::Projectiond<base::math::World>::FromRows(GetMatrix(wire));
     view.file_pixel_aspect_ratio = wire.Get<float>();
   }
+  committed.host_copies = GetKinds(wire);
   return Whole(wire, std::move(committed), MessageKind::kCommitted);
 }
 
