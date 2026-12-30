@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -211,6 +212,37 @@ TEST(MemoryCheckTest, MergedFramesKeepEachNodesLargestRange) {
             "  5 GiB  /World     in frame 2\n"
             "  3 GiB  ├── Floor  in frame 1\n"
             "  2 GiB  └── Ball   in frame 2\n");
+}
+
+// A row under a parent shows what tells it apart: the rest of a path under
+// the parent's, "the rest" for the nodes folded into one, and "…/" and the
+// last name of a long path elsewhere, as Hydra names a native instance's
+// prototype.
+TEST(MemoryCheckTest, RowsShowTheirNameUnderTheirParent) {
+  const std::string prototype =
+      "/UsdNiPropagatedPrototypes/Primvars3682c1fa04a28a06/__Prototype_213/"
+      "UsdNiPrototype/GEO/Plates";
+  std::vector<PrimEstimate> prims = {Mesh(0, prototype, GiB(8, 8))};
+  for (std::uint32_t small = 1; small <= 6; ++small) {
+    prims.push_back(Mesh(small, std::format("/World/Props/Cup_{}", small),
+                         {.minimum = Bytes(1), .maximum = Bytes(1)}));
+  }
+  MemoryEstimate estimate;
+  estimate.prims = std::move(prims);
+  Places places;
+  places.Add("/World/Roof");
+  StagePaths stage{.default_prim = "/World", .places = {}};
+  stage.places.push_back({.prim = PrototypeId{0}, .places = places});
+  const auto tree = BuildMemoryTree(estimate, stage);
+  ASSERT_TRUE(tree.has_value());
+
+  const std::string text =
+      TextOf({Device("gpu0", DeviceKind::kGpu, 4, {*tree})});
+
+  EXPECT_TRUE(text.contains("├── Roof")) << text;
+  EXPECT_TRUE(text.contains("└── …/Plates")) << text;
+  EXPECT_TRUE(text.contains("└── the rest")) << text;
+  EXPECT_FALSE(text.contains(prototype)) << text;
 }
 
 // A range is one number when it is exact, or when its ends are written alike,

@@ -360,14 +360,33 @@ struct PendingRow {
   std::string parent;
 };
 
-// The name of `node` in its row, under a parent named `parent`: the rest of
-// its path when the path lies under the parent's, "Facade" under "/World", and
-// the whole name otherwise.
+// The longest whole path that a row shows, in characters. A longer one, such
+// as the path that Hydra gives a native instance's prototype, shows its last
+// name alone.
+constexpr std::size_t kLongestPath = 48;
+
+// The name of `node` in its row, under a parent named `parent`:
+// - "the rest" for the rest of the parent;
+// - the rest of its path when the path lies under the parent's, "Facade"
+//   under "/World";
+// - "…/" and its last name for a path longer than kLongestPath;
+// - the whole name otherwise.
 std::string RowName(const MemoryNode& node, std::string_view parent) {
   std::string name = NameOf(node);
-  if (!parent.empty() && name.size() > parent.size() + 1 &&
-      name.starts_with(parent) && name.at(parent.size()) == '/') {
+  if (parent.empty()) {
+    return name;
+  }
+  if (node.kind == NodeKind::kRest) {
+    return "the rest";
+  }
+  if (name.size() > parent.size() + 1 && name.starts_with(parent) &&
+      name.at(parent.size()) == '/') {
     return name.substr(parent.size() + 1);
+  }
+  const std::size_t last = name.rfind('/');
+  if (name.size() > kLongestPath && last != std::string::npos &&
+      last + 1 < name.size()) {
+    return "…/" + name.substr(last + 1);
   }
   return name;
 }

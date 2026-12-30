@@ -47,14 +47,15 @@
 //       12 GiB  ├── Facade
 //      6.3 GiB  ├── Trees                38400000 triangles
 //      2.9 GiB  ├── Ground
-//      0.9 GiB  └── the rest of /World   7 nodes
+//      0.9 GiB  └── the rest             7 nodes
 //      2.5 GiB  not of a prim            films 1.4 GiB, paths 0.8 GiB
 //
 //   cpu0, cpu1: it fits. 23.2 – 25.8 GiB, of 128 GiB each.
 //
 // A node whose path lies under its parent's shows the rest of its path,
-// "Facade" under "/World". Any other node, a prototype that a placed node
-// holds or a texture, shows its whole name.
+// "Facade" under "/World", and the rest of a parent shows "the rest". Any
+// other node, a prototype that a placed node holds or a texture, shows its
+// whole name, or "…/" and its last name when the path is long.
 //
 // A range is "minimum – maximum", and bytes that are known are one number.
 // Bytes are written as every figure of umbra is
