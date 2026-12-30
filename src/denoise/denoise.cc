@@ -219,16 +219,6 @@ std::vector<float> LayerPixels(const FrameImages& images) {
   return rgb;
 }
 
-// What happened to one frame.
-enum class FrameOutcome : std::uint8_t {
-  // It was denoised, and its file holds the layer.
-  kDenoised,
-  // Its file changed during its denoise, and was kept as it is.
-  kChanged,
-  // Its file was gone when its denoise started.
-  kNotFound,
-};
-
 // Where a frame stands among the frames of a denoise: the third of 24.
 struct FramePosition {
   // Its index, counted from 0.
@@ -349,6 +339,19 @@ void Count(FrameOutcome outcome, FrameState state, DenoiseSummary& summary) {
   }
 }
 
+// The result of `frame`, which ended as `outcome` after `time`, on the CPU.
+FrameResult ResultOf(const PlannedFrame& frame, FrameOutcome outcome,
+                     std::chrono::duration<double> time) {
+  return {
+      .product = frame.product,
+      .time_code = frame.time_code,
+      .state = frame.state,
+      .outcome = outcome,
+      .device = contract::metric::DeviceKind::kCpu,
+      .time = time,
+  };
+}
+
 }  // namespace
 
 std::expected<DenoiseSummary, Error> DenoiseFrames(
@@ -361,7 +364,9 @@ std::expected<DenoiseSummary, Error> DenoiseFrames(
       .index = {},
       .count = FrameCount(static_cast<FrameCount::Rep>(frames.size())),
   };
+  summary.results.reserve(frames.size());
   for (const PlannedFrame& frame : frames) {
+    const auto frame_start = std::chrono::steady_clock::now();
     const auto outcome = DenoiseFrame(frame, position, denoise);
     ++position.index;
     if (!outcome.has_value()) {
@@ -370,6 +375,8 @@ std::expected<DenoiseSummary, Error> DenoiseFrames(
                 std::format("denoise: {}", outcome.error().message())));
     }
     Count(*outcome, frame.state, summary);
+    summary.results.push_back(ResultOf(
+        frame, *outcome, std::chrono::steady_clock::now() - frame_start));
   }
   summary.time = std::chrono::steady_clock::now() - start;
   return summary;

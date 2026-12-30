@@ -11,6 +11,8 @@
 // - a second denoise replaces the layer, and leaves one;
 // - a color without an alpha gives a layer of R, G and B;
 // - it counts a frame that is not finished apart;
+// - it gives each frame's result, in the order of the frames: its product,
+//   its time code, its state, what happened to it, its device and its time;
 // - a file that changes during its denoise keeps its new content, and the
 //   frame counts as changed;
 // - a file that is gone when its denoise starts counts as not found;
@@ -24,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -44,6 +47,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise_plan.h"
 
@@ -80,6 +85,7 @@ PlannedFrame FrameAt(const std::filesystem::path& file,
       .layers = {.color = "color", .albedo = "albedo", .normal = "normal"},
       .format = base::bridge::oiio::ChannelFormat::kFloat,
       .state = state,
+      .time_code = base::quantity::TimeCode(1.0),
   };
 }
 
@@ -235,6 +241,37 @@ TEST_F(DenoiseTest, CountsAFrameThatIsNotFinishedApart) {
   ASSERT_TRUE(summary.has_value()) << summary.error().message();
   EXPECT_EQ(summary->denoised, FrameCount(2));
   EXPECT_EQ(summary->unfinished, FrameCount(1));
+}
+
+// Each frame has its result, in the order of the frames: the first denoised
+// on the CPU, the second gone, the third not finished.
+TEST_F(DenoiseTest, GivesEachFramesResult) {
+  const std::filesystem::path first = PathOf("beauty.0001.exr");
+  const std::filesystem::path gone = PathOf("beauty.0002.exr");
+  const std::filesystem::path third = PathOf("beauty.0003.exr");
+  WriteFrame(first, 1.0);
+  WriteFrame(third, 3.0);
+  std::array frames{FrameAt(first), FrameAt(gone),
+                    FrameAt(third, FrameState::kUnfinished)};
+  frames.at(1).time_code = base::quantity::TimeCode(2.0);
+  frames.at(2).time_code = std::nullopt;
+
+  const auto summary = DenoiseFrames(frames, Halve);
+
+  ASSERT_TRUE(summary.has_value()) << summary.error().message();
+  ASSERT_EQ(summary->results.size(), 3U);
+  const FrameResult& denoised = summary->results.at(0);
+  EXPECT_EQ(denoised.product, "/Render/beauty");
+  EXPECT_EQ(denoised.time_code, base::quantity::TimeCode(1.0));
+  EXPECT_EQ(denoised.state, FrameState::kFinished);
+  EXPECT_EQ(denoised.outcome, FrameOutcome::kDenoised);
+  EXPECT_EQ(denoised.device, contract::metric::DeviceKind::kCpu);
+  EXPECT_GT(denoised.time, std::chrono::duration<double>::zero());
+  EXPECT_EQ(summary->results.at(1).time_code, base::quantity::TimeCode(2.0));
+  EXPECT_EQ(summary->results.at(1).outcome, FrameOutcome::kNotFound);
+  EXPECT_EQ(summary->results.at(2).time_code, std::nullopt);
+  EXPECT_EQ(summary->results.at(2).state, FrameState::kUnfinished);
+  EXPECT_EQ(summary->results.at(2).outcome, FrameOutcome::kDenoised);
 }
 
 // A render writes the frame again while it is denoised. The command keeps the

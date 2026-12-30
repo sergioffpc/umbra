@@ -6,7 +6,9 @@ umbra_add_module(
   SOURCES
   denoise.cc
   denoise_plan.cc
+  denoise_stats.cc
   DEPENDS
+  base::bridge::json
   base::bridge::oiio
   base::core
   base::diagnostic

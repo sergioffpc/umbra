@@ -335,6 +335,7 @@ void PlanFrame(const DenoiseRequest& request, const Product& product,
       .layers = LayersOfFrame(product.layers),
       .format = FormatOf(header, product.layers.color.value_or("")),
       .state = StateOf(request.runs, frame.run, header.time_code),
+      .time_code = header.time_code,
   });
 }
 
@@ -417,6 +418,7 @@ std::expected<DenoisePlan, Error> PlanDenoise(const DenoiseRequest& request) {
     return std::unexpected(checked.error());
   }
   Planning planning;
+  planning.plan.settings = request.settings;
   for (const Product& product : products) {
     if (std::ranges::contains(request.excluded, product.exclusion)) {
       planning.plan.left_out.push_back({

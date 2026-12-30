@@ -37,16 +37,23 @@ umbra encode     the movie
    and attribute keeps its value. The new file replaces the old one through a
    temporary file, and only when the old one is still the file that the module
    read.
+4. **Record.** When every frame is done, it joins the figures of each frame
+   into `stats.denoise.json`, in the settings' directory: the time, the device
+   and whether the frame was not finished. It keeps the entries of the frames
+   that it did not take, and drops those of the frames that ended without the
+   layer.
 
 ## The module
 
 It depends on these modules:
 
 - `core`, `diagnostic`, `math` and `quantity` of `base`;
+- `umbra::base::bridge::json`, the bridge to nlohmann/json, which writes and
+  reads the file of figures;
 - `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which reads the
   frames and adds the layer;
-- `metric` and `product` of `contract`: the name of the CPU's kind of device,
-  and the render products;
+- `metric` and `product` of `contract`: the names of the kinds of device, the
+  JSON of a time code, and the render products;
 - `directory` of `coordinator`, which finds the frames;
 - `image` of `coordinator`, whose denoiser denoises them.
 
@@ -60,6 +67,9 @@ Public headers (`include/umbra/denoise/`):
   files. This file owns what a denoise keeps of a frame's file, how it finds
   that the file changed, and the attribute `umbra:denoiseDevice`
   (`kDenoiseDeviceAttribute`).
+- `denoise_stats.h`: `UpdateDenoiseStats` and `ReadDenoiseStats`, which join
+  and read `stats.denoise.json`. This file owns what the file holds, and how two
+  commands at once share it without a lock.
 
 `umbra denoise` (`apps/umbra/commands/denoise.h`) reads the scene's render
 settings, finds the run directories, makes the denoiser and calls the module.
