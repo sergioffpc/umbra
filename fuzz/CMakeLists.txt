@@ -144,10 +144,12 @@ set(umbra_fuzz_cluster_sources
   "${PROJECT_SOURCE_DIR}/src/network/transport/handshake.cc"
   "${PROJECT_SOURCE_DIR}/src/network/transport/message.cc"
   "${PROJECT_SOURCE_DIR}/src/network/transport/transport.cc")
-# The decoders of a run's messages, with the zone passes they read; they
-# send through the connection of src/network/transport.
+# The decoders of a run's messages, with the zone passes they read and the
+# pixels of the image tiles a partial film is sent as; they send through the
+# connection of src/network/transport.
 set(umbra_fuzz_remote_sources
   "${PROJECT_SOURCE_DIR}/src/contract/film/zone_passes.cc"
+  "${PROJECT_SOURCE_DIR}/src/contract/film/zone_pixels.cc"
   "${PROJECT_SOURCE_DIR}/src/contract/product/image_tiles.cc"
   "${PROJECT_SOURCE_DIR}/src/contract/pass/learning.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/figures_wire.cc"
