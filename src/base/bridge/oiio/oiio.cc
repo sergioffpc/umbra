@@ -30,12 +30,14 @@
 // temporary file opens with every part's spec, and each part is appended in
 // turn.
 //
-// How the R, G and B of a layer are read:
-// 1. Open the file. Find the channels "<layer>.R", "<layer>.G" and "<layer>.B",
-//    in whatever order the file keeps them.
-// 2. Read, as floats, the channels from the first of the three to the last. One
-//    read decompresses the file's rows once.
-// 3. Pick R, G and B of each pixel out of that range.
+// How some channels of a layer are read, such as its R, G and B:
+// 1. Open the file. Find the channels, such as "<layer>.R", "<layer>.G" and
+//    "<layer>.B", in whatever order the file keeps them.
+// 2. Read, as floats, the channels from the first of them to the last. One read
+//    decompresses the file's rows once.
+// 3. Pick the channels of each pixel out of that range, in the order asked.
+//
+// src/base/bridge/oiio/add_layer.cc adds a layer to a file that exists.
 //
 // How a multipart file is read back:
 // 1. Open the file. OpenImageIO calls each part a subimage, and goes to each in
@@ -70,9 +72,9 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
-#include <variant>
 #include <vector>
 
+#include "exr_access.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/quantity.h"
@@ -138,31 +140,6 @@ Channels ChannelsOf(const ExrImage& image) {
     channels.formats.clear();
   }
   return channels;
-}
-
-// Sets the attribute `name` of `spec` to `value`. A string or an int goes
-// in as OIIO takes it. A double is stored as a double explicitly, since
-// OIIO would take it as a float.
-template <typename Value>
-void SetAttribute(OIIO::ImageSpec& spec, std::string_view name,
-                  const Value& value) {
-  if constexpr (std::is_same_v<Value, double>) {
-    spec.attribute(name, OIIO::TypeDesc::DOUBLE, &value);
-  } else {
-    spec.attribute(name, value);
-  }
-}
-
-// Gives `spec` each of `attributes`.
-void SetAttributes(OIIO::ImageSpec& spec,
-                   std::span<const ExrAttribute> attributes) {
-  for (const ExrAttribute& attribute : attributes) {
-    std::visit(
-        [&spec, &attribute](const auto& value) {
-          SetAttribute(spec, attribute.name, value);
-        },
-        attribute.value);
-  }
 }
 
 // Gives `spec` the place of `image` in a sequence: its frame, and the rate of
@@ -263,33 +240,6 @@ std::uint64_t ChannelCountOf(const ExrImage& image) {
   return channels;
 }
 
-// The error "cannot read '<file>': <reason>", with kUnavailable.
-Error CannotRead(std::string_view file, std::string_view reason) {
-  return {ErrorCode::kUnavailable,
-          std::format("cannot read '{}': {}", file, reason)};
-}
-
-// Opens the OpenEXR file `file` for reading. Fails with kNotFound when the
-// file does not exist. Fails with kUnavailable when OpenImageIO cannot open
-// it as an OpenEXR file.
-std::expected<std::unique_ptr<OIIO::ImageInput>, Error> OpenExr(
-    std::string_view file) {
-  std::error_code error;
-  if (!std::filesystem::exists(std::filesystem::path(file), error)) {
-    return std::unexpected(
-        Error(ErrorCode::kNotFound, std::format("'{}' does not exist", file)));
-  }
-  std::unique_ptr<OIIO::ImageInput> input = OIIO::ImageInput::create("openexr");
-  if (input == nullptr) {
-    return std::unexpected(CannotRead(file, OIIO::geterror()));
-  }
-  OIIO::ImageSpec spec;
-  if (!input->open(std::string(file), spec)) {
-    return std::unexpected(CannotRead(file, input->geterror()));
-  }
-  return input;
-}
-
 // The `name` attribute of `spec`, a double or a float, if it has one.
 std::optional<double> NumberAttribute(const OIIO::ImageSpec& spec,
                                       std::string_view name) {
@@ -322,17 +272,31 @@ std::optional<quantity::Rational> RateAttribute(const OIIO::ImageSpec& spec) {
   return quantity::Rational(rational.at(0), rational.at(1));
 }
 
+// The format of the channel `channel` of `spec`, as ExrHeaderLayer::format
+// counts it.
+ChannelFormat FormatOf(const OIIO::ImageSpec& spec, int channel) {
+  return spec.channelformat(channel).size() > 2 ? ChannelFormat::kFloat
+                                                : ChannelFormat::kHalf;
+}
+
 // The layers of `spec`, each with its channels. See ExrHeader::layers.
 std::vector<ExrHeaderLayer> HeaderLayersOf(const OIIO::ImageSpec& spec) {
   std::vector<ExrHeaderLayer> layers;
-  for (const std::string& full : spec.channelnames) {
+  for (int channel = 0; channel < spec.nchannels; ++channel) {
+    const std::string& full =
+        spec.channelnames.at(static_cast<std::size_t>(channel));
     const std::size_t dot = full.rfind('.');
     const auto name = dot == std::string::npos ? "" : full.substr(0, dot);
     auto layer = std::ranges::find(layers, name, &ExrHeaderLayer::name);
     if (layer == layers.end()) {
-      layer = layers.insert(layer, {.name = name, .channels = {}});
+      layer = layers.insert(
+          layer,
+          {.name = name, .channels = {}, .format = ChannelFormat::kHalf});
     }
     layer->channels.push_back(name.empty() ? full : full.substr(dot + 1));
+    if (FormatOf(spec, channel) == ChannelFormat::kFloat) {
+      layer->format = ChannelFormat::kFloat;
+    }
   }
   return layers;
 }
@@ -363,55 +327,62 @@ std::optional<int> ChannelIndex(const OIIO::ImageSpec& spec,
   return index < 0 ? std::nullopt : std::optional<int>(index);
 }
 
-// The indices in `spec` of the R, G and B channels of `layer`, of the file
-// `file`. Fails with kInvalidArgument when it lacks one.
-std::expected<std::array<int, 3>, Error> RgbIndices(const OIIO::ImageSpec& spec,
-                                                    std::string_view file,
-                                                    std::string_view layer) {
-  constexpr std::array<std::string_view, 3> kNames{"R", "G", "B"};
-  std::array<int, 3> indices{};
-  for (std::size_t component = 0; component < indices.size(); ++component) {
-    const auto index = ChannelIndex(spec, layer, kNames.at(component));
+// The indices in `spec` of the channels `names` of `layer`, of the file
+// `file`, in the order of `names`. Fails with kInvalidArgument when it lacks
+// one.
+std::expected<std::vector<int>, Error> ChannelIndices(
+    const OIIO::ImageSpec& spec, std::string_view file, std::string_view layer,
+    std::span<const std::string_view> names) {
+  std::vector<int> indices;
+  indices.reserve(names.size());
+  for (const std::string_view name : names) {
+    const auto index = ChannelIndex(spec, layer, name);
     if (!index.has_value()) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
                 std::format("'{}': the layer '{}' has no channel {}", file,
-                            layer, kNames.at(component))));
+                            layer, name)));
     }
-    indices.at(component) = *index;
+    indices.push_back(*index);
   }
   return indices;
 }
 
-// Picks the R, G and B of each pixel out of `channels`. Each pixel holds
-// `run` channels, from the channel `first`. R, G and B are at `indices`.
-std::vector<float> PickRgb(std::span<const float> channels, std::size_t run,
-                           int first, const std::array<int, 3>& indices) {
+// Picks the channels at `indices` of each pixel out of `channels`, in their
+// order. Each pixel holds `run` channels, from the channel `first`.
+std::vector<float> PickChannels(std::span<const float> channels,
+                                std::size_t run, int first,
+                                std::span<const int> indices) {
   const std::size_t pixels = channels.size() / run;
-  std::vector<float> rgb(pixels * 3);
-  const std::span<float> picked = rgb;
+  const std::size_t count = indices.size();
+  std::vector<float> picked(pixels * count);
+  const std::span<float> out = picked;
   for (std::size_t pixel = 0; pixel < pixels; ++pixel) {
     const std::span<const float> source = channels.subspan(pixel * run, run);
-    for (std::size_t component = 0; component < 3; ++component) {
-      picked.subspan((pixel * 3) + component, 1).front() =
+    for (std::size_t component = 0; component < count; ++component) {
+      out.subspan((pixel * count) + component, 1).front() =
           source
-              .subspan(static_cast<std::size_t>(indices.at(component) - first),
+              .subspan(static_cast<std::size_t>(
+                           indices.subspan(component, 1).front() - first),
                        1)
               .front();
     }
   }
-  return rgb;
+  return picked;
 }
 
-// Reads the R, G and B of `layer` from `input`, open on `file`. One read
-// takes the contiguous run of channels that holds them. See ReadExrRgb.
-std::expected<std::vector<float>, Error> ReadRgb(OIIO::ImageInput& input,
-                                                 std::string_view file,
-                                                 std::string_view layer) {
+// Reads the channels `names` of `layer` from `input`, open on `file`. One read
+// takes the contiguous run of channels that holds them. See ReadExrLayer.
+std::expected<std::vector<float>, Error> ReadChannels(
+    OIIO::ImageInput& input, std::string_view file, std::string_view layer,
+    std::span<const std::string_view> names) {
   const OIIO::ImageSpec& spec = input.spec();
-  const auto indices = RgbIndices(spec, file, layer);
+  const auto indices = ChannelIndices(spec, file, layer, names);
   if (!indices.has_value()) {
     return std::unexpected(indices.error());
+  }
+  if (indices->empty()) {
+    return std::vector<float>();
   }
   const int first = std::ranges::min(*indices);
   const int end = std::ranges::max(*indices) + 1;
@@ -421,7 +392,7 @@ std::expected<std::vector<float>, Error> ReadRgb(OIIO::ImageInput& input,
   if (!input.read_image(0, 0, first, end, OIIO::span<float>(channels))) {
     return std::unexpected(CannotRead(file, input.geterror()));
   }
-  return PickRgb(channels, run, first, *indices);
+  return PickChannels(channels, run, first, *indices);
 }
 
 // The attributes of `spec` that are strings, ints, doubles or floats, as
@@ -657,6 +628,13 @@ std::expected<ExrHeader, Error> ReadExrHeader(std::string_view file) {
 
 std::expected<std::vector<float>, Error> ReadExrRgb(std::string_view file,
                                                     std::string_view layer) {
+  constexpr std::array<std::string_view, 3> kRgb{"R", "G", "B"};
+  return ReadExrLayer(file, layer, kRgb);
+}
+
+std::expected<std::vector<float>, Error> ReadExrLayer(
+    std::string_view file, std::string_view layer,
+    std::span<const std::string_view> channels) {
   try {
     auto input = OpenExr(file);
     if (!input.has_value()) {
@@ -664,7 +642,7 @@ std::expected<std::vector<float>, Error> ReadExrRgb(std::string_view file,
                                  ? CannotRead(file, "it does not exist")
                                  : input.error());
     }
-    return ReadRgb(**input, file, layer);
+    return ReadChannels(**input, file, layer, channels);
   } catch (const std::exception& exception) {
     return std::unexpected(CannotRead(file, exception.what()));
   }

@@ -6,6 +6,8 @@ find_package(OpenImageIO 3 CONFIG REQUIRED)
 umbra_add_bridge(
   oiio
   SOURCES
+  add_layer.cc
+  exr_access.cc
   oiio.cc
   whole_file.cc
   DEPENDS
