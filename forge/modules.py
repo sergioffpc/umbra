@@ -19,9 +19,9 @@ uses. The modules and their arrows form a graph. Two rules hold it:
 - The modules lie in groups, and an arrow leads to a module of the same
   group, or of a group below it:
 
-    render/frontend
-           │
-           ▼
+    render/frontend      denoise
+           │                │
+           ▼                ▼
         device        coordinator
            │               │
            ▼               ▼
@@ -157,6 +157,7 @@ GROUPS: dict[str, str] = {
     "device": "umbra_device_*",
     "render/frontend": "umbra_render_frontend_*",
     "movie": "umbra_movie",
+    "denoise": "umbra_denoise",
 }
 # The groups each group stands on. A module reaches its own group and these
 # alone. The render frontend stands on the devices, and the devices on the
@@ -171,6 +172,7 @@ BELOW: dict[str, tuple[str, ...]] = {
     "device": ("render/backend", "contract", "base"),
     "render/frontend": ("device", "render/backend", "contract", "base"),
     "movie": ("base",),
+    "denoise": ("coordinator", "network", "contract", "base"),
 }
 
 # What a module of base other than a bridge must not reach: OpenUSD and
@@ -199,6 +201,7 @@ APART: dict[str, tuple[str, ...]] = {
     "umbra_coordinator_run": HYDRA,
     "umbra_device_*": OPENUSD,
     "umbra_movie": OPENUSD,
+    "umbra_denoise": OPENUSD,
     # The render backend stands on no bridge. Both clang and nvcc compile
     # its code.
     "umbra_render_backend_*": OPENUSD + BRIDGES,

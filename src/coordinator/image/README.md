@@ -23,7 +23,8 @@ image while it still renders.
 
 The coordinator node calls the module: `src/coordinator/run/frame_write.h` for
 the denoise and the file, and `src/coordinator/run/film_display.h` for the
-display. `apps/umbra/tev.h` implements the display with the viewer tev.
+display. `apps/umbra/tev.h` implements the display with the viewer tev. The
+module `denoise` (`src/denoise/`) calls its denoiser for `umbra denoise`.
 
 ## The module
 
