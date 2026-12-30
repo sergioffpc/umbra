@@ -71,6 +71,7 @@
 #include <pxr/imaging/hdsi/sceneGlobalsSceneIndex.h>
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
+#include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/timeCode.h>
@@ -98,6 +99,7 @@
 
 #include "frames_in_progress.h"
 #include "render_task.h"
+#include "session_state.h"
 #include "settings_path.h"
 #include "sync_lines.h"
 #include "umbra/base/bridge/usd/scene.h"
@@ -112,10 +114,8 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/commit/commit.h"
-#include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/edge.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/light.h"
@@ -125,72 +125,11 @@
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/ies/ies_tilt.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/render/frontend/session/frame_estimate.h"
 
 namespace umbra::render::frontend::session {
 
 namespace pxr = PXR_NS;
-
-struct Session::State {
-  // The state of a session that renders on `rendering_on`, with its stage
-  // not open yet. The devices outlive the state.
-  explicit State(std::span<device::pipeline::Device* const> rendering_on)
-      : devices(rendering_on), in_progress(rendering_on, [this] {
-          if (delegate != nullptr) {
-            delegate->FreeHostCopies();
-          }
-        }) {}
-
-  // The stage, open for the whole session.
-  pxr::UsdStageRefPtr stage;
-  // The last of the scene indices from the stage to the render index, which
-  // feeds the render index. stage_index and globals are two before it, which
-  // take the time and the frame.
-  pxr::HdSceneIndexBaseRefPtr chain;
-  pxr::UsdImagingStageSceneIndexRefPtr stage_index;
-  pxr::HdsiSceneGlobalsSceneIndexRefPtr globals;
-  // What every commit reads besides the prims: the settings' path, the
-  // scene file and the frame.
-  commit::CommitInputs inputs;
-  // The devices every frame commits to and renders on. They outlive the
-  // session.
-  std::span<device::pipeline::Device* const> devices;
-  // Where the products' passes come from and their films go: see
-  // LoadOptions::passes. OpenSession sets it.
-  contract::pass::ProductPasses* UMBRA_NULLABLE passes = nullptr;
-  // What the prims count their syncs into: the phase of the frame that
-  // syncs.
-  delegate::SyncCounter counter;
-  // The ledger: what the devices hold after the last commit. The next
-  // commit builds its change set against it.
-  commit::Ledger ledger;
-  // The frames synced.
-  base::quantity::FrameCount frames;
-  // Ends the sync's phase of the frame that syncs, as its commit starts,
-  // with the prims it synced. Empty outside a frame's sync.
-  std::function<void(const delegate::SyncedPrims&)> end_sync;
-  // See Session::load_statistics.
-  contract::metric::LoadStatistics load;
-  // umbra's render delegate. Null until the first frame.
-  std::unique_ptr<delegate::RenderDelegate> delegate;
-  // Destroyed before the delegate, whose prims it destroys.
-  std::unique_ptr<pxr::HdRenderIndex> index;
-  // The frames in progress, which free the render delegate's host copies.
-  // They are destroyed after the render task, whose devices' threads report
-  // into them. They are destroyed before the render index and the render
-  // delegate, whose render passes and host copies they hold.
-  FramesInProgress in_progress;
-  // The figures of the frame finished last, kept once its frame in progress
-  // is destroyed. The render node reports them. See Session::statistics.
-  contract::metric::FrameStatistics ended_statistics;
-  // The settings synced() gives with no frame in progress. They are empty.
-  delegate::RenderSettings no_settings;
-  // What runs a frame's sync, commit and tasks.
-  pxr::HdEngine engine;
-  // The task, the only one Execute runs.
-  std::shared_ptr<RenderTask> task;
-  // The task, as the list HdEngine::Execute takes.
-  pxr::HdTaskSharedPtrVector tasks;
-};
 
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
@@ -356,6 +295,11 @@ std::expected<delegate::Committed, Error> CommitPhase(
   if (state.end_sync) {
     state.end_sync(prims);
   }
+  if (state.passes == nullptr) {
+    // A frame that the session estimates: no device commits it.
+    state.estimated = MeshesOf(prims);
+    return commit::Commit(state.inputs, prims, state.ledger);
+  }
   const auto devices = static_cast<std::uint64_t>(state.devices.size());
   // On an error, the phase ends failed before the error is reported.
   auto phase = std::make_unique<base::diagnostic::ProgressPhase>(
@@ -404,12 +348,8 @@ std::expected<void, Error> BuildRenderIndex(
   state.index->InsertSceneIndex(state.chain, pxr::SdfPath::AbsoluteRootPath(),
                                 /*needsPrefixing=*/false);
   phase.SetTotal(state.delegate->PrimCount());
-  if (state.passes == nullptr) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal, "the session has no passes to render"));
-  }
   state.task = std::make_shared<RenderTask>(
-      *state.delegate, state.inputs.settings, *state.passes);
+      *state.delegate, state.inputs.settings, state.passes);
   state.tasks = {state.task};
   return {};
 }
@@ -611,6 +551,8 @@ std::expected<std::string, Error> SyncPhase(
   return committed;
 }
 
+}  // namespace
+
 // See Session::StartFrame.
 std::expected<void, Error> StartFrameOf(
     Session::State& state, base::quantity::FrameIndex number,
@@ -630,6 +572,8 @@ std::expected<void, Error> StartFrameOf(
   state.frames += base::quantity::FrameCount(1);
   return {};
 }
+
+namespace {
 
 // See Session::FinishFrame.
 std::expected<void, Error> FinishFrameOf(Session::State& state) {
@@ -711,8 +655,20 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
 std::expected<void, Error> Session::StartFrame(
     base::quantity::FrameIndex number,
     std::optional<base::quantity::TimeCode> time_code) {
+  if (state_->passes == nullptr) {
+    return std::unexpected(Error(
+        ErrorCode::kFailedPrecondition,
+        "a session without passes estimates its frames, and renders none"));
+  }
   return delegate::AtEdge(
       "Hydra", [&] { return StartFrameOf(*state_, number, time_code); });
+}
+
+std::expected<FrameEstimate, Error> Session::EstimateFrame(
+    base::quantity::FrameIndex number,
+    std::optional<base::quantity::TimeCode> time_code) {
+  return delegate::AtEdge(
+      "Hydra", [&] { return EstimateFrameOf(*state_, number, time_code); });
 }
 
 std::expected<void, Error> Session::FinishFrame() {

@@ -10,6 +10,7 @@ umbra_add_module(
   EXCEPTIONS
   SOURCES
   device_lines.cc
+  frame_estimate.cc
   frames_in_progress.cc
   learning_render.cc
   memory_hints.cc

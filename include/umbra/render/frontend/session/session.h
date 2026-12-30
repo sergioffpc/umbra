@@ -100,6 +100,7 @@
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/render/frontend/session/frame_estimate.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -115,8 +116,9 @@ struct LoadOptions {
   // Where the products' sample passes come from, and where their partial
   // films go (include/umbra/contract/pass/product_passes.h). The render node
   // owns this object, which outlives the session. Its coordinator node hands
-  // the passes out.
-  contract::pass::ProductPasses* passes;
+  // the passes out. It is null for a session that only estimates its frames
+  // (Session::EstimateFrame), and renders none.
+  contract::pass::ProductPasses* UMBRA_NULLABLE passes;
   // The path along which the devices number the image tiles of every product
   // (include/umbra/contract/product/image_tiles.h). The render node gets it
   // with the run, from the coordinator node, which read it from the
@@ -390,6 +392,16 @@ class Session {
   // statistics() gives. Fails as StartFrame says. Also fails with kInternal
   // when no frame is left to finish, or the frame was never committed.
   [[nodiscard]] std::expected<void, base::core::Error> FinishFrame();
+
+  // Syncs frame `number` at `time_code` as StartFrame does, from nothing: Hydra
+  // is built anew, so the change set adds every prim, diced. Each device then
+  // estimates it with the frame's products, on the calling thread, and
+  // commits nothing (device::pipeline::Device::EstimateMemory). A device's
+  // error stays in its entry. Fails as StartFrame does, and with
+  // kFailedPrecondition on a session that has passes.
+  [[nodiscard]] std::expected<FrameEstimate, base::core::Error> EstimateFrame(
+      base::quantity::FrameIndex number,
+      std::optional<base::quantity::TimeCode> time_code);
 
   // The render settings of the frame started last, with their products,
   // once synced. Empty before.

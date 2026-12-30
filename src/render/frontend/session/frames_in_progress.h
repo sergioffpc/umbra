@@ -181,6 +181,11 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
     return parameters_;
   }
 
+  // See changes_. It is null before Adopt.
+  [[nodiscard]] const contract::prim::ChangeSet* UMBRA_NULLABLE
+  changes() const UMBRA_LIFETIMEBOUND {
+    return changes_.get();
+  }
   // See products_. The render task fills them.
   [[nodiscard]] std::vector<FrameProduct>& products() UMBRA_LIFETIMEBOUND {
     return products_;
