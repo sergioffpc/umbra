@@ -29,6 +29,10 @@
 // image after each round. The phase puts its chunks back together, and the
 // frame's passes show it (FramePasses::ShowSmallImage).
 //
+// A run without an own render node has no one to trace. When a frame of such
+// a run is guided, the run fails before it begins (CheckGuidedFramesLearn).
+// When none is, the run renders, and has no learning phase.
+//
 // The phase fails, and the run with it, when the own render node is lost or
 // leaves before the field is trained, when none of its devices has room for
 // the frame, or when Open PGL refuses or fails a training, in any round. It
@@ -51,6 +55,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -83,24 +88,36 @@ namespace umbra::coordinator::run {
 [[nodiscard]] std::vector<base::quantity::ProductIndex> CamerasOf(
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames);
 
-// Whether a frame whose umbra:pathGuiding is `guiding` is guided in the run
-// of `request`, or why not: it is guided when it asks for guiding and has the
-// coordinator node's own render node to learn on, on CPU and GPU devices
-// alike. kGuided says that it learns; whether it is guided in the end depends
-// on its learning phase.
-[[nodiscard]] GuidingOutcome GuidingOf(const RunRequest& request,
-                                       contract::product::PathGuiding guiding);
+// Checks that the run of `request` can learn the field of its guided frames.
+// `guiding` is the umbra:pathGuiding of each frame, by the frame's index, as
+// the RenderSettings prim at `settings` authors it.
+//
+// Only the coordinator node's own render node traces a learning phase (see
+// the file's description), the one that `umbra render` forks. A run with
+// --devices=none,cpu or --devices=none,gpu has none (OwnRenderNode::kNone),
+// so it cannot guide a frame. Rendered unguided, such a frame would have
+// other noise than the frames of its shot that a run with its own render
+// node renders. So the check fails with kInvalidArgument when some frame is
+// guided and the run has no render node of its own. The error names the prim,
+// and the two ways out: give the coordinator node devices, or turn path
+// guiding off.
+[[nodiscard]] std::expected<void, base::core::Error> CheckGuidedFramesLearn(
+    const RunRequest& request, std::string_view settings,
+    std::span<const contract::product::PathGuiding> guiding);
 
-// Warns once, with one line, of the frames that render unguided in the run of
-// `request`. Each frame has the products of `products` and the
-// umbra:pathGuiding of `guiding`, both by the frame's index (GuidingOf). The
-// line says so when some frame asks for path guiding and the run has no render
-// node of its own to learn on, as with --devices=none,cpu or
-// --devices=none,gpu. It says that the guiding var is black when a product of
-// an unguided frame has one: that var shows a guiding field, and the frame has
-// none (include/umbra/contract/product/render_vars.h).
-void WarnOfUnguidedFrames(
-    const RunRequest& request,
+// How a frame whose umbra:pathGuiding is `guiding` starts: kGuided when it
+// asks for guiding, and kOffInScene when it does not. kGuided says that the
+// frame learns; whether it is guided in the end depends on its learning
+// phase.
+[[nodiscard]] GuidingOutcome GuidingOf(contract::product::PathGuiding guiding);
+
+// Warns once, with one line, that the guiding var is black in the frames that
+// render unguided. Each frame has the products of `products` and the
+// umbra:pathGuiding of `guiding`, both by the frame's index. The guiding var
+// shows a guiding field, and an unguided frame has none
+// (include/umbra/contract/product/render_vars.h). Says nothing when no
+// unguided frame has a guiding var.
+void WarnOfBlackGuidingVar(
     std::span<const std::vector<contract::product::RenderProduct>> products,
     std::span<const contract::product::PathGuiding> guiding);
 

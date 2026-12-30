@@ -121,7 +121,7 @@ inline constexpr std::string_view kSamplesPerPixelName =
 
 // The attribute that turns path guiding on or off: a bool in umbra's
 // namespace, on a RenderSettings prim. When it is not authored, guiding is
-// on, on CPU and GPU devices alike. Only the coordinator node reads it, and
+// off, on CPU and GPU devices alike. Only the coordinator node reads it, and
 // tells the render nodes.
 inline constexpr std::string_view kPathGuidingName = "umbra:pathGuiding";
 

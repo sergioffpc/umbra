@@ -212,7 +212,7 @@ How the devices render:
 | Decision | How umbra realizes it |
 | --- | --- |
 | A product renders in zones of image tiles, each image tile through all its passes ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)), and frames render one after another ([ADR 0036](adr/0036-frames-render-one-after-another.md)) | The coordinator node hands out zones of the image with all their passes, and each device takes the next zone when it is done with the last one. So devices of any speed share a product without a scheduler. On CPU devices, a thread takes an image tile from its first pass to its last, in steps of 16, so its textures stay in the caches. The display fills along the image tile order. |
-| Paths are guided, unless the stage says otherwise ([ADR 0095](adr/0095-path-guiding-learns-before-the-image-renders.md)) | A guided frame starts with a learning phase. The coordinator node's own render node traces a small image through each camera of the frame, and keeps a sample of the light at each bounce. The coordinator node trains a guiding field on those samples with Open PGL, and sends it to every render node. A bounce then draws its direction from the field and the material together. `umbra:pathGuiding` on the render settings turns guiding off, and a run with `--devices=none,cpu` or `none,gpu` has none, since it has no render node of its own to learn with. |
+| Paths are guided when the stage asks for it ([ADR 0095](adr/0095-path-guiding-learns-before-the-image-renders.md)) | A guided frame starts with a learning phase. The coordinator node's own render node traces a small image through each camera of the frame, and keeps a sample of the light at each bounce. The coordinator node trains a guiding field on those samples with Open PGL, and sends it to every render node. A bounce then draws its direction from the field and the material together. `umbra:pathGuiding = true` on the render settings turns guiding on, and a stage that does not author it renders unguided. Only the render node that `umbra render` forks learns. So a run with `--devices=none,cpu` or `none,gpu`, which forks none, fails when its stage turns guiding on, and renders any other stage. |
 | The path tracer is a wavefront of single-source stages ([ADR 0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | A device takes many paths at once through one step, a wavefront stage, before the next step. What a stage computes for a path is written once, for clang and nvcc (**The path tracer**, below). |
 | CPU and GPU devices run their own execution strategy, and share the math ([ADR 0071](adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md)) | Each device backend lays out, queues and schedules its paths in the way that suits its hardware (**Two execution strategies**, below). |
 | Densities are typed by their measure ([ADR 0068](adr/0068-densities-are-typed-by-their-measure.md)) | A density says how likely a random sample is to fall around a place, per steradian, per square meter or per nanometer. The type of a density says which. So comparing two densities of different measures does not compile (`include/umbra/render/backend/density/density.h`). |
@@ -981,9 +981,12 @@ prepares the run in these steps:
    (`src/coordinator/run/members.h`). The next steps may take minutes, and no
    render node's handshake waits for them.
 2. It opens the stage through `bridge::usd`. It reads the products of every
-   frame, the image tile order and the stage identity, then closes the stage. So its composed scene
-   and a render node's are never in memory together. That matters most on the
-   machine of `umbra render`, which runs both.
+   frame, whether each frame is guided, the image tile order and the stage
+   identity, then closes the stage. So its composed scene and a render node's
+   are never in memory together. That matters most on the machine of
+   `umbra render`, which runs both. A run that forked no render node fails
+   here when a frame is guided, since no render node learns its field
+   (`CheckGuidedFramesLearn`, `src/coordinator/run/frame_learning.h`).
 3. It turns the settings read into products through the one function of
    `product` that the render delegate uses too
    (`include/umbra/contract/product/settings_products.h`,
@@ -2378,9 +2381,13 @@ A name such as `kRun` is a kind of message. The exchange from
 `kZoneRequest` to `kFilmChunk` repeats until the frame has every pass.
 
 **A guided frame** starts with a learning phase
-(`include/umbra/contract/pass/learning.h`). The render node that `umbra render`
-forks joins marked as the coordinator node's own (`NodeOrigin::kForked`), and
-it alone traces. The coordinator node holds every zone request of the frame
+(`include/umbra/contract/pass/learning.h`). A frame is guided when the render
+settings of its stage author `umbra:pathGuiding = true`. The render node that
+`umbra render` forks joins marked as the coordinator node's own
+(`NodeOrigin::kForked`), and it alone traces. A run that forked none, with
+`--devices=none,cpu` or `none,gpu`, fails for a stage with a guided frame, as
+soon as the coordinator node has read the render settings. The coordinator
+node holds every zone request of the frame
 until the field has gone out, so every pass renders with the same field. It
 trains the field on a thread of its own (`src/coordinator/run/frame_learning.h`,
 through the Open PGL bridge), and needs no scene for it. Samples and fields
@@ -3508,10 +3515,10 @@ image and a pass, are taken from one counter, and each unit's samples are
 drawn by its pixels and pass alone. So the samples are the same, whatever the
 number of devices that trace them, and Open PGL trains the same field from the
 same samples, whatever their order and its threads. Every render node renders
-every pass of the frame with that field. One case differs: a run that resumes
-a guided frame with `--devices=none,cpu` or `none,gpu` has no render node of
-its own to learn with, so the passes left of that frame render without a field
-([ADR 0095](adr/0095-path-guiding-learns-before-the-image-renders.md)). A
+every pass of the frame with that field. A run with `--devices=none,cpu` or
+`none,gpu` has no render node of its own to learn with, so it fails for a
+guided stage, and a guided frame never renders some of its passes without a
+field ([ADR 0095](adr/0095-path-guiding-learns-before-the-image-renders.md)). A
 difference in rounding moves the samples of
 paths that pass close to a light, and the field moves with them, so two
 processors of other models may learn slightly different fields: the mean of

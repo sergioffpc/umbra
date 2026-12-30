@@ -219,11 +219,9 @@ struct ProductReport {
 enum class GuidingOutcome : std::uint8_t {
   // The learning phase trained a field, and the frame rendered with it.
   kGuided,
-  // umbra:pathGuiding is false.
+  // Path guiding is off in the stage: its render settings author
+  // umbra:pathGuiding as false, or do not author it.
   kOffInScene,
-  // The coordinator node has no render node of its own to learn on
-  // (--devices=none,cpu or --devices=none,gpu).
-  kNoOwnRenderNode,
   // The learning phase found no light: no sample of its paths carried any.
   kNoLight,
   // The run suspended or cancelled during the learning phase.

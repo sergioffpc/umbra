@@ -1219,7 +1219,9 @@ _Owner:_ `include/umbra/render/backend/light/light_sampling.h`
 
 **Path guiding**:
 Path guiding learns, from the paths already traced, from which directions
-light reaches each part of the scene. Later bounces go those ways more often
+light reaches each part of the scene. Later bounces go those ways more often.
+A stage is guided only when its render settings author
+`umbra:pathGuiding = true`
 (docs/adr/0095-path-guiding-learns-before-the-image-renders.md).
 _Owner:_ `include/umbra/render/backend/integrator/guided_bsdf.h`
 
@@ -1261,9 +1263,10 @@ how far the next ray went. Once the path ends, each record gives a light sample.
 _Owner:_ `include/umbra/render/backend/integrator/light_samples.h`
 
 **Own render node**:
-The own render node is the render node that `umbra render` starts on the
+The own render node is the render node that `umbra render` forks on the
 coordinator node's machine. It joins marked as such, and it alone traces a
-learning phase.
+learning phase. A run with `--devices=none,cpu` or `--devices=none,gpu` has
+none, and fails when a frame of its stage is guided.
 _Owner:_ `include/umbra/network/protocol/protocol.h`
 
 **Guided bounce**:

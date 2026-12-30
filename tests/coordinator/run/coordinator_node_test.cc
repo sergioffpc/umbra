@@ -1571,11 +1571,11 @@ TEST_F(CoordinatorNodeTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
   }
 }
 
-// MovingStage under a dome as well, so that light reaches the ball from
-// every side and a bounce off it finds light: its learning phase trains a
-// field.
+// MovingStage with path guiding turned on, under a dome as well, so that
+// light reaches the ball from every side and a bounce off it finds light: its
+// learning phase trains a field.
 std::string GuidedStage() {
-  std::string stage = MovingStage();
+  std::string stage = scripted::WithPathGuiding(MovingStage());
   const std::string_view sun = "    def DistantLight \"sun\"";
   stage.insert(stage.find(sun), R"(    def DomeLight "sky"
     {
@@ -1960,16 +1960,10 @@ void SuspendGuided(const StageRender& local, const std::filesystem::path& out) {
   EXPECT_EQ(figures->frames.front().guiding.outcome, GuidingOutcome::kGuided);
 }
 
-// Resumes the run that SuspendGuided suspended in `out`, with one render node
-// of `origin`. Expects every pass of frame 2 to be folded once, and returns
-// how frame 2 was guided.
-std::optional<GuidingOutcome> ResumeGuided(
-    const StageRender& local, const std::filesystem::path& out,
-    network::protocol::NodeOrigin origin) {
-  network::transport::InMemoryNetwork network;
-  SteppedClock clock;
-  TestRenderNode node(network, out / "resumed", clock.AsClock(), {},
-                      "render-02", nullptr, nullptr, StillClock(), origin);
+// The request that resumes the run that SuspendGuided suspended in `out`,
+// with or without a render node of the coordinator node's own, as `own` says.
+RunRequest ResumeOfGuided(const StageRender& local,
+                          const std::filesystem::path& out, OwnRenderNode own) {
   RunRequest request{
       .scene = local.scene().string(),
       .settings = {},
@@ -1983,10 +1977,23 @@ std::optional<GuidingOutcome> ResumeGuided(
       .checkpoints = CheckpointsAt(RunStart::kResume),
       .control = nullptr,
   };
-  request.own = origin == network::protocol::NodeOrigin::kForked
-                    ? OwnRenderNode::kForked
-                    : OwnRenderNode::kNone;
-  const auto figures = Coordinate(network, request, StillClock());
+  request.own = own;
+  return request;
+}
+
+// Resumes the run that SuspendGuided suspended in `out`, with the own render
+// node. Expects every pass of frame 2 to be folded once, and returns how
+// frame 2 was guided.
+std::optional<GuidingOutcome> ResumeGuided(const StageRender& local,
+                                           const std::filesystem::path& out) {
+  network::transport::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, out / "resumed", clock.AsClock(), {},
+                      "render-02", nullptr, nullptr, StillClock(),
+                      network::protocol::NodeOrigin::kForked);
+  const auto figures =
+      Coordinate(network, ResumeOfGuided(local, out, OwnRenderNode::kForked),
+                 StillClock());
   EXPECT_EQ(node.Join(), network::service::RunEnd::kRunEnded);
   if (!figures.has_value() || figures->frames.size() != 1) {
     ADD_FAILURE() << (figures.has_value() ? "no frame"
@@ -2002,24 +2009,40 @@ std::optional<GuidingOutcome> ResumeGuided(
   return figures->frames.front().guiding.outcome;
 }
 
-// A guided run suspended in the middle of a frame resumes, and folds every
-// pass of the frame once. With a render node of its own, the resumed frame
-// learns again and is guided. Without one, as with --devices=none,cpu, the
-// rest of the frame renders unguided.
-TEST_F(CoordinatorNodeTest, AGuidedRunResumesGuidedOrNot) {
+// A guided run suspended in the middle of a frame resumes with a render node
+// of its own: the resumed frame learns again and is guided, and every pass of
+// the frame is folded once.
+TEST_F(CoordinatorNodeTest, AGuidedRunResumesGuided) {
   auto local = StageRender::Open(GuidedStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
-  const std::filesystem::path own = (*local)->directory() / "own";
-  const std::filesystem::path none = (*local)->directory() / "none";
-  std::filesystem::create_directories(own);
-  std::filesystem::create_directories(none);
+  const std::filesystem::path out = (*local)->directory() / "own";
+  std::filesystem::create_directories(out);
 
-  SuspendGuided(**local, own);
-  EXPECT_EQ(ResumeGuided(**local, own, network::protocol::NodeOrigin::kForked),
-            GuidingOutcome::kGuided);
-  SuspendGuided(**local, none);
-  EXPECT_EQ(ResumeGuided(**local, none, network::protocol::NodeOrigin::kJoined),
-            GuidingOutcome::kNoOwnRenderNode);
+  SuspendGuided(**local, out);
+  EXPECT_EQ(ResumeGuided(**local, out), GuidingOutcome::kGuided);
+}
+
+// A guided run does not resume without a render node of its own, as with
+// --devices=none,cpu: the rest of its frame would render unguided. The resume
+// fails before anything renders, and the frame's checkpoint stays.
+TEST_F(CoordinatorNodeTest, AGuidedRunDoesNotResumeWithNoRenderNodeOfItsOwn) {
+  auto local = StageRender::Open(GuidedStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "none";
+  std::filesystem::create_directories(out);
+  SuspendGuided(**local, out);
+
+  network::transport::InMemoryNetwork network;
+  const auto figures =
+      Coordinate(network, ResumeOfGuided(**local, out, OwnRenderNode::kNone),
+                 StillClock());
+
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
+  EXPECT_NE(figures.error().message().find("--devices=none,cpu forks none"),
+            std::string_view::npos)
+      << figures.error().message();
+  EXPECT_TRUE(std::filesystem::exists(out / "checkpoint.0002"));
 }
 
 // A frame whose write fails ends the run with the write's error, and the run

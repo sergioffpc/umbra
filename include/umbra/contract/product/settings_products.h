@@ -109,8 +109,8 @@ enum class GuidingAuthored : std::uint8_t {
 struct AuthoredGuiding {
   // Whether the value is authored, and whether as a bool.
   GuidingAuthored authored = GuidingAuthored::kNo;
-  // The bool when authored is kBool: kOn for true.
-  PathGuiding value = PathGuiding::kOn;
+  // The bool when authored is kBool: kOn for true. kOff otherwise.
+  PathGuiding value = PathGuiding::kOff;
 };
 
 // How a prim authors a setting whose value is a word.
@@ -276,9 +276,9 @@ struct SettingsProducts {
     const SettingsDescription& settings, const ProductNaming& naming);
 
 // Whether a frame is guided, as the RenderSettings prim at `path` authors
-// umbra:pathGuiding, `authored`: on or off as it authors, and on when it
-// authors nothing. Fails with
-// kInvalidArgument, naming the prim, when the value is not a bool.
+// umbra:pathGuiding, `authored`: on or off as it authors, and off when it
+// authors nothing. Fails with kInvalidArgument, naming the prim, when the value
+// is not a bool.
 [[nodiscard]] std::expected<PathGuiding, base::core::Error> PathGuidingOf(
     const AuthoredGuiding& authored, std::string_view path);
 

@@ -8,6 +8,12 @@ holds what it said of guiding, with its measures.
 Everything that this decision decides is built, on CPU devices and on GPUs
 (#1417), with the small image on the display.
 
+#1503 decided three things that ADR 0088 had left open or decided otherwise:
+the forked render node learns and no other, guiding is off unless the stage
+turns it on, and a guided run without the forked render node fails. ADR 0088,
+and #1481 after it, had guiding on when the stage authored nothing, and
+rendered such a run unguided, with a warning.
+
 ## Why
 
 A bounce picks its direction from the material alone, and rarely finds light
@@ -19,6 +25,12 @@ The image is rendered once, each image tile through all its passes
 goes over the whole image early, from which the directions of the light could be
 learned. And a device that learned from its own zones alone would guide
 differently from its neighbor, and from run to run.
+
+A run has one shape: every render node is reached over one TCP connection,
+local or remote, and the render node that `umbra render` forks is one among
+them (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). The
+learning phase gives that render node a part that no other has. So this
+record says who learns, and what a run does when nobody can.
 
 ## The decision
 
@@ -37,9 +49,13 @@ same scene through the same camera, and keeps the samples of its bounces:
 ```
 
 - **The coordinator node's own render node traces**, the one that `umbra render`
-  starts on its machine. Each bounce gives a sample: its position, its
+  forks on its machine. Each bounce gives a sample: its position, its
   direction, the light that came from there, the density of the direction, and
   the distance.
+- **The forked render node learns, and no other** (#1503). No render node that
+  joins traces a learning round, so no sample crosses the network. On a farm,
+  each host runs a coordinator node with a render node of its own, and learns
+  its own frames.
 - **The coordinator node trains the field** from those samples. It needs no
   scene for that, so docs/adr/0035-only-the-render-node-renders.md stands.
 - **Round 1 is not guided. Each round after it is guided by the field of the
@@ -67,15 +83,25 @@ same scene through the same camera, and keeps the samples of its bounces:
   products**, with a small image for each. One field learns from all of them,
   since it describes the scene. Otherwise a second camera that looks elsewhere
   would have more noise.
-- **A stage can turn guiding off**, with `umbra:pathGuiding` on its render
-  settings. Guiding is on when that is not authored, on CPU and GPU devices
-  alike. A scene of direct light gains little from it, and pays for it at each
-  bounce.
+- **Guiding is off unless the stage turns it on** (#1503). A stage is guided
+  only when its render settings author `umbra:pathGuiding = true`, on CPU and
+  GPU devices alike. A stage that authors nothing renders unguided. A guided
+  run needs the forked render node. With guiding on by default, every stage
+  would need it, also one that never asked for guiding. A scene of direct
+  light also gains little from guiding, and pays for it at each bounce. This
+  reverses the default of ADR 0088 and of #1481, under which guiding was on
+  when the stage authored nothing.
 - **Guiding is on for every render node of a frame, or for none.** Otherwise the
   noise would change from zone to zone.
-- **With `none,cpu` or `none,gpu`, a run has no guiding.** The coordinator node
-  has no render node of its own then. The run warns once, says how to turn
-  guiding on, and renders without it.
+- **A guided run needs the forked render node, or it fails** (#1503). With
+  `none,cpu` or `none,gpu`, the coordinator node has no render node of its own.
+  A run with one of them whose stage authors `umbra:pathGuiding = true` fails
+  with an error, once the coordinator node has read the render settings and
+  before any render node renders. The error says the two ways out: give the
+  coordinator node devices, or turn guiding off. The run does not render the
+  stage unguided: a frame of a shot that renders unguided has other noise than
+  its neighbors. A run with `none` renders a stage that does not ask for
+  guiding as before.
 - **CPU and GPU devices read the same field.** The CPU trains it, and each
   device holds a copy in its own memory. A run on GPUs learns on the GPUs of the
   coordinator node's own render node. The devices share the code that reads the
@@ -126,15 +152,34 @@ bounce is divided by the density it was drawn with.
   round, its samples hold 6 to 12 GiB on the coordinator node.
 - **A render node started for the learning phase alone, under `none`.** It would
   open the scene once more, on a machine that was asked not to render.
+- **Any render node may learn**: the first that commits the frame, and another
+  when that one is lost before the field is trained. The architecture review
+  of commit 6d5d9d75 proposed it, so that a run with `none` could be guided,
+  and so that the forked render node stops being a kind. The samples of a
+  learning phase would cross the network, 19 million of them for the room at
+  4K. The forked render node sends them over the loopback.
+- **A run with `none` that renders a guided stage unguided, with a warning.**
+  ADR 0088 chose it. The frames of one shot then have other noise when a
+  coordinator node without devices renders them than when one machine does.
+  A run that fails at its start says why at once, and never renders a guided
+  stage unguided.
+- **Guiding on unless the stage turns it off.** ADR 0088 chose it for CPU
+  devices, and #1481 for GPUs. Every stage would then need the forked render
+  node, and every run with `none` would fail, also for a stage that never
+  asked for guiding.
 
 ## Consequences
 
 - **The other render nodes wait for the learning phase** at the start of each
   frame.
-- **A run with `none` has more noise than one without**, when guiding is on. The
-  mean is the same.
+- **A run with `none` renders only stages that do not ask for guiding.** A
+  cluster whose coordinator node has no devices cannot render a guided stage.
+  Its user gives the coordinator node devices, or turns guiding off.
+- **A stage that gains from guiding says so.** A stage that rendered guided
+  under ADR 0088 without authoring anything renders unguided, until its render
+  settings author `umbra:pathGuiding = true`.
 - **The display shows the whole frame early**, as the small image of the
-  learning phase. A run without guiding has none, such as one with `none`.
+  learning phase. A frame without guiding has none.
 - **Two runs on one machine match up to rounding**, when both are guided or
   neither is. Open PGL trains the same field from the same samples, whatever
   their order and the number of threads: #1417 tested it. A difference in
@@ -143,8 +188,9 @@ bounce is divided by the density it was drawn with.
   more. So two processors of different models may learn slightly different
   fields, and the noise of their images then differs, while the mean is the
   same.
-- A guided run may resume with `none,cpu`. The rest of its frame is then not
-  guided.
+- **A guided run does not resume with `none`.** The resume fails as a new run
+  does, and the checkpoints stay. Under ADR 0088 it resumed, and the rest of
+  its frame was not guided.
 - **Guiding paid in few scenes, at equal time, as it was first built.** #1448
   measured it on a CPU of 32 cores, at 4K, against `umbra:pathGuiding = false`:
 
@@ -179,12 +225,12 @@ bounce is divided by the density it was drawn with.
   | ALab                           | 29% less        | 1.10 times     | 19% / 21% / 22% less                        |
   | the island scene, sunlit       | 1% more         | 1.01 times     | 8% / 4% / 3% more                           |
 
-  So guiding is on unless a stage turns it off.
+  So guiding was on unless a stage turned it off, until #1503.
 - **The island scene loses with guiding, a known limitation.** It has 8% more
   noise at 64 passes, and 3% more at 1024. Its sun lights almost every surface
   directly, so the field finds little that the material and the light's own
-  samples do not, and each bounce pays for asking it. A stage like it turns
-  guiding off with `umbra:pathGuiding = false`.
+  samples do not, and each bounce pays for asking it. A stage like it leaves
+  guiding off.
 - **On a GPU, a guided pass costs more, and guiding loses at equal time.** #1449
   measured the sunlit room of examples/ on one RTX 5070 Ti of 16 GB, at 4K and
   64 passes, against `umbra:pathGuiding = false`, beside the CPU's figures of
@@ -218,7 +264,8 @@ bounce is divided by the density it was drawn with.
   | GPU, after #1465             | 65% less        | 2.24 times     | 3.8 s          | 8% more / 14% less / 20% less               |
 
   An unguided pass takes 69 ms, and a guided one 155 ms. So a run on GPU devices
-  is guided unless its stage turns guiding off. The rest of a guided pass's cost
+  was guided unless its stage turned guiding off, until #1503, as a run on CPU
+  devices was. The rest of a guided pass's cost
   is the field's lobes, which the product's scale, the draw and each density
   read again, three or four times per bounce.
 - **A larger learning phase lowers the noise of a pass a little.** In the room

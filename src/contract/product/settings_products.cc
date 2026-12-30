@@ -231,7 +231,7 @@ std::expected<PathGuiding, Error> PathGuidingOf(const AuthoredGuiding& authored,
                                                 std::string_view path) {
   switch (authored.authored) {
     case GuidingAuthored::kNo:
-      return PathGuiding::kOn;
+      return PathGuiding::kOff;
     case GuidingAuthored::kBool:
       return authored.value;
     case GuidingAuthored::kOtherType:

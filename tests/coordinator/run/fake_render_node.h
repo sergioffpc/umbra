@@ -194,6 +194,20 @@ inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1,
   return usda;
 }
 
+// Returns the stage `usda` with umbra:pathGuiding true on its render
+// settings, before their `rel products`: a stage whose frames are guided. A
+// stage that does not author it renders unguided.
+inline std::string WithPathGuiding(std::string usda) {
+  const std::string_view anchor = "rel products";
+  usda.insert(usda.find(anchor), "bool umbra:pathGuiding = true\n        ");
+  return usda;
+}
+
+// Returns StageOf(`samples`) with path guiding turned on (WithPathGuiding).
+inline std::string GuidedStageOf(std::uint32_t samples) {
+  return WithPathGuiding(StageOf(samples));
+}
+
 // A clock that moves only when the test moves it.
 class ManualClock {
  public:
@@ -952,8 +966,15 @@ class CoordinatorNodeRun {
   // A run of a stage of one product, which the run opens.
   CoordinatorNodeRun(std::uint32_t samples, std::size_t frames,
                      Cluster cluster = Cluster::kNo,
+                     const Configure& configure = {})
+      : CoordinatorNodeRun(StageOf(samples), frames, cluster, configure) {}
+
+  // A run of the stage whose text is `usda`, such as GuidedStageOf's, which
+  // the run opens.
+  CoordinatorNodeRun(const std::string& usda, std::size_t frames,
+                     Cluster cluster = Cluster::kNo,
                      const Configure& configure = {}) {
-    auto stage = StageRender::Open(StageOf(samples));
+    auto stage = StageRender::Open(usda);
     if (!stage.has_value()) {
       ADD_FAILURE() << stage.error().message();
       return;

@@ -152,40 +152,41 @@ bool HasGuidingVar(std::span<const contract::product::RenderProduct> products) {
 
 }  // namespace
 
-GuidingOutcome GuidingOf(const RunRequest& request,
-                         contract::product::PathGuiding guiding) {
-  if (guiding == contract::product::PathGuiding::kOff) {
-    return GuidingOutcome::kOffInScene;
+std::expected<void, Error> CheckGuidedFramesLearn(
+    const RunRequest& request, std::string_view settings,
+    std::span<const contract::product::PathGuiding> guiding) {
+  if (request.own == OwnRenderNode::kForked ||
+      !std::ranges::contains(guiding, contract::product::PathGuiding::kOn)) {
+    return {};
   }
-  return request.own == OwnRenderNode::kForked
-             ? GuidingOutcome::kGuided
-             : GuidingOutcome::kNoOwnRenderNode;
+  const std::string_view kind = contract::metric::DeviceKindName(request.kind);
+  return std::unexpected(Error(
+      ErrorCode::kInvalidArgument,
+      std::format("{}: path guiding learns on the coordinator node's own "
+                  "render node, and --devices=none,{} forks none: give the "
+                  "coordinator node devices, as with --devices=all,{}, or set "
+                  "{} to false",
+                  settings, kind, kind, contract::product::kPathGuidingName)));
 }
 
-void WarnOfUnguidedFrames(
-    const RunRequest& request,
+GuidingOutcome GuidingOf(contract::product::PathGuiding guiding) {
+  return guiding == contract::product::PathGuiding::kOn
+             ? GuidingOutcome::kGuided
+             : GuidingOutcome::kOffInScene;
+}
+
+void WarnOfBlackGuidingVar(
     std::span<const std::vector<contract::product::RenderProduct>> products,
     std::span<const contract::product::PathGuiding> guiding) {
-  bool none_learns = false;
-  bool black = false;
   for (const auto& [frame_products, frame_guiding] :
        std::views::zip(products, guiding)) {
-    const GuidingOutcome outcome = GuidingOf(request, frame_guiding);
-    none_learns = none_learns || outcome == GuidingOutcome::kNoOwnRenderNode;
-    black = black || (outcome != GuidingOutcome::kGuided &&
-                      HasGuidingVar(frame_products));
-  }
-  if (none_learns) {
-    UMBRA_LOG_WARNING(kCluster,
-                      "The frames render unguided: path guiding learns on the "
-                      "coordinator node's own render node, and "
-                      "--devices=none,{} starts none{}",
-                      contract::metric::DeviceKindName(request.kind),
-                      black ? ". Their guiding var is black" : "");
-  } else if (black) {
-    UMBRA_LOG_WARNING(kCluster,
-                      "The guiding var is black in the frames that render "
-                      "unguided, which have no guiding field to show");
+    if (frame_guiding == contract::product::PathGuiding::kOff &&
+        HasGuidingVar(frame_products)) {
+      UMBRA_LOG_WARNING(kCluster,
+                        "The guiding var is black in the frames that render "
+                        "unguided, which have no guiding field to show");
+      return;
+    }
   }
 }
 

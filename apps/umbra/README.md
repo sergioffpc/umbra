@@ -308,11 +308,13 @@ The scene says what to render in prims of the types that OpenUSD's
   camera, in pixels. umbra reads it on the render settings. The default is
   1.
 - **`umbra:pathGuiding`**: a `bool` that turns path guiding on or off.
-  umbra reads it on the render settings. When it is not authored, guiding is
-  on, on CPU and GPU devices alike. Any other type is an error that names the
+  umbra reads it on the render settings. The default is off, on CPU and GPU
+  devices alike: a stage is guided only when it authors
+  `bool umbra:pathGuiding = true`. Any other type is an error that names the
   prim. A scene lit straight by its lights gains little from guiding, and a
-  scene whose light comes in through a gap gains much (see
-  [Path guiding](#path-guiding)).
+  scene whose light comes in through a gap gains much. A guided stage needs
+  the render node that `umbra render` forks on the coordinator node's machine
+  (see [Path guiding](#path-guiding)).
 - **`umbra:imageTileOrder`**: the order in which a CPU device renders the
   image. It cuts the image into squares of 16 × 16 pixels, the image tiles,
   and numbers them along a path. umbra reads it on the render settings, as a
@@ -531,17 +533,26 @@ grainy. **Path guiding** learns, at the start of each frame, from which
 directions light reaches each part of the scene, and sends more bounces that
 way. The image converges to the same result, with less noise in each pass.
 
+Path guiding is off until the stage turns it on, in its render settings:
+
+```usda
+def RenderSettings "final"
+{
+    bool umbra:pathGuiding = true
+}
+```
+
 A guided pass takes longer than an unguided one, since each bounce asks the
 field, and each frame waits for its learning phase. So guiding pays where it
 saves more noise than that time would: compare a render with it and one
-without, at equal time, and turn it off where it does not pay. A scene lit
-mostly by the sun or the sky, directly, gains least.
+without, at equal time, and turn it on where it pays. A scene lit mostly by
+the sun or the sky, directly, gains least.
 
 What a frame learns is its **guiding field**. Each frame learns it in a
 **learning phase**, before any pass of its image:
 
 1. The coordinator node's own render node, the one that `umbra render`
-   starts on its machine, renders a small image through each camera of the
+   forks on its machine, renders a small image through each camera of the
    frame's products: 1 pixel in 16, 4 passes. Each bounce of its paths gives
    a light sample.
 2. The coordinator node trains the field from the samples.
@@ -557,11 +568,26 @@ alone.
 
 A frame renders unguided:
 
-- when `umbra:pathGuiding` is false;
-- in a run with `--devices=none,cpu` or `--devices=none,gpu`, which has no
-  render node of its own to learn on. umbra warns once;
+- when its stage does not author `umbra:pathGuiding`, or authors it as false;
 - when the samples of the learning phase carry no light, as in a scene with no
   light. umbra warns.
+
+**A guided run needs its own render node.** Only the render node that
+`umbra render` forks on the coordinator node's machine learns: no render node
+that joins from a cluster does. A run with `--devices=none,cpu` or
+`--devices=none,gpu` forks none. So such a run fails when its stage turns path
+guiding on, before it renders anything, also when it resumes a run:
+
+```text
+fatal: /Render/final: path guiding learns on the coordinator node's own render node, and --devices=none,cpu forks none: give the coordinator node devices, as with --devices=all,cpu, or set umbra:pathGuiding to false
+```
+
+There are two ways out, which the error names: give the coordinator node
+devices, so that it forks a render node of its own, or turn path guiding
+off. umbra does not render a guided stage unguided, since a frame of a shot
+that renders unguided has other noise than its neighbors. A run with
+`--devices=none,cpu` or `--devices=none,gpu` renders a stage that does not
+turn path guiding on as any other run does.
 
 A learning phase that fails ends the run with an error, as when the
 coordinator node's own render node is lost before the field is trained, or
@@ -1028,7 +1054,7 @@ measured of it. The words of the lines are these:
   long, and how many passes over every round and camera; how long the
   training took, its rounds and its samples; and the field's regions, its
   bytes, and the render nodes it went to. An unguided frame has one line,
-  with the reason: `Guiding: off, umbra:pathGuiding is false`. A run's
+  with the reason: `Guiding: off, umbra:pathGuiding is off`. A run's
   totals add a `learning` line, and say how many frames were guided:
   `guided: 23 of 24 frames`.
 - `film wait` and `aside wait`: the time that the render node's devices
@@ -1752,6 +1778,10 @@ join it alone. Without `--cluster`, none can join, so it is an error:
 ```sh
 umbra render scene.usda --cluster=studio --devices=none,gpu
 ```
+
+Such a run fails for a stage that turns path guiding on, since only the
+coordinator node's own render node learns (see
+[Path guiding](#path-guiding)).
 
 The coordinator node gives up on a render node in these cases:
 

@@ -30,12 +30,12 @@
 // 3. With one pass, there is no mean to take. The pixel is its sample, and the
 //    same machine gives the same bits every time.
 //
-// Path guiding. Every reference scene renders with path guiding, umbra's
-// default, so the reference tests cover the guided path too. A guided frame
-// first traces small images of the scene, and trains a guiding field on the
-// light that they find. Then the bounces of every pixel follow that field
-// (include/umbra/contract/pass/learning.h). The render still repeats to the
-// last bit on one machine:
+// Path guiding. The render settings of every reference scene turn path
+// guiding on, with umbra:pathGuiding, so the reference tests cover the guided
+// path too. A guided frame first traces small images of the scene, and trains
+// a guiding field on the light that they find. Then the bounces of every
+// pixel follow that field (include/umbra/contract/pass/learning.h). The
+// render still repeats to the last bit on one machine:
 //
 // 1. The learning phase draws the same samples, whatever the number of
 //    threads that trace them.

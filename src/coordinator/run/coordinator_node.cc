@@ -39,6 +39,7 @@
 
 #include "cancel_watch.h"
 #include "checkpoints.h"
+#include "frame_learning.h"
 #include "members.h"
 #include "product_frame_state.h"
 #include "run.h"
@@ -90,7 +91,7 @@ std::expected<std::string, Error> RunSettingsPath(
 // guided.
 struct FrameSettings {
   std::vector<contract::product::RenderProduct> products;
-  contract::product::PathGuiding guiding = contract::product::PathGuiding::kOn;
+  contract::product::PathGuiding guiding = contract::product::PathGuiding::kOff;
 };
 
 // The products of frame `frame` of `request`, at that frame's time code, and
@@ -226,7 +227,7 @@ std::expected<void, Error> ReadRunProducts(
 
 // Opens the stage of `request`, reads what the run needs from it, and closes
 // it. Fails as opening the stage, RunSettingsPath, ReadRunProducts,
-// RunImageTileOrder and IdentityOfStage do.
+// CheckGuidedFramesLearn, RunImageTileOrder and IdentityOfStage do.
 std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   const auto stage = base::bridge::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
@@ -241,6 +242,11 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   if (auto products = ReadRunProducts(*stage, request, read);
       !products.has_value()) {
     return std::unexpected(products.error());
+  }
+  if (auto learns =
+          CheckGuidedFramesLearn(request, read.settings, read.guiding);
+      !learns.has_value()) {
+    return std::unexpected(learns.error());
   }
   const auto order = RunImageTileOrder(*stage, read.settings, request);
   if (!order.has_value()) {

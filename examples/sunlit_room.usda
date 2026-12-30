@@ -191,6 +191,7 @@ def Scope "Render"
         rel camera = </World/camera>
         int2 resolution = (1920, 1080)
         int umbra:samplesPerPixel = 256
+        bool umbra:pathGuiding = true
         rel products = </Render/beauty>
     }
 

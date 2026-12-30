@@ -126,10 +126,9 @@ constexpr std::chrono::milliseconds kPoll{20};
 // an unguided frame. Under the sanitizers, that cost would take a render past
 // kPatience. These tests check what the executable puts together, not
 // guiding, which tests/coordinator/run/frame_learning_test.cc and the renders
-// of the reference scenes (tests/references/) check. A cluster also
-// renders unguided when no render node of the coordinator node's own learns
-// its field, so an unguided stage lets one machine and a cluster draw the same
-// samples.
+// of the reference scenes (tests/references/) check. A coordinator node with
+// no render node of its own also renders no guided stage, so an unguided
+// stage lets one machine and such a cluster render the same images.
 //
 // The product's file name holds the frame. StageOf fills in `{frames}`,
 // `{resolution}` and `{samples}`.
