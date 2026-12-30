@@ -31,6 +31,7 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/outputs.h"
@@ -92,6 +93,7 @@ std::expected<RenderProduct, Error> Framed(std::string file,
       ConformPolicyOf(framing.aspect_ratio_conform_policy);
   product.data_window_ndc = framing.data_window_ndc;
   product.window = PixelWindowOf(product.resolution, product.data_window_ndc);
+  product.scene_window = product.window;
   product.motion_blur = framing.motion_blur;
   product.depth_of_field = framing.depth_of_field;
   // The camera model may squeeze the pixels. Until the render delegate
@@ -225,6 +227,42 @@ std::expected<RenderProduct, Error> Implicit(
   return framed;
 }
 
+// `converted`, the products of `settings`, with the windows that `crop` leaves
+// them. Each product keeps the part of its data window that the crop covers
+// too. A product left without a pixel goes, and its path joins outside_crop.
+// With no crop, `converted` is as it is. Fails with kInvalidArgument, naming
+// the crop and the settings' resolution, when no product is left.
+std::expected<SettingsProducts, Error> Cropped(
+    SettingsProducts converted, const SettingsDescription& settings,
+    const std::optional<Crop>& crop) {
+  if (!crop.has_value()) {
+    return converted;
+  }
+  const std::array<float, 4> window =
+      CropWindowNdc(*crop, settings.framing.resolution);
+  std::vector<RenderProduct> kept;
+  for (RenderProduct& product : converted.products) {
+    product.data_window_ndc = IntersectWindows(product.data_window_ndc, window);
+    product.window = PixelWindowOf(product.resolution, product.data_window_ndc);
+    if (product.window.IsEmpty()) {
+      converted.outside_crop.push_back(std::move(product.path));
+      continue;
+    }
+    kept.push_back(std::move(product));
+  }
+  if (kept.empty()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("render settings {}: the crop {} holds no pixel of any "
+                    "of their products, in their {}x{} image",
+                    settings.path, CropText(*crop),
+                    settings.framing.resolution.at(0),
+                    settings.framing.resolution.at(1))));
+  }
+  converted.products = std::move(kept);
+  return converted;
+}
+
 }  // namespace
 
 std::expected<PathGuiding, Error> PathGuidingOf(const AuthoredGuiding& authored,
@@ -260,7 +298,8 @@ AspectRatioConformPolicy ConformPolicyOf(std::string_view token) {
 }
 
 std::expected<SettingsProducts, Error> ProductsOf(
-    const SettingsDescription& settings, const ProductNaming& naming) {
+    const SettingsDescription& settings, const ProductNaming& naming,
+    const std::optional<Crop>& crop) {
   SettingsProducts converted;
   if (settings.products.empty()) {
     auto implicit = Implicit(settings, naming);
@@ -268,7 +307,7 @@ std::expected<SettingsProducts, Error> ProductsOf(
       return std::unexpected(implicit.error());
     }
     converted.products.push_back(std::move(*implicit));
-    return converted;
+    return Cropped(std::move(converted), settings, crop);
   }
   for (const ProductDescription& product : settings.products) {
     ProductVars vars = VarsOf(product);
@@ -281,7 +320,7 @@ std::expected<SettingsProducts, Error> ProductsOf(
     }
     converted.products.push_back(std::move(*one));
   }
-  return converted;
+  return Cropped(std::move(converted), settings, crop);
 }
 
 std::expected<ImageTileOrder, base::core::Error> ImageTileOrderOf(

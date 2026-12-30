@@ -283,6 +283,7 @@
 #include "umbra/contract/film/product_film.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
@@ -386,6 +387,10 @@ struct RunRequest {
   // kind takes no part. A run never changes its kind, and a checkpoint resumes
   // only on the kind it was rendered on.
   contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  // The rectangle of the image that the run renders (--crop), if it has one
+  // (include/umbra/contract/product/crop.h). Every render node gets it with the
+  // run.
+  std::optional<contract::product::Crop> crop = std::nullopt;
   // The names of the usable GPUs of this machine that a run on CPU devices
   // leaves idle, for the idle-gpu hint. Empty for a run on GPUs, and for one
   // without devices of its own, which does not look at its machine.

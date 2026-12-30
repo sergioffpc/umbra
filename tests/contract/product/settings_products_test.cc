@@ -9,7 +9,8 @@
 // - the precedence of umbra:samplesPerPixel, and its default;
 // - the vars left out;
 // - each kind of settings that a render cannot use;
-// - umbra:imageTileOrder, its three values and its default.
+// - umbra:imageTileOrder, its three values and its default;
+// - the crop of a run, and the products that it leaves without a pixel.
 //
 // The render delegate and the coordinator node both convert through these
 // rules. So the rules hold for both.
@@ -21,6 +22,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,6 +30,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
@@ -79,7 +82,7 @@ AuthoredSamples Samples(std::int32_t value) {
 TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
   SettingsDescription settings = OneProduct();
   settings.products.at(0).framing.data_window_ndc = {0.0F, 0.0F, 0.5F, 1.0F};
-  const auto converted = ProductsOf(settings, kFrame12);
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   ASSERT_EQ(converted->products.size(), 1U);
   const RenderProduct& product = converted->products.at(0);
@@ -97,7 +100,7 @@ TEST(SettingsProductsTest, ExpandsTheFileAndFindsTheWindow) {
 // A product's samples per pixel default to 64 when neither the product nor
 // the settings author umbra:samplesPerPixel.
 TEST(SettingsProductsTest, SamplesPerPixelDefaultTo64) {
-  const auto converted = ProductsOf(OneProduct(), kFrame12);
+  const auto converted = ProductsOf(OneProduct(), kFrame12, std::nullopt);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   EXPECT_EQ(converted->products.at(0).samples_per_pixel,
             base::quantity::SampleCount(64));
@@ -111,7 +114,7 @@ TEST(SettingsProductsTest, TheProductsSamplesTakePrecedenceOverTheSettings) {
   settings.samples_per_pixel = Samples(8);
   settings.products.push_back(Beauty());
   settings.products.at(1).samples_per_pixel = Samples(2);
-  const auto converted = ProductsOf(settings, kFrame12);
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   EXPECT_EQ(converted->products.at(0).samples_per_pixel,
             base::quantity::SampleCount(8));
@@ -125,7 +128,7 @@ TEST(SettingsProductsTest, TheProductsSamplesTakePrecedenceOverTheSettings) {
 TEST(SettingsProductsTest, RefusesSamplesThatAreNotAnIntAboveZero) {
   SettingsDescription zero = OneProduct();
   zero.products.at(0).samples_per_pixel = Samples(0);
-  const auto refused = ProductsOf(zero, kFrame12);
+  const auto refused = ProductsOf(zero, kFrame12, std::nullopt);
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
   EXPECT_EQ(refused.error().message(),
@@ -133,7 +136,7 @@ TEST(SettingsProductsTest, RefusesSamplesThatAreNotAnIntAboveZero) {
   SettingsDescription other = OneProduct();
   other.samples_per_pixel = {.authored = SamplesAuthored::kOtherType,
                              .value = 0};
-  const auto other_refused = ProductsOf(other, kFrame12);
+  const auto other_refused = ProductsOf(other, kFrame12, std::nullopt);
   ASSERT_FALSE(other_refused.has_value());
   EXPECT_EQ(other_refused.error().message(),
             "/Render/settings: umbra:samplesPerPixel must be an int above 0");
@@ -166,11 +169,11 @@ TEST(PathGuidingOfTest, IsAsAuthoredAndOffWhenNot) {
 TEST(SettingsProductsTest, KeepsTheCameraPrim) {
   SettingsDescription settings = OneProduct();
   settings.products.at(0).camera = "/side";
-  const auto converted = ProductsOf(settings, kFrame12);
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   EXPECT_EQ(converted->products.at(0).camera_prim, "/side");
   settings.products.clear();
-  const auto implicit = ProductsOf(settings, kFrame12);
+  const auto implicit = ProductsOf(settings, kFrame12, std::nullopt);
   ASSERT_TRUE(implicit.has_value()) << implicit.error().message();
   EXPECT_EQ(implicit->products.at(0).camera_prim, "/camera");
 }
@@ -185,7 +188,7 @@ TEST(SettingsProductsTest, SettingsWithNoProductsImplyOneColorProduct) {
   settings.framing.aspect_ratio_conform_policy = "cropAperture";
   settings.framing.depth_of_field = DepthOfField::kDisabled;
   settings.samples_per_pixel = Samples(3);
-  const auto converted = ProductsOf(settings, kFrame12);
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   ASSERT_EQ(converted->products.size(), 1U);
   const RenderProduct& product = converted->products.at(0);
@@ -227,7 +230,7 @@ TEST(SettingsProductsTest, LeavesOutTheVarsUmbraDoesNotRender) {
       .data_type = "float",
       .data_type_authored = DataTypeAuthored::kYes,
   });
-  const auto converted = ProductsOf(settings, kFrame12);
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
   ASSERT_TRUE(converted.has_value()) << converted.error().message();
   const RenderProduct& product = converted->products.at(0);
   ASSERT_EQ(product.vars.size(), 2U);
@@ -242,7 +245,7 @@ TEST(SettingsProductsTest, LeavesOutTheVarsUmbraDoesNotRender) {
 // The message with which ProductsOf fails `settings`, or "" when it
 // converts them.
 std::string Refusal(const SettingsDescription& settings) {
-  const auto converted = ProductsOf(settings, kFrame12);
+  const auto converted = ProductsOf(settings, kFrame12, std::nullopt);
   return converted.has_value() ? std::string()
                                : std::string(converted.error().message());
 }
@@ -273,6 +276,92 @@ TEST(SettingsProductsTest, RefusesWhatARenderCannotUse) {
   implicit.path = "/Render/settings";
   EXPECT_EQ(Refusal(implicit),
             "render settings /Render/settings have no camera");
+}
+
+// A crop narrows each product's window to the pixels it holds, and leaves the
+// window of the scene as it is. The crop 2x1+3+1 of the 8 × 4 image is the
+// columns 3 and 4 of row 1.
+TEST(SettingsProductsTest, ACropNarrowsTheWindow) {
+  SettingsDescription settings = OneProduct();
+  settings.framing.resolution = {8, 4};
+  const auto converted =
+      ProductsOf(settings, kFrame12, Crop{.size = {2, 1}, .offset = {3, 1}});
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  ASSERT_EQ(converted->products.size(), 1U);
+  const RenderProduct& product = converted->products.at(0);
+  EXPECT_EQ(product.window, (PixelWindow{.first = {3, 1}, .end = {5, 2}}));
+  EXPECT_EQ(product.scene_window,
+            (PixelWindow{.first = {0, 0}, .end = {8, 4}}));
+  EXPECT_TRUE(converted->outside_crop.empty());
+}
+
+// Without a crop, the window is the scene's.
+TEST(SettingsProductsTest, WithoutACropTheWindowIsTheScenes) {
+  const auto converted = ProductsOf(OneProduct(), kFrame12, std::nullopt);
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  const RenderProduct& product = converted->products.at(0);
+  EXPECT_EQ(product.window, product.scene_window);
+}
+
+// The crop counts in pixels of the settings' resolution. A product of twice
+// that resolution renders the same part of the image with its own pixels.
+TEST(SettingsProductsTest, ACropCountsInPixelsOfTheSettings) {
+  SettingsDescription settings = OneProduct();
+  settings.framing.resolution = {8, 4};
+  settings.products.at(0).framing.resolution = {16, 8};
+  const auto converted =
+      ProductsOf(settings, kFrame12, Crop{.size = {2, 1}, .offset = {3, 1}});
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  EXPECT_EQ(converted->products.at(0).window,
+            (PixelWindow{.first = {6, 2}, .end = {10, 4}}));
+}
+
+// A product renders the part that its own data window and the crop both
+// cover. The product holds the left half of the image, and the crop the
+// columns 2 to 5, so the product renders the columns 2 and 3.
+TEST(SettingsProductsTest, AProductRendersThePartThatItsWindowAndTheCropCover) {
+  SettingsDescription settings = OneProduct();
+  settings.framing.resolution = {8, 4};
+  settings.products.at(0).framing.data_window_ndc = {0.0F, 0.0F, 0.5F, 1.0F};
+  const auto converted =
+      ProductsOf(settings, kFrame12, Crop{.size = {4, 4}, .offset = {2, 0}});
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  EXPECT_EQ(converted->products.at(0).window,
+            (PixelWindow{.first = {2, 0}, .end = {4, 4}}));
+}
+
+// A product that the crop leaves without a pixel does not render, and is
+// named among those outside the crop. The others render.
+TEST(SettingsProductsTest, LeavesOutAProductThatTheCropMisses) {
+  SettingsDescription settings = OneProduct();
+  settings.framing.resolution = {8, 4};
+  settings.products.at(0).framing.data_window_ndc = {0.0F, 0.0F, 0.5F, 1.0F};
+  ProductDescription right = Beauty();
+  right.path = "/Render/right";
+  right.name = "right.$F4.exr";
+  right.framing.data_window_ndc = {0.5F, 0.0F, 1.0F, 1.0F};
+  settings.products.push_back(right);
+  const auto converted =
+      ProductsOf(settings, kFrame12, Crop{.size = {2, 2}, .offset = {5, 1}});
+  ASSERT_TRUE(converted.has_value()) << converted.error().message();
+  ASSERT_EQ(converted->products.size(), 1U);
+  EXPECT_EQ(converted->products.at(0).path, "/Render/right");
+  EXPECT_THAT(converted->outside_crop,
+              ::testing::ElementsAre("/Render/beauty"));
+}
+
+// A crop that leaves every product without a pixel is refused, with the crop
+// and the resolution named.
+TEST(SettingsProductsTest, RefusesACropThatMissesEveryProduct) {
+  SettingsDescription settings = OneProduct();
+  settings.framing.resolution = {8, 4};
+  const auto refused =
+      ProductsOf(settings, kFrame12, Crop{.size = {4, 4}, .offset = {8, 0}});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code(), base::core::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(refused.error().message(),
+            "render settings /Render/settings: the crop 4x4+8+0 holds no "
+            "pixel of any of their products, in their 8x4 image");
 }
 
 // Each conformPolicy token gives its policy, and an empty token gives

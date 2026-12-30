@@ -19,11 +19,14 @@
 
 #include <cstdint>
 #include <expected>
-#include <utility>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/outputs.h"
@@ -122,12 +125,12 @@ contract::product::SettingsDescription DescriptionOf(
 
 }  // namespace
 
-std::expected<std::vector<RenderProduct>, Error> ProductsOf(
+std::expected<contract::product::SettingsProducts, Error> ProductsOf(
     const base::bridge::usd::SettingsPrim& settings,
     const ProductPlace& place) {
   auto converted = contract::product::ProductsOf(
       DescriptionOf(settings),
-      {.scene = place.scene, .time_code = place.time_code});
+      {.scene = place.scene, .time_code = place.time_code}, place.crop);
   if (!converted.has_value()) {
     return std::unexpected(converted.error());
   }
@@ -144,7 +147,17 @@ std::expected<std::vector<RenderProduct>, Error> ProductsOf(
       return std::unexpected(prepared.error());
     }
   }
-  return std::move(converted->products);
+  return converted;
+}
+
+std::expected<void, Error> CheckCrop(
+    const base::bridge::usd::SettingsPrim& settings, std::string_view scene,
+    std::optional<base::quantity::TimeCode> time_code,
+    const contract::product::Crop& crop) {
+  return contract::product::ProductsOf(DescriptionOf(settings),
+                                       {.scene = scene, .time_code = time_code},
+                                       crop)
+      .transform([](const contract::product::SettingsProducts&) {});
 }
 
 std::expected<contract::product::PathGuiding, Error> PathGuidingOf(

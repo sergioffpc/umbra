@@ -9,7 +9,7 @@ This decision revises two others:
   is the second option, after `--root`, that chooses the run directory. The
   contents of that directory still decide what the run does.
 
-It is decided and not built (#1527).
+It is built (#1527).
 
 ## Why
 

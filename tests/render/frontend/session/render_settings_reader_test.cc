@@ -39,6 +39,7 @@
 #include "umbra/base/bridge/usd/render_settings.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/products.h"
@@ -180,6 +181,7 @@ void ExpectSame(const delegate::RenderProduct& committed,
             converted.aspect_ratio_conform_policy);
   EXPECT_EQ(committed.data_window_ndc, converted.data_window_ndc);
   EXPECT_EQ(committed.window, converted.window);
+  EXPECT_EQ(committed.scene_window, converted.scene_window);
   EXPECT_EQ(committed.motion_blur, converted.motion_blur);
   EXPECT_EQ(committed.depth_of_field, converted.depth_of_field);
   EXPECT_EQ(committed.samples_per_pixel, converted.samples_per_pixel);
@@ -195,10 +197,13 @@ void ExpectSame(const delegate::RenderProduct& committed,
   }
 }
 
-// Renders `usda` at each of its time codes. Expects the products the render
-// delegate commits at each to be those the coordinator node converts.
-void ExpectConvertedAlike(std::string_view usda) {
-  auto render = StageRender::Open(usda);
+// Renders `usda` at each of its time codes, with `crop` if any. Expects the
+// products the render delegate commits at each to be those the coordinator
+// node converts.
+void ExpectConvertedAlike(
+    std::string_view usda,
+    const std::optional<contract::product::Crop>& crop = std::nullopt) {
+  auto render = StageRender::Open(usda, {}, crop);
   ASSERT_TRUE(render.has_value()) << render.error().message();
   const auto stage = base::bridge::usd::OpenStage((*render)->scene().string());
   ASSERT_TRUE(stage.has_value()) << stage.error().message();
@@ -217,15 +222,17 @@ void ExpectConvertedAlike(std::string_view usda) {
             .image_tile_order = {},
         });
     ASSERT_TRUE(read.has_value()) << read.error().message();
-    const auto converted = coordinator::run::ProductsOf(
-        *read,
-        {.scene = scene, .directory = directory, .time_code = time_code});
+    const auto converted =
+        coordinator::run::ProductsOf(*read, {.scene = scene,
+                                             .directory = directory,
+                                             .time_code = time_code,
+                                             .crop = crop});
     ASSERT_TRUE(converted.has_value()) << converted.error().message();
     const delegate::RenderSettings& committed = (*render)->settings();
     EXPECT_EQ(committed.path, read->path);
-    ASSERT_EQ(committed.products.size(), converted->size());
-    for (std::size_t index = 0; index < converted->size(); ++index) {
-      ExpectSame(committed.products.at(index), converted->at(index),
+    ASSERT_EQ(committed.products.size(), converted->products.size());
+    for (std::size_t index = 0; index < converted->products.size(); ++index) {
+      ExpectSame(committed.products.at(index), converted->products.at(index),
                  (*render)->directory());
     }
   }
@@ -236,6 +243,17 @@ void ExpectConvertedAlike(std::string_view usda) {
 // codes.
 TEST(RenderSettingsReaderTest, ConvertsWhatTheDelegateCommitsAtEachTimeCode) {
   ExpectConvertedAlike(kStage);
+}
+
+// A crop narrows the products that the delegate commits as the coordinator
+// node narrows them. The crop 2x2+6+0 is the top right corner of the 8 × 8
+// image. beauty holds it at time 1 alone: its data window then shrinks to the
+// left half, so the crop leaves it out at times 2 and 3. aux holds it at every
+// time.
+TEST(RenderSettingsReaderTest,
+     CropsWhatTheDelegateCommitsAsTheCoordinatorDoes) {
+  ExpectConvertedAlike(
+      kStage, contract::product::Crop{.size = {2, 2}, .offset = {6, 0}});
 }
 
 // The coordinator node converts the implicit product as the render delegate

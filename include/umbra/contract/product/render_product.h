@@ -170,8 +170,14 @@ struct RenderProduct {
   // The pixels the product holds, in NDC of the aperture: xmin, ymin,
   // xmax, ymax. (0, 0) is the bottom left and (1, 1) the top right.
   std::array<float, 4> data_window_ndc{};
-  // The pixels whose centers lie in data_window_ndc. It is never empty.
+  // The pixels whose centers lie in data_window_ndc. It is never empty. With
+  // a crop, it holds the pixels that the crop and the data window that the
+  // scene gives both cover (include/umbra/contract/product/crop.h).
   PixelWindow window;
+  // The pixels of the data window that the scene gives, whatever the crop. It
+  // is `window` without a crop. The learning phase of path guiding traces it
+  // (include/umbra/contract/pass/learning.h).
+  PixelWindow scene_window;
   // Whether what moves while the shutter is open blurs, from the settings'
   // disableMotionBlur.
   MotionBlur motion_blur = MotionBlur::kEnabled;

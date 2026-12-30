@@ -26,6 +26,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -95,6 +96,23 @@ std::expected<void, Error> ParseToPass(const cli::ParsedCommand& render,
   return {};
 }
 
+// Reads the --crop of `render` into `request`, if it has one. Fails as
+// contract::product::ParseCrop does, with the option named.
+std::expected<void, Error> ParseCropOption(const cli::ParsedCommand& render,
+                                           RenderRequest& request) {
+  if (render.Count("crop") == 0) {
+    return {};
+  }
+  auto crop = contract::product::ParseCrop(render.Value("crop"));
+  if (!crop.has_value()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("render: --crop: {}", crop.error().message())));
+  }
+  request.crop = *crop;
+  return {};
+}
+
 // Checks the root of the run directories of `request`. Fails when the
 // root is empty.
 std::expected<void, Error> CheckRoot(const RenderRequest& request) {
@@ -152,6 +170,7 @@ std::expected<RenderRequest, Error> ParseRender(
       .frames = std::nullopt,
       .step = base::quantity::TimeCodeInterval(1.0),
       .to_pass = std::nullopt,
+      .crop = std::nullopt,
       .devices = *std::move(devices),
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
@@ -161,6 +180,7 @@ std::expected<RenderRequest, Error> ParseRender(
       CheckRoot(request)
           .and_then([&] { return ParseFrameOptions(render, request); })
           .and_then([&] { return ParseToPass(render, request); })
+          .and_then([&] { return ParseCropOption(render, request); })
           .and_then([&] { return ParseRenderNodeOptions(request); });
   if (!parsed.has_value()) {
     return std::unexpected(parsed.error());

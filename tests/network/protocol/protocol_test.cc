@@ -236,8 +236,7 @@ TEST(ProtocolTest, ZonesOutOfOrderOverlappingOrEmptyAreMalformed) {
 }
 
 // A run message reads back as sent. Its scene, settings, kind of device, image
-// tile order, time codes and current frame all arrive, an absent time code
-// included.
+// tile order, time codes and crop all arrive, an absent time code included.
 TEST(ProtocolTest, ARunReadsBackAsSent) {
   const transport::ConnectionPair pair = transport::MakeConnectionPair();
   const RunMessage sent{
@@ -247,6 +246,7 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
       .image_tile_order = contract::product::ImageTileOrder::kSpiral,
       .time_codes = {std::nullopt, base::quantity::TimeCode(1001.0),
                      base::quantity::TimeCode(1001.5)},
+      .crop = contract::product::Crop{.size = {37, 21}, .offset = {-13, 7}},
   };
   ASSERT_TRUE(Send(*pair.coordinator_node, sent).has_value());
 
@@ -257,6 +257,21 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->kind, contract::metric::DeviceKind::kGpu);
   EXPECT_EQ(run->image_tile_order, contract::product::ImageTileOrder::kSpiral);
   EXPECT_EQ(run->time_codes, sent.time_codes);
+  EXPECT_EQ(run->crop, sent.crop);
+}
+
+// A run without a crop reads back without one.
+TEST(ProtocolTest, ARunWithoutACropReadsBackWithoutOne) {
+  const transport::ConnectionPair pair = transport::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.coordinator_node, RunMessage{.scene = "/scene.usda",
+                                              .settings = "/Render",
+                                              .time_codes = {std::nullopt}})
+          .has_value());
+
+  const auto run = ReadRun(Next(*pair.render_node, MessageKind::kRun));
+  ASSERT_TRUE(run.has_value()) << run.error().message();
+  EXPECT_EQ(run->crop, std::nullopt);
 }
 
 // A join reads back with its devices and its stage identity. A render

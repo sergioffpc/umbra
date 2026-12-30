@@ -503,6 +503,7 @@ coordinator::run::RunRequest RunRequestOf(
       .scene = plan.scene,
       .settings = plan.settings_path,
       .kind = request.devices.kind,
+      .crop = request.crop,
       .idle_gpus = {},
       .directory = plan.directory,
       .time_codes = TimeCodesOf(plan.frames),
@@ -524,10 +525,12 @@ coordinator::run::RunRequest RunRequestOf(
 // Names the command that shows the stats report of the runs of
 // `request`'s scene, once the run in `directory` is over. The command
 // joins every run of the scene and its settings, whatever the number of
-// frames. A run that wrote no frame's file names nothing.
+// frames. A run that wrote no frame's file names nothing, and nor does a run
+// with --crop, which umbra stats leaves out
+// (include/umbra/coordinator/directory/run_directory.h).
 void LogStatsCommand(const RenderRequest& request,
                      const std::filesystem::path& directory) {
-  if (stats::HasStatsFile(directory)) {
+  if (!request.crop.has_value() && stats::HasStatsFile(directory)) {
     UMBRA_LOG_INFO(
         kCore, "Stats: {}",
         SceneCommand("stats", request.scene, request.settings, request.root));

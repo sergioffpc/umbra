@@ -31,6 +31,7 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,6 +42,8 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/render_product.h"
 #include "umbra/render/frontend/commit/commit_products.h"
 #include "umbra/render/frontend/delegate/edge.h"
 #include "umbra/render/frontend/session/session.h"
@@ -152,6 +155,45 @@ std::expected<RenderPlan, Error> ReadRenderPlanOf(
   };
 }
 
+// See ReadPlannedSettings.
+std::expected<std::vector<base::bridge::usd::SettingsPrim>, Error>
+ReadPlannedSettingsOf(
+    std::string_view path, std::string_view settings_path,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  const auto stage = base::bridge::usd::OpenStage(
+      std::string(path), base::bridge::usd::Payloads::kUnloaded);
+  if (!stage.has_value()) {
+    return std::unexpected(stage.error());
+  }
+  const pxr::SdfPath settings(std::string{settings_path});
+  (*stage)->Load(settings, pxr::UsdLoadWithoutDescendants);
+  const pxr::UsdRenderSettings prim =
+      pxr::UsdRenderSettings::Get(*stage, settings);
+  if (!prim) {
+    return std::unexpected(
+        Error(ErrorCode::kNotFound,
+              std::format("no RenderSettings prim at {}", settings_path)));
+  }
+  // PlannedProducts loads the prims of the products and of their vars.
+  static_cast<void>(PlannedProducts(**stage, prim));
+  std::vector<base::bridge::usd::SettingsPrim> read;
+  read.reserve(time_codes.size());
+  for (const std::optional<base::quantity::TimeCode>& time_code : time_codes) {
+    auto one = base::bridge::usd::ReadRenderSettings(
+        **stage, settings_path, time_code,
+        {
+            .samples = contract::product::kSamplesPerPixelName,
+            .guiding = contract::product::kPathGuidingName,
+            .image_tile_order = {},
+        });
+    if (!one.has_value()) {
+      return std::unexpected(one.error());
+    }
+    read.push_back(*std::move(one));
+  }
+  return read;
+}
+
 }  // namespace
 
 std::expected<ChosenSettings, Error> FindRenderSettings(std::string_view path,
@@ -164,6 +206,15 @@ std::expected<RenderPlan, Error> ReadRenderPlan(
     std::string_view path, std::string_view settings_path) {
   return delegate::AtEdge(
       "OpenUSD", [&] { return ReadRenderPlanOf(path, settings_path); });
+}
+
+std::expected<std::vector<base::bridge::usd::SettingsPrim>, Error>
+ReadPlannedSettings(
+    std::string_view path, std::string_view settings_path,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  return delegate::AtEdge("OpenUSD", [&] {
+    return ReadPlannedSettingsOf(path, settings_path, time_codes);
+  });
 }
 
 }  // namespace umbra::render::frontend::session

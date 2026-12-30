@@ -53,6 +53,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/product_film.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -86,12 +87,43 @@ std::expected<std::string, Error> RunSettingsPath(
       });
 }
 
-// What the settings of one frame give the run: its products, and whether it is
-// guided.
+// What the settings of one frame give the run: its products, those that the
+// crop leaves out, and whether it is guided.
 struct FrameSettings {
+  // The products that the frame renders.
   std::vector<contract::product::RenderProduct> products;
+  // The paths of the products that the crop leaves without a pixel.
+  std::vector<std::string> outside_crop;
+  // Whether the frame is guided.
   contract::product::PathGuiding guiding = contract::product::PathGuiding::kOff;
 };
+
+// Warns once, with one line, of each product in `outside`, which the crop of
+// `request` leaves without a pixel in some frame. Says nothing when `outside`
+// is empty.
+void WarnOfOutsideCrop(const RunRequest& request,
+                       const std::vector<std::string>& outside) {
+  if (!request.crop.has_value()) {
+    return;
+  }
+  for (const std::string& path : outside) {
+    UMBRA_LOG_WARNING(kCluster,
+                      "{}: the crop {} holds no pixel of it, so it does not "
+                      "render in this run",
+                      path, contract::product::CropText(*request.crop));
+  }
+}
+
+// `outside`, with each of `paths` that it does not hold yet after it.
+std::vector<std::string> AddOnce(std::vector<std::string> outside,
+                                 std::vector<std::string> paths) {
+  for (std::string& path : paths) {
+    if (!std::ranges::contains(outside, path)) {
+      outside.push_back(std::move(path));
+    }
+  }
+  return outside;
+}
 
 // The products of frame `frame` of `request`, at that frame's time code, and
 // whether it is guided. The RenderSettings prim is at `settings` on `stage`.
@@ -114,6 +146,7 @@ std::expected<FrameSettings, Error> FrameProductsOf(
                                              .scene = request.scene,
                                              .directory = request.directory,
                                              .time_code = time_code,
+                                             .crop = request.crop,
                                          });
         if (!products.has_value()) {
           return std::unexpected(products.error());
@@ -123,7 +156,8 @@ std::expected<FrameSettings, Error> FrameProductsOf(
           return std::unexpected(guiding.error());
         }
         return FrameSettings{
-            .products = *std::move(products),
+            .products = std::move(products->products),
+            .outside_crop = std::move(products->outside_crop),
             .guiding = *guiding,
         };
       });
@@ -208,10 +242,13 @@ std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
 
 // Reads the products of every frame of `request` into `read`, and whether
 // each frame is guided, from the RenderSettings prim at `read.settings` of
-// `stage`. Fails as FrameProductsOf does.
+// `stage`. Warns of the products that the crop leaves out. Fails as
+// FrameProductsOf does.
 std::expected<void, Error> ReadRunProducts(
     const base::bridge::usd::Scene& stage, const RunRequest& request,
     StageRead& read) {
+  // The products that the crop leaves out of some frame, each once.
+  std::vector<std::string> outside;
   for (base::quantity::FrameIndex frame;
        frame.Position() < request.time_codes.size(); ++frame) {
     auto products = FrameProductsOf(stage, read.settings, request, frame);
@@ -220,7 +257,9 @@ std::expected<void, Error> ReadRunProducts(
     }
     read.products.push_back(std::move(products->products));
     read.guiding.push_back(products->guiding);
+    outside = AddOnce(std::move(outside), std::move(products->outside_crop));
   }
+  WarnOfOutsideCrop(request, outside);
   return {};
 }
 
@@ -300,6 +339,7 @@ network::protocol::RunMessage RunMessageOf(const RunRequest& request,
       .kind = request.kind,
       .image_tile_order = read.image_tile_order,
       .time_codes = request.time_codes,
+      .crop = request.crop,
   };
 }
 

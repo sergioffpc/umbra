@@ -26,6 +26,7 @@ first.
 - [Path guiding](#path-guiding)
 - [Rendering a range of frames](#rendering-a-range-of-frames)
 - [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)
+- [Rendering a part of the image](#rendering-a-part-of-the-image)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
 - [Denoising the frames](#denoising-the-frames)
 - [Making a movie](#making-a-movie)
@@ -387,7 +388,9 @@ Every run writes into a run directory of its own,
 - `<frames>` is the frames the run renders: the first and last time codes
   of `--frames`, or of the stage without it, such as `1-24`. When `--step`
   is not 1, `x<step>` follows them: `1-24x2`. A stage with no time codes and
-  no `--frames` renders its default time alone, into `default`.
+  no `--frames` renders its default time alone, into `default`. A run with
+  `--crop` adds `.crop-` and the crop: `1-24.crop-256x256+812+440` (see
+  [Rendering a part of the image](#rendering-a-part-of-the-image)).
 
 So each run has its own images, checkpoints and stats files, and no run
 refuses or deletes another's. A preview and a final render of one scene sit
@@ -721,6 +724,62 @@ The checkpoints of the 240 frames left unfinished may take up to 118 GiB in 'out
 
 The run that finishes the frames deletes each checkpoint as it goes.
 
+## Rendering a part of the image
+
+```sh
+umbra render shot010.usda --frames=12 --crop=256x256+812+440
+```
+
+`--crop=<W>x<H>+<X>+<Y>` renders one rectangle of the image, for this run
+alone, and leaves the stage as it is. It is for a look at one detail, such
+as the reflection in an eye, without the wait for the whole image at each
+try. The rectangle is written as oiiotool writes its `--crop`:
+
+- `W` and `H` are its width and its height, in pixels, each at least 1;
+- `X` and `Y` are its left and its top pixel, counted from the top left of
+  the image, as an image viewer counts them. An offset may be negative, as
+  in `256x256-16-16`, to reach the overscan of a product that has one.
+
+The pixels are those of the render settings' `resolution`. A product of
+another resolution renders the same part of the image with its own pixels:
+with settings of 1920 × 1080, `--crop=960x540+0+0` is the top left quarter of
+every product, a 3840 × 2160 one included.
+
+The scene may already ask for a part of the image: `dataWindowNDC`, on the
+render settings or on a render product, gives the rectangle that a product
+renders, as fractions of the image from its bottom left, `(xmin, ymin, xmax,
+ymax)`. Its fallback, `(0, 0, 1, 1)`, is the whole image. A product with
+`(0, 0, 0.5, 1)` renders its left half, and one with `(-0.1, -0.1, 1.1, 1.1)`
+also renders a border beyond the image's edges, the overscan. With `--crop`,
+each product renders the part that its own `dataWindowNDC` and the crop both
+cover. A product that the crop leaves without a pixel does not render in that
+run, and a warning says so:
+
+```text
+/Render/plate: the crop 256x256+812+440 holds no pixel of it, so it does not render in this run
+```
+
+A crop that leaves every product without a pixel is a usage error (exit
+status 2), before the scene loads. So is a crop of another form, such as
+`812,440,256,256`.
+
+The images keep their place. Each EXR file holds the whole resolution as its
+display window and the crop as its data window, so a viewer lays the crop over
+the whole image. Each pixel of the crop holds the value it has in the whole
+image, but for rounding in the last digits, in every render var but a denoised
+one. A denoised var blends a pixel with its neighbors, and a pixel at the
+crop's edge lacks some of them. A frame with path guiding first learns from
+the whole image, whatever the crop (see [Path guiding](#path-guiding)). Each
+run learns another field, so its pixels differ from the whole image's as two
+guided renders differ.
+
+A cropped run writes into a run directory of its own, named after its frames
+and its crop, such as `output/shot010/final/12-12.crop-256x256+812+440/`. So a
+crop never overwrites or resumes the render of the whole image, and two crops
+never meet. The same command with the same crop goes back to that directory,
+as any run does (see [Where a render writes](#where-a-render-writes)).
+`umbra encode` and `umbra stats` leave cropped runs out.
+
 ## Checking a render without rendering it
 
 ```sh
@@ -737,7 +796,8 @@ is quick. It writes nothing and creates no directory. It checks:
 - the options of the command;
 - that the scene opens, and that its render settings exist;
 - the frames, that a run of several frames has a frame token in every
-  product's name, and that no two frames give a product the same file.
+  product's name, and that no two frames give a product the same file;
+- with `--crop`, that the crop leaves a pixel to some product of every frame.
 
 It does not check what belongs to the machine and the moment of the render:
 
@@ -755,7 +815,7 @@ which a render exits with 1. It is 1 when umbra's libraries do not start. On
 stdout, `--dry-run` prints one line of JSON with what it resolved:
 
 ```json
-{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807","scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0],"checkpoints":{"1-24":"gpu"}}
+{"version":"0.5.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807","scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","run_directory":"/mnt/renders/shot010/final/1-5x2","crop":null,"frames":[1.0,3.0,5.0],"checkpoints":{"1-24":"gpu"}}
 ```
 
 - `version` and `commit` say which umbra this is. The commit names the
@@ -767,11 +827,15 @@ stdout, `--dry-run` prints one line of JSON with what it resolved:
 - `scene` and `settings` are the names that the run directory's path takes.
 - `directory` is `<root>/<scene>/<settings>`, absolute. It is the parent of
   the run directories (see [Where a render writes](#where-a-render-writes)).
+- `run_directory` is the run directory of this run, absolute. With `--crop`,
+  its name ends in the crop's suffix.
+- `crop` is the crop of `--crop`, as `"256x256+812+440"`, or `null` for the
+  whole image.
 - `frames` are the time codes the run would render, after `--step`. Without
   `--frames`, they cover the stage's range. They are `[null]` for a stage
   that renders its default time alone.
 - `checkpoints` holds each run directory of `directory` that has a checkpoint,
-  whatever its frames, with the kind of device of its run: `"cpu"` or `"gpu"`.
+  whatever its frames, but for cropped runs, with the kind of device of its run: `"cpu"` or `"gpu"`.
   The kind is `null` when no checkpoint there says it, as when they are
   damaged. A run resumes only on that kind. `checkpoints` is `{}` when there is
   no checkpoint.

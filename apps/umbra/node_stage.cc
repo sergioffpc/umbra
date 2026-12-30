@@ -187,6 +187,7 @@ OpenNodeStage(const network::protocol::RunMessage& run,
           .settings = run.settings,
           .passes = &passes,
           .image_tile_order = run.image_tile_order,
+          .crop = run.crop,
       },
       devices);
   if (!session.has_value()) {

@@ -65,6 +65,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/outputs.h"
 #include "umbra/contract/product/render_product.h"
 
@@ -336,11 +337,15 @@ std::filesystem::path SettingsDirectory(std::string_view root,
          settings;
 }
 
-std::filesystem::path RunDirectory(std::string_view root,
-                                   std::string_view scene,
-                                   std::string_view settings,
-                                   const std::optional<RunFrames>& frames) {
-  return SettingsDirectory(root, scene, settings) / FramesName(frames);
+std::filesystem::path RunDirectory(
+    std::string_view root, std::string_view scene, std::string_view settings,
+    const std::optional<RunFrames>& frames,
+    const std::optional<contract::product::Crop>& crop) {
+  std::string name = FramesName(frames);
+  if (crop.has_value()) {
+    name += std::format(".crop-{}", contract::product::CropText(*crop));
+  }
+  return SettingsDirectory(root, scene, settings) / name;
 }
 
 std::expected<void, Error> CheckProductFiles(

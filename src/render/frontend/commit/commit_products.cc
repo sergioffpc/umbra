@@ -30,12 +30,12 @@
 #include <expected>
 #include <format>
 #include <optional>
-#include <ranges>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
@@ -171,7 +171,8 @@ ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
                            contract::prim::CameraId camera) {
   auto converted = contract::product::ProductsOf(
       delegate::DescriptionOf(settings),
-      {.scene = inputs_->scene_path, .time_code = inputs_->time_code});
+      {.scene = inputs_->scene_path, .time_code = inputs_->time_code},
+      inputs_->crop);
   if (!converted.has_value()) {
     return std::unexpected(converted.error());
   }
@@ -190,8 +191,25 @@ ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
     }
     return std::move(products);
   }
-  for (auto&& [product, authored] :
-       std::views::zip(products, settings.GetRenderProducts())) {
+  if (auto seen = SeeThroughEach(products, settings); !seen.has_value()) {
+    return std::unexpected(seen.error());
+  }
+  return std::move(products);
+}
+
+std::expected<void, Error> ProductConverter::SeeThroughEach(
+    std::vector<delegate::RenderProduct>& products,
+    const delegate::RenderSettingsPrim& settings) {
+  const auto& authored_products = settings.GetRenderProducts();
+  auto authored_product = authored_products.begin();
+  for (delegate::RenderProduct& product : products) {
+    while (authored_product != authored_products.end() &&
+           authored_product->productPath.GetString() != product.path) {
+      ++authored_product;
+    }
+    UMBRA_ASSERT(authored_product != authored_products.end(),
+                 "a product has no prim among the settings' products");
+    const auto& authored = *authored_product;
     if (auto seen = SeeThrough(
             product, authored.cameraPath,
             std::format("render product {}", authored.productPath.GetString()));
@@ -199,7 +217,7 @@ ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
       return std::unexpected(seen.error());
     }
   }
-  return std::move(products);
+  return {};
 }
 
 }  // namespace umbra::render::frontend::commit

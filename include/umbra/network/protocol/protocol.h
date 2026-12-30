@@ -121,6 +121,7 @@
 #include "umbra/contract/film/host_film.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
@@ -157,8 +158,7 @@ struct ProductFrame {
 
 // kRun: what the render node renders.
 struct RunMessage {
-  // The scene's file, as an absolute path. Every render node opens it from
-  // the same file system.
+  // The scene's file, by an absolute path that every render node opens.
   std::string scene;
   // The path of the RenderSettings prim the render uses.
   std::string settings;
@@ -171,6 +171,8 @@ struct RunMessage {
   // The time code of each frame of the run, in order: the moment of the scene
   // that the frame shows. None stands for the default time.
   std::vector<std::optional<base::quantity::TimeCode>> time_codes;
+  // The run's crop, if any (include/umbra/contract/product/crop.h).
+  std::optional<contract::product::Crop> crop = std::nullopt;
 };
 
 // A device of a render node, as the render node reports it in kReady.

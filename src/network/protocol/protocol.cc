@@ -48,6 +48,7 @@
 #include "umbra/contract/film/film_layout.h"
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/metric/device_kind.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/render_node_figures.h"
@@ -145,6 +146,40 @@ std::optional<base::quantity::TimeCode> GetTimeCode(WireReader& wire) {
   }
   return has == 1 ? std::optional(base::quantity::TimeCode(wire.Get<double>()))
                   : std::nullopt;
+}
+
+// Writes an optional crop: a byte, 1 when there is one, then its width, its
+// height and its two offsets.
+void PutCrop(WireWriter& out,
+             const std::optional<contract::product::Crop>& crop) {
+  out.Put<std::uint8_t>(crop.has_value() ? 1 : 0);
+  if (crop.has_value()) {
+    for (const std::int32_t value : {
+             crop->size.at(0),
+             crop->size.at(1),
+             crop->offset.at(0),
+             crop->offset.at(1),
+         }) {
+      out.Put(value);
+    }
+  }
+}
+
+// Reads an optional crop, as PutCrop writes one. A byte above 1, or a width or
+// a height below 1, fails the read.
+std::optional<contract::product::Crop> GetCrop(WireReader& wire) {
+  const auto has = wire.Get<std::uint8_t>();
+  if (has == 0) {
+    return std::nullopt;
+  }
+  contract::product::Crop crop;
+  crop.size = {wire.Get<std::int32_t>(), wire.Get<std::int32_t>()};
+  crop.offset = {wire.Get<std::int32_t>(), wire.Get<std::int32_t>()};
+  if (has > 1 || crop.size.at(0) < 1 || crop.size.at(1) < 1) {
+    wire.Fail();
+    return std::nullopt;
+  }
+  return crop;
 }
 
 // The product frame PutProduct wrote.
@@ -286,6 +321,7 @@ std::expected<void, Error> Send(transport::Connection& connection,
        run.time_codes) {
     PutTimeCode(out, time_code);
   }
+  PutCrop(out, run.crop);
   return SendWritten(connection, MessageKind::kRun, out);
 }
 
@@ -443,6 +479,7 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));
   }
+  run.crop = GetCrop(wire);
   return Whole(wire, std::move(run), MessageKind::kRun);
 }
 

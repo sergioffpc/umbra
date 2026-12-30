@@ -184,8 +184,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsLightSample(
 
 // The small image that a learning phase traces of a product's `image`: one
 // pixel in kLearningStride across and down, rounded up, of the resolution
-// and of the data window. The camera's aperture conforms to it as to the
-// image.
+// and of the scene's data window. A crop of the run does not narrow it, so
+// a cropped run learns what the full render learns. The camera's aperture
+// conforms to it as to the image.
 [[nodiscard]] product::Image LearningImage(const product::Image& image);
 
 // The pass of round `round` numbered `pass` within the round, from 0.

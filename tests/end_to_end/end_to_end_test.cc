@@ -1395,6 +1395,93 @@ TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
   EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-3x2", 2)));
 }
 
+// A crop renders the pixels of the whole frame. The case renders a frame of
+// 80 × 48 pixels whole, then the crop 37x21+13+7, which lines up with no
+// image tile and no block of 8 × 8. The crop's file keeps the whole image as
+// its display window, and the crop as its data window. Each of its pixels holds
+// the color and the depth that the pixel has in the whole frame, up to the
+// rounding of the means. The crop writes into a run directory of its own, and
+// names no command of umbra stats, which leaves crops out.
+TEST_F(EndToEndTest, ACropRendersThePixelsOfTheWholeFrame) {
+  const auto scene = WriteScene(StageOf(1, 80, 48, 8));
+  const Ended whole = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(whole.status, 0) << whole.errors;
+  const Ended cropped =
+      Render("run", scene, {"--devices=cpu0", "--crop=37x21+13+7"})->Wait();
+  ASSERT_EQ(cropped.status, 0) << cropped.errors;
+  // umbra stats leaves the crop out, so the crop names no stats command.
+  EXPECT_FALSE(cropped.errors.contains("Stats: ")) << cropped.errors;
+
+  const auto full =
+      base::bridge::oiio::ReadMultipartExr(FrameOf("run", "1-1", 1).string());
+  const auto crop = base::bridge::oiio::ReadMultipartExr(
+      FrameOf("run", "1-1.crop-37x21+13+7", 1).string());
+  ASSERT_TRUE(full.has_value() && crop.has_value());
+  const base::bridge::oiio::ExrReadPart& whole_part = full->front();
+  const base::bridge::oiio::ExrReadPart& crop_part = crop->front();
+  EXPECT_EQ(crop_part.resolution, (std::array<std::int32_t, 2>{80, 48}));
+  EXPECT_EQ(crop_part.data_origin, (std::array<std::int32_t, 2>{13, 7}));
+  EXPECT_EQ(crop_part.data_size, (std::array<std::int32_t, 2>{37, 21}));
+  ASSERT_EQ(crop_part.channels, whole_part.channels);
+  const std::size_t channels = crop_part.channels.size();
+  ASSERT_EQ(crop_part.pixels.size(), std::size_t{37 * 21} * channels);
+  float least = 0.0F;
+  float most = 0.0F;
+  for (std::size_t row = 0; row < 21; ++row) {
+    for (std::size_t column = 0; column < 37; ++column) {
+      for (std::size_t channel = 0; channel < channels; ++channel) {
+        const float expected = whole_part.pixels.at(
+            ((((row + 7) * 80) + column + 13) * channels) + channel);
+        const float written =
+            crop_part.pixels.at((((row * 37) + column) * channels) + channel);
+        const float tolerance = 1e-4F * std::max(1.0F, std::abs(expected));
+        ASSERT_NEAR(written, expected, tolerance)
+            << crop_part.channels.at(channel) << " at (" << column + 13 << ", "
+            << row + 7 << ")";
+        least = std::min(least, expected);
+        most = std::max(most, expected);
+      }
+    }
+  }
+  EXPECT_GT(most - least, 0.1F) << "the crop is flat";
+}
+
+// A crop that is no WxH+X+Y, or that leaves the image without a pixel, is a
+// usage error, with and without --dry-run. The message says the form, or names
+// the crop and the resolution. Nothing renders: no run directory is made.
+TEST_F(EndToEndTest, ACropThatIsNoCropOrMissesTheImageIsAUsageError) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"--crop=8,8,4,4", "give WxH+X+Y"},
+      {"--crop=0x4+0+0", "at least 1"},
+      {"--crop=4x4+24+0",
+       "the crop 4x4+24+0 holds no pixel of any of their products, in their "
+       "24x16 image"},
+  };
+  for (const auto& [option, message] : cases) {
+    const auto [dry, output] = DryRun(scene, {option});
+    EXPECT_EQ(dry.status, 2) << option << ": " << dry.errors;
+    EXPECT_TRUE(dry.errors.contains(message)) << option << ": " << dry.errors;
+    const Ended ended =
+        Render("run", scene, {"--devices=cpu0", option})->Wait();
+    EXPECT_EQ(ended.status, 2) << option << ": " << ended.errors;
+    EXPECT_TRUE(ended.errors.contains(message))
+        << option << ": " << ended.errors;
+  }
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+}
+
+// A dry run with a crop says it, and names the crop's own run directory.
+TEST_F(EndToEndTest, ADryRunSaysTheCropAndItsRunDirectory) {
+  const auto scene = WriteScene(StageOf(2, 24, 16, 8));
+  const auto [ended, output] = DryRun(scene, {"--crop=8x4-2+3"});
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(output.contains(
+      std::format("\"run_directory\":\"{}\",\"crop\":\"8x4-2+3\"",
+                  RunOf("run", "1-2.crop-8x4-2+3").string())))
+      << output;
+}
+
 // A render ends with a line that names the command to show its report: `umbra
 // stats` with its scene and its root. That command shows the totals of the run,
 // and how the frames' times spread. With --frame and --node, it shows what one
@@ -1860,12 +1947,14 @@ TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
       DryRun(scene, {"--frames=2..6", "--step=2", "--devices=cpu99"});
   EXPECT_EQ(ended.status, 0) << ended.errors;
   const base::core::Build build = base::core::ThisBuild();
-  EXPECT_EQ(output, std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
-                                "\"scene\":\"scene\",\"settings\":\"final\","
-                                "\"directory\":\"{}\",\"frames\":[2.0,4.0,"
-                                "6.0],\"checkpoints\":{{}}}}\n",
-                                build.version, build.commit,
-                                SettingsOf("run").string()));
+  EXPECT_EQ(output,
+            std::format("{{\"version\":\"{}\",\"commit\":\"{}\","
+                        "\"scene\":\"scene\",\"settings\":\"final\","
+                        "\"directory\":\"{}\",\"run_directory\":\"{}\","
+                        "\"crop\":null,\"frames\":[2.0,4.0,6.0],"
+                        "\"checkpoints\":{{}}}}\n",
+                        build.version, build.commit, SettingsOf("run").string(),
+                        RunOf("run", "2-6x2").string()));
   EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 

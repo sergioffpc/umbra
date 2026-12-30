@@ -952,7 +952,7 @@ The messages of a run, in their order
  joining
    kRun: scene, settings, kind   ────────────► compares the kind of device
      of device, image tile order,              opens the stage
-     frames                                    compiles the GPU programs
+     frames, crop                              compiles the GPU programs
                                  ◄──────────── kReady: devices, identity
    kAccepted, or kRefused: why   ────────────►
  each frame N
@@ -1010,7 +1010,10 @@ prepares the run in these steps:
    `product` that the render delegate uses too
    (`include/umbra/contract/product/settings_products.h`,
    `include/umbra/coordinator/run/products.h`). So its product film lays its
-   planes out as a render node's film does.
+   planes out as a render node's film does. A run with `--crop` narrows each
+   product's data window there, and leaves out a product that the crop misses
+   (`include/umbra/contract/product/crop.h`). A crop that misses every product
+   fails the run here, before any render node opens the stage.
 4. It reserves the memory of every product film, for the product's largest
    frame of the run, and logs it at info. A run that needs more memory than the
    machine has fails here, before any render node joins. A film has a count per
@@ -1027,8 +1030,10 @@ any time:
 1. The two ends greet each other
    (`include/umbra/network/transport/transport.h`). A render node of another
    build of umbra is refused here.
-2. The coordinator node sends the run (`kRun`), with its kind of device and its
-   image tile order. A render node of the other kind leaves here.
+2. The coordinator node sends the run (`kRun`), with its kind of device, its
+   image tile order and its crop, if any. The render node's products then have
+   the data windows of the coordinator node's. A render node of the other kind
+   leaves here.
 3. The render node opens the stage, which may take minutes. The other render
    nodes render on. It sends heartbeats meanwhile, so it is not taken for lost.
    One whose process stops falls silent, and is lost after 5 s as any other.

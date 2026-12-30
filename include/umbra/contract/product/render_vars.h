@@ -351,6 +351,7 @@ inline constexpr base::quantity::ChannelCount kMaxChannels(4);
   return {
       .resolution = product.resolution,
       .window = product.window,
+      .scene_window = product.scene_window,
       .pixel_aspect_ratio = product.pixel_aspect_ratio,
       .aspect_ratio_conform_policy = product.aspect_ratio_conform_policy,
   };

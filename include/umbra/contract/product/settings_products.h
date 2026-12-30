@@ -37,7 +37,10 @@
 // - Which vars umbra renders (include/umbra/contract/product/render_vars.h).
 // - The samples per pixel: how many camera rays each pixel averages
 //   (include/umbra/render/backend/sampler/sampler.h).
-// - The pixels of the data window (include/umbra/contract/product/image.h).
+// - The pixels of the data window (include/umbra/contract/product/image.h),
+//   and those that the crop of a run leaves
+//   (include/umbra/contract/product/crop.h). The coordinator node sends the
+//   crop to the render nodes with the run, so both sides apply it alike.
 // - Which settings cannot be rendered.
 // - The image tile order, umbra:imageTileOrder
 //   (include/umbra/contract/product/image_tiles.h). Only the coordinator node
@@ -63,6 +66,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/product/crop.h"
 #include "umbra/contract/product/image.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/contract/product/render_product.h"
@@ -246,6 +250,9 @@ struct SettingsProducts {
   std::vector<RenderProduct> products;
   // The vars left out, in the order in which the products order them.
   std::vector<LeftOutVar> left_out;
+  // The paths of the products that the run's crop leaves without a pixel, in
+  // their order. They are not among `products`.
+  std::vector<std::string> outside_crop;
 };
 
 // The policy that a conformPolicy token names. A token that umbra does not
@@ -259,7 +266,10 @@ struct SettingsProducts {
 //
 // - its file: its productName with the frame expanded, neither resolved
 //   against a directory nor prepared;
-// - its window: the pixels of its data window;
+// - its window: the pixels of its data window, and of `crop` when the run has
+//   one. Its scene window is the pixels of its data window alone. A product
+//   that the crop leaves without a pixel is not among the products, and is
+//   named in outside_crop;
 // - its vars: those that umbra renders;
 // - its samples per pixel: its own umbra:samplesPerPixel, else the
 //   settings', else kDefaultSamplesPerPixel.
@@ -271,9 +281,13 @@ struct SettingsProducts {
 // - settings that name no product have no camera;
 // - an umbra:samplesPerPixel, a product's or the settings', is not an int
 //   above 0;
-// - a data window holds no pixel.
+// - a data window holds no pixel;
+// - the crop leaves every product without a pixel. The error names the crop
+//   and the settings' resolution, in whose pixels it counts
+//   (include/umbra/contract/product/crop.h).
 [[nodiscard]] std::expected<SettingsProducts, base::core::Error> ProductsOf(
-    const SettingsDescription& settings, const ProductNaming& naming);
+    const SettingsDescription& settings, const ProductNaming& naming,
+    const std::optional<Crop>& crop);
 
 // Whether a frame is guided, as the RenderSettings prim at `path` authors
 // umbra:pathGuiding, `authored`: on or off as it authors, and off when it
