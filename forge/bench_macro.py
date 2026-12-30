@@ -374,14 +374,16 @@ def denoise_figures(frames: Run) -> tuple[float, float | None]:
         pixels denoised per second, in millions.
 
     Raises:
-        MacroError: A frame was not denoised.
+        MacroError: A product of a frame was not denoised.
     """
     seconds = 0.0
     pixels = 0
     for frame in frames:
-        if not frame["denoised"]:
+        # Every product of the frame is denoised, so that the pixels count
+        # those that the time is of.
+        if len(frame["denoised"]) != len(frame.get("products", [])):
             time_code = frame.get("frame")
-            raise MacroError(f"frame {time_code} was not denoised")
+            raise MacroError(f"frame {time_code} was not denoised whole")
         seconds += sum(entry["seconds"] for entry in frame["denoised"])
         pixels += sum(product["pixels"] for product in products([frame]))
     return seconds / len(frames), rate(pixels, seconds)
