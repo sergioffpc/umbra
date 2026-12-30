@@ -41,11 +41,11 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/reach.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/prim/instance.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -76,7 +76,7 @@ enum class BvhKind : std::uint8_t {
 // device's own copies do. A prototype with no triangles gets an empty scene. It
 // fails with Embree's error.
 [[nodiscard]] std::expected<Scene, base::core::Error> BuildPrototype(
-    RTCDevice device, const contract::prim::Prototype& prototype, BvhKind kind);
+    RTCDevice device, const shared::prim::Prototype& prototype, BvhKind kind);
 
 // Refits `scene`, a kRefittable BVH of `prototype`, to the prototype's points.
 // The points have new places, but there are as many of them, with as many
@@ -84,7 +84,7 @@ enum class BvhKind : std::uint8_t {
 // since then, the more the boxes overlap, and the slower the BVH traces. It
 // fails with Embree's error.
 [[nodiscard]] Status RefitPrototype(RTCDevice device, const Scene& scene,
-                                    const contract::prim::Prototype& prototype);
+                                    const shared::prim::Prototype& prototype);
 
 // Builds a BVH over one shape of a light, `shape`, in light space. Embree does
 // not know the shape. It calls back into this module, which finds the box of
@@ -102,11 +102,11 @@ struct Placement {
   // The prototype or the light whose BVH the instance places.
   HitPrim prim;
   // Which instance of the prototype or light, by index into its instances.
-  contract::prim::InstanceIndex instance;
+  shared::prim::InstanceIndex instance;
   // A prototype's materials, and for each triangle the index of its
   // material among them. Both view the prototype's copy, which stays put
   // until the next commit rebuilds the TLAS. Both are empty for a light.
-  std::span<const contract::prim::MaterialId> materials;
+  std::span<const shared::prim::MaterialId> materials;
   std::span<const std::uint32_t> triangle_materials;
   // A light's emitter, by its index in the device's table of them
   // (include/umbra/render/backend/light/emitter.h). It is 0 for a prototype,
@@ -131,7 +131,7 @@ class Tlas {
   // instance id, with the reach of its surface. It does nothing when `bvh`
   // or the TLAS is null. An Embree failure shows at Build.
   template <typename Space>
-  void Add(const Scene& bvh, const contract::prim::Placement<Space>& instance,
+  void Add(const Scene& bvh, const shared::prim::Placement<Space>& instance,
            const Placement& placement);
 
   // Builds the TLAS, and returns it with what each of its instances places,

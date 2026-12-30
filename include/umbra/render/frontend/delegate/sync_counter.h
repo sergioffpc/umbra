@@ -4,7 +4,7 @@
 // What the prims count and time their syncs into. It feeds the progress that
 // umbra shows, as in "Syncing scene", and the figures that the frame's
 // statistics keep of each type of prim
-// (include/umbra/contract/metric/frame_statistics.h).
+// (include/umbra/shared/metric/frame_statistics.h).
 //
 // The prims live for the whole render, and each frame syncs in a phase of its
 // own. So the prims share one counter, and the session points it at each
@@ -52,8 +52,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/progress.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -91,10 +91,10 @@ class SyncTally {
 
   // The syncs and their work since the last Reset. Prims must not sync while
   // it runs.
-  [[nodiscard]] contract::metric::PrimSyncStatistics Read() const noexcept {
+  [[nodiscard]] shared::metric::PrimSyncStatistics Read() const noexcept {
     return {
         .prims =
-            contract::metric::PrimCount(syncs_.load(std::memory_order_relaxed)),
+            shared::metric::PrimCount(syncs_.load(std::memory_order_relaxed)),
         .work = std::chrono::steady_clock::duration(
             work_.load(std::memory_order_relaxed)),
     };
@@ -114,9 +114,9 @@ struct Dicing {
   // When the dicing ended, with its triangles diced.
   DicingInstant end;
   // The triangles of the cage. A face of n corners fans into n − 2.
-  contract::metric::TriangleCount cage_triangles;
+  shared::metric::TriangleCount cage_triangles;
   // The triangles it diced from the limit surface.
-  contract::metric::TriangleCount triangles;
+  shared::metric::TriangleCount triangles;
 };
 
 // Counts syncs into the phase it is given, and times them, from any thread.
@@ -142,7 +142,7 @@ class SyncCounter {
 
   // The tally that the syncs of prims of `type` add to. It is safe from any
   // thread, as Add is.
-  [[nodiscard]] SyncTally& TallyOf(contract::metric::PrimType type)
+  [[nodiscard]] SyncTally& TallyOf(shared::metric::PrimType type)
       UMBRA_LIFETIMEBOUND {
     return types_.at(static_cast<std::size_t>(type));
   }
@@ -152,14 +152,14 @@ class SyncCounter {
 
   // Gives `sync` the syncs and work of each type of prim since Begin, and the
   // dicings. Prims must not sync while it runs.
-  void Read(contract::metric::SyncStatistics& sync) const;
+  void Read(shared::metric::SyncStatistics& sync) const;
 
  private:
   // The phase counted into, which the frame being synced owns. It is null
   // between frames.
   base::diagnostic::ProgressPhase* UMBRA_NULLABLE phase_ = nullptr;
   // One tally per PrimType, indexed by its value.
-  std::array<SyncTally, contract::metric::kPrimTypes> types_;
+  std::array<SyncTally, shared::metric::kPrimTypes> types_;
   // The dicings counted since Begin.
   std::atomic<std::uint64_t> diced_{0};
   // The dicings' times summed, in ticks of the clock.
@@ -189,7 +189,7 @@ class SyncTimer {
  public:
   // Starts timing a sync of a prim of `type` into `counter`.
   SyncTimer(SyncCounter* UMBRA_NULLABLE counter UMBRA_LIFETIMEBOUND,
-            contract::metric::PrimType type)
+            shared::metric::PrimType type)
       : tally_(counter == nullptr ? nullptr : &counter->TallyOf(type)),
         start_(counter == nullptr ? std::chrono::steady_clock::time_point()
                                   : std::chrono::steady_clock::now()) {}

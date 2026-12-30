@@ -56,7 +56,7 @@
 // The umbraDenoise layer. The denoised color goes into a layer of the frame's
 // own file, named kDenoiseLayer. Its name starts with `umbra` and an uppercase
 // letter, which a run refuses as the name of a var
-// (IsReservedVarName in include/umbra/contract/product/render_vars.h), so it
+// (IsReservedVarName in include/umbra/shared/product/render_vars.h), so it
 // never takes the place of a layer that a run writes. A layer named
 // `denoised`, as frames of an earlier build hold, is another layer: a frame
 // that holds it is not yet denoised by this command.
@@ -85,10 +85,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -109,7 +109,7 @@ enum class Overwrite : std::uint8_t {
 struct DenoiseRequest {
   // The products of the settings. Empty for settings without a product,
   // whose one product is the implicit one, which holds the color alone.
-  std::span<const contract::product::PlannedProduct> products;
+  std::span<const shared::product::PlannedProduct> products;
   // The path of the scene's file, which names the implicit product's files.
   std::string_view scene;
   // The settings' directory, which holds the run directories.
@@ -124,7 +124,7 @@ struct DenoiseRequest {
   // What --overwrite says.
   Overwrite overwrite = Overwrite::kSkip;
   // The kind of device that denoises the frames, which --devices says.
-  contract::metric::DeviceKind device = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind device = shared::metric::DeviceKind::kCpu;
 };
 
 // The layers of a frame's file that its denoise reads.

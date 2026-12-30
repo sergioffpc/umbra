@@ -36,7 +36,7 @@
 #include "umbra/coordinator/checkpoint/resume.h"
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/zone_passes.h"
+#include "umbra/shared/film/zone_passes.h"
 
 // stat and its struct are POSIX's.
 #include <sys/stat.h>
@@ -65,11 +65,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
@@ -136,8 +136,8 @@ std::vector<std::string_view> LinesOf(std::string_view text) {
 // first image tile and its end, then its count of passes: "0 510: 48".
 // Returns none when `text` does not read as such, or when its zones are empty,
 // hold no pass, are out of order or overlap.
-std::optional<contract::film::ZonePasses> ZonePassesOf(std::string_view text) {
-  contract::film::ZonePasses passes;
+std::optional<shared::film::ZonePasses> ZonePassesOf(std::string_view text) {
+  shared::film::ZonePasses passes;
   base::quantity::ImageTileIndex last_end;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t space = line.find(' ');
@@ -165,9 +165,9 @@ std::optional<contract::film::ZonePasses> ZonePassesOf(std::string_view text) {
 
 // The layers of `text`, one per line: "<sha1>  <identifier>". Returns none
 // when `text` does not read as such.
-std::optional<std::vector<contract::stage_identity::LayerDigest>> LayersOf(
+std::optional<std::vector<shared::stage_identity::LayerDigest>> LayersOf(
     std::string_view text) {
-  std::vector<contract::stage_identity::LayerDigest> layers;
+  std::vector<shared::stage_identity::LayerDigest> layers;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t gap = line.find("  ");
     if (gap == std::string_view::npos) {
@@ -183,13 +183,13 @@ std::optional<std::vector<contract::stage_identity::LayerDigest>> LayersOf(
 
 // The color configuration of `text`: "<sha1>  <source>". Returns none when
 // `text` does not read as such.
-std::optional<contract::stage_identity::ColorConfig> ColorConfigOf(
+std::optional<shared::stage_identity::ColorConfig> ColorConfigOf(
     std::string_view text) {
   const std::size_t gap = text.find("  ");
   if (gap == std::string_view::npos) {
     return std::nullopt;
   }
-  return contract::stage_identity::ColorConfig{
+  return shared::stage_identity::ColorConfig{
       .source = std::string(text.substr(gap + 2)),
       .sha1 = std::string(text.substr(0, gap)),
   };
@@ -316,8 +316,8 @@ std::expected<void, std::string> AddValues(std::string var,
       .name = std::move(var),
       .channels = base::quantity::ChannelCount(
           static_cast<std::uint32_t>(part.channels.size())),
-      .value = xyz ? contract::product::FilmValue::kXyz
-                   : contract::product::FilmValue::kAsShown,
+      .value = xyz ? shared::product::FilmValue::kXyz
+                   : shared::product::FilmValue::kAsShown,
       .means = std::move(part.pixels),
   });
   return {};
@@ -370,13 +370,13 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
 // The kind of device of the run, from the umbra:deviceKind of `part`. It is
 // none when the attribute is absent. Returns why it cannot be read, when it
 // names no kind.
-std::expected<std::optional<contract::metric::DeviceKind>, std::string> KindOf(
+std::expected<std::optional<shared::metric::DeviceKind>, std::string> KindOf(
     const base::bridge::oiio::ExrReadPart& part) {
   const auto name = AttributeOf<std::string>(part, "umbra:deviceKind");
   if (!name.has_value()) {
     return std::nullopt;
   }
-  const auto kind = contract::metric::DeviceKindOfName(*name);
+  const auto kind = shared::metric::DeviceKindOfName(*name);
   if (!kind.has_value()) {
     return std::unexpected(
         std::format("its header names an unknown kind of device, '{}'", *name));
@@ -457,10 +457,10 @@ Error Changed(std::string_view what, std::string_view was,
 // digest. Fails as CheckSameRun does, naming the layer.
 std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                                        const CheckpointIdentity& now) {
-  for (const contract::stage_identity::LayerDigest& layer : stored.layers) {
+  for (const shared::stage_identity::LayerDigest& layer : stored.layers) {
     const auto found =
         std::ranges::find(now.layers, layer.identifier,
-                          &contract::stage_identity::LayerDigest::identifier);
+                          &shared::stage_identity::LayerDigest::identifier);
     if (found == now.layers.end()) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
@@ -474,10 +474,10 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                   std::format("SHA-1 {}", found->sha1)));
     }
   }
-  for (const contract::stage_identity::LayerDigest& layer : now.layers) {
+  for (const shared::stage_identity::LayerDigest& layer : now.layers) {
     if (!std::ranges::contains(
             stored.layers, layer.identifier,
-            &contract::stage_identity::LayerDigest::identifier)) {
+            &shared::stage_identity::LayerDigest::identifier)) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
                 std::format("the stage has a layer it did not have: {}",
@@ -490,7 +490,7 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
 // `config` as a refusal names it: where it was read from, and its digest. The
 // digest tells two versions of one file apart. Without a configuration, the
 // text is empty, so that Changed says "none".
-std::string NamedConfig(const contract::stage_identity::ColorConfig& config) {
+std::string NamedConfig(const shared::stage_identity::ColorConfig& config) {
   return config.sha1.empty()
              ? std::string()
              : std::format("{} (SHA-1 {})", config.source, config.sha1);
@@ -510,10 +510,9 @@ std::expected<void, Error> CheckColorConfig(const CheckpointIdentity& stored,
 
 // `kind` as a refusal names it: "GPU devices". Empty for none, so that Changed
 // says "none".
-std::string NamedKind(std::optional<contract::metric::DeviceKind> kind) {
+std::string NamedKind(std::optional<shared::metric::DeviceKind> kind) {
   return kind.has_value()
-             ? std::format("{} devices",
-                           contract::metric::DeviceKindLabel(*kind))
+             ? std::format("{} devices", shared::metric::DeviceKindLabel(*kind))
              : std::string();
 }
 
@@ -535,7 +534,7 @@ std::expected<void, Error> CheckKind(const CheckpointIdentity& stored,
             std::format("{}; resume it with --devices=all,{}, or on other "
                         "devices of that kind",
                         changed.message(),
-                        contract::metric::DeviceKindName(*stored.kind))));
+                        shared::metric::DeviceKindName(*stored.kind))));
 }
 
 // Checks that each of `files` has the size and modification time it had.
@@ -597,7 +596,7 @@ std::expected<StoredCheckpoint, Error> ReadCheckpointHeader(
   return StoredIn(path, base::bridge::oiio::ReadMultipartHeaders(path));
 }
 
-std::expected<std::optional<contract::metric::DeviceKind>, Error>
+std::expected<std::optional<shared::metric::DeviceKind>, Error>
 ReadCheckpointKind(std::string_view path) {
   const auto part = base::bridge::oiio::ReadFirstPartHeader(path);
   if (!part.has_value()) {

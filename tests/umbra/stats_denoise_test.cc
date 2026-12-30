@@ -24,9 +24,9 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise_plan.h"
 #include "umbra/denoise/denoise_stats.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::umbra {
 namespace {
@@ -36,9 +36,9 @@ using ::umbra::base::bridge::json::Find;
 using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
 using ::umbra::base::quantity::TimeCode;
-using ::umbra::contract::metric::DeviceKind;
 using ::umbra::denoise::DenoisedFrame;
 using ::umbra::denoise::FrameState;
+using ::umbra::shared::metric::DeviceKind;
 using ::umbra::stats::DenoiseText;
 using ::umbra::stats::FrameDenoiseText;
 using ::umbra::stats::FrameEntries;

@@ -85,13 +85,6 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/memory/held_prims.h"
@@ -102,6 +95,13 @@
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/material/base_color.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -143,8 +143,8 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
 // table that UploadColors uploads is by id (memory::ValuesById). An id that
 // nothing holds thus keeps a fallback.
 std::vector<base::colorimetry::Color> LightColorsOf(
-    const memory::IdTable<backend::GpuLight, contract::prim::LightId>& lights,
-    const contract::prim::IdCounts& ids) {
+    const memory::IdTable<backend::GpuLight, shared::prim::LightId>& lights,
+    const shared::prim::IdCounts& ids) {
   return memory::ValuesById(
       lights, ids.lights, base::colorimetry::Color(),
       [](const backend::GpuLight& held) { return held.color; });
@@ -153,9 +153,9 @@ std::vector<base::colorimetry::Color> LightColorsOf(
 // Where the materials of each prototype lie, by id. An id that no prototype
 // holds has none, and shows the fallback material's gray.
 std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
-    const memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>&
+    const memory::IdTable<backend::GpuPrototype, shared::prim::PrototypeId>&
         prototypes,
-    const contract::prim::IdCounts& ids) {
+    const shared::prim::IdCounts& ids) {
   return memory::ValuesById(
       prototypes, ids.prototypes, backend::PrototypeMaterials(),
       [](const backend::GpuPrototype& held) {
@@ -163,7 +163,7 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
             .materials = held.materials.address(),
             .material_count = static_cast<std::uint32_t>(
                 held.materials.size() /
-                base::quantity::BytesOf<contract::prim::MaterialId>(1)),
+                base::quantity::BytesOf<shared::prim::MaterialId>(1)),
             .triangle_materials = held.triangle_materials.address(),
             .triangle_count = static_cast<std::uint32_t>(
                 held.triangle_materials.size() /
@@ -175,9 +175,9 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
 // The base color of each material, by id. An id that no material holds has
 // the fallback material's color.
 std::vector<base::colorimetry::Color> BaseColorsOf(
-    const memory::IdTable<base::colorimetry::Color, contract::prim::MaterialId>&
+    const memory::IdTable<base::colorimetry::Color, shared::prim::MaterialId>&
         materials,
-    const contract::prim::IdCounts& ids) {
+    const shared::prim::IdCounts& ids) {
   return memory::ValuesById(
       materials, ids.materials, render::backend::material::kFallbackColor,
       [](const base::colorimetry::Color& color) { return color; });
@@ -195,8 +195,8 @@ Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
 // `count` ids of the prims `kind`. `upload` uploads one prim, such as a
 // light or a camera. Each prim is added and updated whole.
 template <typename T, typename View, typename Id, typename Upload>
-Result<void> ApplyWhole(const contract::prim::Changes<View, Id>& changes,
-                        contract::prim::IdCount<Id> count,
+Result<void> ApplyWhole(const shared::prim::Changes<View, Id>& changes,
+                        shared::prim::IdCount<Id> count,
                         memory::IdTable<T, Id>& table, PrimKind kind,
                         const Upload& upload) {
   const auto upload_into = [&](const View& view) {
@@ -232,9 +232,9 @@ OptixAccelBuildOptions StaticBuild() {
 }
 
 // The device's tables of lights and of prototypes.
-using Lights = memory::IdTable<backend::GpuLight, contract::prim::LightId>;
+using Lights = memory::IdTable<backend::GpuLight, shared::prim::LightId>;
 using Prototypes =
-    memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>;
+    memory::IdTable<backend::GpuPrototype, shared::prim::PrototypeId>;
 
 // The count of records that the prims of `table` add to the IAS, and how
 // many of them move. A prim without a GAS adds none.
@@ -296,7 +296,7 @@ render::backend::light::EmitterArrays JoinEmitters(
     const Lights& lights, std::vector<std::uint32_t>& records) {
   render::backend::light::EmitterArrays joined;
   lights.ForEach(
-      [&](contract::prim::LightId /*id*/, const backend::GpuLight& held) {
+      [&](shared::prim::LightId /*id*/, const backend::GpuLight& held) {
         const auto first = static_cast<std::uint32_t>(joined.emitters.size());
         // A light without records in the IAS keeps no record instances.
         const std::span<const std::uint32_t> instances =
@@ -319,7 +319,7 @@ Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
                                      cudaStream_t stream) {
   auto input = DeviceBuffer::Allocate(
       base::quantity::BytesOf<OptixInstance>(total),
-      backend::AccountOf(contract::metric::MemoryKind::kInstances));
+      backend::AccountOf(shared::metric::MemoryKind::kInstances));
   if (!input.has_value()) {
     return input;
   }
@@ -350,7 +350,7 @@ Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
           "cannot have its host thread sleep while it waits");
       !sleeps.has_value()) {
     Log(base::diagnostic::LogLevel::kWarning, "{}: {}",
-        contract::metric::DeviceName(ordinal), sleeps.error());
+        shared::metric::DeviceName(ordinal), sleeps.error());
   }
   auto stream = base::bridge::cuda::Stream::Create("cannot create a stream");
   if (!stream.has_value()) {
@@ -369,7 +369,7 @@ ModuleDevice::ModuleDevice(base::identity::CudaOrdinal ordinal,
                            base::bridge::cuda::Stream stream,
                            base::bridge::optix::DeviceContext context)
     : ordinal_(ordinal),
-      name_(contract::metric::DeviceName(ordinal)),
+      name_(shared::metric::DeviceName(ordinal)),
       stream_(std::move(stream)),
       context_(std::move(context)) {
   Log(base::diagnostic::LogLevel::kDebug,
@@ -422,7 +422,7 @@ Result<void> ModuleDevice::MakeCurrent() const {
                                        ordinal_);
 }
 
-Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
+Result<void> ModuleDevice::Commit(const shared::prim::ChangeSet& changes) {
   using Clock = std::chrono::steady_clock;
   const Clock::time_point start = Clock::now();
   const base::bridge::cuda::BufferCounts before =
@@ -437,21 +437,20 @@ Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
   const base::bridge::cuda::BufferCounts after =
       base::bridge::cuda::CountsOf(ordinal_);
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
-  last_commit_.structures_refit =
-      contract::metric::StructureCount(tally_.refits);
+  last_commit_.structures_refit = shared::metric::StructureCount(tally_.refits);
   last_commit_.structures_rebuilt =
-      contract::metric::StructureCount(tally_.builds);
+      shared::metric::StructureCount(tally_.builds);
   last_commit_.structures_time = tally_.time;
   const std::uint64_t built = tally_.refits + tally_.builds;
   const std::uint64_t gases = CountGases(prototypes_) + CountGases(lights_);
   last_commit_.structures_kept =
-      contract::metric::StructureCount(gases > built ? gases - built : 0);
+      shared::metric::StructureCount(gases > built ? gases - built : 0);
   last_commit_.SetTotalTime(Clock::now() - start);
   return committed;
 }
 
 Result<void> ModuleDevice::UploadAndBuild(
-    const contract::prim::ChangeSet& changes) {
+    const shared::prim::ChangeSet& changes) {
   Result<void> applied =
       MakeCurrent()
           .and_then([&] { return ApplyPrims(changes); })
@@ -480,16 +479,15 @@ Result<void> ModuleDevice::UploadAndBuild(
   return waited;
 }
 
-Result<void> ModuleDevice::ApplyPrims(
-    const contract::prim::ChangeSet& changes) {
-  const auto upload_light = [&](const contract::prim::Light& light) {
+Result<void> ModuleDevice::ApplyPrims(const shared::prim::ChangeSet& changes) {
+  const auto upload_light = [&](const shared::prim::Light& light) {
     return backend::UploadLight(light, gpu());
   };
-  const auto upload_camera = [&](const contract::prim::Camera& camera) {
+  const auto upload_camera = [&](const shared::prim::Camera& camera) {
     return backend::UploadCamera(camera, stream_.get());
   };
   const auto resolve_material =
-      [](const contract::prim::MaterialNetwork& material) {
+      [](const shared::prim::MaterialNetwork& material) {
         return Result<base::colorimetry::Color>(
             render::backend::material::BaseColorOf(material));
       };
@@ -513,7 +511,7 @@ Result<void> ModuleDevice::ApplyPrims(
 }
 
 Result<void> ModuleDevice::UploadLightShapes(
-    contract::prim::IdCount<contract::prim::LightId> lights) {
+    shared::prim::IdCount<shared::prim::LightId> lights) {
   // The shapes are indexed by light id. A light without a shape, or an id
   // that no light holds, keeps zeros. Rays never reach those, since no
   // instance points there.
@@ -526,7 +524,7 @@ Result<void> ModuleDevice::UploadLightShapes(
   return base::bridge::cuda::Replace(
              light_shapes_,
              std::span<const render::backend::light::LightShape>(shapes),
-             backend::AccountOf(contract::metric::MemoryKind::kLights),
+             backend::AccountOf(shared::metric::MemoryKind::kLights),
              stream_.get())
       .and_then([&] {
         return base::bridge::cuda::Synchronize(
@@ -534,7 +532,7 @@ Result<void> ModuleDevice::UploadLightShapes(
       });
 }
 
-Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
+Result<void> ModuleDevice::UploadTables(const shared::prim::IdCounts& ids) {
   const std::vector<base::colorimetry::Color> light_colors =
       LightColorsOf(lights_, ids);
   const std::vector<backend::PrototypeMaterials> prototypes =
@@ -543,7 +541,7 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
       BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes.Value();
   base_color_count_ = ids.materials.Value();
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   // The materials of each prototype are indices of material networks.
   return base::bridge::cuda::Replace(
              light_colors_,
@@ -583,7 +581,7 @@ Result<ReadiedPrograms> ModuleDevice::CompilePrograms() {
 }
 
 Result<void> ModuleDevice::PrepareRender(
-    const contract::product::FrameParameters& frame) {
+    const shared::product::FrameParameters& frame) {
   return MakeCurrent().and_then([&] -> Result<void> {
     const std::optional<render::backend::camera::CameraModel> camera =
         memory::FrameCameraModel(cameras_, frame,
@@ -635,14 +633,14 @@ Result<void> ModuleDevice::Guide(
 }
 
 Result<LearnedBatch> ModuleDevice::Learn(
-    const contract::film::PassBatch& batch,
-    std::span<contract::pass::LightSample> samples) {
+    const shared::film::PassBatch& batch,
+    std::span<shared::pass::LightSample> samples) {
   return MakeCurrent().and_then(
       [&] { return renderer_.Learn(batch, samples, stream_.get()); });
 }
 
 Result<RenderedStep> ModuleDevice::RenderStep(
-    contract::product::Zone zone, const contract::film::PassBatch& passes) {
+    shared::product::Zone zone, const shared::film::PassBatch& passes) {
   return MakeCurrent().and_then(
       [&] { return renderer_.RenderStep(zone, passes, stream_.get()); });
 }
@@ -658,19 +656,19 @@ Result<void> ModuleDevice::CopyFilm(std::span<float> film) {
 }
 
 Result<void> ModuleDevice::ApplyPrototypes(
-    const contract::prim::PrototypeChanges& changes,
-    contract::prim::IdCount<contract::prim::PrototypeId> count) {
-  const auto update = [&](const contract::prim::UpdatedPrototype& updated) {
+    const shared::prim::PrototypeChanges& changes,
+    shared::prim::IdCount<shared::prim::PrototypeId> count) {
+  const auto update = [&](const shared::prim::UpdatedPrototype& updated) {
     return memory::HeldIn(prototypes_, updated.prototype.id,
                           PrimKind::kPrototype)
         .and_then([&](backend::GpuPrototype* held) {
           return backend::UpdatePrototype(updated, *held, gpu());
         });
   };
-  const auto upload = [&](const contract::prim::Prototype& added) {
+  const auto upload = [&](const shared::prim::Prototype& added) {
     return backend::AddPrototype(added, gpu());
   };
-  const auto add = [&](const contract::prim::Prototype& added) {
+  const auto add = [&](const shared::prim::Prototype& added) {
     return memory::HeldIn(prototypes_, added.id, PrimKind::kPrototype)
         .and_then([&](backend::GpuPrototype* held) {
           return UploadInto(*held, added, upload);
@@ -691,7 +689,7 @@ Result<void> ModuleDevice::UploadEmitters() {
       .and_then([&] {
         return base::bridge::cuda::Replace(
             instance_emitters_, std::span<const std::uint32_t>(records),
-            backend::AccountOf(contract::metric::MemoryKind::kLights),
+            backend::AccountOf(shared::metric::MemoryKind::kLights),
             stream_.get());
       })
       .and_then([&] {
@@ -703,7 +701,7 @@ Result<void> ModuleDevice::UploadEmitters() {
 Result<void> ModuleDevice::BuildIas() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
-  last_commit_.tlas_instances = contract::metric::TlasInstanceCount(total);
+  last_commit_.tlas_instances = shared::metric::TlasInstanceCount(total);
   world_box_ = {};
   if (total == 0) {
     ias_ = {};

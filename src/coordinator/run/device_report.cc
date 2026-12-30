@@ -10,19 +10,19 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/report_json.h"
-#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/metric/report_json.h"
+#include "umbra/shared/pass/ray_counts.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
-using ::umbra::contract::metric::SecondsOf;
+using ::umbra::shared::metric::SecondsOf;
 
 // The rays of `rays`, by kind.
-Value RaysOf(const contract::pass::RayCounts& rays) {
+Value RaysOf(const shared::pass::RayCounts& rays) {
   return Object{
       {.name = "camera", .value = rays.camera.Value()},
       {.name = "bounce", .value = rays.bounce.Value()},
@@ -36,7 +36,7 @@ Value DeviceRaysOf(const network::protocol::DeviceFigures& device) {
   if (device.products.empty()) {
     return {};
   }
-  contract::pass::RayCounts rays;
+  shared::pass::RayCounts rays;
   for (const network::protocol::DeviceProductFigures& product :
        device.products) {
     rays += product.rays;

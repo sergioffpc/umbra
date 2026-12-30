@@ -31,7 +31,7 @@
 //    before.
 // 3. Beside other render nodes that have committed the frame, a zone holds at
 //    most the render node's share by rate of the passes left
-//    (include/umbra/contract/pass/share_by_rate.h). It still holds one image
+//    (include/umbra/shared/pass/share_by_rate.h). It still holds one image
 //    tile at least.
 // 4. A zone of a render node with a rate never holds more than the work of T,
 //    whatever is left, and the slower of two render nodes gets the smaller
@@ -68,12 +68,12 @@
 #include "stage_render.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -108,7 +108,7 @@ class ZonesTest : public testing::Test {
 // left.
 TEST_F(ZonesTest, AGpuRunSizesItsZonesByTheRate) {
   constexpr std::uint32_t kImageTiles = 512;
-  const auto run = RowRun(4, kImageTiles, contract::metric::DeviceKind::kGpu);
+  const auto run = RowRun(4, kImageTiles, shared::metric::DeviceKind::kGpu);
   ASSERT_NE(run, nullptr);
   const auto node = RowNode(*run, kImageTiles, "render-01");
 
@@ -144,7 +144,7 @@ TEST_F(ZonesTest, HandsOutOneImageTileAtLeast) {
   const network::protocol::HandedZone second = node->AskProduct(0);
   EXPECT_EQ(TilesOf(second), (ImageTiles{64, 65}));
   EXPECT_EQ(PassesOf(second), (Passes{0, 64}));
-  contract::film::ZonePasses rest = TilePasses(0, 64, 1, 64);
+  shared::film::ZonePasses rest = TilePasses(0, 64, 1, 64);
   rest.Add(TilePasses(64, 65, 0, 64));
   node->SendZonesFilm(0, rest, 64.0F);
   EXPECT_EQ(TilesOf(node->AskProduct(0)), (ImageTiles{65, 66}));
@@ -162,8 +162,7 @@ TEST_F(ZonesTest, HandsOutOneImageTileAtLeast) {
 // holds the whole image, not 64 image tiles.
 TEST_F(ZonesTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
   constexpr std::uint32_t kImageTiles = 128;
-  const auto run =
-      RowRun(1, kImageTiles, contract::metric::DeviceKind::kCpu, 2);
+  const auto run = RowRun(1, kImageTiles, shared::metric::DeviceKind::kCpu, 2);
   ASSERT_NE(run, nullptr);
   const auto node = RowNode(*run, kImageTiles, "render-01");
 
@@ -358,7 +357,7 @@ TEST_F(ZonesTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
 TEST_F(ZonesTest, ImageTilesReturnedOfAProductLeftAreHandedOutFirst) {
   constexpr std::uint32_t kImageTiles = 128;
   const auto run =
-      RowRun(2, kImageTiles, contract::metric::DeviceKind::kCpu, 1, 2);
+      RowRun(2, kImageTiles, shared::metric::DeviceKind::kCpu, 1, 2);
   ASSERT_NE(run, nullptr);
   const auto node = RowNode(*run, kImageTiles, "render-01");
   const auto lost = RowNode(*run, kImageTiles, "render-02");
@@ -474,8 +473,7 @@ TEST_F(ZonesTest, SizesAZoneByTheRateOfTheImageTilesBefore) {
 // - The fast one takes the image tiles left, zone by zone.
 TEST_F(ZonesTest, ARenderNodeTakesAShareOnceItHasCommittedTheFrame) {
   constexpr std::uint32_t kImageTiles = 128;
-  const auto run =
-      RowRun(4, kImageTiles, contract::metric::DeviceKind::kCpu, 2);
+  const auto run = RowRun(4, kImageTiles, shared::metric::DeviceKind::kCpu, 2);
   ASSERT_NE(run, nullptr);
   const auto fast = RowNode(*run, kImageTiles, "render-01");
   const auto slow = RowNode(*run, kImageTiles, "render-02");
@@ -496,7 +494,7 @@ TEST_F(ZonesTest, ARenderNodeTakesAShareOnceItHasCommittedTheFrame) {
   EXPECT_EQ(TilesOf(fast->AskProduct(1)), (ImageTiles{16, 61}));
   EXPECT_EQ(TilesOf(slow->AskProduct(1)), (ImageTiles{61, 67}));
 
-  contract::film::ZonePasses fast_rest = TilePasses(16, 61, 0, 4);
+  shared::film::ZonePasses fast_rest = TilePasses(16, 61, 0, 4);
   for (std::uint32_t handed = 67; handed < kImageTiles;) {
     const ImageTiles tiles = TilesOf(fast->AskProduct(1));
     ASSERT_EQ(tiles.first, handed);
@@ -505,7 +503,7 @@ TEST_F(ZonesTest, ARenderNodeTakesAShareOnceItHasCommittedTheFrame) {
     handed = tiles.second;
   }
   fast->SendZonesFilm(1, fast_rest, 4.0F);
-  contract::film::ZonePasses slow_rest = TilePasses(0, 16, 0, 4);
+  shared::film::ZonePasses slow_rest = TilePasses(0, 16, 0, 4);
   slow_rest.Add(TilePasses(61, 67, 0, 4));
   slow->SendZonesFilm(1, slow_rest, 4.0F);
   EXPECT_TRUE(fast->NextZone().IsEmpty());
@@ -571,14 +569,14 @@ TEST_F(ZonesTest,
   EXPECT_EQ(TilesOf(slow->AskProduct(0)), (ImageTiles{255, 256}));
 
   // Every film folds, and the product ends.
-  contract::film::ZonePasses fast_rest = TilePasses(144, 188, 0, 16);
+  shared::film::ZonePasses fast_rest = TilePasses(144, 188, 0, 16);
   for (const ImageTiles tiles :
        {ImageTiles{194, 218}, ImageTiles{221, 235}, ImageTiles{237, 244},
         ImageTiles{245, 249}, ImageTiles{250, 252}, ImageTiles{253, 255}}) {
     fast_rest.Add(TilePasses(tiles.first, tiles.second, 0, 16));
   }
   fast->SendZonesFilm(0, fast_rest, 16.0F);
-  contract::film::ZonePasses slow_rest = TilePasses(64, 128, 4, 16);
+  shared::film::ZonePasses slow_rest = TilePasses(64, 128, 4, 16);
   for (const ImageTiles tiles :
        {ImageTiles{128, 144}, ImageTiles{188, 194}, ImageTiles{218, 221},
         ImageTiles{235, 237}, ImageTiles{244, 245}, ImageTiles{249, 250},
@@ -629,8 +627,8 @@ TEST_F(ZonesTest, AZoneOfARenderNodeWithARateHoldsAtMostItsTOfWork) {
   // The render nodes ask in turn until every image tile is handed out. `ask`
   // hands the next zone to the render node whose turn it is, and keeps its
   // passes for that render node's last film.
-  std::array<contract::film::ZonePasses, 2> rest{TilePasses(128, 192, 0, 4),
-                                                 TilePasses(192, 256, 0, 4)};
+  std::array<shared::film::ZonePasses, 2> rest{TilePasses(128, 192, 0, 4),
+                                               TilePasses(192, 256, 0, 4)};
   const std::array<FakeRenderNode*, 2> nodes{first.get(), second.get()};
   std::size_t turn = 0;
   const auto ask = [&] {
@@ -702,7 +700,7 @@ SlowAndFast ZonesOfASlowAndAFastRenderNode(std::uint32_t image_tiles) {
   EXPECT_EQ(slow_zone.first, 128U);
   EXPECT_EQ(fast_zone.first, slow_zone.second);
 
-  contract::film::ZonePasses fast_rest =
+  shared::film::ZonePasses fast_rest =
       TilePasses(fast_zone.first, fast_zone.second, 0, 4);
   for (std::uint32_t handed = fast_zone.second; handed < image_tiles;) {
     const ImageTiles tiles = TilesOf(fast->AskProduct(0));
@@ -715,7 +713,7 @@ SlowAndFast ZonesOfASlowAndAFastRenderNode(std::uint32_t image_tiles) {
     handed = tiles.second;
   }
   fast->SendZonesFilm(0, fast_rest, 4.0F);
-  contract::film::ZonePasses slow_rest = TilePasses(64, 128, 1, 4);
+  shared::film::ZonePasses slow_rest = TilePasses(64, 128, 1, 4);
   slow_rest.Add(TilePasses(slow_zone.first, slow_zone.second, 0, 4));
   slow->SendZonesFilm(0, slow_rest, 4.0F);
   EXPECT_TRUE(fast->NextZone().IsEmpty());

@@ -42,7 +42,7 @@
 // The copies cost memory, and save the slow reads. On its hot path, the code
 // that repeats for every sample (include/umbra/base/core/single_source.h), a
 // device reads only its own memory. The device film is where the device keeps
-// the image that it computes (include/umbra/contract/film/host_film.h).
+// the image that it computes (include/umbra/shared/film/host_film.h).
 //
 // Before the first frame. A device may have programs to compile before it can
 // render at all. A GPU does: OptiX, NVIDIA's library that traces rays on a
@@ -58,17 +58,17 @@
 // 1. The commit brings the device's copy up to date. The host is the part of
 //    umbra that runs outside the devices. It gives every device the same change
 //    set: the prims, or objects of the scene, that were added, updated or
-//    removed since the last commit (include/umbra/contract/prim/change_set.h).
+//    removed since the last commit (include/umbra/shared/prim/change_set.h).
 //    The device copies what the change set holds into its own memory. Then it
 //    builds or updates its render data from that copy
 //    (include/umbra/device/memory/accel_update.h).
 // 2. The render computes the frame's render products, one after another. A
 //    render product is one image file
-//    (include/umbra/contract/product/render_vars.h). For each one, the device
+//    (include/umbra/shared/product/render_vars.h). For each one, the device
 //    gets the frame parameters. They say when the shutter is open, which camera
 //    looks, how large the image is, how many samples each pixel takes, and
 //    which quantities to write
-//    (include/umbra/contract/product/frame_parameters.h).
+//    (include/umbra/shared/product/frame_parameters.h).
 //
 // Between the two, a device may get the frame's guiding field: where light
 // comes from in each part of the scene, which the bounces of its paths follow
@@ -81,18 +81,18 @@
 // the image. Each device takes a few passes, a batch, from a counter that they
 // all share. It renders them, then comes back for more. A device twice as fast
 // comes back twice as often, so the work balances by itself
-// (include/umbra/contract/pass/image_tile_counter.h).
+// (include/umbra/shared/pass/image_tile_counter.h).
 //
 // Each device film holds the mean of the samples that its device rendered. The
 // host then merges the device films into one image, and weighs each pixel by
 // its number of samples. Say gpu1 rendered 1 pass, and its value of a pixel is
 // 4. gpu0 rendered 3 passes, and the mean of their values is 0. The merged
-// value is the mean of all 4 samples (include/umbra/contract/film/host_film.h):
+// value is the mean of all 4 samples (include/umbra/shared/film/host_film.h):
 //
 //   (1·4 + 3·0) / 4 = 1
 //
 // On a render node, the merged films are the partial films that it sends to its
-// coordinator node (include/umbra/contract/pass/product_passes.h).
+// coordinator node (include/umbra/shared/pass/product_passes.h).
 //
 // Who implements a device. Each kind of device has a device backend: the code
 // that traces the rays on its hardware, and decides how to lay out and order
@@ -103,7 +103,7 @@
 //
 // What takes the devices through the frames is the frame pipeline
 // (include/umbra/device/pipeline/frame_render.h). The name of a device, such as
-// "cpu0", comes from include/umbra/contract/metric/device_kind.h.
+// "cpu0", comes from include/umbra/shared/metric/device_kind.h.
 
 #pragma once
 
@@ -116,18 +116,18 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/live_devices.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"  // IWYU pragma: export
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"  // IWYU pragma: export
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -153,7 +153,7 @@ class Device {
   virtual ~Device();
 
   // The device's name ("cpu0", "gpu0"), as DeviceName makes it (see
-  // include/umbra/contract/metric/device_kind.h). Messages and logs name the
+  // include/umbra/shared/metric/device_kind.h). Messages and logs name the
   // device by it. It never changes.
   [[nodiscard]] virtual std::string_view name() const UMBRA_LIFETIMEBOUND = 0;
 
@@ -164,8 +164,8 @@ class Device {
   // first render, inside the render's time. Fails with the cause when the
   // device cannot make its programs ready. The device's render then fails in
   // the same way.
-  [[nodiscard]] virtual std::expected<
-      std::optional<contract::metric::PhaseTime>, base::core::Error>
+  [[nodiscard]] virtual std::expected<std::optional<shared::metric::PhaseTime>,
+                                      base::core::Error>
   CompilePrograms();
 
   // Copies what `changes` gives into the device's own memory. Builds or
@@ -184,7 +184,7 @@ class Device {
   //
   // Fails with the cause on any other failure, and the render then stops.
   [[nodiscard]] virtual std::expected<void, base::core::Error> Commit(
-      const contract::prim::ChangeSet& changes) = 0;
+      const shared::prim::ChangeSet& changes) = 0;
 
   // Holds `field`, the guiding field of the frame that the device committed
   // last, for every product of the frame, or no field when `field` is null.
@@ -202,11 +202,11 @@ class Device {
 
   // Traces the passes `passes` of the small image of a learning phase, which
   // `frame` describes, and returns a light sample of each of the first
-  // contract::pass::kMostSampledBounces bounces of each path
-  // (include/umbra/contract/pass/learning.h). The paths follow the field that
+  // shared::pass::kMostSampledBounces bounces of each path
+  // (include/umbra/shared/pass/learning.h). The paths follow the field that
   // the device holds (Guide), or the materials alone without one. When
   // `frame` has vars, the device also writes its film of the passes into
-  // `film`: the counts, then each var's plane, as contract::film::PlanFilm
+  // `film`: the counts, then each var's plane, as shared::film::PlanFilm
   // lays them out for `frame`. `film` holds at least that many floats then,
   // and is empty for a frame with no vars. Nothing goes into a host film. The
   // frame pipeline's caller calls Learn on the device's thread, after Commit
@@ -214,10 +214,10 @@ class Device {
   // samples that it keeps from one call to the next, and makes again only for
   // a larger call, and returns a copy of the samples kept. Fails with
   // kFailedPrecondition by default, for a device that keeps no light sample.
-  [[nodiscard]] virtual std::expected<std::vector<contract::pass::LightSample>,
+  [[nodiscard]] virtual std::expected<std::vector<shared::pass::LightSample>,
                                       base::core::Error>
-  Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes, std::span<float> film);
+  Learn(const shared::product::FrameParameters& frame,
+        const shared::film::PassBatch& passes, std::span<float> film);
 
   // Estimates what the device would hold once it had committed `changes`
   // and rendered each of `products`, and holds none of it: by prim and by
@@ -225,24 +225,24 @@ class Device {
   // capacity (include/umbra/device/pipeline/memory_estimate.h). `changes` is a
   // frame's whole change set, as ListPrims takes it, and the products are the
   // frame's render products. A learning phase and its guiding field are left
-  // out (include/umbra/contract/pass/learning.h). It changes nothing that the
+  // out (include/umbra/shared/pass/learning.h). It changes nothing that the
   // device holds, and allocates no device memory, only the host memory that
   // its own work needs. It is called on the device's thread, never while the
   // device commits or renders, and before or after any commit. Fails with
   // kInvalidArgument as ListPrims does, and with kFailedPrecondition by
   // default, for a device that estimates nothing.
   [[nodiscard]] virtual std::expected<MemoryEstimate, base::core::Error>
-  EstimateMemory(const contract::prim::ChangeSet& changes,
-                 std::span<const contract::product::FrameParameters> products);
+  EstimateMemory(const shared::prim::ChangeSet& changes,
+                 std::span<const shared::product::FrameParameters> products);
 
   // What the device's last commit did, as the device counted it while it
-  // committed (see include/umbra/contract/metric/commit_figures.h). The caller
+  // committed (see include/umbra/shared/metric/commit_figures.h). The caller
   // reads it once Commit has returned, never while the device renders. After
   // a commit that ran out of memory (kResourceExhausted), the bytes held are
   // those the device held as it failed, by kind, before it dropped anything:
   // what filled its memory. They stay so for the rest of the run, which the
   // device sits out. It is zeros by default, for a device that counts nothing.
-  [[nodiscard]] virtual contract::metric::CommitFigures last_commit() const;
+  [[nodiscard]] virtual shared::metric::CommitFigures last_commit() const;
 
   // Renders the render product that `frame` describes, from what the device
   // committed
@@ -264,9 +264,9 @@ class Device {
   // holds (ImageTileCounter::Lose). The render then stops, unless the device
   // sits out (CanSitOut).
   [[nodiscard]] virtual std::expected<void, base::core::Error> Render(
-      const contract::product::FrameParameters& frame,
-      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-      contract::pass::BatchLog& batches) = 0;
+      const shared::product::FrameParameters& frame,
+      shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+      shared::pass::BatchLog& batches) = 0;
 
   // Whether the device sits out the rest of the run when its render fails
   // with an error other than "out of memory", while the other devices

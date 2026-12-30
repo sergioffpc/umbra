@@ -81,9 +81,9 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 #include "umbra/render/frontend/subdivision/subdivision.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::subdivision {
 namespace {
@@ -242,7 +242,7 @@ std::vector<std::function<void()>> Refiner::Sizings(std::size_t points,
   std::vector<std::function<void()>> sizings;
   sizings.reserve(out_.points.size() + out_.point_values.size() +
                   out_.face_varying.size() + 5);
-  for (std::vector<contract::prim::Float3>& sample : out_.points) {
+  for (std::vector<shared::prim::Float3>& sample : out_.points) {
     sizings.emplace_back([&sample, points] { Zeros(points, sample); });
   }
   sizings.emplace_back([this, triangles] { Zeros(triangles, out_.triangles); });
@@ -331,7 +331,7 @@ void Refiner::EvaluatePoint(FaceWorkspace& workspace, std::uint32_t point,
   }
   const Cage& cage = surface_->cage;
   const Stencil& stencil = workspace.vertex_stencil;
-  const contract::prim::Float3 frame = stencil.Position(cage.points);
+  const shared::prim::Float3 frame = stencil.Position(cage.points);
   // The stencil depends only on (u, v), not on where the cage's points are.
   // So one evaluation places the point at every motion sample.
   if (cage.point_motion.empty()) {
@@ -389,7 +389,7 @@ void Refiner::WriteTriangles(Index face, const FaceTessellation& tessellation,
                              std::span<const int> facets) {
   std::size_t triangle = tessellation.first_triangle;
   for (std::size_t facet = 0; facet + 2 < facets.size(); facet += 3) {
-    contract::prim::Triangle& points = out_.triangles.at(triangle);
+    shared::prim::Triangle& points = out_.triangles.at(triangle);
     for (std::size_t vertex = 0; vertex < 3; ++vertex) {
       const auto coord =
           static_cast<std::size_t>(ElementOf(facets, facet + vertex));
@@ -442,9 +442,9 @@ void Refiner::EvaluateFace(Index face, FaceWorkspace& workspace,
 Pixels<double> Refiner::LongestEdge(
     const FaceTessellation& tessellation) const {
   const Dicing& dicing = surface_->dicing;
-  const std::span<const contract::prim::Float3> frame = FramePoints();
+  const std::span<const shared::prim::Float3> frame = FramePoints();
   Pixels<double> longest(0.0);
-  for (const contract::prim::Triangle& triangle :
+  for (const shared::prim::Triangle& triangle :
        std::span(out_.triangles)
            .subspan(tessellation.first_triangle, tessellation.triangles)) {
     // The corners in world space, in meters, through the

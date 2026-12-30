@@ -12,18 +12,18 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
 std::vector<ImageTileSpan> SpansOf(
-    const std::vector<contract::product::PixelWindow>& image_tiles) {
+    const std::vector<shared::product::PixelWindow>& image_tiles) {
   std::vector<ImageTileSpan> spans;
   spans.reserve(image_tiles.size());
   base::quantity::PixelIndex first;
-  for (const contract::product::PixelWindow& window : image_tiles) {
+  for (const shared::product::PixelWindow& window : image_tiles) {
     spans.push_back({.window = window, .first_pixel = first});
     first += base::quantity::PixelCount(
         static_cast<std::uint32_t>(window.width() * window.height()));

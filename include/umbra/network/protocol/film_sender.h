@@ -8,7 +8,7 @@
 // plane and one render buffer per var, over the data window. Only the pixels
 // of the film's zones hold samples. So the sender reads the film of those
 // zones out of the planes, run by run
-// (include/umbra/contract/film/zone_pixels.h), and the chunks carry that:
+// (include/umbra/shared/film/zone_pixels.h), and the chunks carry that:
 //
 //   a plane of the whole image          the chunks
 //    ·  ·  2  3                           2  3  6  7
@@ -25,11 +25,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,13 +44,13 @@ class FilmSender {
   // The film of `product`, of the passes of `passes`. Its pixels are those of
   // the zones of `passes` among `tiles`, the product's image tiles. They are
   // read from the planes of the whole image: the count plane `counts`, and
-  // the vars' planes `vars` (contract::film::FilmBuffers). Each plane holds
+  // the vars' planes `vars` (shared::film::FilmBuffers). Each plane holds
   // every pixel of the window of `tiles`.
-  FilmSender(ProductFrame product, contract::film::ZonePasses passes,
-             const contract::film::FilmImageTiles& tiles
+  FilmSender(ProductFrame product, shared::film::ZonePasses passes,
+             const shared::film::FilmImageTiles& tiles
                  UMBRA_LIFETIME_CAPTURE_BY_THIS,
              std::span<const float> counts UMBRA_LIFETIME_CAPTURE_BY_THIS,
-             std::span<const contract::product::FilmVar> vars
+             std::span<const shared::product::FilmVar> vars
                  UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // Sends the film's next message on `connection`. Returns true once that
@@ -79,17 +79,17 @@ class FilmSender {
 
   // What the header says of the film.
   ProductFrame product_;
-  contract::film::ZonePasses passes_;
+  shared::film::ZonePasses passes_;
   // The product's image tiles, which say where the pixels of the zones lie
   // in a plane.
-  const contract::film::FilmImageTiles* tiles_;
+  const shared::film::FilmImageTiles* tiles_;
   // The pixels of the film's zones: those that the film holds of each plane.
   base::quantity::PixelCount pixels_;
   // Each plane, in order. next_ is the plane being sent, and walk_ where the
   // next run of it lies. left_ counts the pixels of the plane not yet sent.
   std::vector<Plane> planes_;
   std::size_t next_ = 0;
-  contract::film::ZoneWalk walk_;
+  shared::film::ZoneWalk walk_;
   base::quantity::PixelCount left_;
   // What goes out next.
   enum class Part : std::uint8_t { kHeader, kChunk };

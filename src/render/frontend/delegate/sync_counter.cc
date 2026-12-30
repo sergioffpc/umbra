@@ -31,8 +31,8 @@
 #include <limits>
 
 #include "umbra/base/diagnostic/progress.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -56,7 +56,7 @@ void StoreMax(std::atomic<std::int64_t>& most, std::int64_t value) {
 }
 
 // Converts `ticks` of the clock into seconds.
-contract::metric::PhaseTime SecondsOf(std::int64_t ticks) {
+shared::metric::PhaseTime SecondsOf(std::int64_t ticks) {
   return Clock::duration(ticks);
 }
 
@@ -107,25 +107,25 @@ void SyncCounter::AddDicing(const Dicing& dicing) {
   StoreMax(last_cpu_, dicing.end.cpu.count());
 }
 
-void SyncCounter::Read(contract::metric::SyncStatistics& sync) const {
-  for (std::size_t type = 0; type < contract::metric::kPrimTypes; ++type) {
+void SyncCounter::Read(shared::metric::SyncStatistics& sync) const {
+  for (std::size_t type = 0; type < shared::metric::kPrimTypes; ++type) {
     sync.prim_types.at(type) = types_.at(type).Read();
   }
   const std::uint64_t diced = diced_.load(std::memory_order_relaxed);
   sync.dicing = {
-      .meshes = contract::metric::DicedMeshCount(diced),
+      .meshes = shared::metric::DicedMeshCount(diced),
       .work = SecondsOf(dicing_work_.load(std::memory_order_relaxed)),
       .wall = diced == 0
-                  ? contract::metric::PhaseTime()
+                  ? shared::metric::PhaseTime()
                   : SecondsOf(last_end_.load(std::memory_order_relaxed) -
                               first_start_.load(std::memory_order_relaxed)),
-      .cpu = diced == 0 ? contract::metric::PhaseTime()
+      .cpu = diced == 0 ? shared::metric::PhaseTime()
                         : std::chrono::nanoseconds(
                               last_cpu_.load(std::memory_order_relaxed) -
                               first_cpu_.load(std::memory_order_relaxed)),
-      .cage_triangles = contract::metric::TriangleCount(
+      .cage_triangles = shared::metric::TriangleCount(
           cage_triangles_.load(std::memory_order_relaxed)),
-      .triangles = contract::metric::TriangleCount(
+      .triangles = shared::metric::TriangleCount(
           diced_triangles_.load(std::memory_order_relaxed)),
   };
 }

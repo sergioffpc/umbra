@@ -19,15 +19,15 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
 
 using base::quantity::ImageTileIndex;
-using contract::product::PixelWindow;
-using contract::product::Zone;
+using shared::product::PixelWindow;
+using shared::product::Zone;
 
 // A window of `width` × `height` pixels from (0, 0).
 PixelWindow WindowOf(std::int32_t width, std::int32_t height) {
@@ -36,9 +36,9 @@ PixelWindow WindowOf(std::int32_t width, std::int32_t height) {
 
 // The image tiles of `window`, numbered row after row.
 std::vector<ImageTileSpan> SpansOfRows(const PixelWindow& window) {
-  return SpansOf(contract::product::NumberImageTiles(
-      window, contract::product::kImageTileSize,
-      contract::product::ImageTileOrder::kScanline));
+  return SpansOf(shared::product::NumberImageTiles(
+      window, shared::product::kImageTileSize,
+      shared::product::ImageTileOrder::kScanline));
 }
 
 // The pixels of `zone`, as each of its positions gives them, in order.
@@ -101,14 +101,14 @@ TEST(ZonePixelsTest, RunsAlongTheRowsOfEachImageTile) {
 TEST(ZonePixelsTest, GivesEveryPixelOfTheZonesOnce) {
   const PixelWindow window{.first = {3, 5}, .end = {103, 75}};
   const std::vector<ImageTileSpan> spans =
-      SpansOf(contract::product::NumberImageTiles(
-          window, contract::product::kImageTileSize,
-          contract::product::ImageTileOrder::kHilbert));
+      SpansOf(shared::product::NumberImageTiles(
+          window, shared::product::kImageTileSize,
+          shared::product::ImageTileOrder::kHilbert));
   std::set<std::pair<std::int32_t, std::int32_t>> seen;
   std::size_t given = 0;
   for (const Zone zone :
-       contract::product::ZonesOf(contract::product::WholeImageOf(window),
-                                  base::quantity::ImageTileCount(7))) {
+       shared::product::ZonesOf(shared::product::WholeImageOf(window),
+                                base::quantity::ImageTileCount(7))) {
     for (const auto& pixel : PixelsOfZone(spans, zone)) {
       EXPECT_GE(pixel.first, 3);
       EXPECT_LT(pixel.first, 103);

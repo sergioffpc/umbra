@@ -54,8 +54,6 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -65,6 +63,8 @@
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -106,7 +106,7 @@ std::string DevicesLineOf(
 // committed the frame, it takes the bytes of the frame's changes from that
 // commit. Empty when the member has not committed the frame.
 std::string SatOutOf(const Member& member, base::quantity::FrameIndex frame,
-                     std::optional<contract::metric::HeldByKind>& changes) {
+                     std::optional<shared::metric::HeldByKind>& changes) {
   const auto commit = std::ranges::find(
       member.figures.commits, frame, &network::protocol::CommittedFrame::frame);
   if (commit == member.figures.commits.end()) {
@@ -128,7 +128,7 @@ std::string SatOutOf(const Member& member, base::quantity::FrameIndex frame,
           "; {} of {} held {}",
           index < devices.size() ? std::string_view(devices.at(index).name)
                                  : std::string_view("?"),
-          node, contract::metric::HeldText(device.held_by_kind, std::nullopt));
+          node, shared::metric::HeldText(device.held_by_kind, std::nullopt));
     }
   }
   return text;
@@ -232,7 +232,7 @@ std::expected<void, Error> FrameRun::CheckSomeDeviceFits() const {
   if (!std::ranges::all_of(members_->accepted(), unfit)) {
     return {};
   }
-  std::optional<contract::metric::HeldByKind> changes;
+  std::optional<shared::metric::HeldByKind> changes;
   std::string held;
   for (const Member* const member : members_->accepted()) {
     held += SatOutOf(*member, frame_, changes);
@@ -249,7 +249,7 @@ std::expected<void, Error> FrameRun::CheckSomeDeviceFits() const {
           held,
           changes.has_value()
               ? std::format("; the frame's changes hold {}",
-                            contract::metric::HeldText(*changes, std::nullopt))
+                            shared::metric::HeldText(*changes, std::nullopt))
               : std::string())));
 }
 
@@ -509,7 +509,7 @@ void FrameRun::View(const std::vector<network::protocol::ProductView>& views) {
     return;
   }
   for (std::size_t index = 0; index < views.size(); ++index) {
-    contract::product::RenderProduct& product =
+    shared::product::RenderProduct& product =
         product_frames_->at(index)->product;
     const network::protocol::ProductView& view = views.at(index);
     product.world_to_camera = view.world_to_camera;

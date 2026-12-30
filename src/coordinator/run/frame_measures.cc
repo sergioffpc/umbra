@@ -35,12 +35,12 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -50,7 +50,7 @@ namespace {
 // the device can tell.
 void CountSlowdown(NodeMeasures& measures, const std::string& device,
                    base::machine::Slowdown slowdown,
-                   contract::metric::PhaseTime since) {
+                   shared::metric::PhaseTime since) {
   auto found =
       std::ranges::find(measures.slowdowns, device, &DeviceSlowdowns::device);
   if (found == measures.slowdowns.end()) {
@@ -180,7 +180,7 @@ void FrameMeasures::Heard(const Member& member,
                           std::span<const base::machine::LiveFigures> devices) {
   Taking& taking = TakingOf(member);
   const auto now = (*pace_->clock)();
-  const contract::metric::PhaseTime since = now - taking.heard;
+  const shared::metric::PhaseTime since = now - taking.heard;
   taking.heard = now;
   const std::size_t count =
       std::min(devices.size(), member.figures.devices.size());

@@ -13,7 +13,7 @@
 // The problem. The devices do not finish a product at the same moment. Say cpu1
 // comes back for more passes and finds none, while cpu0 still has 60 ms of work
 // left in its last batch. The time in which devices wait for the last batches
-// is the product's tail (include/umbra/contract/pass/share_by_rate.h). If cpu1
+// is the product's tail (include/umbra/shared/pass/share_by_rate.h). If cpu1
 // stood still, it would lose those 60 ms, and again some time at the end of
 // every product.
 //
@@ -60,10 +60,10 @@
 // the data of two frames.
 //
 // Going back to a product. A product's passes come from a counter of its own
-// (include/umbra/contract/pass/image_tile_counter.h). On a render node, the
+// (include/umbra/shared/pass/image_tile_counter.h). On a render node, the
 // coordinator node, the process that directs the render, hands out the passes
 // in zones. A feed holds the zones for the counter
-// (include/umbra/contract/pass/zone_feed.h). So a counter may have no pass for
+// (include/umbra/shared/pass/zone_feed.h). So a counter may have no pass for
 // now, and get more later. For example:
 //
 // 1. The coordinator node gives the last passes of product 0 to another render
@@ -74,7 +74,7 @@
 // 3. The devices go back to product 0 to render them.
 //
 // So a product that has no pass for now is not over
-// (contract::pass::ImageTileCounter::IsOver). Once a device has gone through
+// (shared::pass::ImageTileCounter::IsOver). Once a device has gone through
 // every product of the frame, it goes back to those it left that are not over:
 //
 // - it renders the passes that they have got since;
@@ -135,11 +135,11 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -151,7 +151,7 @@ namespace umbra::device::pipeline {
 struct DeviceRun {
   // The batches that the device rendered. The log counts the device's passes
   // and its waits for passes. It holds each batch when batches are traced.
-  contract::pass::BatchLog batches;
+  shared::pass::BatchLog batches;
   // How long the device's thread was in the render of the product, its waits
   // for passes included. A device that goes back to the product adds to it.
   std::chrono::steady_clock::duration time{};
@@ -161,12 +161,12 @@ struct DeviceRun {
 // thread reads and writes. Everything that it views outlives the render.
 struct ProductRender {
   // The product's frame parameters.
-  const contract::product::FrameParameters* frame;
+  const shared::product::FrameParameters* frame;
   // The counter that the devices take the product's passes from.
-  contract::pass::ImageTileCounter* passes;
+  shared::pass::ImageTileCounter* passes;
   // One host film per device, in the devices' order. Each device hands its
   // device film to its host film.
-  std::span<contract::film::HostFilm> films;
+  std::span<shared::film::HostFilm> films;
   // One run per device, in the devices' order.
   std::span<DeviceRun> runs;
 };
@@ -221,7 +221,7 @@ class ProductEvents {
   // destructor waits for it. Guide is off the hot path, so it may allocate. An
   // error halts the render, as a failed commit does: a learning phase that
   // fails ends the render node's run
-  // (include/umbra/contract/pass/learning.h). By default it hands no field,
+  // (include/umbra/shared/pass/learning.h). By default it hands no field,
   // and the frame renders unguided.
   [[nodiscard]] virtual std::expected<void, base::core::Error> Guide(
       Device& /*device*/) {

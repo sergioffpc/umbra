@@ -64,7 +64,7 @@
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -87,7 +87,7 @@ inline constexpr base::colorimetry::Color kFallbackColor{
 // kFallbackColor when the surface has no single color, as the file's
 // description lists.
 [[nodiscard]] base::colorimetry::Color BaseColorOf(
-    const contract::prim::MaterialNetwork& material);
+    const shared::prim::MaterialNetwork& material);
 
 }  // namespace umbra::render::backend::material
 

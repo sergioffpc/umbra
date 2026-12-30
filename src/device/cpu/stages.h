@@ -15,7 +15,7 @@
 #include "paths.h"
 #include "render.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/film_layout.h"
+#include "umbra/shared/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -24,12 +24,12 @@ namespace umbra::device::cpu::internal {
 // Some passes of one image tile, as a thread renders them at once.
 struct ImageTileStep {
   // The image tile: a part of the product's data window.
-  contract::product::PixelWindow image_tile;
+  shared::product::PixelWindow image_tile;
   // The passes. Each pixel draws one sample per pass.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // The samples each pixel of the image tile holds in the device film before
   // the step, and the samples of the step.
-  contract::film::PassCounts counts;
+  shared::film::PassCounts counts;
 };
 
 // Renders the passes of `step` over every pixel of its image tile. Takes the

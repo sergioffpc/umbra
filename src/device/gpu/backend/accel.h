@@ -40,7 +40,7 @@ namespace umbra::device::gpu::backend {
 
 // The builds and refits of a device's GASes during one commit. BuildAccel
 // counts them here, for the commit's figures
-// (include/umbra/contract/metric/commit_figures.h).
+// (include/umbra/shared/metric/commit_figures.h).
 struct BuildTally {
   // The GASes built anew.
   std::uint64_t builds = 0;

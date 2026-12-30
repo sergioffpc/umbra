@@ -46,14 +46,14 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/contract/prim/primvar.h"
-#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/mesh.h"
 #include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 #include "umbra/render/frontend/subdivision/subdivision.h"
+#include "umbra/shared/prim/primvar.h"
+#include "umbra/shared/prim/prototype.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -68,7 +68,7 @@ struct RefinedPrimvar {
   scene::PrimvarRate rate = scene::PrimvarRate::kPerVertex;
   // kLinear for varying, kSmooth for vertex. Unused per corner.
   subdivision::Smoothness smoothness = subdivision::Smoothness::kSmooth;
-  contract::prim::ComponentCount components{1};
+  shared::prim::ComponentCount components{1};
   // One element per point, with indices applied. For a faceVarying primvar,
   // the distinct values.
   HostBuffer<float> numbers;
@@ -277,9 +277,9 @@ std::vector<subdivision::Crease> CreaseEdges(const CreaseTags& tags,
       continue;
     }
     edges.push_back({
-        .from = contract::prim::PointIndex(
+        .from = shared::prim::PointIndex(
             static_cast<std::uint32_t>(tags.indices.at(edge - 1))),
-        .to = contract::prim::PointIndex(
+        .to = shared::prim::PointIndex(
             static_cast<std::uint32_t>(tags.indices.at(edge))),
         .sharpness = tags.weights.at(weight),
     });
@@ -320,8 +320,7 @@ std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
     const int point = indices.at(corner);
     if (IsPoint(point, points)) {
       corners.push_back({
-          .point =
-              contract::prim::PointIndex(static_cast<std::uint32_t>(point)),
+          .point = shared::prim::PointIndex(static_cast<std::uint32_t>(point)),
           .sharpness = weights.at(corner),
       });
     }
@@ -479,7 +478,7 @@ ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
   mesh.normals = {
       .name = "normals",
       .rate = scene::PrimvarRate::kPerCorner,
-      .components = contract::prim::ComponentCount(3),
+      .components = shared::prim::ComponentCount(3),
       .values = std::move(refinement.normals),
       .indices = std::move(refinement.corners),
   };

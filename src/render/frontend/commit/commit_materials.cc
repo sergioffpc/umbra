@@ -27,7 +27,6 @@
 #include <vector>
 
 #include "umbra/base/diagnostic/plural.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
@@ -35,6 +34,7 @@
 #include "umbra/render/frontend/delegate/material_prim.h"
 #include "umbra/render/frontend/delegate/own_materials.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::commit {
 namespace {
@@ -196,9 +196,9 @@ std::string Materials::KeyOf(const pxr::SdfPath& material,
                          : delegate::kFallbackMaterial);
 }
 
-std::vector<contract::prim::MaterialId> Materials::Read(
+std::vector<shared::prim::MaterialId> Materials::Read(
     const std::vector<std::string>& keys) {
-  std::vector<contract::prim::MaterialId> ids;
+  std::vector<shared::prim::MaterialId> ids;
   ids.reserve(keys.size());
   for (const std::string& key : keys) {
     // One of umbra's two materials is missing until its first read. So is
@@ -235,7 +235,7 @@ void Materials::RemoveUnread() {
       });
 }
 
-std::optional<contract::prim::MaterialId> Materials::DisplayColorId() const {
+std::optional<shared::prim::MaterialId> Materials::DisplayColorId() const {
   const HeldMaterial* const held =
       ledger_->materials.Find(std::string(delegate::kDisplayColorMaterial));
   if (held == nullptr) {

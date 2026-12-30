@@ -11,7 +11,7 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::product
-  contract::stage_identity)
+  shared::film
+  shared::metric
+  shared::product
+  shared::stage_identity)

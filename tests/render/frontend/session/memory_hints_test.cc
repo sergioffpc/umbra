@@ -25,27 +25,27 @@
 #include <vector>
 
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/prim/instance.h"
-#include "umbra/contract/prim/prim_id.h"
 #include "umbra/device/pipeline/memory_check.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/device/pipeline/memory_tree.h"
 #include "umbra/render/frontend/session/frame_estimate.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/prim_id.h"
 
 namespace umbra::render::frontend::session {
 namespace {
 
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::kGiB;
-using ::umbra::contract::metric::ByteRange;
-using ::umbra::contract::metric::TriangleCount;
 using ::umbra::render::frontend::subdivision::Pixels;
+using ::umbra::shared::metric::ByteRange;
+using ::umbra::shared::metric::TriangleCount;
 
 // `gib` GiB, exactly.
 ByteRange GiB(std::uint64_t gib) {
@@ -74,7 +74,7 @@ DicedMesh Trees(std::uint64_t gib) {
 TEST(MemoryHintsTest, DicedMeshThatTakesHalfTheFrameGivesAHint) {
   const std::vector<DicedMesh> meshes = {Trees(10)};
 
-  const std::optional<contract::metric::Hint> hint =
+  const std::optional<shared::metric::Hint> hint =
       DicingHint(Frame(20, 16), meshes, Pixels<double>(1.0));
 
   ASSERT_TRUE(hint.has_value());
@@ -112,7 +112,7 @@ TEST(MemoryHintsTest, TextureFarLargerThanItsPixelsGivesAHint) {
       .covered = Pixels<double>(300.0),
   }};
 
-  const std::optional<contract::metric::Hint> hint =
+  const std::optional<shared::metric::Hint> hint =
       TextureSizeHint(Frame(24, 16), textures);
 
   ASSERT_TRUE(hint.has_value());
@@ -148,18 +148,18 @@ TEST(MemoryHintsTest, TextureHintNeedsOneCause) {
 // The trees of a check: /World/Trees, a diced mesh of 10 GiB, in a frame of
 // 20 GiB with 10 GiB of films.
 device::pipeline::MemoryTree CheckedTree() {
-  contract::metric::RangeByKind points;
-  points.at(contract::metric::MemoryKind::kPoints) = GiB(10);
+  shared::metric::RangeByKind points;
+  points.at(shared::metric::MemoryKind::kPoints) = GiB(10);
   device::pipeline::MemoryEstimate estimate;
   estimate.prims.push_back({
-      .prim = contract::prim::PrototypeId{0},
+      .prim = shared::prim::PrototypeId{0},
       .path = "/World/Trees",
       .bytes = points,
       .users = {},
-      .instances = contract::prim::InstanceCount(1),
+      .instances = shared::prim::InstanceCount(1),
       .triangles = TriangleCount(40000000),
   });
-  estimate.unowned.at(contract::metric::MemoryKind::kFilms) = GiB(10);
+  estimate.unowned.at(shared::metric::MemoryKind::kFilms) = GiB(10);
   auto tree = device::pipeline::BuildMemoryTree(estimate, {});
   EXPECT_TRUE(tree.has_value());
   return tree.has_value() ? *std::move(tree) : device::pipeline::MemoryTree{};
@@ -172,7 +172,7 @@ TEST(MemoryHintsTest, CheckGivesTheHintOfEachGroupThatMayNotFit) {
   const auto device = [](std::string_view name, std::uint64_t capacity) {
     return device::pipeline::CheckedDevice{
         .name = std::string(name),
-        .kind = contract::metric::DeviceKind::kGpu,
+        .kind = shared::metric::DeviceKind::kGpu,
         .capacity = Bytes(kGiB.Value() * capacity),
         .frames = {CheckedTree()},
     };
@@ -187,7 +187,7 @@ TEST(MemoryHintsTest, CheckGivesTheHintOfEachGroupThatMayNotFit) {
 
   const std::vector<device::pipeline::CheckedDevice> small = {
       device("gpu0", 16), device("gpu1", 16), device("gpu2", 64)};
-  const std::vector<contract::metric::Hint> hints =
+  const std::vector<shared::metric::Hint> hints =
       CheckHints(device::pipeline::GroupDevices(small), small, frames, names);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.front().device, "gpu0, gpu1");

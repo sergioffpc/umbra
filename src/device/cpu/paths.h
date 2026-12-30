@@ -121,7 +121,6 @@
 #include <span>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
@@ -129,6 +128,7 @@
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/pass/ray_counts.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -207,7 +207,7 @@ struct PathBuffer {
   std::uint64_t dropped = 0;
   // The rays the thread traced since the device last read the counts, by
   // kind. Each stage adds the rays of its queue at once.
-  contract::pass::RayCounts traced;
+  shared::pass::RayCounts traced;
   // The thread's own records of its paths' bounces, in a learning render, or
   // null in the render of an image. A learning render points it at the
   // thread's records as it starts, and back at null as it ends

@@ -24,7 +24,7 @@
 //    renders of a scene take the same samples, on any machine.
 // 2. With several passes, a pixel is the mean of its samples. A device adds
 //    them in batches, whose sizes depend on how fast it renders at the time
-//    (include/umbra/contract/film/host_film.h). Adding the same numbers in
+//    (include/umbra/shared/film/host_film.h). Adding the same numbers in
 //    other groups rounds differently. So the last bits of the mean vary from
 //    run to run.
 // 3. With one pass, there is no mean to take. The pixel is its sample, and the
@@ -34,7 +34,7 @@
 // guiding on, with umbra:pathGuiding, so the reference tests cover the guided
 // path too. A guided frame first traces small images of the scene, and trains
 // a guiding field on the light that they find. Then the bounces of every
-// pixel follow that field (include/umbra/contract/pass/learning.h). The
+// pixel follow that field (include/umbra/shared/pass/learning.h). The
 // render still repeats to the last bit on one machine:
 //
 // 1. The learning phase draws the same samples, whatever the number of

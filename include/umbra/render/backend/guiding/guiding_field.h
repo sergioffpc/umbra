@@ -126,7 +126,7 @@
 // from behind the surface does not reach that side. It is where the field
 // expects the most light to come from. Where light comes from two sides, it
 // shows only the side of the heavier lobe. The guiding render var shows it
-// (include/umbra/contract/product/render_vars.h).
+// (include/umbra/shared/product/render_vars.h).
 //
 // No answer. Outside the field's box, the field knows nothing. A region may
 // have no lobes, where the training saw no light. In both cases Choose returns

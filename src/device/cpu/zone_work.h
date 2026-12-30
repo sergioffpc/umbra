@@ -31,18 +31,18 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_hand_off.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/takers.h"
-#include "umbra/contract/pass/zone_feed.h"
-#include "umbra/contract/pass/zone_size.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/film/film_hand_off.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/takers.h"
+#include "umbra/shared/pass/zone_feed.h"
+#include "umbra/shared/pass/zone_size.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -88,7 +88,7 @@ struct Slot {
   // The image tile's number in the image tile order.
   base::quantity::ImageTileIndex tile;
   // The passes its zone asks of it.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // The first pass that the hand-off does not know of yet.
   base::quantity::PassIndex told;
   // The next pass to render.
@@ -97,8 +97,8 @@ struct Slot {
   // ZoneRender::splits_, or kNoSplit for a whole image tile.
   std::size_t split = kNoSplit;
   // The pixels of the part, and its step, when `split` names one.
-  contract::product::PixelWindow part;
-  contract::film::PassBatch step{};
+  shared::product::PixelWindow part;
+  shared::film::PassBatch step{};
 };
 
 // An image tile split into parts, which threads render a step at a time. Its
@@ -110,13 +110,13 @@ struct Split {
   Use use = Use::kFree;
   // The image tile, and the passes its zone asks of it.
   base::quantity::ImageTileIndex tile;
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // The first pass that the hand-off does not know of yet, and the first pass
   // that not every part has rendered: the step's first.
   base::quantity::PassIndex told;
   base::quantity::PassIndex reached;
   // The passes of the step that the parts render now. Empty between steps.
-  contract::film::PassBatch step{};
+  shared::film::PassBatch step{};
   // The parts of the image tile, the next part of the step that no thread
   // took, and those that threads render now.
   std::uint32_t parts = 0;
@@ -129,7 +129,7 @@ struct Piece {
   // The image tile's number.
   base::quantity::ImageTileIndex tile;
   // The passes.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
 };
 
 // Copies the device film of `state` into the span it is given. The span is
@@ -147,8 +147,8 @@ struct FilmCopy {
 };
 
 // The samples of `passes` over the pixels of `window`.
-inline std::uint64_t SamplesOf(const contract::product::PixelWindow& window,
-                               contract::film::PassBatch passes) {
+inline std::uint64_t SamplesOf(const shared::product::PixelWindow& window,
+                               shared::film::PassBatch passes) {
   return static_cast<std::uint64_t>(std::max(window.width(), 0)) *
          static_cast<std::uint64_t>(std::max(window.height(), 0)) *
          passes.size().Value();
@@ -158,9 +158,8 @@ inline std::uint64_t SamplesOf(const contract::product::PixelWindow& window,
 // says. It lives for one call of RenderZones.
 class ZoneRender {
  public:
-  ZoneRender(RenderState& state,
-             const contract::product::FrameParameters& frame,
-             const BatchSource& passes, contract::film::HostFilm& host);
+  ZoneRender(RenderState& state, const shared::product::FrameParameters& frame,
+             const BatchSource& passes, shared::film::HostFilm& host);
 
   // Takes zones and runs workers on the arena, as steps 2 and 3 say, until
   // the counter has no zone left or stops. Fails when the film fails to go.
@@ -182,7 +181,7 @@ class ZoneRender {
  private:
   // What the device's thread does before it waits for a zone: it has the
   // film handed over. No worker runs then.
-  class Idle final : public contract::pass::FeedIdle {
+  class Idle final : public shared::pass::FeedIdle {
    public:
     explicit Idle(ZoneRender& render) : render_(&render) {}
     void BeforeWait() override UMBRA_EXCLUDES(render_->mutex_);
@@ -221,20 +220,20 @@ class ZoneRender {
   void Fetch() UMBRA_REQUIRES(mutex_);
   // The zone that the device takes next, from the counter, which may wait.
   // It lets go of the lock while it asks the counter.
-  [[nodiscard]] contract::pass::TakenZone TakeZone(Idle& idle)
+  [[nodiscard]] shared::pass::TakenZone TakeZone(Idle& idle)
       UMBRA_REQUIRES(mutex_);
   // Takes the next zone, when one is at hand.
   void TryTakeZone() UMBRA_REQUIRES(mutex_);
   // The size of the next zone, from the device's time, which the steps
   // measured, and what the counter and the other devices show.
-  [[nodiscard]] contract::pass::ZoneLimit Limit() UMBRA_REQUIRES(mutex_);
+  [[nodiscard]] shared::pass::ZoneLimit Limit() UMBRA_REQUIRES(mutex_);
   // The device among those that take zones of the product, while Run runs.
-  [[nodiscard]] contract::pass::Taker& Taking() UMBRA_REQUIRES(mutex_);
+  [[nodiscard]] shared::pass::Taker& Taking() UMBRA_REQUIRES(mutex_);
   // Folds the steps measured since the last call into the device's time,
   // and shows it to the other devices.
   void Measure() UMBRA_REQUIRES(mutex_);
   // Adds `taken` to the queue.
-  void Queue(const contract::pass::TakenZone& taken) UMBRA_REQUIRES(mutex_);
+  void Queue(const shared::pass::TakenZone& taken) UMBRA_REQUIRES(mutex_);
   // Starts a worker for each image tile and part of the queue that no worker
   // will take, up to one per thread of the arena.
   void Spawn() UMBRA_REQUIRES(mutex_);
@@ -305,7 +304,7 @@ class ZoneRender {
   void HandOver() UMBRA_REQUIRES(mutex_);
   // The passes rendered that the hand-off does not know of yet. Each slot of
   // an image tile, and each split image tile, counts them as told after.
-  [[nodiscard]] contract::film::ZonePasses TakePieces() UMBRA_REQUIRES(mutex_);
+  [[nodiscard]] shared::film::ZonePasses TakePieces() UMBRA_REQUIRES(mutex_);
   // Lets go of the image tile or the part of `slot`.
   void Release(Slot& slot) UMBRA_REQUIRES(mutex_);
   // Asks the film schedule, at most once each kScheduleInterval.
@@ -324,15 +323,15 @@ class ZoneRender {
 
   // What the render reads and writes.
   RenderState* state_;
-  const contract::product::FrameParameters* frame_;
-  contract::pass::ImageTileCounter* counter_;
-  contract::pass::BatchLog* log_;
-  contract::pass::ZoneSize* size_;
+  const shared::product::FrameParameters* frame_;
+  shared::pass::ImageTileCounter* counter_;
+  shared::pass::BatchLog* log_;
+  shared::pass::ZoneSize* size_;
   // The device among those that take zones of the product, until it leaves
   // them as Run ends.
-  std::optional<contract::pass::Taker> taking_ UMBRA_GUARDED_BY(mutex_);
+  std::optional<shared::pass::Taker> taking_ UMBRA_GUARDED_BY(mutex_);
   // The zone of the whole image: every image tile of the device.
-  contract::product::Zone image_;
+  shared::product::Zone image_;
   // The device film's planes. The workers write them without the lock, each
   // the pixels of the image tile or the part that it holds. A hand-over
   // copies them or sets them to 0 under the lock (HandOver, Restart), while
@@ -343,8 +342,8 @@ class ZoneRender {
   // Schedule reads only the frame's parameters, which nothing writes while
   // the device renders, and calls the frame's film schedule, which any
   // thread of a device may call
-  // (include/umbra/contract/product/film_schedule.h).
-  contract::film::FilmHandOff hand_off_ UMBRA_GUARDED_BY(mutex_);
+  // (include/umbra/shared/product/film_schedule.h).
+  shared::film::FilmHandOff hand_off_ UMBRA_GUARDED_BY(mutex_);
   // How the hand-off copies the film.
   FilmCopy copy_;
 
@@ -358,15 +357,15 @@ class ZoneRender {
   // It is the first lock that a thread of the device takes. Under it, a
   // thread takes a zone that the feed has at hand, tells the other devices
   // how far it is, and hands the film over. So it comes before the locks of
-  // the counter's feed (include/umbra/contract/pass/pass_feed.h), which on a
+  // the counter's feed (include/umbra/shared/pass/pass_feed.h), which on a
   // render node are those of src/network/service/frame_feeds.h and of its
   // outbox (include/umbra/network/service/outbox.h), and before the host
-  // film's (include/umbra/contract/film/host_film.h).
+  // film's (include/umbra/shared/film/host_film.h).
   std::mutex mutex_;
   // Wakes the workers that pause for a hand-over.
   std::condition_variable ready_;
   // The zones taken, and the image tiles of the first that are taken.
-  std::deque<contract::pass::TakenZone> queue_ UMBRA_GUARDED_BY(mutex_);
+  std::deque<shared::pass::TakenZone> queue_ UMBRA_GUARDED_BY(mutex_);
   base::quantity::ImageTileCount started_ UMBRA_GUARDED_BY(mutex_);
   // One slot per thread of the arena, by the thread's index. The lock guards
   // the vector, whose size never changes. A worker reads and writes its own

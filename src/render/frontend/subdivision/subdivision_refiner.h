@@ -36,8 +36,8 @@
 
 #include "subdivision_stencil.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/subdivision.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -289,10 +289,10 @@ class Refiner {
       const FaceTessellation& tessellation) const;
   // The points at the frame, in object space. These are frame_, or the
   // Refinement's own when the points do not move.
-  [[nodiscard]] std::span<const contract::prim::Float3> FramePoints() const {
+  [[nodiscard]] std::span<const shared::prim::Float3> FramePoints() const {
     return surface_->cage.point_motion.empty()
-               ? std::span<const contract::prim::Float3>(out_.points.front())
-               : std::span<const contract::prim::Float3>(frame_);
+               ? std::span<const shared::prim::Float3>(out_.points.front())
+               : std::span<const shared::prim::Float3>(frame_);
   }
 
   // What is refined. It outlives the refiner.
@@ -317,7 +317,7 @@ class Refiner {
   // points move within the shutter. Triangles are measured on them. Empty
   // when the points do not move, since the Refinement's own points are then
   // the frame's.
-  std::vector<contract::prim::Float3> frame_;
+  std::vector<shared::prim::Float3> frame_;
   // The longest triangle edge of each face.
   std::vector<Pixels<double>> face_longest_;
   // What the last Tessellate made.

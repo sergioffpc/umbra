@@ -38,15 +38,15 @@ umbra_add_module(
   base::math
   base::quantity
   base::thread
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::stage_digest
-  contract::stage_identity
   coordinator::checkpoint
   coordinator::directory
   coordinator::image
   network::protocol
   network::service
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_digest
+  shared::stage_identity)

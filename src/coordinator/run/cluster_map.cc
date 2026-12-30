@@ -39,24 +39,24 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
 // The share `part` is of `whole`. 0 when `whole` is empty.
-base::quantity::Fraction ShareOf(contract::metric::PhaseTime part,
-                                 contract::metric::PhaseTime whole) {
+base::quantity::Fraction ShareOf(shared::metric::PhaseTime part,
+                                 shared::metric::PhaseTime whole) {
   return base::quantity::ShareOf(part.count(), whole.count());
 }
 
 // `passes` per second of `time`. None when `time` is 0.
 std::optional<double> RateOf(base::quantity::PassTotal passes,
-                             contract::metric::PhaseTime time) {
+                             shared::metric::PhaseTime time) {
   if (time.count() <= 0.0) {
     return std::nullopt;
   }
@@ -88,9 +88,9 @@ struct NodeSums {
   std::vector<DeviceSums> devices;
   // The time of the render node's syncs, added up over the frames that it sent
   // figures of.
-  contract::metric::PhaseTime sync{};
+  shared::metric::PhaseTime sync{};
   // The time of its commits, added up over the same frames.
-  contract::metric::PhaseTime commit{};
+  shared::metric::PhaseTime commit{};
 };
 
 // The device of `node` named `name`. A device the join did not name is
@@ -128,10 +128,10 @@ NodeSums& NodeOf(std::vector<NodeSums>& nodes, const RenderNodeFrame& frame) {
 // Adds the device of `figures` to `sums`: its passes, its time on each
 // product and its waits. The waits after its last product add to its time.
 // Returns the device's time in the frame.
-contract::metric::PhaseTime Add(
-    DeviceSums& sums, const network::protocol::DeviceFigures& figures) {
-  contract::metric::PhaseTime time{};
-  contract::metric::PhaseTime waiting_in_products{};
+shared::metric::PhaseTime Add(DeviceSums& sums,
+                              const network::protocol::DeviceFigures& figures) {
+  shared::metric::PhaseTime time{};
+  shared::metric::PhaseTime waiting_in_products{};
   for (const network::protocol::DeviceProductFigures& product :
        figures.products) {
     sums.reported += base::quantity::TotalOf(product.passes);
@@ -139,7 +139,7 @@ contract::metric::PhaseTime Add(
     waiting_in_products += product.waiting;
   }
   time += std::max(figures.waiting - waiting_in_products,
-                   contract::metric::PhaseTime{});
+                   shared::metric::PhaseTime{});
   sums.row.time += time;
   sums.row.waiting += figures.waiting;
   return time;
@@ -160,7 +160,7 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
        std::ranges::any_of(frame.figures->devices,
                            [](const network::protocol::DeviceFigures& device) {
                              return device.fit ==
-                                    contract::metric::CommitFit::kSatOut;
+                                    shared::metric::CommitFit::kSatOut;
                            }));
   if (sat_out) {
     row.sat_out.push_back(report.time_code);
@@ -172,9 +172,9 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
   const network::protocol::RenderNodeFigures& figures = *frame.figures;
   if (figures.compile.has_value()) {
     row.compile =
-        row.compile.value_or(contract::metric::PhaseTime{}) + *figures.compile;
+        row.compile.value_or(shared::metric::PhaseTime{}) + *figures.compile;
   }
-  contract::metric::PhaseTime longest{};
+  shared::metric::PhaseTime longest{};
   row.frames_with_figures += base::quantity::FrameCount(1);
   sums.sync += figures.sync.time;
   sums.commit += figures.commit;
@@ -283,7 +283,7 @@ std::string DeviceLine(const DeviceRow& device, const RenderNodeRow& node) {
   const std::string name =
       device.kind.has_value()
           ? std::format("{} ({})", device.name,
-                        contract::metric::DeviceKindName(*device.kind))
+                        shared::metric::DeviceKindName(*device.kind))
           : device.name;
   if (node.frames_with_figures == base::quantity::FrameCount() ||
       !IsSplit(node)) {
@@ -313,8 +313,8 @@ std::optional<double> RenderNodeRow::Rate() const {
   return RateOf(passes, render);
 }
 
-contract::metric::PhaseTime RenderNodeRow::Waiting() const {
-  contract::metric::PhaseTime waiting{};
+shared::metric::PhaseTime RenderNodeRow::Waiting() const {
+  shared::metric::PhaseTime waiting{};
   for (const DeviceRow& device : devices) {
     waiting += device.waiting;
   }
@@ -322,7 +322,7 @@ contract::metric::PhaseTime RenderNodeRow::Waiting() const {
 }
 
 base::quantity::Fraction RenderNodeRow::WaitingShare() const {
-  contract::metric::PhaseTime time{};
+  shared::metric::PhaseTime time{};
   for (const DeviceRow& device : devices) {
     time += device.time;
   }

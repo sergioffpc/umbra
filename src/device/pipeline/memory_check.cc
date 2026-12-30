@@ -39,20 +39,20 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/device/pipeline/memory_tree.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
 
 namespace umbra::device::pipeline {
 namespace {
 
 using ::umbra::base::quantity::Bytes;
 using ::umbra::base::quantity::FrameIndex;
-using ::umbra::contract::metric::ByteRange;
-using ::umbra::contract::metric::kMemoryKindNames;
-using ::umbra::contract::metric::kMemoryKinds;
-using ::umbra::contract::metric::MemoryKind;
-using ::umbra::contract::metric::RangeByKind;
+using ::umbra::shared::metric::ByteRange;
+using ::umbra::shared::metric::kMemoryKindNames;
+using ::umbra::shared::metric::kMemoryKinds;
+using ::umbra::shared::metric::MemoryKind;
+using ::umbra::shared::metric::RangeByKind;
 
 // The most kinds the note of the node of no prim names.
 constexpr std::size_t kNamedKinds = 3;

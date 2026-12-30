@@ -41,13 +41,13 @@
 #include "umbra/base/math/trigonometry.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/emission.h"
-#include "umbra/contract/prim/instance.h"
-#include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/density/discrete_choice.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/light/shape_sampling.h"
 #include "umbra/render/backend/spectrum/blackbody.h"
+#include "umbra/shared/prim/emission.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/light.h"
 
 namespace umbra::render::backend::light {
 namespace {
@@ -84,12 +84,12 @@ double WorldArea(const LightShape& shape, const Placement& to_world) {
 // IES profile multiply its color. UsdLux scales the luminance by the
 // profile's candelas as a plain number. So m is how many candelas the
 // profile's mean holds.
-base::quantity::Nits<double> LuminanceOf(const contract::prim::Light& light) {
+base::quantity::Nits<double> LuminanceOf(const shared::prim::Light& light) {
   constexpr base::quantity::Candelas<double> kCandela(1.0);
   const double mean_of_profile =
       light.ies_profile.has_value() &&
               light.ies_profile->normalization !=
-                  contract::prim::Normalization::kNormalized
+                  shared::prim::Normalization::kNormalized
           ? base::quantity::Candelas<double>(light.ies_profile->power) /
                 kCandela
           : 1.0;
@@ -135,7 +135,7 @@ double ThroughCone(const Emitter& emitter) {
 // Places `emitter` where `instance` is, and appends its transforms to those of
 // `arrays`. Widens the emitter's reach to hold each placement. Returns the
 // area in the world of `measured`, in m², as the mean over its motion samples.
-double Place(const contract::prim::LightInstance& instance,
+double Place(const shared::prim::LightInstance& instance,
              const LightShape& measured, Emitter& emitter,
              EmitterArrays& arrays) {
   emitter.first_placement =
@@ -219,13 +219,13 @@ struct Common {
 
 // Returns the kind of `light`, with its shape and what it measures. Returns
 // none for a portal.
-std::optional<Common> KindOf(const contract::prim::Light& light) {
+std::optional<Common> KindOf(const shared::prim::Light& light) {
   Common common;
   if (const std::optional<LightShape> shape = ShapeOf(light.shape)) {
     common.emitter.shape = *shape;
     common.measured = *shape;
   } else if (const auto* const sphere =
-                 std::get_if<contract::prim::Light::Sphere>(&light.shape)) {
+                 std::get_if<shared::prim::Light::Sphere>(&light.shape)) {
     common.emitter.kind = EmitterKind::kPoint;
     common.measured = LightShape{
         .kind = LightShapeKind::kSphere,
@@ -235,11 +235,11 @@ std::optional<Common> KindOf(const contract::prim::Light& light) {
         .length = {},
     };
   } else if (const auto* const distant =
-                 std::get_if<contract::prim::Light::Distant>(&light.shape)) {
+                 std::get_if<shared::prim::Light::Distant>(&light.shape)) {
     common.emitter.kind = EmitterKind::kDistant;
     common.emitter.spread =
         static_cast<float>(SpreadOf(distant->angular_diameter));
-  } else if (std::holds_alternative<contract::prim::Light::Dome>(light.shape)) {
+  } else if (std::holds_alternative<shared::prim::Light::Dome>(light.shape)) {
     common.emitter.kind = EmitterKind::kDome;
   } else {
     return std::nullopt;
@@ -262,9 +262,9 @@ double DistantSizeOf(double spread) {
 // Returns s, the size that `light` divides its luminance by when it
 // normalizes its power. `emitter` is one of its emitters, of `area` m² in the
 // world. Returns 0 for a size of 0, which leaves no light.
-double SizeOf(const contract::prim::Light& light, const Emitter& emitter,
+double SizeOf(const shared::prim::Light& light, const Emitter& emitter,
               double area) {
-  if (light.normalization != contract::prim::Normalization::kNormalized) {
+  if (light.normalization != shared::prim::Normalization::kNormalized) {
     return 1.0;
   }
   switch (emitter.kind) {
@@ -284,11 +284,10 @@ double SizeOf(const contract::prim::Light& light, const Emitter& emitter,
 // Returns the factor by which an emitter of `light`, of `area` m², multiplies
 // the light's luminance before its size: the area of a point's sphere over 4,
 // and 1 for the other kinds. A normalized point divides it out again.
-double ExtentOf(const contract::prim::Light& light, const Emitter& emitter,
+double ExtentOf(const shared::prim::Light& light, const Emitter& emitter,
                 double area) {
   return emitter.kind == EmitterKind::kPoint &&
-                 light.normalization !=
-                     contract::prim::Normalization::kNormalized
+                 light.normalization != shared::prim::Normalization::kNormalized
              ? area / 4.0
              : 1.0;
 }
@@ -309,7 +308,7 @@ SceneSphere SphereAround(const base::math::Boxf<base::math::World>& box) {
   };
 }
 
-void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays) {
+void AddEmitters(const shared::prim::Light& light, EmitterArrays& arrays) {
   std::optional<Common> common = KindOf(light);
   if (!common.has_value()) {
     return;
@@ -328,7 +327,7 @@ void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays) {
   const double luminance =
       LuminanceOf(light) / base::quantity::Nits<double>(1.0);
   auto tilt = light.tilt_factors.begin();
-  for (const contract::prim::LightInstance& instance : light.instances) {
+  for (const shared::prim::LightInstance& instance : light.instances) {
     Emitter emitter = common->emitter;
     const double area = Place(instance, common->measured.value_or(LightShape()),
                               emitter, arrays);

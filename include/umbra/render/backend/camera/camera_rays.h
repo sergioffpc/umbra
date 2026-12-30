@@ -203,8 +203,8 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -219,8 +219,7 @@ inline constexpr std::size_t kMaxCameraSamples = 16;
 // camera and the frame. So each ray costs only its own arithmetic.
 struct CameraModel {
   // Whether the rays fan out from the lens or run parallel to the axis.
-  contract::prim::Projection projection =
-      contract::prim::Projection::kPerspective;
+  shared::prim::Projection projection = shared::prim::Projection::kPerspective;
   // The camera-to-world transforms, one per motion sample. The first
   // `samples` of them are the camera's, equally spaced over the shutter.
   std::array<base::math::Transformf<base::math::Camera, base::math::World>,
@@ -247,8 +246,8 @@ struct CameraModel {
   // The far clipping distance f, along the camera's −Z axis.
   base::quantity::Meters<float> far{0.0F};
   // Whether each ray takes its time from its time sample or from the frame.
-  contract::product::MotionBlur motion_blur =
-      contract::product::MotionBlur::kEnabled;
+  shared::product::MotionBlur motion_blur =
+      shared::product::MotionBlur::kEnabled;
   // When the frame is within the shutter. Every ray is cast at this time
   // without motion blur.
   base::quantity::ShutterFraction frame_time{0.0F};
@@ -272,8 +271,7 @@ static_assert(sizeof(CameraModel) == 1084);
 // images, finds where a point of the world lands in the image. The lens plays
 // no part: NDC is the pinhole's.
 [[nodiscard]] base::math::Projectiond<base::math::Camera> CameraToNdc(
-    const contract::prim::Camera& camera,
-    const contract::product::Image& image);
+    const shared::prim::Camera& camera, const shared::product::Image& image);
 
 // The samples a camera ray takes
 // (include/umbra/render/backend/sampler/sampler.h).
@@ -397,7 +395,7 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
     const CameraModel& model,
     const base::math::Point2f<base::math::Screen>& screen,
     const base::math::Point2f<base::math::UnitSquare>& lens) UMBRA_NONBLOCKING {
-  if (model.projection == contract::prim::Projection::kOrthographic) {
+  if (model.projection == shared::prim::Projection::kOrthographic) {
     return {
         .origin = {screen.x(), screen.y(), 0.0F},
         .direction = {0.0F, 0.0F, -1.0F},
@@ -481,7 +479,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   const LocalRay local = CameraSpaceRay(
       model, ScreenPoint(model, pixel, samples.filter), samples.lens);
   const base::quantity::ShutterFraction time =
-      model.motion_blur == contract::product::MotionBlur::kEnabled
+      model.motion_blur == shared::product::MotionBlur::kEnabled
           ? samples.time
           : model.frame_time;
   const CameraRay ray = WorldRay(model, local, time);

@@ -38,7 +38,7 @@
 // (docs/adr/0069-quantities-carry-their-unit.md, rule 11), and this file gives
 // each its std::formatter. So the file is host-only: no device code names a
 // render node, a NUMA node or a GPU. The ids of a scene's prims are identities
-// too, in include/umbra/contract/prim/prim_id.h.
+// too, in include/umbra/shared/prim/prim_id.h.
 
 #pragma once
 

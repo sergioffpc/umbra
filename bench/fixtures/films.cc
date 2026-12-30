@@ -30,26 +30,26 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::fixtures {
 namespace {
 
 // The vars of a film of 4: the color, then what a denoiser reads beside it.
-constexpr std::array<contract::film::FilmPlane, 4> kFourVars = {{
-    {.offset = contract::film::FilmFloatIndex(),
+constexpr std::array<shared::film::FilmPlane, 4> kFourVars = {{
+    {.offset = shared::film::FilmFloatIndex(),
      .channels = base::quantity::ChannelCount(4),
-     .source = contract::product::VarSource::kColor},
-    {.offset = contract::film::FilmFloatIndex(),
+     .source = shared::product::VarSource::kColor},
+    {.offset = shared::film::FilmFloatIndex(),
      .channels = base::quantity::ChannelCount(3),
-     .source = contract::product::VarSource::kAlbedo},
-    {.offset = contract::film::FilmFloatIndex(),
+     .source = shared::product::VarSource::kAlbedo},
+    {.offset = shared::film::FilmFloatIndex(),
      .channels = base::quantity::ChannelCount(1),
-     .source = contract::product::VarSource::kDepth},
-    {.offset = contract::film::FilmFloatIndex(),
+     .source = shared::product::VarSource::kDepth},
+    {.offset = shared::film::FilmFloatIndex(),
      .channels = base::quantity::ChannelCount(3),
-     .source = contract::product::VarSource::kNormal},
+     .source = shared::product::VarSource::kNormal},
 }};
 
 // The least time for which CopyRate repeats the copy of the films.
@@ -59,33 +59,33 @@ constexpr std::size_t kCopyPasses = 3;
 
 }  // namespace
 
-contract::film::FilmLayout FilmLayoutOf(std::uint32_t height,
-                                        std::uint32_t vars) {
+shared::film::FilmLayout FilmLayoutOf(std::uint32_t height,
+                                      std::uint32_t vars) {
   const std::uint64_t pixels =
       std::uint64_t{height} * 16 / 9 * std::uint64_t{height};
   const std::size_t count = vars == kFourVars.size() ? kFourVars.size() : 1;
-  contract::film::FilmLayout layout;
+  shared::film::FilmLayout layout;
   layout.pixels = base::quantity::PixelCount(pixels);
-  layout.floats = contract::film::FilmFloatCount(pixels);
+  layout.floats = shared::film::FilmFloatCount(pixels);
   for (std::size_t index = 0; index < count; ++index) {
-    contract::film::FilmPlane plane = kFourVars.at(index);
-    plane.offset = contract::film::FilmFloatIndex() + layout.floats;
+    shared::film::FilmPlane plane = kFourVars.at(index);
+    plane.offset = shared::film::FilmFloatIndex() + layout.floats;
     layout.storage.at(index) = plane;
-    layout.floats += contract::film::FloatsOf(layout.pixels, plane.channels);
+    layout.floats += shared::film::FloatsOf(layout.pixels, plane.channels);
   }
-  layout.count = contract::film::PlaneCount(static_cast<std::uint32_t>(count));
+  layout.count = shared::film::PlaneCount(static_cast<std::uint32_t>(count));
   return layout;
 }
 
-std::vector<contract::product::FilmVar> FilmVarsOver(
-    const contract::film::FilmLayout& layout, std::span<float> buffer) {
-  std::vector<contract::product::FilmVar> vars;
-  const std::span<const contract::film::FilmPlane> planes = layout.Planes();
+std::vector<shared::product::FilmVar> FilmVarsOver(
+    const shared::film::FilmLayout& layout, std::span<float> buffer) {
+  std::vector<shared::product::FilmVar> vars;
+  const std::span<const shared::film::FilmPlane> planes = layout.Planes();
   for (std::size_t index = 0; index < planes.size(); ++index) {
-    const contract::film::FilmFloatIndex end =
+    const shared::film::FilmFloatIndex end =
         index + 1 < planes.size()
             ? planes[index + 1].offset
-            : contract::film::FilmFloatIndex() + layout.floats;
+            : shared::film::FilmFloatIndex() + layout.floats;
     vars.push_back({
         .source = planes[index].source,
         .pixels = buffer.subspan(planes[index].offset.Position(),

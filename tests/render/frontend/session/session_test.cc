@@ -23,7 +23,7 @@
 // one ray from the camera into the scene
 // (include/umbra/render/backend/camera/camera_rays.h). The tests read four
 // render vars, the quantities that an image holds per pixel
-// (include/umbra/contract/product/render_vars.h):
+// (include/umbra/shared/product/render_vars.h):
 //
 // - The color var holds the light that comes back along the ray, in CIE XYZ
 //   (include/umbra/base/colorimetry/colorimetry.h). It is black where the ray
@@ -135,12 +135,12 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/spectrum/uplift.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -647,10 +647,10 @@ TEST(SessionTest, ASampleThatIsNotFiniteIsDroppedAndCounted) {
       EXPECT_TRUE(value == 0.0F || value == 1.0F) << var << ": " << value;
     }
   }
-  const contract::metric::FrameStatistics& statistics =
+  const shared::metric::FrameStatistics& statistics =
       render->session().statistics();
   ASSERT_EQ(statistics.products.size(), 1U);
-  const std::vector<contract::metric::DeviceRenderStatistics>& devices =
+  const std::vector<shared::metric::DeviceRenderStatistics>& devices =
       statistics.products.front().render.devices;
   ASSERT_EQ(devices.size(), 1U);
   EXPECT_EQ(devices.front().dropped_samples.Value(),
@@ -664,7 +664,7 @@ TEST(SessionTest, AStageThatNamesNoSettingsIsRefused) {
   const auto opened = StageRender::Open("#usda 1.0\n");
   ASSERT_FALSE(opened.has_value());
   EXPECT_EQ(opened.error().code(), base::core::ErrorCode::kInvalidArgument);
-  EXPECT_EQ(opened.error().message(), contract::product::kNoSettingsMessage);
+  EXPECT_EQ(opened.error().message(), shared::product::kNoSettingsMessage);
 }
 
 // An empty view is black and infinitely far. Every ray meets nothing. So

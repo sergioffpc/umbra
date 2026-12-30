@@ -8,7 +8,7 @@
 // 1. Name the settings, their camera, and each product with its render vars.
 // 2. Over the prototypes added, count their triangles, their instances and the
 //    names of their primvars. A primvar is a named value that a mesh carries
-//    over its surface (include/umbra/contract/prim/primvar.h).
+//    over its surface (include/umbra/shared/prim/primvar.h).
 // 3. Count the materials added by kind, and the files of the textures they
 //    read. Count the prototypes whose own material is the display color
 //    material.
@@ -36,11 +36,11 @@
 
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 namespace umbra::render::frontend::commit {
 namespace {
@@ -58,14 +58,14 @@ std::string DescribeProduct(const delegate::RenderProduct& product) {
 // Counts the geometry added, as in "1.24M triangles in 3.4k meshes,
 // 18 primvars, 2.1M instances of 3.4k prototypes". The primvars are counted
 // by name. A prototype holds its normals apart, and they are not counted.
-std::string DescribeGeometry(const contract::prim::ChangeSet& changes) {
+std::string DescribeGeometry(const shared::prim::ChangeSet& changes) {
   std::size_t triangles = 0;
   std::size_t instances = 0;
   std::set<std::string_view> primvars;
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     triangles += prototype.triangles.size();
     instances += prototype.instances.size();
-    for (const contract::prim::Primvar& primvar : prototype.primvars) {
+    for (const shared::prim::Primvar& primvar : prototype.primvars) {
       primvars.insert(primvar.name);
     }
   }
@@ -97,12 +97,12 @@ struct MaterialKinds {
 // Counts `material` into `kinds`. It is OSL when a node is an .oso shader.
 // It is UsdPreviewSurface when its surface is one. It is MaterialX
 // otherwise.
-void CountKind(const contract::prim::MaterialNetwork& material,
+void CountKind(const shared::prim::MaterialNetwork& material,
                MaterialKinds& kinds) {
-  if (std::ranges::any_of(
-          material.nodes, [](const contract::prim::MaterialNode& node) {
-            return node.kind == contract::prim::ShaderKind::kOsl;
-          })) {
+  if (std::ranges::any_of(material.nodes,
+                          [](const shared::prim::MaterialNode& node) {
+                            return node.kind == shared::prim::ShaderKind::kOsl;
+                          })) {
     ++kinds.osl;
   } else if (material.nodes.subspan(material.surface.node.Position())
                  .front()
@@ -134,22 +134,21 @@ std::string DescribeKinds(const MaterialKinds& kinds) {
 // Counts the prototypes added whose own material is `display_color`, the
 // display color material.
 std::size_t CountOnDisplayColor(
-    const contract::prim::ChangeSet& changes,
-    std::optional<contract::prim::MaterialId> display_color) {
+    const shared::prim::ChangeSet& changes,
+    std::optional<shared::prim::MaterialId> display_color) {
   return static_cast<std::size_t>(std::ranges::count_if(
-      changes.prototypes.added,
-      [&](const contract::prim::Prototype& prototype) {
+      changes.prototypes.added, [&](const shared::prim::Prototype& prototype) {
         return !prototype.materials.empty() &&
                prototype.materials.front() == display_color;
       }));
 }
 
 // Inserts into `read` the ids of the textures `node` reads.
-void InsertTextureIds(const contract::prim::MaterialNode& node,
-                      std::set<contract::prim::TextureId>& read) {
-  for (const contract::prim::Parameter& parameter : node.parameters) {
+void InsertTextureIds(const shared::prim::MaterialNode& node,
+                      std::set<shared::prim::TextureId>& read) {
+  for (const shared::prim::Parameter& parameter : node.parameters) {
     if (const auto* const texture =
-            std::get_if<contract::prim::TextureId>(&parameter.value)) {
+            std::get_if<shared::prim::TextureId>(&parameter.value)) {
       read.insert(*texture);
     }
   }
@@ -158,11 +157,11 @@ void InsertTextureIds(const contract::prim::MaterialNode& node,
 // The files of the textures that the materials added by `changes` read.
 // Each texture id is looked up in `textures`.
 std::set<std::string_view> MaterialTextures(
-    const contract::prim::ChangeSet& changes, const HeldTextures& textures) {
-  std::set<contract::prim::TextureId> read;
-  for (const contract::prim::MaterialNetwork& material :
+    const shared::prim::ChangeSet& changes, const HeldTextures& textures) {
+  std::set<shared::prim::TextureId> read;
+  for (const shared::prim::MaterialNetwork& material :
        changes.materials.added) {
-    for (const contract::prim::MaterialNode& node : material.nodes) {
+    for (const shared::prim::MaterialNode& node : material.nodes) {
       InsertTextureIds(node, read);
     }
   }
@@ -179,10 +178,10 @@ std::set<std::string_view> MaterialTextures(
 // UsdPreviewSurface 15, OSL 2), 210 textures, 300 meshes on displayColor".
 // The textures are counted by file.
 std::string DescribeMaterials(
-    const contract::prim::ChangeSet& changes, const HeldTextures& textures,
-    std::optional<contract::prim::MaterialId> display_color) {
+    const shared::prim::ChangeSet& changes, const HeldTextures& textures,
+    std::optional<shared::prim::MaterialId> display_color) {
   MaterialKinds kinds;
-  for (const contract::prim::MaterialNetwork& material :
+  for (const shared::prim::MaterialNetwork& material :
        changes.materials.added) {
     CountKind(material, kinds);
   }
@@ -205,11 +204,11 @@ std::string DescribeMaterials(
 // Counts the lights added by kind, as in "14 lights (rect 8, sphere 4,
 // distant 1, dome 1)". Each instance counts as one light. The kind with the
 // most lights comes first.
-std::string DescribeLights(const contract::prim::ChangeSet& changes) {
-  constexpr auto kKinds = contract::prim::kLightShapeNames;
+std::string DescribeLights(const shared::prim::ChangeSet& changes) {
+  constexpr auto kKinds = shared::prim::kLightShapeNames;
   std::array<std::size_t, kKinds.size()> counts{};
   std::size_t lights = 0;
-  for (const contract::prim::Light& light : changes.lights.added) {
+  for (const shared::prim::Light& light : changes.lights.added) {
     counts.at(light.shape.index()) += light.instances.size();
     lights += light.instances.size();
   }
@@ -252,21 +251,21 @@ struct MotionCount {
 // samples)". It counts the prototypes whose points move, and the instances
 // that move, of prototypes and of lights. It gives the most motion samples
 // of any of them or of a camera.
-std::string DescribeMotion(const contract::prim::ChangeSet& changes,
-                           const contract::product::Shutter& shutter) {
+std::string DescribeMotion(const shared::prim::ChangeSet& changes,
+                           const shared::product::Shutter& shutter) {
   MotionCount motion;
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     motion.Add(prototype.points.size());
-    for (const contract::prim::Instance& instance : prototype.instances) {
+    for (const shared::prim::Instance& instance : prototype.instances) {
       motion.Add(instance.to_world.size());
     }
   }
-  for (const contract::prim::Light& light : changes.lights.added) {
-    for (const contract::prim::LightInstance& instance : light.instances) {
+  for (const shared::prim::Light& light : changes.lights.added) {
+    for (const shared::prim::LightInstance& instance : light.instances) {
       motion.Add(instance.to_world.size());
     }
   }
-  for (const contract::prim::Camera& camera : changes.cameras.added) {
+  for (const shared::prim::Camera& camera : changes.cameras.added) {
     motion.samples = std::max(motion.samples, camera.camera_to_world.size());
   }
   // The line names the shutter's ends as USD authors them, bare numbers of
@@ -279,13 +278,13 @@ std::string DescribeMotion(const contract::prim::ChangeSet& changes,
 }
 
 // The number of prims `changes` updates. Textures are never updated.
-std::size_t CountUpdated(const contract::prim::ChangeSet& changes) {
+std::size_t CountUpdated(const shared::prim::ChangeSet& changes) {
   return changes.prototypes.updated.size() + changes.lights.updated.size() +
          changes.materials.updated.size() + changes.cameras.updated.size();
 }
 
 // The number of prims `changes` removes, textures included.
-std::size_t CountRemoved(const contract::prim::ChangeSet& changes) {
+std::size_t CountRemoved(const shared::prim::ChangeSet& changes) {
   return changes.prototypes.removed.size() + changes.lights.removed.size() +
          changes.materials.removed.size() + changes.cameras.removed.size() +
          changes.textures.removed.size();
@@ -294,8 +293,8 @@ std::size_t CountRemoved(const contract::prim::ChangeSet& changes) {
 }  // namespace
 
 std::string Describe(const delegate::RenderSettings& settings,
-                     const contract::prim::ChangeSet& changes,
-                     const contract::product::Shutter& shutter,
+                     const shared::prim::ChangeSet& changes,
+                     const shared::product::Shutter& shutter,
                      const Description& description) {
   std::string products;
   for (const delegate::RenderProduct& product : settings.products) {

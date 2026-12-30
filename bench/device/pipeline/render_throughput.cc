@@ -23,13 +23,13 @@
 #include "micro.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -45,7 +45,7 @@ struct RenderFigures {
   // The allocations of one render.
   std::int64_t allocations = 0;
   // The rays the device traced in one render, by kind.
-  contract::pass::RayCounts rays;
+  shared::pass::RayCounts rays;
 };
 
 // What the timed renders of a case measured, summed over them.
@@ -70,7 +70,7 @@ std::array<std::int32_t, 2> WindowResolution(std::int64_t window) {
 }
 
 // The image a window argument names. Its data window is the whole image.
-contract::product::Image WindowImage(std::int64_t window) {
+shared::product::Image WindowImage(std::int64_t window) {
   const std::array<std::int32_t, 2> resolution = WindowResolution(window);
   return {
       .resolution = resolution,
@@ -90,7 +90,7 @@ struct RenderBuffers {
         depth(pixels) {}
 
   // Radiance and coverage, RGBA, 4 floats per pixel. VarSource, in
-  // include/umbra/contract/product/image.h, says what each var holds.
+  // include/umbra/shared/product/image.h, says what each var holds.
   std::vector<float> color;
   // The diffuse reflectance of the first hit, RGB, 3 floats per pixel.
   std::vector<float> albedo;
@@ -100,30 +100,26 @@ struct RenderBuffers {
   std::vector<float> depth;
 
   // The four vars, which view the buffers, in the order above.
-  [[nodiscard]] std::array<contract::product::FilmVar, 4> Vars() {
+  [[nodiscard]] std::array<shared::product::FilmVar, 4> Vars() {
     return {
-        contract::product::FilmVar{
-            .source = contract::product::VarSource::kColor,
-            .pixels = color,
-            .channels = base::quantity::ChannelCount(4)},
-        contract::product::FilmVar{
-            .source = contract::product::VarSource::kAlbedo,
-            .pixels = albedo,
-            .channels = base::quantity::ChannelCount(3)},
-        contract::product::FilmVar{
-            .source = contract::product::VarSource::kNormal,
-            .pixels = normal,
-            .channels = base::quantity::ChannelCount(3)},
-        contract::product::FilmVar{
-            .source = contract::product::VarSource::kDepth,
-            .pixels = depth,
-            .channels = base::quantity::ChannelCount(1)},
+        shared::product::FilmVar{.source = shared::product::VarSource::kColor,
+                                 .pixels = color,
+                                 .channels = base::quantity::ChannelCount(4)},
+        shared::product::FilmVar{.source = shared::product::VarSource::kAlbedo,
+                                 .pixels = albedo,
+                                 .channels = base::quantity::ChannelCount(3)},
+        shared::product::FilmVar{.source = shared::product::VarSource::kNormal,
+                                 .pixels = normal,
+                                 .channels = base::quantity::ChannelCount(3)},
+        shared::product::FilmVar{.source = shared::product::VarSource::kDepth,
+                                 .pixels = depth,
+                                 .channels = base::quantity::ChannelCount(1)},
     };
   }
 };
 
 // The pixels of the data window of `image`.
-std::size_t PixelsOf(const contract::product::Image& image) {
+std::size_t PixelsOf(const shared::product::Image& image) {
   return static_cast<std::size_t>(image.window.width()) *
          static_cast<std::size_t>(image.window.height());
 }
@@ -134,10 +130,10 @@ struct RenderTarget {
   Device& device;
   // The film the device renders into. One film serves every render, and the
   // first render grows it, as a render pass's first copy grows its film.
-  contract::film::HostFilm& film;
+  shared::film::HostFilm& film;
   // The log the device records its batches into. It keeps no record, only its
   // counts.
-  contract::pass::BatchLog& log;
+  shared::pass::BatchLog& log;
 };
 
 // Renders the product `frame` describes on the device of `target`, on the
@@ -145,8 +141,8 @@ struct RenderTarget {
 // its passes from a counter of its own.
 std::expected<std::chrono::steady_clock::duration, base::core::Error>
 TimeRender(const RenderTarget& target,
-           const contract::product::FrameParameters& frame) {
-  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
+           const shared::product::FrameParameters& frame) {
+  shared::pass::ImageTileCounter passes(frame.samples_per_pixel);
   passes.ExpectDevices(base::quantity::DeviceCount(1));
   const auto start = std::chrono::steady_clock::now();
   const std::expected<void, base::core::Error> rendered =
@@ -180,7 +176,7 @@ using Configuration =
 // flag still adds its own warm-up.
 std::expected<RenderFigures, base::core::Error> MeasureOnce(
     const benchmark::State& state, const RenderTarget& target,
-    const contract::product::FrameParameters& frame) {
+    const shared::product::FrameParameters& frame) {
   // Never destroyed, like the device: the figures last the process.
   static auto* const figures = new std::map<Configuration, RenderFigures>();
   const Configuration key = {&target.device, state.range(kWindow),
@@ -196,7 +192,7 @@ std::expected<RenderFigures, base::core::Error> MeasureOnce(
     return std::unexpected(time.error());
   }
   {
-    target.log = contract::pass::BatchLog();
+    target.log = shared::pass::BatchLog();
     const bench::AllocationCount count;
     if (auto time = TimeRender(target, frame); time.has_value()) {
       rendered += *time;
@@ -227,7 +223,7 @@ double Seconds(std::chrono::steady_clock::duration time) {
 // and the batches, the allocations and the rays per second that `figures`
 // measured once.
 void ReportFigures(benchmark::State& state,
-                   const contract::product::FrameParameters& frame,
+                   const shared::product::FrameParameters& frame,
                    const RenderFigures& figures) {
   const auto pixels = static_cast<double>(PixelsOf(frame.image));
   const auto passes = static_cast<double>(frame.samples_per_pixel.Value());
@@ -240,7 +236,7 @@ void ReportFigures(benchmark::State& state,
       figures.batches > 0 ? static_cast<double>(figures.allocations) /
                                 static_cast<double>(figures.batches)
                           : 0.0);
-  const auto rays_per_second = [](contract::pass::RayCount rays) {
+  const auto rays_per_second = [](shared::pass::RayCount rays) {
     return benchmark::Counter(static_cast<double>(rays.Value()),
                               benchmark::Counter::kIsIterationInvariantRate);
   };
@@ -274,20 +270,20 @@ std::expected<void, base::core::Error> CommitScene(Device& device,
 }
 
 void RenderThroughput(benchmark::State& state, Device& device) {
-  const contract::product::Image image = WindowImage(state.range(kWindow));
+  const shared::product::Image image = WindowImage(state.range(kWindow));
   RenderBuffers buffers(PixelsOf(image));
   const std::array all_vars = buffers.Vars();
-  const contract::product::FrameParameters frame{
+  const shared::product::FrameParameters frame{
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = image,
       .samples_per_pixel = base::quantity::SampleCount(
           static_cast<std::uint32_t>(state.range(kPasses))),
       .vars = std::span(all_vars).first(
           static_cast<std::size_t>(state.range(kVars))),
   };
-  contract::film::HostFilm film;
-  contract::pass::BatchLog log;
+  shared::film::HostFilm film;
+  shared::pass::BatchLog log;
   const RenderTarget target{.device = device, .film = film, .log = log};
 
   const std::expected<RenderFigures, base::core::Error> figures =
@@ -298,7 +294,7 @@ void RenderThroughput(benchmark::State& state, Device& device) {
   }
   RenderTally tally;
   for (auto _ : state) {
-    log = contract::pass::BatchLog();
+    log = shared::pass::BatchLog();
     const auto time = TimeRender(target, frame);
     if (!time.has_value()) {
       state.SkipWithError(std::string(time.error().message()));

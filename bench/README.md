@@ -157,7 +157,7 @@ Some cases need a word here. Their files explain the rest:
   the plane and the cloud, each committed once, over several image sizes,
   passes and render vars. They report the samples and the rays per second, in
   all and by kind: camera, bounce and shadow rays
-  (`include/umbra/contract/pass/ray_counts.h`). They also report the device's
+  (`include/umbra/shared/pass/ray_counts.h`). They also report the device's
   occupancy, the share of the time that it spent on batches, and its time
   outside them. A warm-up of 1 s keeps the compilation of the GPU's
   programs by OptiX out of the times. Without a usable GPU, the GPU's cases

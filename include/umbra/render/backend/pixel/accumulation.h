@@ -4,7 +4,7 @@
 // Accumulation: how a device takes the samples of a pixel into its device
 // film. The device film is the device's own memory of the image it renders. It
 // holds, for each pixel, the mean of the samples the device has rendered so far
-// (include/umbra/contract/film/film_layout.h).
+// (include/umbra/shared/film/film_layout.h).
 //
 // The problem. A pixel needs many samples, and a device renders them a few at a
 // time, in batches. An image also holds more than colors. A render var is one
@@ -20,7 +20,7 @@
 //    (include/umbra/render/backend/integrator/pixel_sums.h).
 // 2. The integrator divides the sums by m. The result is a PixelValue: the
 //    mean of the batch, for each quantity that a var can hold
-//    (include/umbra/contract/product/image.h).
+//    (include/umbra/shared/product/image.h).
 // 3. AccumulatePixel takes the PixelValue into every plane of the film at once,
 //    and adds m to the pixel's count:
 //
@@ -35,7 +35,7 @@
 //
 // The running mean. A plane holds a mean, not a sum, and UpdateMean moves the
 // mean toward each new batch
-// (include/umbra/contract/film/film_layout.h). The more samples the pixel
+// (include/umbra/shared/film/film_layout.h). The more samples the pixel
 // already holds, the less a batch moves it. For example, a pixel holds 3
 // samples of mean depth 2 m. A batch of 1 sample of 6 m makes it 4 samples, and
 // moves the mean a quarter of the way from 2 to 6, to 3 m.
@@ -76,8 +76,8 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/product/image.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -90,7 +90,7 @@ struct PixelValue {
   // (include/umbra/render/backend/spectrum/observer.h).
   base::colorimetry::Xyz color;
   // The share of the pixel that is covered by what the camera sees, from 0 to
-  // 1 (include/umbra/contract/product/render_vars.h).
+  // 1 (include/umbra/shared/product/render_vars.h).
   float alpha = 0.0F;
   // The albedo that the denoiser reads. It is the mean of the base colors of
   // the surfaces that the samples meet first. A sample whose ray meets nothing
@@ -106,7 +106,7 @@ struct PixelValue {
   // differ or some rays meet nothing, and 0 where all of them do.
   base::math::Vectorf<base::math::World> normal;
   // The mean of the main directions of the guiding field at the surfaces that
-  // the samples meet first (include/umbra/contract/product/render_vars.h). A
+  // the samples meet first (include/umbra/shared/product/render_vars.h). A
   // sample without one adds 0. Like the normal, it is a vector, shorter than 1
   // where the directions differ.
   base::math::Vectorf<base::math::World> guiding;
@@ -114,7 +114,7 @@ struct PixelValue {
 
 // What a pixel's value gives one var, as the film holds it. The channels
 // are plain numbers, in the unit that the var is documented in
-// (include/umbra/contract/product/image.h).
+// (include/umbra/shared/product/image.h).
 struct PixelChannels {
   // The channels, `count` of them, then zeros.
   std::array<float, 4> values{};
@@ -128,7 +128,7 @@ struct PixelChannels {
 // components.
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     const PixelValue& value,
-    contract::product::VarSource source) UMBRA_NONBLOCKING {
+    shared::product::VarSource source) UMBRA_NONBLOCKING {
   const auto three = [](const std::array<float, 3>& values) {
     return PixelChannels{
         .values =
@@ -141,7 +141,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
     };
   };
   switch (source) {
-    case contract::product::VarSource::kColor:
+    case shared::product::VarSource::kColor:
       return {
           .values =
               {
@@ -152,16 +152,16 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelChannels ChannelsOf(
               },
           .count = base::quantity::ChannelCount(4),
       };
-    case contract::product::VarSource::kDepth:
+    case shared::product::VarSource::kDepth:
       return {
           .values = {value.depth.Value()},
           .count = base::quantity::ChannelCount(1),
       };
-    case contract::product::VarSource::kNormal:
+    case shared::product::VarSource::kNormal:
       return three({value.normal.x(), value.normal.y(), value.normal.z()});
-    case contract::product::VarSource::kAlbedo:
+    case shared::product::VarSource::kAlbedo:
       return three(value.albedo.rgb);
-    case contract::product::VarSource::kGuiding:
+    case shared::product::VarSource::kGuiding:
       return three({value.guiding.x(), value.guiding.y(), value.guiding.z()});
   }
   return {};
@@ -216,38 +216,38 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsDepth(
 // has in a plane, weighted as `counts` says. The plane takes the first
 // channels, as many as it has floats. It takes 0 into any float beyond them.
 UMBRA_HOST_DEVICE inline void UpdatePixel(
-    const PixelChannels& channels, const contract::film::PassCounts& counts,
+    const PixelChannels& channels, const shared::film::PassCounts& counts,
     std::span<float> pixel) UMBRA_NONBLOCKING {
   const std::span<const float> given =
       std::span(channels.values).first(channels.count.Value());
   auto next = pixel.begin();
   for (const float channel :
        given.first(given.size() < pixel.size() ? given.size() : pixel.size())) {
-    *next = contract::film::UpdateMean(*next, channel, counts);
+    *next = shared::film::UpdateMean(*next, channel, counts);
     ++next;
   }
   for (; next != pixel.end(); ++next) {
-    *next = contract::film::UpdateMean(*next, 0.0F, counts);
+    *next = shared::film::UpdateMean(*next, 0.0F, counts);
   }
 }
 
 // The samples a pixel holds before a batch. They are those its count
 // `count` says, or none when the film holds no pass.
 UMBRA_HOST_DEVICE [[nodiscard]] inline base::quantity::SampleCount
-SamplesBefore(const contract::film::PassCounts& counts,
+SamplesBefore(const shared::film::PassCounts& counts,
               float count) UMBRA_NONBLOCKING {
   return counts.before == base::quantity::SampleCount()
              ? base::quantity::SampleCount()
-             : contract::film::SamplesOf(count);
+             : shared::film::SamplesOf(count);
 }
 
 // The counts that weigh a pixel's update, from its `own` counts. A pixel with
 // no sample at all, before or in the batch, takes the value whole, as the first
 // batch of 1 sample would be taken.
-UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
-    const contract::film::PassCounts& own) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE [[nodiscard]] inline shared::film::PassCounts WeightsOf(
+    const shared::film::PassCounts& own) UMBRA_NONBLOCKING {
   return own.before + own.batch == base::quantity::SampleCount()
-             ? contract::film::PassCounts{
+             ? shared::film::PassCounts{
                    .before = base::quantity::SampleCount(),
                    .batch = base::quantity::SampleCount(1),
                }
@@ -257,13 +257,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline contract::film::PassCounts WeightsOf(
 // The floats of `film` that `plane` holds of pixel `pixel`: one for each of
 // the plane's channels.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
-    std::span<float> film, const contract::film::FilmPlane& plane,
+    std::span<float> film, const shared::film::FilmPlane& plane,
     base::quantity::PixelIndex pixel) UMBRA_NONBLOCKING {
   // The pixels before `pixel` in the plane, each of its channels.
   const base::quantity::PixelCount before =
       pixel - base::quantity::PixelIndex();
-  const contract::film::FilmFloatIndex first =
-      plane.offset + contract::film::FloatsOf(before, plane.channels);
+  const shared::film::FilmFloatIndex first =
+      plane.offset + shared::film::FloatsOf(before, plane.channels);
   return film.subspan(first.Position(), plane.channels.Value());
 }
 
@@ -294,8 +294,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<float> PixelFloats(
 // - the pixel lies in the film;
 // - `film` holds at least the floats of `layout`.
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
-    const PixelValue& value, const contract::film::PassCounts& counts,
-    base::quantity::PixelIndex pixel, const contract::film::FilmLayout& layout,
+    const PixelValue& value, const shared::film::PassCounts& counts,
+    base::quantity::PixelIndex pixel, const shared::film::FilmLayout& layout,
     std::span<float> film) UMBRA_NONBLOCKING {
   UMBRA_EXPECTS(accumulation_internal::IsFinite(value.color.xyz) &&
                     base::math::IsFinite(value.alpha) &&
@@ -308,15 +308,15 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
       pixel - base::quantity::PixelIndex() < layout.pixels &&
           film.size() >= layout.floats.Value(),
       "a device renders the pixels of the film it plans and allocates");
-  UMBRA_EXPECTS(layout.count.Value() <= contract::film::kMaxFilmPlanes,
+  UMBRA_EXPECTS(layout.count.Value() <= shared::film::kMaxFilmPlanes,
                 "PlanFilm refuses more vars than a layout has room for");
   // The count plane starts the film: the pixel's count lies at its index.
   float& count = film.subspan(pixel.Position(), 1).front();
-  const contract::film::PassCounts own{
+  const shared::film::PassCounts own{
       .before = accumulation_internal::SamplesBefore(counts, count),
       .batch = counts.batch,
   };
-  UMBRA_EXPECTS(own.before + own.batch <= contract::film::kMostSamplesCounted,
+  UMBRA_EXPECTS(own.before + own.batch <= shared::film::kMostSamplesCounted,
                 "PlanFilm refuses more samples per pixel than a film counts");
   // The loop runs by index up to `count`. On a GPU, `layout` lies in
   // constant memory (src/device/gpu/backend/wavefront.cu). OptiX
@@ -327,7 +327,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
   for (std::uint32_t index = 0; index < layout.count.Value(); ++index) {
     // Device code has no at(). The index stays below `count`, which is at
     // most kMaxFilmPlanes, the size of storage.
-    const contract::film::FilmPlane& plane =
+    const shared::film::FilmPlane& plane =
         *std::next(layout.storage.begin(), index);
     // Every plane that a device renders holds means. PlanFilm refuses a
     // plane of ranked entries.
@@ -335,7 +335,7 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
         ChannelsOf(value, plane.source), accumulation_internal::WeightsOf(own),
         accumulation_internal::PixelFloats(film, plane, pixel));
   }
-  count = contract::film::CountOf(own.before + own.batch);
+  count = shared::film::CountOf(own.before + own.batch);
 }
 
 }  // namespace umbra::render::backend::pixel

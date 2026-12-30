@@ -44,7 +44,7 @@
 //
 // What the movie shows. An image file has several layers, one for each render
 // var, such as the color and the depth
-// (include/umbra/contract/product/render_vars.h), and the layer of the
+// (include/umbra/shared/product/render_vars.h), and the layer of the
 // denoised color that `umbra denoise` adds to the file, `umbraDenoise`
 // (include/umbra/denoise/denoise_plan.h). A movie shows one layer, the same in
 // every frame. ChooseLayer chooses it once for a product, from the headers of

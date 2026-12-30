@@ -6,7 +6,7 @@
 // counts it.
 //
 // A pass is one sample of every pixel
-// (include/umbra/contract/pass/image_tile_counter.h). Passes reach the
+// (include/umbra/shared/pass/image_tile_counter.h). Passes reach the
 // coordinator node in partial films, which it folds into the image
 // (include/umbra/coordinator/run/coordinator_node.h).
 //
@@ -50,7 +50,7 @@
 // passes of the checkpoint in it.
 //
 // The counts are of passes of image tiles: a pass of a zone of 64 image tiles
-// counts 64 (include/umbra/contract/film/zone_passes.h). The line shows the
+// counts 64 (include/umbra/shared/film/zone_passes.h). The line shows the
 // whole passes of the image they make: the count over the image's image tiles,
 // rounded down.
 //

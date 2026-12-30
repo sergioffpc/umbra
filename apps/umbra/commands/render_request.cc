@@ -25,10 +25,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/crop.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/crop.h"
 
 namespace umbra::commands {
 namespace {
@@ -97,13 +97,13 @@ std::expected<void, Error> ParseToPass(const cli::ParsedCommand& render,
 }
 
 // Reads the --crop of `render` into `request`, if it has one. Fails as
-// contract::product::ParseCrop does, with the option named.
+// shared::product::ParseCrop does, with the option named.
 std::expected<void, Error> ParseCropOption(const cli::ParsedCommand& render,
                                            RenderRequest& request) {
   if (render.Count("crop") == 0) {
     return {};
   }
-  auto crop = contract::product::ParseCrop(render.Value("crop"));
+  auto crop = shared::product::ParseCrop(render.Value("crop"));
   if (!crop.has_value()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
@@ -135,7 +135,7 @@ std::expected<void, Error> ParseRenderNodeOptions(
         std::format("render: --devices=none,{} needs --cluster: without "
                     "devices of its own, the coordinator node renders only "
                     "with render nodes that join it",
-                    contract::metric::DeviceKindName(request.devices.kind))));
+                    shared::metric::DeviceKindName(request.devices.kind))));
   }
   return {};
 }

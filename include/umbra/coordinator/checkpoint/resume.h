@@ -24,13 +24,13 @@
 //    records it (include/umbra/base/core/build.h);
 // 2. the scene's path, then the path of its render settings prim;
 // 3. the kind of device, CPU or GPU. The two do not render quite alike
-//    (include/umbra/contract/metric/device_kind.h);
+//    (include/umbra/shared/metric/device_kind.h);
 // 4. the digest of every layer, the files that make up the scene
-//    (include/umbra/contract/stage_identity/stage_identity.h). A layer added or
+//    (include/umbra/shared/stage_identity/stage_identity.h). A layer added or
 //    gone counts as a change too;
 // 5. the color configuration, the OpenColorIO config that says how to convert
 //    the scene's colors: its digest, and where it was read from
-//    (include/umbra/contract/stage_identity/stage_identity.h). The same config
+//    (include/umbra/shared/stage_identity/stage_identity.h). The same config
 //    at another path counts as a change, since a run resumes only as it was
 //    started;
 // 6. the size and modification time of every texture that the checkpoint lists,
@@ -92,9 +92,9 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/shared/metric/device_kind.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -126,7 +126,7 @@ ReadCheckpointHeader(std::string_view path);
 // checkpoints with it. Gives none when the header does not say, as in a
 // checkpoint of another build. Fails as ReadCheckpoint does, but does not
 // notice a damaged pixel.
-[[nodiscard]] std::expected<std::optional<contract::metric::DeviceKind>,
+[[nodiscard]] std::expected<std::optional<shared::metric::DeviceKind>,
                             base::core::Error>
 ReadCheckpointKind(std::string_view path);
 

@@ -32,7 +32,7 @@
 // - src/device/cpu/trace.h: how a ray is traced;
 // - src/device/cpu/paths.h: how a thread carries many paths at once;
 // - include/umbra/device/pipeline/device.h: what every device does;
-// - include/umbra/contract/pass/image_tile_counter.h: sample passes, and how
+// - include/umbra/shared/pass/image_tile_counter.h: sample passes, and how
 // devices
 //   share them.
 
@@ -57,22 +57,22 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/prim/prototype.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/prim/prototype.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -102,8 +102,7 @@ struct Ray {
 // holds once, however often the scene shows it
 // (include/umbra/render/frontend/delegate/instancer.h). It sends light on, as
 // its material says. A light's shape only emits.
-using HitPrim =
-    std::variant<contract::prim::PrototypeId, contract::prim::LightId>;
+using HitPrim = std::variant<shared::prim::PrototypeId, shared::prim::LightId>;
 
 // Which side of a light's shape a ray meets. The side matters to a light,
 // which emits from its front only.
@@ -139,7 +138,7 @@ struct Hit {
   HitSide side = HitSide::kFront;
   // The triangle of a prototype, by index into its triangles. It is 0 for
   // a light, whose shape is one primitive.
-  contract::prim::TriangleIndex primitive;
+  shared::prim::TriangleIndex primitive;
   // The t of the hit along the ray. It is a distance in meters when the
   // ray's direction has unit length (base::math::DistanceAlong).
   base::math::RayParameter<float> parameter{0.0F};
@@ -150,7 +149,7 @@ struct Hit {
       base::math::Normalf<base::math::World>::Along({0.0F, 0.0F, 1.0F});
   // The material of a prototype's triangle. A light has none, and so does
   // a prototype that has no material.
-  std::optional<contract::prim::MaterialId> material;
+  std::optional<shared::prim::MaterialId> material;
 };
 
 // The CPU device of a NUMA node, named "cpu<node>". Its threads run on the
@@ -175,7 +174,7 @@ struct Hit {
 // Render. The device takes a batch of sample passes, renders it, and takes
 // another until none is left. It cuts the image into image tiles, numbers them
 // in the frame's image tile order
-// (include/umbra/contract/product/image_tiles.h), and each of its threads
+// (include/umbra/shared/product/image_tiles.h), and each of its threads
 // renders one image tile after another. For each sample, a thread follows one
 // path of light, which starts at the camera and goes from surface to surface
 // (include/umbra/render/backend/integrator/indirect_light.h). Each pixel is the
@@ -201,7 +200,7 @@ struct Hit {
 // grows to the largest product rendered.
 //
 // Figures. The device counts what each commit copied, built and holds, and how
-// long it took (include/umbra/contract/metric/commit_figures.h). It logs what
+// long it took (include/umbra/shared/metric/commit_figures.h). It logs what
 // it did to the BVH of each prim, as the device component, at trace level.
 class CpuDevice final : public pipeline::Device {
  public:
@@ -219,7 +218,7 @@ class CpuDevice final : public pipeline::Device {
   // benchmark or a test has a reason to give one.
   explicit CpuDevice(base::identity::NumaNode node,
                      base::math::Vector2i<base::math::Raster> image_tile_size =
-                         contract::product::kImageTileSize);
+                         shared::product::kImageTileSize);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
   CpuDevice(CpuDevice&&) = delete;
@@ -239,7 +238,7 @@ class CpuDevice final : public pipeline::Device {
   //
   // After a failure the device traces nothing until a commit succeeds.
   [[nodiscard]] std::expected<void, base::core::Error> Commit(
-      const contract::prim::ChangeSet& changes) override;
+      const shared::prim::ChangeSet& changes) override;
 
   // Copies `field`, the guiding field of the frame committed last, into the
   // node's memory, or drops the field the device holds when `field` is null.
@@ -257,11 +256,10 @@ class CpuDevice final : public pipeline::Device {
   // paths' bounces (src/device/cpu/learning.h). It copies its device film
   // into `film` when `frame` has vars. It fails with kInternal when the
   // device holds no camera of `frame`'s id.
-  [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>,
+  [[nodiscard]] std::expected<std::vector<shared::pass::LightSample>,
                               base::core::Error>
-  Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes,
-        std::span<float> film) override;
+  Learn(const shared::product::FrameParameters& frame,
+        const shared::film::PassBatch& passes, std::span<float> film) override;
 
   // Estimates what the device would hold once it had committed `changes`
   // and rendered `products`, from `changes` alone
@@ -272,21 +270,21 @@ class CpuDevice final : public pipeline::Device {
   // pipeline::ListPrims does.
   [[nodiscard]] std::expected<pipeline::MemoryEstimate, base::core::Error>
   EstimateMemory(
-      const contract::prim::ChangeSet& changes,
-      std::span<const contract::product::FrameParameters> products) override;
+      const shared::prim::ChangeSet& changes,
+      std::span<const shared::product::FrameParameters> products) override;
 
   // Returns the last commit's figures. The bytes held are counted after a
   // failed commit too.
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override;
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override;
 
   // Renders `frame`, and returns when `passes` has no pass left. It fails:
   // - with kInternal, when the device holds no camera of `frame`'s id;
   // - with kInvalidArgument, when `frame` has more vars than kMaxFilmPlanes;
   // - with the error of a hand-over of its film that failed.
   [[nodiscard]] std::expected<void, base::core::Error> Render(
-      const contract::product::FrameParameters& frame,
-      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-      contract::pass::BatchLog& batches) override;
+      const shared::product::FrameParameters& frame,
+      shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+      shared::pass::BatchLog& batches) override;
 
   // The device's arena, its copies of the prims and its BVHs. The source
   // defines it, so that this header names no Embree or oneTBB type.
@@ -302,7 +300,7 @@ class CpuDevice final : public pipeline::Device {
   // camera. Fails with kInternal when the device holds no such camera.
   [[nodiscard]] std::expected<render::backend::camera::CameraModel,
                               base::core::Error>
-  CameraOf(const contract::product::FrameParameters& frame) const;
+  CameraOf(const shared::product::FrameParameters& frame) const;
 
   // The device's state. It is never null: the constructor makes it.
   std::unique_ptr<State> state_;

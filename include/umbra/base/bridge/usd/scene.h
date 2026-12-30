@@ -32,7 +32,7 @@ namespace umbra::base::bridge::usd {
 // One layer that a stage used, or that it names through value clips
 // (UsedLayersOf, include/umbra/base/bridge/usd/stage.h). The stage identity
 // takes a digest of its content
-// (include/umbra/contract/stage_identity/stage_identity.h). The content comes
+// (include/umbra/shared/stage_identity/stage_identity.h). The content comes
 // from the file that holds the layer. When no regular file holds it, the
 // content is its text. That is so for an anonymous layer, which exists only in
 // memory, and for a layer inside a package, a file that holds other files. A

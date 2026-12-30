@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The file of a render product: one OpenEXR image, with all that was rendered
-// of one view (include/umbra/contract/product/render_vars.h). The coordinator
+// of one view (include/umbra/shared/product/render_vars.h). The coordinator
 // node, the process that directs the render, writes it once the image is whole.
 //
 // The problem. The pixels alone are not enough for the programs that open the
@@ -29,7 +29,7 @@
 //     └── channels             color.A, color.B, color.G, color.R, depth.Z
 //
 // These files explain the parts:
-// - include/umbra/contract/product/image.h: the two windows;
+// - include/umbra/shared/product/image.h: the two windows;
 // - include/umbra/base/colorimetry/colorimetry.h: ACEScg and chromaticities;
 // - include/umbra/base/math/transform.h and
 //   include/umbra/base/math/projection.h: the two matrices;
@@ -41,7 +41,7 @@
 // (docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md). The file is the
 // same as the final one, with more noise. umbra:passes tells the two apart: it
 // is then below the samples per pixel of the product. The pixels of a zone hold
-// the passes of that zone (include/umbra/contract/film/zone_passes.h), so they
+// the passes of that zone (include/umbra/shared/film/zone_passes.h), so they
 // may differ; umbra:passes is the fewest, 0 when a pixel holds none. A resumed
 // run reads it to know whether its checkpoint holds more than the image shows.
 //
@@ -69,7 +69,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -91,7 +91,7 @@ namespace umbra::coordinator::image {
 // there before then stays as it was, unless only the flush of a directory
 // failed. The new file is then in its place.
 [[nodiscard]] std::expected<base::bridge::oiio::ExrWritten, base::core::Error>
-WriteProduct(const contract::product::RenderedProduct& rendered,
+WriteProduct(const shared::product::RenderedProduct& rendered,
              std::optional<base::quantity::TimeCode> time_code,
              base::quantity::TimeCodesPerSecond time_codes_per_second);
 

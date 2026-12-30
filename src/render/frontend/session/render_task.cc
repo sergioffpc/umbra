@@ -69,14 +69,14 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/buffer_layout.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/render_pass.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/buffer_layout.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -114,11 +114,11 @@ CreateBuffer(const delegate::RenderProduct& product,
 // after its var.
 std::expected<ProductBuffers, base::core::Error> CreateBuffers(
     const delegate::RenderProduct& product,
-    const contract::product::BufferLayout& layout,
+    const shared::product::BufferLayout& layout,
     base::quantity::ProductIndex index) {
   ProductBuffers buffers;
   buffers.reserve(layout.slots.size());
-  for (const contract::product::BufferSlot& slot : layout.slots) {
+  for (const shared::product::BufferSlot& slot : layout.slots) {
     const std::size_t position = buffers.size();
     auto buffer = CreateBuffer(product, index, position, slot.channels,
                                product.vars.at(position).name);
@@ -133,7 +133,7 @@ std::expected<ProductBuffers, base::core::Error> CreateBuffers(
 // The AOV bindings of `buffers`, the buffers that CreateBuffers gives
 // `layout`. Hydra binds each by the name that AovName gives its source.
 pxr::HdRenderPassAovBindingVector BindingsOf(
-    const contract::product::BufferLayout& layout,
+    const shared::product::BufferLayout& layout,
     const ProductBuffers& buffers) {
   pxr::HdRenderPassAovBindingVector bindings;
   bindings.reserve(buffers.size());
@@ -148,10 +148,10 @@ pxr::HdRenderPassAovBindingVector BindingsOf(
 
 // The feed of `product`, the `index`th product among those of `passes`. It
 // fails with kInvalidArgument when `passes` has no such product.
-std::expected<contract::pass::PassFeed*, base::core::Error> FeedOf(
-    contract::pass::ProductPasses& passes, base::quantity::ProductIndex index,
+std::expected<shared::pass::PassFeed*, base::core::Error> FeedOf(
+    shared::pass::ProductPasses& passes, base::quantity::ProductIndex index,
     const delegate::RenderProduct& product) {
-  contract::pass::PassFeed* const UMBRA_NULLABLE feed = passes.FeedOf(index);
+  shared::pass::PassFeed* const UMBRA_NULLABLE feed = passes.FeedOf(index);
   if (feed == nullptr) {
     return std::unexpected(base::core::Error(
         base::core::ErrorCode::kInvalidArgument,
@@ -166,7 +166,7 @@ std::expected<contract::pass::PassFeed*, base::core::Error> FeedOf(
 
 RenderTask::RenderTask(delegate::RenderDelegate& delegate,
                        pxr::SdfPath settings,
-                       contract::pass::ProductPasses* UMBRA_NULLABLE passes)
+                       shared::pass::ProductPasses* UMBRA_NULLABLE passes)
     : pxr::HdTask(TaskPath()),
       delegate_(&delegate),
       settings_(std::move(settings)),
@@ -241,7 +241,7 @@ std::expected<void, base::core::Error> RenderTask::Begin(
   if (!pipeline_.has_value()) {
     pipeline_.emplace(delegate_->devices());
   }
-  contract::pass::ProductPasses& passes = *passes_;
+  shared::pass::ProductPasses& passes = *passes_;
   frame.Hold(*pipeline_, *std::move(renders), passes.Guidance());
   return {};
 }
@@ -267,9 +267,9 @@ void RenderTask::MakeRoom(FrameInProgress& frame,
                           pxr::HdRenderIndex& render_index) {
   const std::vector<delegate::RenderProduct>& products =
       frame.settings().products;
-  std::vector<contract::metric::ProductStatistics>& statistics =
+  std::vector<shared::metric::ProductStatistics>& statistics =
       frame.statistics().products;
-  statistics.assign(products.size(), contract::metric::ProductStatistics());
+  statistics.assign(products.size(), shared::metric::ProductStatistics());
   for (const auto& [product, figures] : std::views::zip(products, statistics)) {
     figures.file = product.file;
   }
@@ -326,8 +326,8 @@ std::expected<void, base::core::Error> RenderTask::FirstResultOf(
 std::expected<void, base::core::Error> RenderTask::Bind(
     FrameProduct& into, const delegate::RenderProduct& product,
     base::quantity::ProductIndex index) {
-  const contract::product::BufferLayout layout =
-      contract::product::LayoutOf(product);
+  const shared::product::BufferLayout layout =
+      shared::product::LayoutOf(product);
   auto buffers = CreateBuffers(product, layout, index);
   if (!buffers.has_value()) {
     return std::unexpected(std::move(buffers.error()));
@@ -347,7 +347,7 @@ std::expected<void, base::core::Error> RenderTask::Prepare(
     return std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                              "the render task has no passes"));
   }
-  contract::pass::ProductPasses& passes = *passes_;
+  shared::pass::ProductPasses& passes = *passes_;
   if (auto bound = Bind(into, product, index); !bound.has_value()) {
     return bound;
   }

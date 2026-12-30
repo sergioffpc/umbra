@@ -33,7 +33,7 @@
 // of every pixel each, and a pass gives the same samples in any process. A
 // pixel is the mean of its samples. The mean is computed in another order in
 // each run, so its last digits differ
-// (include/umbra/contract/film/host_film.h). The tests allow for that. A render
+// (include/umbra/shared/film/host_film.h). The tests allow for that. A render
 // that is suspended and then resumed also gives the same image. Its checkpoint,
 // a file, keeps the frame in progress
 // (include/umbra/coordinator/checkpoint/checkpoint.h).

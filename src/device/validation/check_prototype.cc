@@ -31,8 +31,8 @@
 #include "check_result.h"
 #include "check_state.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::validation::internal {
 namespace {
@@ -60,15 +60,15 @@ struct MeshShape {
 // hold an array, so it needs at least that many. A per-face or a per-vertex one
 // needs exactly that many. A per-corner primvar reaches its values through
 // indices, so it may hold any number, and needs 0.
-std::size_t Needed(contract::prim::PrimvarRate rate, const MeshShape& shape) {
+std::size_t Needed(shared::prim::PrimvarRate rate, const MeshShape& shape) {
   switch (rate) {
-    case contract::prim::PrimvarRate::kConstant:
+    case shared::prim::PrimvarRate::kConstant:
       return 1;
-    case contract::prim::PrimvarRate::kPerFace:
+    case shared::prim::PrimvarRate::kPerFace:
       return shape.faces;
-    case contract::prim::PrimvarRate::kPerVertex:
+    case shared::prim::PrimvarRate::kPerVertex:
       return shape.points;
-    case contract::prim::PrimvarRate::kPerCorner:
+    case shared::prim::PrimvarRate::kPerCorner:
       return 0;
   }
   return 0;
@@ -76,7 +76,7 @@ std::size_t Needed(contract::prim::PrimvarRate rate, const MeshShape& shape) {
 
 // Checks the indices of a per-corner primvar of `count` values. There are
 // three per triangle, and each names one of its values.
-Checked CheckCorners(const contract::prim::Primvar& primvar, std::size_t count,
+Checked CheckCorners(const shared::prim::Primvar& primvar, std::size_t count,
                      const MeshShape& shape, std::string_view owner) {
   if (primvar.indices.size() != shape.triangles * 3) {
     return Inconsistent(std::format(
@@ -94,9 +94,9 @@ Checked CheckCorners(const contract::prim::Primvar& primvar, std::size_t count,
 // Checks the numbers of a primvar, named `what`. They are all floats or all
 // integers, and aligned. They make a whole number of values: 12 numbers make 4
 // values of 3 components, and 8 numbers do not make a whole number of them.
-Checked CheckNumbers(const contract::prim::Primvar& primvar,
+Checked CheckNumbers(const shared::prim::Primvar& primvar,
                      std::string_view owner, std::string_view what) {
-  if (primvar.components == contract::prim::ComponentCount()) {
+  if (primvar.components == shared::prim::ComponentCount()) {
     return Inconsistent(std::format("{}: {} has no components", owner, what));
   }
   if (!primvar.floats.empty() && !primvar.integers.empty()) {
@@ -123,11 +123,10 @@ Checked CheckNumbers(const contract::prim::Primvar& primvar,
 
 // Checks that a primvar, named `what`, has as many values as its rate needs
 // on `shape`.
-Checked CheckCount(const contract::prim::Primvar& primvar,
-                   const MeshShape& shape, std::string_view owner,
-                   std::string_view what) {
+Checked CheckCount(const shared::prim::Primvar& primvar, const MeshShape& shape,
+                   std::string_view owner, std::string_view what) {
   const std::size_t count = primvar.Count();
-  if (primvar.rate == contract::prim::PrimvarRate::kPerCorner) {
+  if (primvar.rate == shared::prim::PrimvarRate::kPerCorner) {
     return CheckCorners(primvar, count, shape, owner);
   }
   if (!primvar.indices.empty()) {
@@ -136,7 +135,7 @@ Checked CheckCount(const contract::prim::Primvar& primvar,
   }
   const std::size_t needed = Needed(primvar.rate, shape);
   // A constant primvar may be an array, so it holds one value or more.
-  const bool matches = primvar.rate == contract::prim::PrimvarRate::kConstant
+  const bool matches = primvar.rate == shared::prim::PrimvarRate::kConstant
                            ? count >= needed
                            : count == needed;
   if (!matches) {
@@ -148,7 +147,7 @@ Checked CheckCount(const contract::prim::Primvar& primvar,
 
 // Checks a primvar of a mesh of `shape`, or the constant primvar of an
 // instance. It checks the numbers, then their count.
-Checked CheckPrimvar(const contract::prim::Primvar& primvar,
+Checked CheckPrimvar(const shared::prim::Primvar& primvar,
                      const MeshShape& shape, std::string_view owner) {
   const std::string what = std::format("primvar {}", primvar.name);
   return CheckNumbers(primvar, owner, what).and_then([&] {
@@ -157,9 +156,9 @@ Checked CheckPrimvar(const contract::prim::Primvar& primvar,
 }
 
 // Checks each of `primvars`, of a mesh of `shape`.
-Checked CheckPrimvars(std::span<const contract::prim::Primvar> primvars,
+Checked CheckPrimvars(std::span<const shared::prim::Primvar> primvars,
                       const MeshShape& shape, std::string_view owner) {
-  for (const contract::prim::Primvar& primvar : primvars) {
+  for (const shared::prim::Primvar& primvar : primvars) {
     if (auto checked = CheckPrimvar(primvar, shape, owner);
         !checked.has_value()) {
       return checked;
@@ -172,7 +171,7 @@ Checked CheckPrimvars(std::span<const contract::prim::Primvar> primvars,
 // aligned. Its primvars are constant, since one value holds for the whole
 // instance.
 template <typename Space>
-Checked CheckInstance(const contract::prim::Placement<Space>& instance,
+Checked CheckInstance(const shared::prim::Placement<Space>& instance,
                       std::string_view name) {
   if (instance.to_world.empty()) {
     return Inconsistent(std::format("{}: no transform", name));
@@ -181,8 +180,8 @@ Checked CheckInstance(const contract::prim::Placement<Space>& instance,
       !aligned.has_value()) {
     return aligned;
   }
-  for (const contract::prim::Primvar& primvar : instance.primvars) {
-    if (primvar.rate != contract::prim::PrimvarRate::kConstant) {
+  for (const shared::prim::Primvar& primvar : instance.primvars) {
+    if (primvar.rate != shared::prim::PrimvarRate::kConstant) {
       return Inconsistent(
           std::format("{}: primvar {} is not constant", name, primvar.name));
     }
@@ -194,14 +193,13 @@ Checked CheckInstance(const contract::prim::Placement<Space>& instance,
 // Checks the points of a prototype. There is an array of points per motion
 // sample, and at least one. Each array gives the same points at another time,
 // so all have the same length. Each is aligned.
-Checked CheckPoints(const contract::prim::Prototype& prototype,
+Checked CheckPoints(const shared::prim::Prototype& prototype,
                     std::string_view owner) {
   if (prototype.points.empty()) {
     return Inconsistent(std::format("{}: no points", owner));
   }
   const std::size_t count = prototype.points.front().size();
-  for (const std::span<const contract::prim::Float3> sample :
-       prototype.points) {
+  for (const std::span<const shared::prim::Float3> sample : prototype.points) {
     if (sample.size() != count) {
       return Inconsistent(std::format("{}: motion samples of {} and {} points",
                                       owner, count, sample.size()));
@@ -222,10 +220,10 @@ Checked CheckPoints(const contract::prim::Prototype& prototype,
 // - each array is aligned.
 //
 // The prototype's points must be checked first.
-Checked CheckTriangles(const contract::prim::Prototype& prototype,
+Checked CheckTriangles(const shared::prim::Prototype& prototype,
                        std::string_view owner) {
   const std::size_t points = prototype.points.front().size();
-  for (const contract::prim::Triangle& triangle : prototype.triangles) {
+  for (const shared::prim::Triangle& triangle : prototype.triangles) {
     if (std::ranges::any_of(triangle, NotBelow(points))) {
       return Inconsistent(std::format(
           "{}: a triangle indexes a point not below {}", owner, points));
@@ -257,13 +255,13 @@ Checked CheckTriangles(const contract::prim::Prototype& prototype,
 // one material, and each is held. Its triangle materials say which of them each
 // triangle has, by position. There are none when every triangle has the first
 // material, and otherwise one per triangle.
-Checked CheckMaterials(const contract::prim::Prototype& prototype,
+Checked CheckMaterials(const shared::prim::Prototype& prototype,
                        std::size_t triangles, const Materials& materials,
                        std::string_view owner) {
   if (prototype.materials.empty()) {
     return Inconsistent(std::format("{}: no material", owner));
   }
-  for (const contract::prim::MaterialId material : prototype.materials) {
+  for (const shared::prim::MaterialId material : prototype.materials) {
     if (!materials.Contains(material)) {
       return Inconsistent(std::format("{}: material {} is not held", owner,
                                       std::to_underlying(material)));
@@ -289,10 +287,10 @@ Checked CheckMaterials(const contract::prim::Prototype& prototype,
 // Checks the normals of a prototype of `shape`: the directions that its surface
 // faces (include/umbra/base/math/values.h). Each is three floats. They are
 // given at any rate but constant.
-Checked CheckNormals(const contract::prim::Primvar& normals,
+Checked CheckNormals(const shared::prim::Primvar& normals,
                      const MeshShape& shape, std::string_view owner) {
-  if (normals.rate == contract::prim::PrimvarRate::kConstant ||
-      normals.components != contract::prim::ComponentCount(3) ||
+  if (normals.rate == shared::prim::PrimvarRate::kConstant ||
+      normals.components != shared::prim::ComponentCount(3) ||
       !normals.integers.empty()) {
     return Inconsistent(std::format(
         "{}: its normals are not three floats at a rate but constant", owner));
@@ -302,7 +300,7 @@ Checked CheckNormals(const contract::prim::Primvar& normals,
 
 // The shape of a prototype whose points and triangles are given. It is read
 // from the first motion sample, which every other sample matches.
-MeshShape ShapeOf(const contract::prim::Prototype& prototype) {
+MeshShape ShapeOf(const shared::prim::Prototype& prototype) {
   return {
       .points = prototype.points.front().size(),
       .faces = prototype.face_vertex_counts.size(),
@@ -312,7 +310,7 @@ MeshShape ShapeOf(const contract::prim::Prototype& prototype) {
 
 // Whether `primvar` gives nothing: no number and no index. The normals of an
 // update that does not name kPrimvars give nothing.
-bool IsEmpty(const contract::prim::Primvar& primvar) {
+bool IsEmpty(const shared::prim::Primvar& primvar) {
   return primvar.floats.empty() && primvar.integers.empty() &&
          primvar.indices.empty();
 }
@@ -322,7 +320,7 @@ struct Member {
   // Its name in messages.
   std::string_view name;
   // The flags whose update gives the member: any one of them.
-  contract::prim::ChangeFlags flags;
+  shared::prim::ChangeFlags flags;
 };
 
 // The members that CheckOnlyNamed looks at, in the order MemberSizes gives
@@ -331,42 +329,42 @@ struct Member {
 constexpr std::array<Member, 10> kMembers = {
     Member{
         .name = "instances",
-        .flags = contract::prim::ChangeFlags::kPlacement,
+        .flags = shared::prim::ChangeFlags::kPlacement,
     },
     Member{
         .name = "points",
-        .flags = contract::prim::ChangeFlags::kPoints |
-                 contract::prim::ChangeFlags::kTopology,
+        .flags = shared::prim::ChangeFlags::kPoints |
+                 shared::prim::ChangeFlags::kTopology,
     },
     Member{
         .name = "triangles",
-        .flags = contract::prim::ChangeFlags::kTopology,
+        .flags = shared::prim::ChangeFlags::kTopology,
     },
     Member{
         .name = "source faces",
-        .flags = contract::prim::ChangeFlags::kTopology,
+        .flags = shared::prim::ChangeFlags::kTopology,
     },
     Member{
         .name = "face vertex counts",
-        .flags = contract::prim::ChangeFlags::kTopology,
+        .flags = shared::prim::ChangeFlags::kTopology,
     },
-    Member{.name = "normals", .flags = contract::prim::ChangeFlags::kPrimvars},
-    Member{.name = "primvars", .flags = contract::prim::ChangeFlags::kPrimvars},
+    Member{.name = "normals", .flags = shared::prim::ChangeFlags::kPrimvars},
+    Member{.name = "primvars", .flags = shared::prim::ChangeFlags::kPrimvars},
     Member{
         .name = "materials",
-        .flags = contract::prim::ChangeFlags::kMaterials,
+        .flags = shared::prim::ChangeFlags::kMaterials,
     },
     Member{
         .name = "triangle materials",
-        .flags = contract::prim::ChangeFlags::kMaterials,
+        .flags = shared::prim::ChangeFlags::kMaterials,
     },
-    Member{.name = "emission", .flags = contract::prim::ChangeFlags::kEmission},
+    Member{.name = "emission", .flags = shared::prim::ChangeFlags::kEmission},
 };
 
 // How many elements `prototype` gives of each of kMembers, in its order. A
 // member not given counts 0. Normals or emission count 1 when given.
 std::array<std::size_t, kMembers.size()> MemberSizes(
-    const contract::prim::Prototype& prototype) {
+    const shared::prim::Prototype& prototype) {
   return {
       prototype.instances.size(),
       prototype.points.size(),
@@ -382,11 +380,11 @@ std::array<std::size_t, kMembers.size()> MemberSizes(
 }
 
 // Checks that an updated prototype gives only the members its flags name.
-Checked CheckOnlyNamed(const contract::prim::UpdatedPrototype& updated,
+Checked CheckOnlyNamed(const shared::prim::UpdatedPrototype& updated,
                        std::string_view owner) {
   for (const auto& [member, given] :
        std::views::zip(kMembers, MemberSizes(updated.prototype))) {
-    if (given > 0 && !contract::prim::HasAny(updated.changes, member.flags)) {
+    if (given > 0 && !shared::prim::HasAny(updated.changes, member.flags)) {
       return Inconsistent(
           std::format("{}: updated with its {}, which its flags do not name",
                       owner, member.name));
@@ -404,16 +402,16 @@ Checked CheckOnlyNamed(const contract::prim::UpdatedPrototype& updated,
 //   along.
 // - kTopology already gives the points. kPoints says that the points changed
 //   and the triangles did not, which contradicts it.
-Checked CheckFlags(contract::prim::ChangeFlags flags, std::string_view owner) {
-  if (flags == contract::prim::ChangeFlags::kNone) {
+Checked CheckFlags(shared::prim::ChangeFlags flags, std::string_view owner) {
+  if (flags == shared::prim::ChangeFlags::kNone) {
     return Inconsistent(std::format("{}: updated with no change", owner));
   }
-  if (!contract::prim::HasAny(flags, contract::prim::ChangeFlags::kTopology)) {
+  if (!shared::prim::HasAny(flags, shared::prim::ChangeFlags::kTopology)) {
     return {};
   }
-  if (contract::prim::HasAny(flags, contract::prim::ChangeFlags::kPoints) ||
-      !contract::prim::HasAny(flags, contract::prim::ChangeFlags::kPrimvars) ||
-      !contract::prim::HasAny(flags, contract::prim::ChangeFlags::kMaterials)) {
+  if (shared::prim::HasAny(flags, shared::prim::ChangeFlags::kPoints) ||
+      !shared::prim::HasAny(flags, shared::prim::ChangeFlags::kPrimvars) ||
+      !shared::prim::HasAny(flags, shared::prim::ChangeFlags::kMaterials)) {
     return Inconsistent(
         std::format("{}: its topology changed, without its primvars and its "
                     "materials, or with its points alone",
@@ -430,11 +428,11 @@ Checked CheckFlags(contract::prim::ChangeFlags flags, std::string_view owner) {
 // - Otherwise the shape is the one in the record. New points must be as many as
 //   the old, because the triangles that the prototype keeps still name them.
 std::expected<MeshShape, Error> CheckShape(
-    const contract::prim::UpdatedPrototype& updated,
-    const PrototypeRecord& held, std::string_view owner) {
-  const contract::prim::Prototype& prototype = updated.prototype;
-  if (contract::prim::HasAny(updated.changes,
-                             contract::prim::ChangeFlags::kTopology)) {
+    const shared::prim::UpdatedPrototype& updated, const PrototypeRecord& held,
+    std::string_view owner) {
+  const shared::prim::Prototype& prototype = updated.prototype;
+  if (shared::prim::HasAny(updated.changes,
+                           shared::prim::ChangeFlags::kTopology)) {
     if (auto checked = CheckPoints(prototype, owner).and_then([&] {
           return CheckTriangles(prototype, owner);
         });
@@ -448,8 +446,8 @@ std::expected<MeshShape, Error> CheckShape(
       .faces = held.faces,
       .triangles = held.triangles,
   };
-  if (contract::prim::HasAny(updated.changes,
-                             contract::prim::ChangeFlags::kPoints)) {
+  if (shared::prim::HasAny(updated.changes,
+                           shared::prim::ChangeFlags::kPoints)) {
     if (auto points = CheckPoints(prototype, owner); !points.has_value()) {
       return std::unexpected(std::move(points.error()));
     }
@@ -468,12 +466,12 @@ std::expected<MeshShape, Error> CheckShape(
 // is its shape once updated, and `held` is its record. Only the members that
 // its flags name are checked. The prototype keeps the others, which passed when
 // an earlier change set gave them.
-Checked CheckUpdatedValues(const contract::prim::UpdatedPrototype& updated,
+Checked CheckUpdatedValues(const shared::prim::UpdatedPrototype& updated,
                            const MeshShape& shape, const PrototypeRecord& held,
                            const Materials& materials, std::string_view owner) {
-  const contract::prim::Prototype& prototype = updated.prototype;
-  if (contract::prim::HasAny(updated.changes,
-                             contract::prim::ChangeFlags::kPrimvars)) {
+  const shared::prim::Prototype& prototype = updated.prototype;
+  if (shared::prim::HasAny(updated.changes,
+                           shared::prim::ChangeFlags::kPrimvars)) {
     if (auto checked =
             CheckNormals(prototype.normals, shape, owner).and_then([&] {
               return CheckPrimvars(prototype.primvars, shape, owner);
@@ -482,8 +480,8 @@ Checked CheckUpdatedValues(const contract::prim::UpdatedPrototype& updated,
       return checked;
     }
   }
-  if (contract::prim::HasAny(updated.changes,
-                             contract::prim::ChangeFlags::kMaterials)) {
+  if (shared::prim::HasAny(updated.changes,
+                           shared::prim::ChangeFlags::kMaterials)) {
     if (auto checked =
             CheckMaterials(prototype, shape.triangles, materials, owner);
         !checked.has_value()) {
@@ -494,8 +492,8 @@ Checked CheckUpdatedValues(const contract::prim::UpdatedPrototype& updated,
     return Inconsistent(std::format(
         "{}: its triangles changed, and its materials did not", owner));
   }
-  if (contract::prim::HasAny(updated.changes,
-                             contract::prim::ChangeFlags::kPlacement)) {
+  if (shared::prim::HasAny(updated.changes,
+                           shared::prim::ChangeFlags::kPlacement)) {
     return CheckInstances<base::math::Object>(prototype.instances, owner);
   }
   return {};
@@ -503,20 +501,20 @@ Checked CheckUpdatedValues(const contract::prim::UpdatedPrototype& updated,
 
 }  // namespace
 
-std::string PrototypeName(const contract::prim::Prototype& prototype) {
+std::string PrototypeName(const shared::prim::Prototype& prototype) {
   return std::format("prototype {} ({})", std::to_underlying(prototype.id),
                      prototype.path);
 }
 
 template <typename Space>
 Checked CheckInstances(
-    std::span<const contract::prim::Placement<Space>> instances,
+    std::span<const shared::prim::Placement<Space>> instances,
     std::string_view owner) {
   if (instances.empty()) {
     return Inconsistent(std::format("{}: no instance", owner));
   }
   std::size_t index = 0;
-  for (const contract::prim::Placement<Space>& instance : instances) {
+  for (const shared::prim::Placement<Space>& instance : instances) {
     if (auto checked = CheckInstance(
             instance, std::format("{}, instance {}", owner, index++));
         !checked.has_value()) {
@@ -529,14 +527,13 @@ Checked CheckInstances(
 // The two kinds of instances: those of prototypes here, and those of lights
 // below.
 template Checked CheckInstances(
-    std::span<const contract::prim::Instance> instances,
-    std::string_view owner);
+    std::span<const shared::prim::Instance> instances, std::string_view owner);
 // See the instances of prototypes above.
 template Checked CheckInstances(
-    std::span<const contract::prim::LightInstance> instances,
+    std::span<const shared::prim::LightInstance> instances,
     std::string_view owner);
 
-Checked CheckPrototype(const contract::prim::Prototype& prototype,
+Checked CheckPrototype(const shared::prim::Prototype& prototype,
                        const Materials& materials) {
   const std::string owner = PrototypeName(prototype);
   if (auto points = CheckPoints(prototype, owner); !points.has_value()) {
@@ -554,9 +551,9 @@ Checked CheckPrototype(const contract::prim::Prototype& prototype,
       });
 }
 
-Checked CheckUpdate(const contract::prim::UpdatedPrototype& updated,
+Checked CheckUpdate(const shared::prim::UpdatedPrototype& updated,
                     const PrototypeRecord& held, const Materials& materials) {
-  const contract::prim::Prototype& prototype = updated.prototype;
+  const shared::prim::Prototype& prototype = updated.prototype;
   const std::string owner = PrototypeName(prototype);
   if (prototype.path != held.path) {
     return Inconsistent(

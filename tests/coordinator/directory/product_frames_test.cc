@@ -38,8 +38,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::directory {
 namespace {

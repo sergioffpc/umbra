@@ -3,7 +3,7 @@
 How a finished render becomes an image file. The coordinator node, the process
 that directs a render, adds up what the render nodes send into a product film:
 the memory that holds one image while it renders
-([film_layout.h](../../../include/umbra/contract/film/film_layout.h)). This
+([film_layout.h](../../../include/umbra/shared/film/film_layout.h)). This
 module takes it from there.
 
 ## From a film to a file
@@ -27,7 +27,7 @@ the file, and `src/coordinator/run/film_display.h` for the display.
 It depends on these modules:
 
 - `core`, `quantity`, `diagnostic`, `math` and `colorimetry`, of `base`;
-- `product`, of `contract`;
+- `product`, of `shared`;
 - `umbra::base::bridge::oiio`, the bridge to OpenImageIO, which writes the
   OpenEXR files.
 

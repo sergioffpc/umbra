@@ -47,7 +47,7 @@
 // true`, and only what the coordinator node measured of it.
 //
 // The hints come last, under `hints`, when the frame fired any
-// (include/umbra/contract/metric/hints.h). Each hint holds:
+// (include/umbra/shared/metric/hints.h). Each hint holds:
 // - its rule;
 // - the render node and the device it is about, if any;
 // - the figures it read;
@@ -79,9 +79,9 @@
 #include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/report_json.h"
-#include "umbra/contract/product/outputs.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/shared/metric/report_json.h"
+#include "umbra/shared/product/outputs.h"
 
 namespace umbra {
 
@@ -107,7 +107,7 @@ Value RunOf(const RunIdentity& run) {
   const base::core::Build build = base::core::Abbreviated(run.build);
   return Object{
       {.name = "umbra", .value = build.version},
-      {.name = "commit", .value = contract::metric::TextOrNull(build.commit)},
+      {.name = "commit", .value = shared::metric::TextOrNull(build.commit)},
       {.name = "build_type", .value = run.build_type},
       {.name = "scene", .value = run.scene},
       {.name = "settings", .value = run.settings},
@@ -175,8 +175,7 @@ std::string StatsFileName(std::optional<base::quantity::TimeCode> time_code) {
   if (!time_code.has_value()) {
     return "stats.json";
   }
-  return std::format("stats.{}.json",
-                     contract::product::FrameNumber(*time_code));
+  return std::format("stats.{}.json", shared::product::FrameNumber(*time_code));
 }
 
 std::expected<void, Error> StatsReport::Write(

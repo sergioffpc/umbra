@@ -41,8 +41,8 @@ struct SharedFigure {
   std::string_view member;
 };
 
-// The figures that tell what a hint is about. src/contract/metric/hints.cc and
-// src/contract/metric/device_hints.cc give each rule its figures.
+// The figures that tell what a hint is about. src/shared/metric/hints.cc and
+// src/shared/metric/device_hints.cc give each rule its figures.
 constexpr std::array<SharedFigure, 13> kSharedFigures = {
     SharedFigure{
         .rule = "memory-limit",

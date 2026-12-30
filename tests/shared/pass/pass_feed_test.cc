@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of the steps in which a device renders the passes of a zone
+// (include/umbra/shared/pass/pass_feed.h). CPU and GPU devices both stop
+// between two steps, so they cut them in the same places: at each multiple of
+// 16 passes, and at the zone's last pass.
+
+#include "umbra/shared/pass/pass_feed.h"
+
+#include <gtest/gtest.h>
+
+#include "umbra/base/quantity/numbered.h"
+
+namespace umbra::shared::pass {
+namespace {
+
+using base::quantity::PassIndex;
+
+// A step ends at the next multiple of 16 passes.
+TEST(StepTest, EndsAtTheNextMultipleOf16) {
+  EXPECT_EQ(StepEnd(PassIndex(0), PassIndex(100)), PassIndex(16));
+  EXPECT_EQ(StepEnd(PassIndex(16), PassIndex(100)), PassIndex(32));
+}
+
+// A zone that starts between two multiples of 16, as one after a resume
+// does, first takes a short step to the next one.
+TEST(StepTest, CatchesUpWithTheMultiplesOf16) {
+  EXPECT_EQ(StepEnd(PassIndex(5), PassIndex(100)), PassIndex(16));
+}
+
+// The last step ends with the zone's passes.
+TEST(StepTest, EndsWithTheZone) {
+  EXPECT_EQ(StepEnd(PassIndex(96), PassIndex(100)), PassIndex(100));
+  EXPECT_EQ(StepEnd(PassIndex(3), PassIndex(7)), PassIndex(7));
+}
+
+}  // namespace
+}  // namespace umbra::shared::pass

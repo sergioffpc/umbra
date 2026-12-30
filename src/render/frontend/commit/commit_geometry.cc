@@ -27,12 +27,12 @@
 #include <vector>
 
 #include "umbra/base/diagnostic/plural.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/light.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::commit {
 
@@ -53,7 +53,7 @@ void Geometry::AssignMaterials(delegate::MeshPrim& mesh, HeldPrototype& held) {
   // The materials that no prototype reads any more are removed after every
   // mesh (Materials::RemoveUnread). So giving up the old keys here removes
   // no material.
-  const std::vector<contract::prim::MaterialId> ids = materials_->Read(keys);
+  const std::vector<shared::prim::MaterialId> ids = materials_->Read(keys);
   materials_->Unread(std::exchange(held.materials, std::move(keys)));
   mesh.mesh().materials.assign(ids.begin(), ids.end());
 }
@@ -70,8 +70,8 @@ void Geometry::Count(const pxr::SdfPath& path, const delegate::MeshPrim& mesh) {
   if (!IsPlaced(mesh)) {
     return;
   }
-  if (contract::prim::HasAny(mesh.changes(),
-                             contract::prim::ChangeFlags::kEmission)) {
+  if (shared::prim::HasAny(mesh.changes(),
+                           shared::prim::ChangeFlags::kEmission)) {
     for (const delegate::LightNote& note : mesh.emission_notes()) {
       emission_issues_[note.issue].Add(path, note.detail);
     }
@@ -84,11 +84,11 @@ void Geometry::Count(const pxr::SdfPath& path, const delegate::MeshPrim& mesh) {
 }
 
 void Geometry::Update(HeldPrototype& held, delegate::MeshPrim& mesh) {
-  const contract::prim::ChangeFlags flags = mesh.changes();
-  if (flags == contract::prim::ChangeFlags::kNone) {
+  const shared::prim::ChangeFlags flags = mesh.changes();
+  if (flags == shared::prim::ChangeFlags::kNone) {
     return;
   }
-  if (contract::prim::HasAny(flags, contract::prim::ChangeFlags::kMaterials)) {
+  if (shared::prim::HasAny(flags, shared::prim::ChangeFlags::kMaterials)) {
     AssignMaterials(mesh, held);
   }
   changes_->UpdatePrototype(held.id, mesh.mesh(), mesh.instances(), flags);

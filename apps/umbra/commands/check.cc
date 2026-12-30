@@ -39,13 +39,13 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/device/pipeline/memory_check.h"
 #include "umbra/device/pipeline/memory_tree.h"
 #include "umbra/render/frontend/session/frame_estimate.h"
 #include "umbra/render/frontend/session/memory_hints.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/metric/hints.h"
 
 namespace umbra::commands {
 namespace {
@@ -239,7 +239,7 @@ int Reported(const CheckRequest& request,
   for (const std::optional<TimeCode>& time : times) {
     names.push_back(FrameName(time));
   }
-  const std::vector<contract::metric::Hint> hints =
+  const std::vector<shared::metric::Hint> hints =
       render::frontend::session::CheckHints(groups, checked.devices,
                                             checked.frames, names);
   const CheckReport report{

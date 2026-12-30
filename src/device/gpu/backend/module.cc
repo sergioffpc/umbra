@@ -49,15 +49,15 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
@@ -238,7 +238,7 @@ ModuleStatus FailedStatusOf(std::string_view message) {
 // Commits `changes` to `gpu`. See ModuleDevice::Commit. Only a commit tells
 // out of memory apart. The device then sits out the rest of the run.
 ModuleStatus Commit(ModuleDevice* const gpu,
-                    const contract::prim::ChangeSet* const changes) {
+                    const shared::prim::ChangeSet* const changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
     return FailedStatusOf(committed.error());
   }
@@ -253,10 +253,10 @@ ModuleStatus StatusOf(const Result<void>& result) {
 // Estimates what a commit of `changes` and a render of `products` would hold
 // on `gpu`. See ModuleDevice::EstimateMemory.
 ModuleStatus EstimateMemory(
-    ModuleDevice* const gpu, const contract::prim::ChangeSet* const changes,
-    std::span<const contract::product::FrameParameters> products,
-    std::span<contract::metric::RangeByKind> prims,
-    contract::metric::RangeByKind* const unowned) {
+    ModuleDevice* const gpu, const shared::prim::ChangeSet* const changes,
+    std::span<const shared::product::FrameParameters> products,
+    std::span<shared::metric::RangeByKind> prims,
+    shared::metric::RangeByKind* const unowned) {
   return StatusOf(gpu->EstimateMemory(*changes, products, prims, *unowned));
 }
 
@@ -274,13 +274,13 @@ ModuleStatus CompilePrograms(ModuleDevice* const gpu,
 // See ModuleDevice::PrepareRender.
 ModuleStatus PrepareRender(
     ModuleDevice* const gpu,
-    const contract::product::FrameParameters* const frame) {
+    const shared::product::FrameParameters* const frame) {
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
 // See ModuleDevice::RenderStep.
-ModuleStatus RenderStep(ModuleDevice* const gpu, contract::product::Zone zone,
-                        contract::film::PassBatch passes,
+ModuleStatus RenderStep(ModuleDevice* const gpu, shared::product::Zone zone,
+                        shared::film::PassBatch passes,
                         RenderedStep* const counted) {
   const auto rendered = gpu->RenderStep(zone, passes);
   if (!rendered.has_value()) {
@@ -303,8 +303,8 @@ ModuleStatus Guide(
 }
 
 // See ModuleDevice::Learn.
-ModuleStatus Learn(ModuleDevice* const gpu, contract::film::PassBatch batch,
-                   std::span<contract::pass::LightSample> samples,
+ModuleStatus Learn(ModuleDevice* const gpu, shared::film::PassBatch batch,
+                   std::span<shared::pass::LightSample> samples,
                    LearnedBatch* const learned) {
   const auto learned_batch = gpu->Learn(batch, samples);
   if (!learned_batch.has_value()) {
@@ -321,7 +321,7 @@ ModuleStatus CopyFilm(ModuleDevice* const gpu, std::span<float> film) {
 
 // See ModuleDevice::last_commit.
 void LastCommit(const ModuleDevice* const gpu,
-                contract::metric::CommitFigures* const figures) {
+                shared::metric::CommitFigures* const figures) {
   *figures = gpu->last_commit();
 }
 

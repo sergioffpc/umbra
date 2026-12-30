@@ -19,7 +19,7 @@
 // - an object with every figure, for programs to read, which goes into the file
 //   `stats.<frame>.json`;
 // - hints, each of which names a setting that slowed the frame down, and what
-//   to change (include/umbra/contract/metric/hints.h).
+//   to change (include/umbra/shared/metric/hints.h).
 //
 // When the report comes. A frame is over once its products are written, and
 // every render node that rendered it has sent its figures. A render node sends
@@ -46,9 +46,9 @@
 //
 // - the slowest sync, and the slowest commit. The sync reads the frame from the
 //   scene, and the commit copies it into the devices
-//   (include/umbra/contract/metric/frame_statistics.h);
+//   (include/umbra/shared/metric/frame_statistics.h);
 // - the largest peak RSS of a render node, which is the most memory that a
-//   process held (include/umbra/contract/metric/peak_rss.h);
+//   process held (include/umbra/shared/metric/peak_rss.h);
 // - the coordinator node's own peak RSS;
 // - the render nodes lost.
 //
@@ -87,14 +87,14 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -108,9 +108,9 @@ struct DeviceSlowdowns {
   // The device, by its name on its render node.
   std::string device;
   // The time slowed down by heat.
-  contract::metric::PhaseTime thermal{};
+  shared::metric::PhaseTime thermal{};
   // The time slowed down by its power cap or a power brake.
-  contract::metric::PhaseTime power{};
+  shared::metric::PhaseTime power{};
 };
 
 // What the coordinator node measured of one render node over one frame, on its
@@ -120,7 +120,7 @@ struct NodeMeasures {
   // product.
   base::quantity::PassTotal passes;
   // The render node's films of the frame that are folded.
-  contract::film::PartialFilmCount films;
+  shared::film::PartialFilmCount films;
   // The bytes received from the render node over the frame, with the headers of
   // the messages. Most of them are films.
   base::quantity::Bytes received_bytes{0};
@@ -211,13 +211,13 @@ struct ProductReport {
   // when the run stopped the frame at an earlier pass (RunRequest::to_pass).
   base::quantity::PassCount passes;
   // The partial films folded into the product film.
-  contract::film::PartialFilmCount films;
+  shared::film::PartialFilmCount films;
   // The product's write.
-  contract::metric::WriteStatistics write;
+  shared::metric::WriteStatistics write;
 };
 
 // How the bounces of a frame's paths were guided
-// (include/umbra/contract/pass/learning.h), or why they were not.
+// (include/umbra/shared/pass/learning.h), or why they were not.
 enum class GuidingOutcome : std::uint8_t {
   // The learning phase trained a field, and the frame rendered with it.
   kGuided,
@@ -238,26 +238,26 @@ struct GuidingReport {
   // The learning phase's time: from the own render node's commit of the
   // frame until the field went to every render node. The frame's render
   // phase starts after it.
-  contract::metric::PhaseTime learning{};
+  shared::metric::PhaseTime learning{};
   // Of `learning`, the time the own render node traced, the time the
   // coordinator node trained, and the time it took to send the field to
   // every render node, each over every round.
-  contract::metric::PhaseTime trace{};
-  contract::metric::PhaseTime train{};
-  contract::metric::PhaseTime send{};
+  shared::metric::PhaseTime trace{};
+  shared::metric::PhaseTime train{};
+  shared::metric::PhaseTime send{};
   // The render node that traced: the coordinator node's own.
   base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
   // The cameras traced through, the rounds, and the passes of a small image
   // traced over every round and camera.
   base::quantity::ProductCount cameras;
-  contract::pass::RoundCount rounds;
+  shared::pass::RoundCount rounds;
   base::quantity::PassCount passes;
   // The pixels of each camera's small image, its data window, in the order
   // of the cameras.
-  std::vector<contract::product::PixelWindow> images;
+  std::vector<shared::product::PixelWindow> images;
   // The light samples that the coordinator node trained the field on, over
   // every round.
-  contract::pass::LightSampleCount samples;
+  shared::pass::LightSampleCount samples;
   // The regions of the field, and its size.
   base::bridge::openpgl::RegionCount regions;
   base::quantity::Bytes field_bytes;
@@ -277,14 +277,14 @@ struct FrameReport {
   // is folded. What comes before the commit, such as the start of a render
   // node, counts only in `time`. It is 0 when no render node committed the
   // frame.
-  contract::metric::PhaseTime render{};
+  shared::metric::PhaseTime render{};
   // The frame's learning phase, which comes before its render phase.
   GuidingReport guiding;
   // The frame's whole time on the coordinator node, from its announcement to
   // the end of its last write.
-  contract::metric::PhaseTime time{};
+  shared::metric::PhaseTime time{};
   // When the frame ended, from the start of the run.
-  contract::metric::PhaseTime end{};
+  shared::metric::PhaseTime end{};
   // The frame's products, in the order of the RenderSettings.
   std::vector<ProductReport> products;
   // The render nodes that took part in the frame, in the order they joined.
@@ -298,7 +298,7 @@ struct FrameReport {
   std::vector<base::machine::FileSystem> product_file_systems;
   // The checkpoints the coordinator node wrote since the report of the frame
   // before, in the order it wrote them.
-  std::vector<contract::metric::CheckpointWriteStatistics> checkpoints;
+  std::vector<shared::metric::CheckpointWriteStatistics> checkpoints;
   // The file system of the checkpoint's file. A local disk for a run that
   // writes no checkpoint.
   base::machine::FileSystem checkpoint_file_system;
@@ -308,7 +308,7 @@ struct FrameReport {
   // RunRequest::idle_gpus in include/umbra/coordinator/run/coordinator_node.h.
   std::vector<std::string> idle_gpus;
   // The hints of the frame, as ReportHints gives them.
-  std::vector<contract::metric::Hint> hints;
+  std::vector<shared::metric::Hint> hints;
 };
 
 // The hints that `report` gives, in this order:
@@ -317,7 +317,7 @@ struct FrameReport {
 // 2. those about each render node, its devices and its connection, in the order
 //    in which the render nodes joined;
 // 3. too-few-passes.
-[[nodiscard]] std::vector<contract::metric::Hint> ReportHints(
+[[nodiscard]] std::vector<shared::metric::Hint> ReportHints(
     const FrameReport& report);
 
 // The summary of `report`: its first line, and the indented lines below it. See

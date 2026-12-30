@@ -37,17 +37,17 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/pass/learning.h"
 
 namespace umbra::render::frontend::session {
 namespace {
 
-using contract::pass::GuidanceStep;
-using contract::pass::LightSample;
-using contract::pass::RoundIndex;
-using contract::pass::StepCount;
+using shared::pass::GuidanceStep;
+using shared::pass::LightSample;
+using shared::pass::RoundIndex;
+using shared::pass::StepCount;
 
 // A gray plane that fills the view of a pinhole camera, under a dome, at
 // 32 by 32 pixels and 2 samples per pixel. Its small image of a learning
@@ -128,7 +128,7 @@ struct ScriptedStep {
   std::uint32_t round = 0;
   std::vector<base::quantity::ProductIndex> products;
   std::vector<std::byte> field;
-  contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
+  shared::pass::ImageUse images = shared::pass::ImageUse::kNone;
 };
 
 // A small image that the devices sent: its round, its product, its pixels,
@@ -143,7 +143,7 @@ struct SentImage {
 // A guidance that gives a fixed list of steps, and keeps what the devices
 // send. Once the script is over, or once it is stopped, it gives kStop. As
 // the coordinator node does, it gives round r only once r rounds are traced.
-class ScriptedGuidance final : public contract::pass::FrameGuidance {
+class ScriptedGuidance final : public shared::pass::FrameGuidance {
  public:
   explicit ScriptedGuidance(std::vector<ScriptedStep> script)
       : script_(std::move(script)) {}
@@ -340,12 +340,12 @@ TEST_F(LearningRenderTest, TracesARoundWholeAndSaysItIsTracedOnce) {
   const auto traced = guidance.traced();
   ASSERT_EQ(traced.size(), 1U);
   EXPECT_EQ(traced.front().first, RoundIndex(0));
-  EXPECT_EQ(traced.front().second, contract::pass::kLearningPasses);
+  EXPECT_EQ(traced.front().second, shared::pass::kLearningPasses);
   const std::vector<LightSample> samples = guidance.SortedSamples();
   // 8 by 8 pixels, 4 passes: every path leaves the plane toward the dome.
   EXPECT_GE(samples.size(), 8U * 8U * 4U);
   EXPECT_TRUE(std::ranges::all_of(samples, [](const LightSample& sample) {
-    return contract::pass::IsLightSample(sample);
+    return shared::pass::IsLightSample(sample);
   }));
   EXPECT_FALSE(guidance.IsStopped());
 }
@@ -359,7 +359,7 @@ TEST_F(LearningRenderTest, ARoundForADisplaySendsTheSmallImage) {
   device::cpu::CpuDevice cpu1(base::identity::NumaNode{0});
   const std::array<device::pipeline::Device*, 2> devices{&cpu0, &cpu1};
   std::vector<ScriptedStep> script = OneRound();
-  script.front().images = contract::pass::ImageUse::kDisplay;
+  script.front().images = shared::pass::ImageUse::kDisplay;
   script.insert(script.begin() + 1, script.front());
   script.at(1).round = 1;
   ScriptedGuidance guidance(std::move(script));

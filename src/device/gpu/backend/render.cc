@@ -65,14 +65,6 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/render/backend/integrator/light_samples.h"
 #include "umbra/render/backend/integrator/path_throughput.h"
@@ -81,6 +73,14 @@
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 #include "zone_pixels.h"
 
 namespace umbra::device::gpu::backend {
@@ -92,10 +92,10 @@ namespace spectrum = render::backend::spectrum;
 namespace {
 
 static_assert(
-    std::uint64_t{contract::product::kGpuZoneImageTiles.Value()} *
-            contract::pass::kStepPasses.Value() *
-            static_cast<std::uint64_t>(contract::product::kImageTileSize.x()) *
-            static_cast<std::uint64_t>(contract::product::kImageTileSize.y()) ==
+    std::uint64_t{shared::product::kGpuZoneImageTiles.Value()} *
+            shared::pass::kStepPasses.Value() *
+            static_cast<std::uint64_t>(shared::product::kImageTileSize.x()) *
+            static_cast<std::uint64_t>(shared::product::kImageTileSize.y()) ==
         kPathCapacity,
     "a step of a whole zone of a GPU fills one wave");
 
@@ -103,7 +103,7 @@ static_assert(
 // a product is prepared, and the zone lies within the product's `image_tiles`
 // image tiles.
 Result<void> CanRenderStep(const std::optional<Pipeline>& pipeline,
-                           contract::product::Zone zone,
+                           shared::product::Zone zone,
                            std::size_t image_tiles) {
   if (!pipeline.has_value()) {
     return std::unexpected(
@@ -136,7 +136,7 @@ Result<void> Reserve(DeviceBuffer& buffer, base::quantity::Bytes size,
 Result<DeviceBuffer> UploadWhole(std::span<const std::byte> bytes,
                                  std::string_view what, cudaStream_t stream) {
   return DeviceBuffer::Upload(
-             bytes, AccountOf(contract::metric::MemoryKind::kFilms), stream)
+             bytes, AccountOf(shared::metric::MemoryKind::kFilms), stream)
       .and_then([&](DeviceBuffer uploaded) -> Result<DeviceBuffer> {
         return base::bridge::cuda::Synchronize(stream, "cannot upload {}", what)
             .transform([&] { return std::move(uploaded); });
@@ -162,10 +162,10 @@ Result<DeviceBuffer> UploadSpectralTables(cudaStream_t stream) {
 // host memory, at the same offset, on `stream`. It copies the data window's
 // rows. Each row holds the window's width times the plane's channels
 // floats. The rows are contiguous on both sides.
-Result<void> CopyPlane(const contract::film::FilmPlane& plane,
+Result<void> CopyPlane(const shared::film::FilmPlane& plane,
                        const LaunchParams& launch, std::span<float> film,
                        cudaStream_t stream) {
-  const contract::product::PixelWindow& window = launch.window;
+  const shared::product::PixelWindow& window = launch.window;
   if (window.IsEmpty()) {
     return {};
   }
@@ -233,7 +233,7 @@ Result<void> AllocateOnce(DeviceBuffer& buffer, base::quantity::Bytes size) {
     return {};
   }
   return DeviceBuffer::Allocate(size,
-                                AccountOf(contract::metric::MemoryKind::kPaths))
+                                AccountOf(shared::metric::MemoryKind::kPaths))
       .transform(
           [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
@@ -244,9 +244,9 @@ RenderedStep TypedCounts(const StepTally& tally) {
       .dropped = base::quantity::SampleTotal(tally.dropped),
       .rays =
           {
-              .camera = contract::pass::RayCount(tally.camera_rays),
-              .bounce = contract::pass::RayCount(tally.bounce_rays),
-              .shadow = contract::pass::RayCount(tally.shadow_rays),
+              .camera = shared::pass::RayCount(tally.camera_rays),
+              .bounce = shared::pass::RayCount(tally.bounce_rays),
+              .shadow = shared::pass::RayCount(tally.shadow_rays),
           },
   };
 }
@@ -282,11 +282,11 @@ Result<void> Renderer::Initialize(OptixDeviceContext context,
       });
 }
 
-contract::metric::HeldByKind Renderer::HeldFor(
-    std::span<const contract::product::FrameParameters> products) {
-  using enum contract::metric::MemoryKind;
+shared::metric::HeldByKind Renderer::HeldFor(
+    std::span<const shared::product::FrameParameters> products) {
+  using enum shared::metric::MemoryKind;
   using base::quantity::BytesOf;
-  contract::metric::HeldByKind kinds;
+  shared::metric::HeldByKind kinds;
   if (products.empty()) {
     return kinds;
   }
@@ -294,20 +294,19 @@ contract::metric::HeldByKind Renderer::HeldFor(
   // product's. A product with more vars than a film holds does not render.
   base::quantity::Bytes film;
   base::quantity::Bytes image_tiles;
-  for (const contract::product::FrameParameters& product : products) {
-    const std::optional<contract::film::FilmLayout> layout =
-        contract::film::PlanFilm(product);
+  for (const shared::product::FrameParameters& product : products) {
+    const std::optional<shared::film::FilmLayout> layout =
+        shared::film::PlanFilm(product);
     if (!layout.has_value()) {
       continue;
     }
     film = std::max(film, BytesOf<float>(layout->floats.Value()));
-    image_tiles =
-        std::max(image_tiles,
-                 BytesOf<ImageTileSpan>(contract::product::NumberImageTiles(
-                                            product.image.window,
-                                            contract::product::kImageTileSize,
-                                            product.image_tile_order)
-                                            .size()));
+    image_tiles = std::max(
+        image_tiles, BytesOf<ImageTileSpan>(shared::product::NumberImageTiles(
+                                                product.image.window,
+                                                shared::product::kImageTileSize,
+                                                product.image_tile_order)
+                                                .size()));
   }
   kinds.at(kFilms) =
       BytesOf<std::byte>(render::backend::sampler::kSamplerCacheSize) +
@@ -319,24 +318,24 @@ contract::metric::HeldByKind Renderer::HeldFor(
   return kinds;
 }
 
-Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
+Result<void> Renderer::Prepare(const shared::product::FrameParameters& frame,
                                const Scene& scene, OptixDeviceContext context,
                                cudaStream_t stream) {
   if (auto initialized = Initialize(context, stream);
       !initialized.has_value()) {
     return initialized;
   }
-  const std::optional<contract::film::FilmLayout> layout =
-      contract::film::PlanFilm(frame);
+  const std::optional<shared::film::FilmLayout> layout =
+      shared::film::PlanFilm(frame);
   if (!layout.has_value()) {
     return std::unexpected(std::format("a GPU renders at most {} vars, not {}",
-                                       contract::film::kMaxFilmPlanes,
+                                       shared::film::kMaxFilmPlanes,
                                        frame.vars.size()));
   }
-  image_tiles_ = SpansOf(contract::product::NumberImageTiles(
-      frame.image.window, contract::product::kImageTileSize,
+  image_tiles_ = SpansOf(shared::product::NumberImageTiles(
+      frame.image.window, shared::product::kImageTileSize,
       frame.image_tile_order));
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   return Reserve(film_, base::quantity::BytesOf<float>(layout->floats.Value()),
                  AccountOf(kFilms))
       .and_then([&] {
@@ -358,9 +357,9 @@ Result<void> Renderer::Prepare(const contract::product::FrameParameters& frame,
       .transform([&] { launch_ = ParamsOf(frame, scene, *layout); });
 }
 
-LaunchParams Renderer::ParamsOf(
-    const contract::product::FrameParameters& frame, const Scene& scene,
-    const contract::film::FilmLayout& layout) const {
+LaunchParams Renderer::ParamsOf(const shared::product::FrameParameters& frame,
+                                const Scene& scene,
+                                const shared::film::FilmLayout& layout) const {
   return {
       .camera = scene.camera,
       .top = scene.top,
@@ -375,10 +374,10 @@ LaunchParams Renderer::ParamsOf(
       .instance_emitters = scene.instance_emitters,
       .emitters = scene.emitters,
       .field = scene.field,
-      .shown_field = contract::film::HasPlaneOf(
-                         layout, contract::product::VarSource::kGuiding)
-                         ? scene.field
-                         : 0,
+      .shown_field =
+          shared::film::HasPlaneOf(layout, shared::product::VarSource::kGuiding)
+              ? scene.field
+              : 0,
       .film = film_.address(),
       .layout = layout,
       .window = frame.image.window,
@@ -413,8 +412,8 @@ Result<void> Renderer::LaunchWave(std::uint32_t samples, std::uint64_t pixels,
       .and_then([&] { return launch(Stage::kGather, leads); });
 }
 
-Result<void> Renderer::QueueStep(contract::product::Zone zone,
-                                 const contract::film::PassBatch& passes,
+Result<void> Renderer::QueueStep(shared::product::Zone zone,
+                                 const shared::film::PassBatch& passes,
                                  QueuedStep& queued_step, cudaStream_t stream) {
   const std::uint64_t pixels = ZonePixelCount(image_tiles_, zone);
   launch_.zone = zone;
@@ -440,9 +439,9 @@ Result<void> Renderer::QueueStep(contract::product::Zone zone,
   });
 }
 
-Result<RenderedStep> Renderer::RenderStep(
-    contract::product::Zone zone, const contract::film::PassBatch& passes,
-    cudaStream_t stream) {
+Result<RenderedStep> Renderer::RenderStep(shared::product::Zone zone,
+                                          const shared::film::PassBatch& passes,
+                                          cudaStream_t stream) {
   if (Result<void> renders =
           CanRenderStep(pipeline_, zone, image_tiles_.size());
       !renders.has_value()) {
@@ -468,20 +467,19 @@ Result<void> Renderer::PrepareLearning(std::uint64_t total) {
   const std::uint64_t paths = LearningPaths(total);
   const std::uint64_t room = LearningRoom(total);
   const base::bridge::cuda::BufferAccount account =
-      AccountOf(contract::metric::MemoryKind::kPaths);
+      AccountOf(shared::metric::MemoryKind::kPaths);
   return Reserve(records_,
                  base::quantity::BytesOf<BounceRecord>(
-                     paths * contract::pass::kMostSampledBounces),
+                     paths * shared::pass::kMostSampledBounces),
                  account)
       .and_then([&] {
         return Reserve(recorded_, base::quantity::BytesOf<std::uint32_t>(paths),
                        account);
       })
       .and_then([&] {
-        return Reserve(
-            samples_,
-            base::quantity::BytesOf<contract::pass::LightSample>(room),
-            account);
+        return Reserve(samples_,
+                       base::quantity::BytesOf<shared::pass::LightSample>(room),
+                       account);
       })
       .transform([&] {
         launch_.learning = {
@@ -489,7 +487,7 @@ Result<void> Renderer::PrepareLearning(std::uint64_t total) {
                 base::bridge::cuda::PointerOf(records_.address())),
             .recorded = static_cast<std::uint32_t*>(
                 base::bridge::cuda::PointerOf(recorded_.address())),
-            .samples = static_cast<contract::pass::LightSample*>(
+            .samples = static_cast<shared::pass::LightSample*>(
                 base::bridge::cuda::PointerOf(samples_.address())),
             .room = room,
         };
@@ -497,12 +495,12 @@ Result<void> Renderer::PrepareLearning(std::uint64_t total) {
 }
 
 Result<LearnedBatch> Renderer::Learn(
-    const contract::film::PassBatch& batch,
-    std::span<contract::pass::LightSample> samples, cudaStream_t stream) {
+    const shared::film::PassBatch& batch,
+    std::span<shared::pass::LightSample> samples, cudaStream_t stream) {
   if (!pipeline_.has_value()) {
     return std::unexpected(std::string("cannot learn: no product is prepared"));
   }
-  const contract::product::PixelWindow& window = launch_.window;
+  const shared::product::PixelWindow& window = launch_.window;
   if (batch.IsEmpty() || window.IsEmpty()) {
     return LearnedBatch();
   }
@@ -515,7 +513,7 @@ Result<LearnedBatch> Renderer::Learn(
                     LearningRoom(total), samples.size()));
   }
   // The small image renders whole, from a device film that holds no pass.
-  const contract::product::Zone whole = contract::product::WholeImageOf(window);
+  const shared::product::Zone whole = shared::product::WholeImageOf(window);
   QueuedStep queued;
   Result<std::uint64_t> kept =
       PrepareLearning(total)
@@ -527,13 +525,13 @@ Result<LearnedBatch> Renderer::Learn(
   return kept.transform([&](std::uint64_t count) {
     return LearnedBatch{
         .rendered = TypedCounts(queued.tally.front()),
-        .kept = contract::pass::LightSampleCount(count),
+        .kept = shared::pass::LightSampleCount(count),
     };
   });
 }
 
 Result<std::uint64_t> Renderer::CopySamples(
-    const QueuedStep& queued, std::span<contract::pass::LightSample> samples,
+    const QueuedStep& queued, std::span<shared::pass::LightSample> samples,
     cudaStream_t stream) {
   // The samples that stage 7 kept, once the batch is traced. It asserts that
   // they fit in the room it has.
@@ -572,12 +570,12 @@ Result<void> Renderer::CopyFilm(std::span<float> film,
         std::format("cannot copy a film of {} floats into {}",
                     launch_.layout.floats.Value(), film.size()));
   }
-  if (auto copied = CopyPlane(contract::film::FilmLayout::CountPlane(), launch_,
+  if (auto copied = CopyPlane(shared::film::FilmLayout::CountPlane(), launch_,
                               film, stream);
       !copied.has_value()) {
     return copied;
   }
-  for (const contract::film::FilmPlane& plane : launch_.layout.Planes()) {
+  for (const shared::film::FilmPlane& plane : launch_.layout.Planes()) {
     if (auto copied = CopyPlane(plane, launch_, film, stream);
         !copied.has_value()) {
       return copied;

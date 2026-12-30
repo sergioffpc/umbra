@@ -30,10 +30,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/device_choice.h"
+#include "umbra/shared/metric/device_kind.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -41,7 +41,7 @@ namespace umbra::devices {
 
 // What a render device is: the CPUs of one NUMA node with the memory local to
 // it, or one CUDA GPU with its own memory.
-using contract::metric::DeviceKind;
+using shared::metric::DeviceKind;
 
 // What --devices asks for, and the devices that it names. Their owner is
 // include/umbra/device/pipeline/device_choice.h.

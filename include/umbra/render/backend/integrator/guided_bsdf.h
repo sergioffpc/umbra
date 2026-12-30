@@ -7,7 +7,7 @@
 //
 // Path guiding is the whole of it: a frame first learns, from paths that it
 // traces, from which directions light reaches each part of the scene
-// (include/umbra/contract/pass/learning.h). Its bounces then go those ways
+// (include/umbra/shared/pass/learning.h). Its bounces then go those ways
 // more often, as this file says.
 //
 // The problem. A bounce draws the direction in which a path goes on from the

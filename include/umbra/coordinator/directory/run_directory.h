@@ -57,7 +57,7 @@
 // The files. A run directory holds:
 //
 // - the images. Each render product
-//   (include/umbra/contract/product/render_vars.h) has a productName, the file
+//   (include/umbra/shared/product/render_vars.h) has a productName, the file
 //   name that the scene gives it. It starts from the run directory, and may
 //   not lead out of it;
 // - the report, a file of figures for each frame: `stats.<frame>.json`. A run
@@ -73,7 +73,7 @@
 // may stay behind.
 //
 // A crop. A run of `umbra render --crop` renders one rectangle of the image
-// (include/umbra/contract/product/crop.h). Its pixels are not those of the
+// (include/umbra/shared/product/crop.h). Its pixels are not those of the
 // whole frames, so it writes into a directory of its own: the frames' name,
 // then `.crop-` and the crop, such as `1-24.crop-256x256+812+440`. A crop
 // thus never resumes or overwrites the run of the whole frames, and resumes
@@ -168,7 +168,7 @@
 //
 // Frame tokens. A frame's number gets into its file's name through a token
 // that the scene writes, such as beauty.$F4.exr
-// (include/umbra/contract/product/outputs.h). Without a token, every frame of
+// (include/umbra/shared/product/outputs.h). Without a token, every frame of
 // a run would have the same file name, and only the last would be left. The
 // same happens to two frames when the token leaves out what tells them apart:
 // $F4 gives 0001 for both 1 and 1.5. So umbra refuses a run in which two frames
@@ -188,8 +188,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -201,7 +201,7 @@ inline constexpr std::string_view kDefaultRoot = "output";
 
 // The name of the checkpoint of the frame at `time_code` in its run directory.
 // It is "checkpoint.<frame>", with <frame> the number that the frame's stats
-// file has (contract::product::FrameNumber): "checkpoint.0012". At the default
+// file has (shared::product::FrameNumber): "checkpoint.0012". At the default
 // time it is "checkpoint".
 // include/umbra/coordinator/checkpoint/checkpoint_file.h says what is in the
 // file.
@@ -276,22 +276,22 @@ struct RunFrames {
 [[nodiscard]] std::filesystem::path RunDirectory(
     std::string_view root, std::string_view scene, std::string_view settings,
     const std::optional<RunFrames>& frames,
-    const std::optional<contract::product::Crop>& crop);
+    const std::optional<shared::product::Crop>& crop);
 
 // Checks that every file of `products` lies in the run directory. umbra finds
 // the images of a run there alone. An image elsewhere may be left from another
 // run, and says nothing of this one. Fails as
-// contract::product::CheckInRunDirectory does
-// (include/umbra/contract/product/outputs.h), at the first product whose name
+// shared::product::CheckInRunDirectory does
+// (include/umbra/shared/product/outputs.h), at the first product whose name
 // leads out.
 [[nodiscard]] std::expected<void, base::core::Error> CheckProductFiles(
-    std::span<const contract::product::PlannedProduct> products);
+    std::span<const shared::product::PlannedProduct> products);
 
 // Checks that no two frames of a run write a product to the same file. The run
 // renders the time codes `time_codes`, and `products` are its products. Without
 // products, umbra writes one image named after the scene's file, `scene`, and
 // the check is of that image (ImplicitProductFile in
-// include/umbra/contract/product/outputs.h). A run of one frame always passes.
+// include/umbra/shared/product/outputs.h). A run of one frame always passes.
 //
 // The check works out the file name of each product at each frame, and compares
 // the names. For example, $F and $F4 keep only the whole part of a time code.
@@ -303,7 +303,7 @@ struct RunFrames {
 // - when two frames give it one name. The error names the product, the two time
 //   codes and the file, and says that $FF keeps the fraction.
 [[nodiscard]] std::expected<void, base::core::Error> CheckFrameTokens(
-    std::span<const contract::product::PlannedProduct> products,
+    std::span<const shared::product::PlannedProduct> products,
     std::string_view scene,
     std::span<const std::optional<base::quantity::TimeCode>> time_codes);
 

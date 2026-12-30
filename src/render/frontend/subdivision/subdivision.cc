@@ -59,9 +59,9 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::subdivision {
 namespace {
@@ -89,18 +89,18 @@ RefineStatistics StatisticsOf(const Cage& cage,
       holes.at(hole) = true;
     }
   }
-  contract::metric::TriangleCount cage_triangles;
+  shared::metric::TriangleCount cage_triangles;
   for (const auto& [count, hole] :
        std::views::zip(cage.face_vertex_counts, holes)) {
     cage_triangles +=
-        contract::metric::TriangleCount(hole || count < 3 ? 0U : count - 2U);
+        shared::metric::TriangleCount(hole || count < 3 ? 0U : count - 2U);
   }
   const auto [least, most] = edge_rates.empty()
                                  ? std::pair<std::uint32_t, std::uint32_t>(1, 1)
                                  : std::pair(std::ranges::min(edge_rates),
                                              std::ranges::max(edge_rates));
   return {
-      .faces = contract::prim::FaceCount(
+      .faces = shared::prim::FaceCount(
           static_cast<std::uint32_t>(cage.face_vertex_counts.size())),
       .cage_triangles = cage_triangles,
       .min_edge_rate = SegmentCount(least),

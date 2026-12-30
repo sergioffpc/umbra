@@ -20,14 +20,14 @@
 
 #include "estimated_scene.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -48,9 +48,9 @@ std::unique_ptr<pipeline::Device> UsableGpu(const Module& module) {
 
 // Renders the product of `scene` on `device`, which holds the scene.
 void RenderOn(pipeline::Device& device, EstimatedScene& scene) {
-  contract::pass::ImageTileCounter passes(scene.frame().samples_per_pixel);
-  contract::film::HostFilm film;
-  contract::pass::BatchLog unrecorded;
+  shared::pass::ImageTileCounter passes(scene.frame().samples_per_pixel);
+  shared::film::HostFilm film;
+  shared::pass::BatchLog unrecorded;
   const auto rendered = device.Render(scene.frame(), passes, film, unrecorded);
   ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
 }
@@ -75,16 +75,16 @@ TEST(GpuEstimateTest, HoldsWithinTheEstimateOnceCommittedAndRendered) {
   ASSERT_TRUE(gpu->Commit(scene.changes()).has_value());
   RenderOn(*gpu, scene);
   ASSERT_TRUE(gpu->Commit(scene.unchanged()).has_value());
-  const contract::metric::HeldByKind& held = gpu->last_commit().held_by_kind;
+  const shared::metric::HeldByKind& held = gpu->last_commit().held_by_kind;
   pipeline::testing::ExpectHeldWithin(*estimate, held);
-  using enum contract::metric::MemoryKind;
-  const contract::metric::RangeByKind kinds = estimate->ByKind();
-  for (std::size_t index = 0; index < contract::metric::kMemoryKinds; ++index) {
-    const auto kind = static_cast<contract::metric::MemoryKind>(index);
+  using enum shared::metric::MemoryKind;
+  const shared::metric::RangeByKind kinds = estimate->ByKind();
+  for (std::size_t index = 0; index < shared::metric::kMemoryKinds; ++index) {
+    const auto kind = static_cast<shared::metric::MemoryKind>(index);
     if (kind != kLights) {
       EXPECT_EQ(kinds.at(kind),
-                contract::metric::ByteRange::Exactly(held.at(kind)))
-          << contract::metric::kMemoryKindNames.at(index);
+                shared::metric::ByteRange::Exactly(held.at(kind)))
+          << shared::metric::kMemoryKindNames.at(index);
     }
   }
   EXPECT_GT(kinds.at(kStructures).minimum, base::quantity::Bytes());
@@ -106,11 +106,11 @@ TEST(GpuEstimateTest, LeavesWhatTheDeviceHoldsAsItWas) {
   const EstimatedScene scene;
 
   ASSERT_TRUE(gpu->EstimateMemory(scene.changes(), {}).has_value());
-  const contract::metric::CommitFigures before = gpu->last_commit();
+  const shared::metric::CommitFigures before = gpu->last_commit();
   ASSERT_TRUE(gpu->Commit(scene.changes()).has_value());
-  const contract::metric::CommitFigures committed = gpu->last_commit();
+  const shared::metric::CommitFigures committed = gpu->last_commit();
   ASSERT_TRUE(gpu->EstimateMemory(scene.changes(), {}).has_value());
-  const contract::metric::CommitFigures estimated = gpu->last_commit();
+  const shared::metric::CommitFigures estimated = gpu->last_commit();
   ASSERT_TRUE(gpu->Commit(scene.unchanged()).has_value());
 
   EXPECT_EQ(before.held_bytes, base::quantity::Bytes());

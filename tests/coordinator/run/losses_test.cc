@@ -77,14 +77,14 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/frame.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -383,7 +383,7 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   ASSERT_TRUE(stage.has_value()) << stage.error().message();
   CoordinatorNodeRun run(*std::move(stage), 1, Cluster::kNo,
                          [](RunRequest& request) {
-                           request.kind = contract::metric::DeviceKind::kCpu;
+                           request.kind = shared::metric::DeviceKind::kCpu;
                          });
   FakeRenderNode lost(run, 1, 0, "render-01");
   FakeRenderNode other(run, 1, 0, "render-02");
@@ -393,7 +393,7 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
     ASSERT_EQ(node->AwaitFrame(), 0U);
   }
   const auto zone = [](std::uint32_t first, std::uint32_t end) {
-    return contract::product::Zone{
+    return shared::product::Zone{
         .first = base::quantity::ImageTileIndex(first),
         .end = base::quantity::ImageTileIndex(end),
     };
@@ -406,7 +406,7 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   const network::protocol::HandedZone second = other.AskProduct(0);
   EXPECT_EQ(second.zone, zone(64, 65));
   EXPECT_EQ(second.passes.end.Value(), kSamples);
-  contract::film::ZonePasses sent(zone(0, 10), PassCount(kSamples));
+  shared::film::ZonePasses sent(zone(0, 10), PassCount(kSamples));
   sent.Add(zone(10, 64), PassCount(16));
   lost.SendZonesFilm(0, sent, 16.0F);
   lost.Vanish();
@@ -423,7 +423,7 @@ TEST_F(LossesTest, ARenderNodeLostMidZoneReturnsThePassesOfEachImageTile) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().folded,
-            contract::film::ZonePasses(zone(0, 65), PassCount(kSamples)));
+            shared::film::ZonePasses(zone(0, 65), PassCount(kSamples)));
   EXPECT_EQ(figures->products.front().passes_folded.Value(), kSamples);
 }
 
@@ -528,7 +528,7 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   other.AskOnly(0);
   EXPECT_TRUE(other.StaysQuiet());
   lost.Vanish();
-  const contract::film::PassBatch returned = other.NextZone();
+  const shared::film::PassBatch returned = other.NextZone();
   EXPECT_EQ((Passes{returned.first.Value(), returned.end.Value()}),
             (Passes{0, 2}));
   other.SendFilm(0, 0, 2);
@@ -1076,12 +1076,12 @@ TEST_F(LossesTest, ARenderNodeOfTheOtherKindIsNeitherTurnedAwayNorLost) {
 // connects. The case is a run on GPUs.
 TEST_F(LossesTest, ARenderNodeIsToldTheKindOfTheRun) {
   CoordinatorNodeRun run(1, 1, Cluster::kNo, [](RunRequest& request) {
-    request.kind = contract::metric::DeviceKind::kGpu;
+    request.kind = shared::metric::DeviceKind::kGpu;
   });
   FakeRenderNode node(run, 1);
   const auto sent = node.Join();
   ASSERT_TRUE(sent.has_value());
-  EXPECT_EQ(sent->kind, contract::metric::DeviceKind::kGpu);
+  EXPECT_EQ(sent->kind, shared::metric::DeviceKind::kGpu);
   ASSERT_EQ(node.AwaitFrame(), 0U);
   RenderTheRest(node, 1, 0);
   EXPECT_TRUE(run.Result().has_value());

@@ -37,12 +37,12 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/motion.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::delegate {
 
@@ -56,7 +56,7 @@ CameraPrim::CameraPrim(const pxr::SdfPath& prim_id,
 void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                       pxr::HdRenderParam* UMBRA_NULLABLE render_param,
                       pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kCamera);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kCamera);
   // HdCamera::Sync clears the bits.
   const pxr::HdDirtyBits bits = *dirty_bits;
   pxr::HdCamera::Sync(scene_delegate, render_param, dirty_bits);

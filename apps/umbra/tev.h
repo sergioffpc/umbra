@@ -16,7 +16,7 @@
 //
 // - the name of the product's file;
 // - the size of its data window, the rectangle of pixels that is rendered
-//   (include/umbra/contract/product/image.h);
+//   (include/umbra/shared/product/image.h);
 // - the channels of the product's OpenEXR file. A channel is one number per
 //   pixel, such as the red of the color
 //   (include/umbra/coordinator/image/channels.h).
@@ -48,9 +48,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/network.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/display.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -164,10 +164,10 @@ class TevDisplay final : public coordinator::image::Display {
 
   // Creates the product's image in tev, sized to its data window, with a
   // channel "<var>.<channel>" for every named channel of every var.
-  void Begin(const contract::product::RenderProduct& product,
-             std::span<const contract::product::RenderedVar> vars) override;
+  void Begin(const shared::product::RenderProduct& product,
+             std::span<const shared::product::RenderedVar> vars) override;
   // Sends the pixels of `region` of every var to the product's image.
-  void Update(const contract::product::PixelWindow& region) override;
+  void Update(const shared::product::PixelWindow& region) override;
   // Forgets the product, whose pixels are no longer valid. Keeps the
   // connection for the next product.
   void End() override;
@@ -183,10 +183,10 @@ class TevDisplay final : public coordinator::image::Display {
   // Closes the connection, for good.
   void Close();
   // Appends to the packet where the values of each channel in `region` are.
-  void PutLayout(const contract::product::PixelWindow& region);
+  void PutLayout(const shared::product::PixelWindow& region);
   // Appends to the packet the values of `var` over `region`.
-  void PutPixels(const contract::product::RenderedVar& var,
-                 const contract::product::PixelWindow& region);
+  void PutPixels(const shared::product::RenderedVar& var,
+                 const shared::product::PixelWindow& region);
 
   // Where tev listens. Warnings name it too.
   TevAddress address_;
@@ -196,10 +196,10 @@ class TevDisplay final : public coordinator::image::Display {
   // The socket, while the connection is open.
   int socket_ = -1;
   // The product shown, between Begin and End; null outside them.
-  const contract::product::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
+  const shared::product::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   // The product's vars. The render owns their pixels and keeps them valid
   // until End.
-  std::span<const contract::product::RenderedVar> vars_;
+  std::span<const shared::product::RenderedVar> vars_;
   // The names of the channels shown, "<var>.<channel>", in the order of the
   // vars and of their channels.
   std::vector<std::string> channels_;

@@ -25,7 +25,7 @@
 // So the devices need to know where everything is at any time while the shutter
 // is open, and not only at the frame. The shutter is an interval of time,
 // counted in frames from the frame that is rendered
-// (include/umbra/contract/product/frame_parameters.h).
+// (include/umbra/shared/product/frame_parameters.h).
 //
 // Motion samples. A device cannot hold a position for every time. It holds a
 // few, at times equally far apart, and blends the two on either side of a ray's

@@ -14,10 +14,10 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::metric
-  contract::prim
-  contract::product
   render::frontend::scene
+  shared::metric
+  shared::prim
+  shared::product
   LINK
   OpenSubdiv::osdCPU)
 

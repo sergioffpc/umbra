@@ -13,7 +13,7 @@
 // Portals. A dome light surrounds the scene, as the sky does. In a room, its
 // light comes in only by the windows. A PortalLight marks such an opening, to
 // say where the light of the dome comes from. It emits nothing itself
-// (include/umbra/contract/prim/light.h). So a portal means something only while
+// (include/umbra/shared/prim/light.h). So a portal means something only while
 // a dome light targets it, and the devices get it only then. They hold it, and
 // sample the dome as they would without it.
 //

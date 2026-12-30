@@ -94,7 +94,7 @@ Public headers (`include/umbra/device/pipeline/`):
   prim, and the device's capacity. This file owns the memory estimate.
   `ListPrims` lists the prims of a whole change set, each with the prims that
   use it, and the devices fill in the bytes. The range of bytes is
-  `include/umbra/contract/metric/byte_range.h`.
+  `include/umbra/shared/metric/byte_range.h`.
 - `memory_tree.h`: `MemoryTree`, an estimate laid out as a tree of the stage's
   prims, each node with the bytes of its subtree. This file owns the memory
   tree. `BuildMemoryTree` places each prim by its path, an item that prims

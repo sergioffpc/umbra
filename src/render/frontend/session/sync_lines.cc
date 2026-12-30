@@ -29,8 +29,8 @@
 #include "umbra/base/machine/io_wait.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -48,36 +48,36 @@ struct NamedSyncs {
   // The type's plural, as in "meshes 77.1 s".
   std::string_view name;
   // The type's syncs and their work.
-  contract::metric::PrimSyncStatistics syncs;
+  shared::metric::PrimSyncStatistics syncs;
 };
 
 }  // namespace
 
-std::string LayersLine(const contract::metric::LoadStatistics& load) {
+std::string LayersLine(const shared::metric::LoadStatistics& load) {
   return std::format("layers: {}, {} on disk ({} with no file)",
                      Counted(load.layers, "layer", "layers"), load.layer_bytes,
                      base::diagnostic::FormatCount(load.fileless_layers));
 }
 
-std::string LoadIoLine(const contract::metric::LoadStatistics& load) {
+std::string LoadIoLine(const shared::metric::LoadStatistics& load) {
   return std::format("load: {}", base::machine::FormatIoFigures(load.io));
 }
 
-std::string SyncCountsLine(const contract::metric::SyncStatistics& sync) {
+std::string SyncCountsLine(const shared::metric::SyncStatistics& sync) {
   std::string line = "sync:";
   std::string_view separator = " ";
-  for (std::size_t type = 0; type < contract::metric::kPrimTypes; ++type) {
-    const contract::metric::PrimTypeName& name =
-        contract::metric::kPrimTypeNames.at(type);
-    const contract::metric::PrimCount prims = sync.prim_types.at(type).prims;
-    if (prims == contract::metric::PrimCount() &&
-        name.zero == contract::metric::ZeroSyncs::kOmitted) {
+  for (std::size_t type = 0; type < shared::metric::kPrimTypes; ++type) {
+    const shared::metric::PrimTypeName& name =
+        shared::metric::kPrimTypeNames.at(type);
+    const shared::metric::PrimCount prims = sync.prim_types.at(type).prims;
+    if (prims == shared::metric::PrimCount() &&
+        name.zero == shared::metric::ZeroSyncs::kOmitted) {
       continue;
     }
     line += separator;
     line += Counted(prims, name.singular, name.plural);
-    if (static_cast<contract::metric::PrimType>(type) ==
-        contract::metric::PrimType::kMesh) {
+    if (static_cast<shared::metric::PrimType>(type) ==
+        shared::metric::PrimType::kMesh) {
       line += std::format(" ({} diced)",
                           base::diagnostic::FormatCount(sync.dicing.meshes));
     }
@@ -86,11 +86,11 @@ std::string SyncCountsLine(const contract::metric::SyncStatistics& sync) {
   return line;
 }
 
-std::string SyncWorkLine(const contract::metric::SyncStatistics& sync) {
-  std::array<NamedSyncs, contract::metric::kPrimTypes> named{};
-  for (std::size_t type = 0; type < contract::metric::kPrimTypes; ++type) {
+std::string SyncWorkLine(const shared::metric::SyncStatistics& sync) {
+  std::array<NamedSyncs, shared::metric::kPrimTypes> named{};
+  for (std::size_t type = 0; type < shared::metric::kPrimTypes; ++type) {
     named.at(type) = {
-        .name = contract::metric::kPrimTypeNames.at(type).plural,
+        .name = shared::metric::kPrimTypeNames.at(type).plural,
         .syncs = sync.prim_types.at(type),
     };
   }
@@ -101,7 +101,7 @@ std::string SyncWorkLine(const contract::metric::SyncStatistics& sync) {
   std::string line = "sync work:";
   std::string_view separator = " ";
   for (const NamedSyncs& type : named) {
-    if (type.syncs.prims == contract::metric::PrimCount()) {
+    if (type.syncs.prims == shared::metric::PrimCount()) {
       continue;
     }
     line += std::format("{}{} {}", separator, type.name,
@@ -114,7 +114,7 @@ std::string SyncWorkLine(const contract::metric::SyncStatistics& sync) {
   return line;
 }
 
-std::string DicingLine(const contract::metric::DicingStatistics& dicing) {
+std::string DicingLine(const shared::metric::DicingStatistics& dicing) {
   return std::format(
       "dicing: {}, {} of work in {}, {} of CPU, {} → {} "
       "triangles",
@@ -126,8 +126,8 @@ std::string DicingLine(const contract::metric::DicingStatistics& dicing) {
       base::diagnostic::FormatCount(dicing.triangles));
 }
 
-std::string HostCopiesLine(const contract::metric::SyncStatistics& sync) {
-  const contract::metric::HostCopyStatistics& bytes = sync.host_copies;
+std::string HostCopiesLine(const shared::metric::SyncStatistics& sync) {
+  const shared::metric::HostCopyStatistics& bytes = sync.host_copies;
   return std::format(
       "host copies: {}: points {}, indices {}, primvars {}, instances {}, "
       "materials {}, lights {}, cameras {}",

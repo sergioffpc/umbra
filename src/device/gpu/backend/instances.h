@@ -51,7 +51,7 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -97,16 +97,16 @@ struct InstanceRecords {
 template <typename Space>
 struct OrderedInstances {
   // The instances with one key, in their order.
-  std::vector<const contract::prim::Placement<Space>*> still;
+  std::vector<const shared::prim::Placement<Space>*> still;
   // The instances with more than one key, in their order.
-  std::vector<const contract::prim::Placement<Space>*> moving;
+  std::vector<const shared::prim::Placement<Space>*> moving;
 };
 
 // Orders `instances`, still ones first. An instance moves when it has more
 // than one key.
 template <typename Space>
 [[nodiscard]] OrderedInstances<Space> Order(
-    std::span<const contract::prim::Placement<Space>> instances);
+    std::span<const shared::prim::Placement<Space>> instances);
 
 // Uploads the records of `ordered` into `records`. Each record is of the
 // `kind` given, and points to `gas`. It uploads, in this order:

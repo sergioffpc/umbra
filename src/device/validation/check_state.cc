@@ -31,20 +31,20 @@
 #include <vector>
 
 #include "check_digest.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/id_table.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::validation::internal {
 namespace {
 
 // The portals that `shape` names: those of a dome light, and none for any other
 // shape.
-std::vector<contract::prim::LightId> PortalsOf(
-    const contract::prim::Light::Shape& shape) {
-  const auto* const dome = std::get_if<contract::prim::Light::Dome>(&shape);
-  return dome == nullptr ? std::vector<contract::prim::LightId>()
-                         : std::vector<contract::prim::LightId>(
+std::vector<shared::prim::LightId> PortalsOf(
+    const shared::prim::Light::Shape& shape) {
+  const auto* const dome = std::get_if<shared::prim::Light::Dome>(&shape);
+  return dome == nullptr ? std::vector<shared::prim::LightId>()
+                         : std::vector<shared::prim::LightId>(
                                dome->portals.begin(), dome->portals.end());
 }
 
@@ -62,19 +62,19 @@ std::string KeyOf(const Record& record) {
 
 // The key of the prim that `state` holds under the id `prim`. The key is empty
 // when no prim holds that id.
-template <contract::prim::PrimId Id>
+template <shared::prim::PrimId Id>
 std::string KeyOf(const State& state, Id prim) {
   const auto find = [prim](const auto& table) -> std::string {
     const auto* const record = table.Find(prim);
     return record == nullptr ? std::string() : KeyOf(*record);
   };
-  if constexpr (std::is_same_v<Id, contract::prim::PrototypeId>) {
+  if constexpr (std::is_same_v<Id, shared::prim::PrototypeId>) {
     return find(state.prototypes);
-  } else if constexpr (std::is_same_v<Id, contract::prim::LightId>) {
+  } else if constexpr (std::is_same_v<Id, shared::prim::LightId>) {
     return find(state.lights);
-  } else if constexpr (std::is_same_v<Id, contract::prim::MaterialId>) {
+  } else if constexpr (std::is_same_v<Id, shared::prim::MaterialId>) {
     return find(state.materials);
-  } else if constexpr (std::is_same_v<Id, contract::prim::CameraId>) {
+  } else if constexpr (std::is_same_v<Id, shared::prim::CameraId>) {
     return find(state.cameras);
   } else {
     return find(state.textures);
@@ -135,35 +135,33 @@ void HashEntries(std::span<const std::pair<std::string, Digest>> entries,
 
 }  // namespace
 
-void Record(const contract::prim::Prototype& prototype,
-            contract::prim::ChangeFlags changes, PrototypeRecord& record) {
+void Record(const shared::prim::Prototype& prototype,
+            shared::prim::ChangeFlags changes, PrototypeRecord& record) {
   record.path = prototype.path;
-  if (contract::prim::HasAny(changes,
-                             contract::prim::ChangeFlags::kPoints |
-                                 contract::prim::ChangeFlags::kTopology)) {
+  if (shared::prim::HasAny(changes, shared::prim::ChangeFlags::kPoints |
+                                        shared::prim::ChangeFlags::kTopology)) {
     record.points = prototype.points.front().size();
   }
-  if (contract::prim::HasAny(changes, contract::prim::ChangeFlags::kTopology)) {
+  if (shared::prim::HasAny(changes, shared::prim::ChangeFlags::kTopology)) {
     record.faces = prototype.face_vertex_counts.size();
     record.triangles = prototype.triangles.size();
   }
-  if (contract::prim::HasAny(changes,
-                             contract::prim::ChangeFlags::kMaterials)) {
+  if (shared::prim::HasAny(changes, shared::prim::ChangeFlags::kMaterials)) {
     record.materials.assign(prototype.materials.begin(),
                             prototype.materials.end());
   }
   auto digests = std::apply(
       [](const auto&... members) { return std::array{DigestOf(members)...}; },
-      contract::prim::Members(prototype));
+      shared::prim::Members(prototype));
   for (auto&& [held, given, flags] : std::views::zip(
-           record.members, digests, contract::prim::kPrototypeMemberChanges)) {
-    if (contract::prim::HasAny(changes, flags)) {
+           record.members, digests, shared::prim::kPrototypeMemberChanges)) {
+    if (shared::prim::HasAny(changes, flags)) {
       held = std::move(given);
     }
   }
 }
 
-LightRecord RecordOf(const contract::prim::Light& light) {
+LightRecord RecordOf(const shared::prim::Light& light) {
   return {
       .path = std::string(light.path),
       .shape = light.shape.index(),
@@ -172,15 +170,15 @@ LightRecord RecordOf(const contract::prim::Light& light) {
   };
 }
 
-MaterialRecord RecordOf(const contract::prim::MaterialNetwork& material) {
+MaterialRecord RecordOf(const shared::prim::MaterialNetwork& material) {
   return {.path = std::string(material.path), .digest = DigestOf(material)};
 }
 
-CameraRecord RecordOf(const contract::prim::Camera& camera) {
+CameraRecord RecordOf(const shared::prim::Camera& camera) {
   return {.path = std::string(camera.path), .digest = DigestOf(camera)};
 }
 
-TextureRecord RecordOf(const contract::prim::Texture& texture) {
+TextureRecord RecordOf(const shared::prim::Texture& texture) {
   return {
       .file = std::string(texture.file),
       .color_space = std::string(texture.color_space),

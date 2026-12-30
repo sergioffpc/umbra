@@ -19,7 +19,7 @@
 // 4. An updated prototype gives only the groups of members that its change
 //    flags name (scene::kMeshMembers). The others stay empty spans, and the
 //    flags tell the device to keep what it holds of them.
-// 5. Build gathers the lists into one contract::prim::ChangeSet of spans over
+// 5. Build gathers the lists into one shared::prim::ChangeSet of spans over
 //    them.
 
 #include "umbra/render/frontend/commit/views.h"
@@ -37,10 +37,10 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::commit {
 namespace {
@@ -50,12 +50,12 @@ namespace {
 // host. The light has already turned that data into each instance's tilt
 // factor, as it was placed
 // (include/umbra/render/frontend/ies/ies_tilt.h).
-std::optional<contract::prim::IesProfile> IesProfileOf(
+std::optional<shared::prim::IesProfile> IesProfileOf(
     const std::optional<scene::IesProfile>& profile UMBRA_LIFETIMEBOUND) {
   if (!profile.has_value()) {
     return std::nullopt;
   }
-  return contract::prim::IesProfile{
+  return shared::prim::IesProfile{
       .vertical_angles = profile->vertical_angles,
       .horizontal_angles = profile->horizontal_angles,
       .candelas = profile->candelas,
@@ -66,12 +66,12 @@ std::optional<contract::prim::IesProfile> IesProfileOf(
 
 }  // namespace
 
-contract::prim::TextureId ChangeSetBuilder::TextureIdOf(
+shared::prim::TextureId ChangeSetBuilder::TextureIdOf(
     const scene::Texture& texture) const {
   return textures_->at(texture).id;
 }
 
-std::optional<contract::prim::TextureId> ChangeSetBuilder::TextureIdOf(
+std::optional<shared::prim::TextureId> ChangeSetBuilder::TextureIdOf(
     const std::optional<scene::Texture>& texture) const {
   if (!texture.has_value()) {
     return std::nullopt;
@@ -79,9 +79,9 @@ std::optional<contract::prim::TextureId> ChangeSetBuilder::TextureIdOf(
   return TextureIdOf(*texture);
 }
 
-contract::prim::Primvar ChangeSetBuilder::PrimvarOf(
+shared::prim::Primvar ChangeSetBuilder::PrimvarOf(
     const scene::Primvar& primvar) {
-  contract::prim::Primvar view{
+  shared::prim::Primvar view{
       .name = primvar.name,
       .rate = primvar.rate,
       .components = primvar.components,
@@ -100,14 +100,14 @@ contract::prim::Primvar ChangeSetBuilder::PrimvarOf(
   return view;
 }
 
-std::span<const contract::prim::Primvar> ChangeSetBuilder::PrimvarsOf(
+std::span<const shared::prim::Primvar> ChangeSetBuilder::PrimvarsOf(
     const std::vector<scene::Primvar>& primvars) {
   // Most instances have no primvars of their own, so no array is kept for
   // them.
   if (primvars.empty()) {
     return {};
   }
-  std::vector<contract::prim::Primvar> views;
+  std::vector<shared::prim::Primvar> views;
   views.reserve(primvars.size());
   for (const scene::Primvar& primvar : primvars) {
     views.push_back(PrimvarOf(primvar));
@@ -116,9 +116,9 @@ std::span<const contract::prim::Primvar> ChangeSetBuilder::PrimvarsOf(
 }
 
 template <typename Space>
-std::span<const contract::prim::Placement<Space>> ChangeSetBuilder::InstancesOf(
+std::span<const shared::prim::Placement<Space>> ChangeSetBuilder::InstancesOf(
     std::span<const scene::Placement<Space>> instances) {
-  std::vector<contract::prim::Placement<Space>> views;
+  std::vector<shared::prim::Placement<Space>> views;
   views.reserve(instances.size());
   for (const scene::Placement<Space>& instance : instances) {
     views.push_back({
@@ -129,10 +129,10 @@ std::span<const contract::prim::Placement<Space>> ChangeSetBuilder::InstancesOf(
   return Keep(std::move(views));
 }
 
-contract::prim::ParameterValue ChangeSetBuilder::ValueOf(
+shared::prim::ParameterValue ChangeSetBuilder::ValueOf(
     const scene::ParameterValue& value) {
   return std::visit(
-      [this]<typename T>(const T& held) -> contract::prim::ParameterValue {
+      [this]<typename T>(const T& held) -> shared::prim::ParameterValue {
         if constexpr (std::is_same_v<T, std::string>) {
           return std::string_view(held);
         } else if constexpr (std::is_same_v<T, scene::Texture>) {
@@ -152,34 +152,34 @@ contract::prim::ParameterValue ChangeSetBuilder::ValueOf(
       value);
 }
 
-contract::prim::Light::Shape ChangeSetBuilder::ShapeOf(
+shared::prim::Light::Shape ChangeSetBuilder::ShapeOf(
     const scene::Light::Shape& shape) {
   return std::visit(
-      [&]<typename T>(const T& held) -> contract::prim::Light::Shape {
+      [&]<typename T>(const T& held) -> shared::prim::Light::Shape {
         if constexpr (std::is_same_v<T, scene::Light::Sphere>) {
-          return contract::prim::Light::Sphere{
+          return shared::prim::Light::Sphere{
               .radius = held.radius,
               .kind = held.kind,
           };
         } else if constexpr (std::is_same_v<T, scene::Light::Rect>) {
-          return contract::prim::Light::Rect{
+          return shared::prim::Light::Rect{
               .width = held.width,
               .height = held.height,
               .texture = TextureIdOf(held.texture),
           };
         } else if constexpr (std::is_same_v<T, scene::Light::Disk>) {
-          return contract::prim::Light::Disk{.radius = held.radius};
+          return shared::prim::Light::Disk{.radius = held.radius};
         } else if constexpr (std::is_same_v<T, scene::Light::Cylinder>) {
-          return contract::prim::Light::Cylinder{
+          return shared::prim::Light::Cylinder{
               .length = held.length,
               .radius = held.radius,
           };
         } else if constexpr (std::is_same_v<T, scene::Light::Distant>) {
-          return contract::prim::Light::Distant{
+          return shared::prim::Light::Distant{
               .angular_diameter = held.angular_diameter,
           };
         } else if constexpr (std::is_same_v<T, scene::Light::Dome>) {
-          return contract::prim::Light::Dome{
+          return shared::prim::Light::Dome{
               .texture = TextureIdOf(held.texture),
               .format = held.format,
               .orientation = held.orientation,
@@ -195,8 +195,8 @@ contract::prim::Light::Shape ChangeSetBuilder::ShapeOf(
       shape);
 }
 
-contract::prim::Camera ChangeSetBuilder::CameraOf(
-    contract::prim::CameraId prim_id, const scene::Camera& camera) {
+shared::prim::Camera ChangeSetBuilder::CameraOf(shared::prim::CameraId prim_id,
+                                                const scene::Camera& camera) {
   return {
       .id = prim_id,
       .path = camera.path,
@@ -212,9 +212,9 @@ contract::prim::Camera ChangeSetBuilder::CameraOf(
   };
 }
 
-contract::prim::MaterialNode ChangeSetBuilder::NodeOf(
+shared::prim::MaterialNode ChangeSetBuilder::NodeOf(
     const scene::MaterialNode& node) {
-  std::vector<contract::prim::Parameter> parameters;
+  std::vector<shared::prim::Parameter> parameters;
   parameters.reserve(node.parameters.size());
   for (const scene::Parameter& parameter : node.parameters) {
     parameters.push_back({
@@ -222,7 +222,7 @@ contract::prim::MaterialNode ChangeSetBuilder::NodeOf(
         .value = ValueOf(parameter.value),
     });
   }
-  std::vector<contract::prim::Connection> connections;
+  std::vector<shared::prim::Connection> connections;
   connections.reserve(node.connections.size());
   for (const scene::Connection& connection : node.connections) {
     connections.push_back({
@@ -240,9 +240,9 @@ contract::prim::MaterialNode ChangeSetBuilder::NodeOf(
   };
 }
 
-contract::prim::MaterialNetwork ChangeSetBuilder::MaterialOf(
-    contract::prim::MaterialId prim_id, const scene::MaterialNetwork& network) {
-  std::vector<contract::prim::MaterialNode> nodes;
+shared::prim::MaterialNetwork ChangeSetBuilder::MaterialOf(
+    shared::prim::MaterialId prim_id, const scene::MaterialNetwork& network) {
+  std::vector<shared::prim::MaterialNode> nodes;
   nodes.reserve(network.nodes.size());
   for (const scene::MaterialNode& node : network.nodes) {
     nodes.push_back(NodeOf(node));
@@ -259,8 +259,8 @@ contract::prim::MaterialNetwork ChangeSetBuilder::MaterialOf(
   };
 }
 
-contract::prim::Light ChangeSetBuilder::LightOf(contract::prim::LightId prim_id,
-                                                const scene::Light& light) {
+shared::prim::Light ChangeSetBuilder::LightOf(shared::prim::LightId prim_id,
+                                              const scene::Light& light) {
   return {
       .id = prim_id,
       .path = light.path,
@@ -277,12 +277,12 @@ contract::prim::Light ChangeSetBuilder::LightOf(contract::prim::LightId prim_id,
   };
 }
 
-std::span<const std::span<const contract::prim::Float3>>
+std::span<const std::span<const shared::prim::Float3>>
 ChangeSetBuilder::PointsOf(
-    const std::vector<scene::HostBuffer<contract::prim::Float3>>& samples) {
-  std::vector<std::span<const contract::prim::Float3>> points;
+    const std::vector<scene::HostBuffer<shared::prim::Float3>>& samples) {
+  std::vector<std::span<const shared::prim::Float3>> points;
   points.reserve(samples.size());
-  for (const scene::HostBuffer<contract::prim::Float3>& sample : samples) {
+  for (const scene::HostBuffer<shared::prim::Float3>& sample : samples) {
     points.emplace_back(sample);
   }
   return Keep(std::move(points));
@@ -291,13 +291,13 @@ ChangeSetBuilder::PointsOf(
 // Every group of the prototype starts empty. A group is filled only when
 // `changes` names it. Sidedness is a value rather than a span, and goes with
 // topology.
-contract::prim::Prototype ChangeSetBuilder::PrototypeOf(
-    contract::prim::PrototypeId prim_id, const scene::Mesh& mesh,
+shared::prim::Prototype ChangeSetBuilder::PrototypeOf(
+    shared::prim::PrototypeId prim_id, const scene::Mesh& mesh,
     std::span<const scene::Instance> instances,
-    contract::prim::ChangeFlags changes) {
-  using contract::prim::HasAny;
+    shared::prim::ChangeFlags changes) {
+  using shared::prim::HasAny;
   const scene::MeshMemberFlags& members = scene::kMeshMembers;
-  contract::prim::Prototype prototype{
+  shared::prim::Prototype prototype{
       .id = prim_id,
       .path = mesh.path,
       .points = {},
@@ -306,12 +306,12 @@ contract::prim::Prototype ChangeSetBuilder::PrototypeOf(
       .face_vertex_counts = {},
       .normals = {},
       .primvars = {},
-      .sidedness = contract::prim::Sidedness::kSingleSided,
+      .sidedness = shared::prim::Sidedness::kSingleSided,
       .materials = {},
       .triangle_materials = {},
       .instances = HasAny(changes, members.instances)
                        ? InstancesOf(instances)
-                       : std::span<const contract::prim::Instance>(),
+                       : std::span<const shared::prim::Instance>(),
       .emission =
           HasAny(changes, members.emission) ? mesh.emission : std::nullopt,
   };
@@ -335,7 +335,7 @@ contract::prim::Prototype ChangeSetBuilder::PrototypeOf(
   return prototype;
 }
 
-void ChangeSetBuilder::AddTexture(contract::prim::TextureId prim_id,
+void ChangeSetBuilder::AddTexture(shared::prim::TextureId prim_id,
                                   const scene::Texture& texture) {
   texture_changes_.added.push_back({
       .id = prim_id,
@@ -344,75 +344,75 @@ void ChangeSetBuilder::AddTexture(contract::prim::TextureId prim_id,
   });
 }
 
-void ChangeSetBuilder::RemoveTexture(contract::prim::TextureId prim_id) {
+void ChangeSetBuilder::RemoveTexture(shared::prim::TextureId prim_id) {
   texture_changes_.removed.push_back(prim_id);
 }
 
-void ChangeSetBuilder::AddCamera(contract::prim::CameraId prim_id,
+void ChangeSetBuilder::AddCamera(shared::prim::CameraId prim_id,
                                  const scene::Camera& camera) {
   cameras_.added.push_back(CameraOf(prim_id, camera));
 }
 
-void ChangeSetBuilder::UpdateCamera(contract::prim::CameraId prim_id,
+void ChangeSetBuilder::UpdateCamera(shared::prim::CameraId prim_id,
                                     const scene::Camera& camera) {
   cameras_.updated.push_back(CameraOf(prim_id, camera));
 }
 
-void ChangeSetBuilder::RemoveCamera(contract::prim::CameraId prim_id) {
+void ChangeSetBuilder::RemoveCamera(shared::prim::CameraId prim_id) {
   cameras_.removed.push_back(prim_id);
 }
 
-void ChangeSetBuilder::AddMaterial(contract::prim::MaterialId prim_id,
+void ChangeSetBuilder::AddMaterial(shared::prim::MaterialId prim_id,
                                    const scene::MaterialNetwork& network) {
   materials_.added.push_back(MaterialOf(prim_id, network));
 }
 
-void ChangeSetBuilder::UpdateMaterial(contract::prim::MaterialId prim_id,
+void ChangeSetBuilder::UpdateMaterial(shared::prim::MaterialId prim_id,
                                       const scene::MaterialNetwork& network) {
   materials_.updated.push_back(MaterialOf(prim_id, network));
 }
 
-void ChangeSetBuilder::RemoveMaterial(contract::prim::MaterialId prim_id) {
+void ChangeSetBuilder::RemoveMaterial(shared::prim::MaterialId prim_id) {
   materials_.removed.push_back(prim_id);
 }
 
-void ChangeSetBuilder::AddLight(contract::prim::LightId prim_id,
+void ChangeSetBuilder::AddLight(shared::prim::LightId prim_id,
                                 const scene::Light& light) {
   lights_.added.push_back(LightOf(prim_id, light));
 }
 
-void ChangeSetBuilder::UpdateLight(contract::prim::LightId prim_id,
+void ChangeSetBuilder::UpdateLight(shared::prim::LightId prim_id,
                                    const scene::Light& light) {
   lights_.updated.push_back(LightOf(prim_id, light));
 }
 
-void ChangeSetBuilder::RemoveLight(contract::prim::LightId prim_id) {
+void ChangeSetBuilder::RemoveLight(shared::prim::LightId prim_id) {
   lights_.removed.push_back(prim_id);
 }
 
 void ChangeSetBuilder::AddPrototype(
-    contract::prim::PrototypeId prim_id, const scene::Mesh& mesh,
+    shared::prim::PrototypeId prim_id, const scene::Mesh& mesh,
     std::span<const scene::Instance> instances) {
   added_prototypes_.push_back(
       PrototypeOf(prim_id, mesh, instances, scene::kWholeMesh));
 }
 
 void ChangeSetBuilder::UpdatePrototype(
-    contract::prim::PrototypeId prim_id, const scene::Mesh& mesh,
+    shared::prim::PrototypeId prim_id, const scene::Mesh& mesh,
     std::span<const scene::Instance> instances,
-    contract::prim::ChangeFlags changes) {
+    shared::prim::ChangeFlags changes) {
   updated_prototypes_.push_back({
       .prototype = PrototypeOf(prim_id, mesh, instances, changes),
       .changes = changes,
   });
 }
 
-void ChangeSetBuilder::RemovePrototype(contract::prim::PrototypeId prim_id) {
+void ChangeSetBuilder::RemovePrototype(shared::prim::PrototypeId prim_id) {
   removed_prototypes_.push_back(prim_id);
 }
 
-contract::prim::ChangeSet ChangeSetBuilder::Build(
-    const contract::prim::IdCounts& ids) const {
+shared::prim::ChangeSet ChangeSetBuilder::Build(
+    const shared::prim::IdCounts& ids) const {
   return {
       .ids = ids,
       .prototypes =

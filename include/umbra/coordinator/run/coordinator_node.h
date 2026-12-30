@@ -19,14 +19,14 @@
 // - A render product is one image file of a frame, and a frame may have
 //   several. A product frame is one product of one frame.
 // - A sample pass is one sample of every pixel of a product frame
-//   (include/umbra/contract/pass/image_tile_counter.h). A product of 64 samples
+//   (include/umbra/shared/pass/image_tile_counter.h). A product of 64 samples
 //   per pixel has 64 passes. A zone is a run of the image's image tiles, with
 //   every pass left of them, handed to one render node
-//   (include/umbra/contract/pass/zone_feed.h).
+//   (include/umbra/shared/pass/zone_feed.h).
 // - A partial film is the mean, for each pixel, of the passes that a render
 //   node rendered since its last one. The coordinator node folds each into the
 //   product film, which holds the mean of all of them
-//   (include/umbra/contract/film/product_film.h).
+//   (include/umbra/shared/film/product_film.h).
 //
 // The run, step by step:
 //
@@ -34,7 +34,7 @@
 //    scene, which is one or more files. An open scene is a stage. From the
 //    stage, it reads the render settings of every frame, and computes the stage
 //    identity, which tells whether two processes opened the same scene
-//    (include/umbra/contract/stage_identity/stage_identity.h). Then it closes
+//    (include/umbra/shared/stage_identity/stage_identity.h). Then it closes
 //    the stage. So its memory never holds a stage beside that of a render node
 //    on the same machine.
 // 2. It reserves the memory of the product films, for the largest frame of each
@@ -101,7 +101,7 @@
 // 2000 / 64, so 31 image tiles. The next frame starts from the rate of this
 // one, since frames that follow each other render at much the same rate.
 // Without a rate, a zone holds 64 image tiles in a run on CPU devices, and 256
-// in a run on GPUs (include/umbra/contract/product/image_tiles.h).
+// in a run on GPUs (include/umbra/shared/product/image_tiles.h).
 //
 // The tail of a frame. At the end of a frame, some render nodes have no image
 // tiles left, and wait while the others finish theirs. Say that A renders 8
@@ -110,7 +110,7 @@
 // would stand still for 28 s. With zones for T = 4 s, A gets 32 image tiles and
 // B gets 4, and both take 4 s. Near the end, each zone holds only the render
 // node's share by rate of what is left
-// (include/umbra/contract/pass/share_by_rate.h), among the render nodes that
+// (include/umbra/shared/pass/share_by_rate.h), among the render nodes that
 // have committed the frame with a device that fits. So, as far as the rates
 // are right, the wait at the end of a frame stays within about T, and shrinks
 // with the last zones to the tail that the share by rate leaves: the time by
@@ -278,11 +278,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -290,6 +285,11 @@
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -326,7 +326,7 @@ using RenderNodeAwaited = std::function<Awaited()>;
 
 // Whether `umbra render` forked a render node of its own for the run. Only
 // that one traces the learning phase of a guided frame
-// (include/umbra/contract/pass/learning.h).
+// (include/umbra/shared/pass/learning.h).
 enum class OwnRenderNode : std::uint8_t {
   // The run has none: --devices=none,<kind>. It fails when a frame is guided.
   kNone,
@@ -381,14 +381,14 @@ struct RunRequest {
   // stage's renderSettingsPrimPath.
   std::string settings;
   // The kind of device that every render node of the run renders on
-  // (include/umbra/contract/metric/device_kind.h). A render node of the other
+  // (include/umbra/shared/metric/device_kind.h). A render node of the other
   // kind takes no part. A run never changes its kind, and a checkpoint resumes
   // only on the kind it was rendered on.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // The rectangle of the image that the run renders (--crop), if it has one
-  // (include/umbra/contract/product/crop.h). Every render node gets it with the
+  // (include/umbra/shared/product/crop.h). Every render node gets it with the
   // run.
-  std::optional<contract::product::Crop> crop = std::nullopt;
+  std::optional<shared::product::Crop> crop = std::nullopt;
   // The names of the usable GPUs of this machine that a run on CPU devices
   // leaves idle, for the idle-gpu hint. Empty for a run on GPUs, and for one
   // without devices of its own, which does not look at its machine.

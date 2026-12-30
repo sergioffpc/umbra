@@ -7,14 +7,14 @@
 // This file owns what the estimate holds.
 //
 // The problem. A device counts the bytes it holds only after a commit
-// (include/umbra/contract/metric/commit_figures.h). A frame that does not fit
+// (include/umbra/shared/metric/commit_figures.h). A frame that does not fit
 // a GPU is then found only once the run has loaded the scene, and the figures
 // say which kinds of memory are full, but not which prims fill them.
 //
 // The solution. A device reads the frame's change set, as the commit would get
 // it, and the frame's render products. It works out what it would hold, and
 // holds nothing of it. For each prim it gives a range of bytes for each kind
-// of memory (include/umbra/contract/metric/byte_range.h). The bytes that belong
+// of memory (include/umbra/shared/metric/byte_range.h). The bytes that belong
 // to no prim, such as the device film and the paths, come apart, by kind. A
 // device that knows its memory gives its capacity too.
 //
@@ -47,19 +47,18 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/change_set.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::pipeline {
 
 // A prim of a change set: its kind, by the type of its id, and its id.
-using PrimKey =
-    std::variant<contract::prim::PrototypeId, contract::prim::LightId,
-                 contract::prim::MaterialId, contract::prim::CameraId,
-                 contract::prim::TextureId>;
+using PrimKey = std::variant<shared::prim::PrototypeId, shared::prim::LightId,
+                             shared::prim::MaterialId, shared::prim::CameraId,
+                             shared::prim::TextureId>;
 
 // What one prim would take in a device's memory.
 struct PrimEstimate {
@@ -69,7 +68,7 @@ struct PrimEstimate {
   // prim of its own, so it has the path of its file.
   std::string path;
   // Its bytes, by kind. A kind it takes nothing of is 0 to 0.
-  contract::metric::RangeByKind bytes;
+  shared::metric::RangeByKind bytes;
   // The prims that refer to it, each once, in the order of the change set:
   // - of a material, the prototypes that bind it;
   // - of a texture, the materials and the lights that read it;
@@ -78,10 +77,10 @@ struct PrimEstimate {
   std::vector<PrimKey> users;
   // The places in which the scene shows it: the instances of a prototype or
   // of a light. It is 0 for the other kinds.
-  contract::prim::InstanceCount instances;
+  shared::prim::InstanceCount instances;
   // The triangles of a prototype, as the change set holds them, after
   // dicing. None for the other kinds.
-  std::optional<contract::metric::TriangleCount> triangles;
+  std::optional<shared::metric::TriangleCount> triangles;
 };
 
 // What a frame would take in a device's memory (see the top of this file).
@@ -94,12 +93,12 @@ struct MemoryEstimate {
   // tables it is sampled with, the paths, and the tables that the device
   // derives from all the prims at once, such as the lights a path chooses
   // from.
-  contract::metric::RangeByKind unowned;
+  shared::metric::RangeByKind unowned;
   // The bytes of memory the device has, or none when it does not know them.
   std::optional<base::quantity::Bytes> capacity;
 
   // The bytes of every prim and of no prim, by kind.
-  [[nodiscard]] contract::metric::RangeByKind ByKind() const;
+  [[nodiscard]] shared::metric::RangeByKind ByKind() const;
 };
 
 // Lists the prims that `changes` adds, as MemoryEstimate::prims holds them,
@@ -110,7 +109,7 @@ struct MemoryEstimate {
 // kInvalidArgument when it updates or removes one, or when an id is not
 // below its kind's count.
 [[nodiscard]] std::expected<MemoryEstimate, base::core::Error> ListPrims(
-    const contract::prim::ChangeSet& changes);
+    const shared::prim::ChangeSet& changes);
 
 }  // namespace umbra::device::pipeline
 

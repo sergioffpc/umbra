@@ -30,10 +30,6 @@
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/coordinator_node.h"
@@ -41,6 +37,10 @@
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -55,15 +55,15 @@ struct StageRead {
   ProductsByFrame products;
   // Whether each frame is guided, by the frame's index, from its
   // umbra:pathGuiding.
-  std::vector<contract::product::PathGuiding> guiding;
+  std::vector<shared::product::PathGuiding> guiding;
   // The stage's timeCodesPerSecond, which each frame's files record.
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
   // The stage identity, which a render node's stage identity must match.
-  contract::stage_identity::StageIdentity identity;
+  shared::stage_identity::StageIdentity identity;
   // The path along which the devices number the image tiles of every product,
   // from the settings' umbra:imageTileOrder at the run's first frame.
-  contract::product::ImageTileOrder image_tile_order =
-      contract::product::ImageTileOrder::kHilbert;
+  shared::product::ImageTileOrder image_tile_order =
+      shared::product::ImageTileOrder::kHilbert;
 };
 
 // The report of a frame that is not made yet, with what it needs: what is known
@@ -112,7 +112,7 @@ class Run {
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const StageRead& read UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::vector<contract::film::ProductFilm> product_films,
+      std::vector<shared::film::ProductFilm> product_films,
       const network::protocol::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
       RunStartAt from, std::unique_ptr<Checkpoints> checkpoints,
       CancelConfirmation& confirmation UMBRA_LIFETIME_CAPTURE_BY_THIS)
@@ -299,8 +299,8 @@ class Run {
 
   // Whether `hint` is the same finding as one of `logged`.
   [[nodiscard]] static bool IsLogged(
-      const std::vector<contract::metric::Hint>& logged,
-      const contract::metric::Hint& hint);
+      const std::vector<shared::metric::Hint>& logged,
+      const shared::metric::Hint& hint);
 
   // The report of frame `frame`, of `product_frames`, as far as it is known
   // when the frame is announced.
@@ -357,7 +357,7 @@ class Run {
   Members* members_;
   // The product film of each product, by product index, reserved for the
   // run.
-  std::vector<contract::film::ProductFilm> product_films_;
+  std::vector<shared::film::ProductFilm> product_films_;
   // What sizes the zones, from frame to frame.
   Pace pace_;
   // What is left to do of each frame, and the checkpoints to go on from.

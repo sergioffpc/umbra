@@ -86,8 +86,8 @@ On a GPU:
 twice the scene cost about twice?
 
 **Applies to.** `device/pipeline`, `device/cpu`, `device/gpu`,
-`network/service`, `network/protocol`, `coordinator/run`, `contract/pass`,
-`contract/film`, and the sync and commit of `render/frontend/*`.
+`network/service`, `network/protocol`, `coordinator/run`, `shared/pass`,
+`shared/film`, and the sync and commit of `render/frontend/*`.
 
 **umbra's standard.**
 
@@ -148,7 +148,7 @@ and one reason?
 
 **Applies to.** `device/memory`, `device/cpu`, `device/gpu`,
 `device/pipeline`, `render/frontend/commit`, `scene` and `session`,
-`contract/film`, `coordinator/checkpoint` and `coordinator/image`.
+`shared/film`, `coordinator/checkpoint` and `coordinator/image`.
 
 **umbra's standard.**
 

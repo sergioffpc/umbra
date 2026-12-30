@@ -36,15 +36,15 @@ umbra_add_module(
   base::diagnostic
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
   device::pipeline
   render::frontend::ies
   render::frontend::scene
   render::frontend::subdivision
+  shared::film
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product
   LINK
   tf
   gf

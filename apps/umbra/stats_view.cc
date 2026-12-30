@@ -42,7 +42,7 @@
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/shared/metric/commit_figures.h"
 
 namespace umbra::stats {
 namespace {
@@ -325,7 +325,7 @@ std::string KindsText(const Value* UMBRA_NULLABLE kinds) {
     return {};
   }
   std::string text;
-  for (const std::string_view kind : contract::metric::kMemoryKindNames) {
+  for (const std::string_view kind : shared::metric::kMemoryKindNames) {
     const std::optional<base::quantity::Bytes> bytes =
         Size(*kinds, std::format("{}_bytes", kind));
     if (bytes.has_value() && *bytes > base::quantity::Bytes()) {

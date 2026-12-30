@@ -41,19 +41,19 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/product/buffer_layout.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/film_color.h"
 #include "umbra/coordinator/image/lit_pixels.h"
 #include "umbra/coordinator/image/product_file.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/product/buffer_layout.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -80,21 +80,21 @@ FrameBuffers BuffersOf(const ProductFrameState& product_frame,
   buffers.unrendered.reserve(product_frame.slots.size());
   buffers.converted.reserve(product_frame.slots.size());
   std::size_t plane = 0;
-  for (const contract::product::BufferSlot& slot : product_frame.slots) {
+  for (const shared::product::BufferSlot& slot : product_frame.slots) {
     const std::size_t floats = pixels * slot.channels.Value();
-    const contract::product::RenderVarTraits& var =
-        contract::product::RenderVarOf(slot.source);
+    const shared::product::RenderVarTraits& var =
+        shared::product::RenderVarOf(slot.source);
     if (!var.rendered.has_value()) {
       buffers.pixels.emplace_back(
           buffers.unrendered.emplace_back(floats, 0.0F));
       continue;
     }
-    const contract::film::FilmPlane& placed =
+    const shared::film::FilmPlane& placed =
         product_frame.layout.storage.at(plane);
     ++plane;
     std::span<const float> shown =
         planes.subspan(placed.offset.Position(), floats);
-    if (var.film != contract::product::FilmValue::kAsShown) {
+    if (var.film != shared::product::FilmValue::kAsShown) {
       std::vector<float>& converted = buffers.converted.emplace_back(floats);
       image::ShowPlane(var.film, shown, converted);
       shown = converted;
@@ -109,8 +109,8 @@ FrameBuffers BuffersOf(const ProductFrameState& product_frame,
 std::optional<base::quantity::PixelCount> LitPixelsOf(
     const ProductFrameState& product_frame, const FrameBuffers& buffers) {
   for (std::size_t index = 0; index < product_frame.slots.size(); ++index) {
-    const contract::product::BufferSlot& slot = product_frame.slots.at(index);
-    if (slot.source == contract::product::RenderVarSource::kColor) {
+    const shared::product::BufferSlot& slot = product_frame.slots.at(index);
+    if (slot.source == shared::product::RenderVarSource::kColor) {
       return image::CountLitPixels(buffers.pixels.at(index), slot.channels);
     }
   }
@@ -120,13 +120,13 @@ std::optional<base::quantity::PixelCount> LitPixelsOf(
 // Writes the file of `product_frame`'s product from `buffers`. The file records
 // `time_code`, the time code of the frame, and `time_codes_per_second`, those
 // of the stage. Returns the figures of the write, with its time and its IO.
-std::expected<contract::metric::WriteStatistics, Error> Write(
+std::expected<shared::metric::WriteStatistics, Error> Write(
     const ProductFrameState& product_frame, const FrameBuffers& buffers,
     std::optional<base::quantity::TimeCode> time_code,
     base::quantity::TimeCodesPerSecond time_codes_per_second) {
   const base::machine::IoMeter meter;
   const auto start = std::chrono::steady_clock::now();
-  contract::product::RenderedProduct rendered{
+  shared::product::RenderedProduct rendered{
       .product = &product_frame.product,
       .vars = {},
       .passes = product_frame.FoldedPasses(),
@@ -143,12 +143,12 @@ std::expected<contract::metric::WriteStatistics, Error> Write(
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
-  contract::metric::WriteStatistics statistics{
+  shared::metric::WriteStatistics statistics{
       .time = std::chrono::steady_clock::now() - start,
-      .files = contract::metric::WrittenFileCount(1),
+      .files = shared::metric::WrittenFileCount(1),
       .bytes = written->bytes,
       .vars =
-          contract::metric::WrittenVarCount(product_frame.product.vars.size()),
+          shared::metric::WrittenVarCount(product_frame.product.vars.size()),
       .channels = base::quantity::ChannelCount(
           static_cast<std::uint32_t>(written->channels)),
       .compression = std::string(base::bridge::oiio::kExrCompression),

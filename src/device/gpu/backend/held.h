@@ -29,23 +29,23 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
 // A primvar in a GPU's memory: its values and, per corner, their indices.
-// It is the GPU's own copy of a contract::prim::Primvar. See
-// include/umbra/contract/prim/primvar.h for what each rate means.
+// It is the GPU's own copy of a shared::prim::Primvar. See
+// include/umbra/shared/prim/primvar.h for what each rate means.
 struct HeldPrimvar {
   // The primvar's name. HeldPrimvar owns it, since the change set's views
   // end with the commit.
   std::string name;
   // How the values are given over the mesh: per point, face or corner, or
   // for the whole mesh.
-  contract::prim::PrimvarRate rate = contract::prim::PrimvarRate::kConstant;
+  shared::prim::PrimvarRate rate = shared::prim::PrimvarRate::kConstant;
   // The count of numbers in each value: 1 to 4, or 16 for a 4×4 matrix.
   std::uint32_t components = 1;
   // The values as floats, `components` each. It is empty for integers.
@@ -61,12 +61,12 @@ struct HeldPrimvar {
 // figures, and its indices as indices (accounts.h). The upload is queued. The
 // caller waits for the stream before the views of `primvar` end.
 [[nodiscard]] Result<HeldPrimvar> UploadPrimvar(
-    const contract::prim::Primvar& primvar, cudaStream_t stream);
+    const shared::prim::Primvar& primvar, cudaStream_t stream);
 
 // The bytes that UploadPrimvar holds of `primvar`: its values under
 // kPrimvars, and its indices under kIndices.
-[[nodiscard]] contract::metric::HeldByKind PrimvarBytes(
-    const contract::prim::Primvar& primvar);
+[[nodiscard]] shared::metric::HeldByKind PrimvarBytes(
+    const shared::prim::Primvar& primvar);
 
 // Where each instance of a prim is, in a GPU's memory. A key is an
 // object-to-world transform at one moment of the shutter, as RowsOf gives it.
@@ -94,14 +94,14 @@ struct KeyRange {
 // queued. The caller waits for the stream before `instances` ends.
 template <typename Space>
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
-    std::span<const contract::prim::Placement<Space>> instances,
+    std::span<const shared::prim::Placement<Space>> instances,
     base::bridge::cuda::BufferAccount account, cudaStream_t stream);
 
 // The bytes that UploadPlacements holds of `instances`: a KeyRange each, and
 // 12 floats per key.
 template <typename Space>
 [[nodiscard]] base::quantity::Bytes PlacementsBytes(
-    std::span<const contract::prim::Placement<Space>> instances);
+    std::span<const shared::prim::Placement<Space>> instances);
 
 }  // namespace umbra::device::gpu::backend
 

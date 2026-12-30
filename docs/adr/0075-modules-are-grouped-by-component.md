@@ -1,5 +1,9 @@
 # Modules are grouped by component, with one responsibility each
 
+Revised by docs/adr/0105-the-contract-group-is-named-shared.md, in one name.
+The group `contract` is `shared`: its directories, its namespace and its
+targets. Its modules, its layer and what it holds stay as decided here.
+
 This decision revises four records, in the names they use and in one order:
 
 - docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md,

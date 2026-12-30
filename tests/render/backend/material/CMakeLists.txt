@@ -10,9 +10,9 @@ umbra_add_test(
   lambert_test.cc
   DEPENDS
   base::math
-  contract::prim
   render::backend::density
   render::backend::material
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::prim)
 target_link_libraries(umbra_render_backend_material_tests PRIVATE
                       umbra_render_backend_integrator_test_support)

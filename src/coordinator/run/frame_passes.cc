@@ -51,16 +51,6 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/share_by_rate.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
@@ -68,6 +58,16 @@
 #include "umbra/coordinator/run/product_progress.h"
 #include "umbra/network/protocol/named_figures.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/share_by_rate.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -76,18 +76,17 @@ namespace {
 // product number `index`, of `pixels`. Fails when `pixels` does not cover
 // the small image's data window.
 std::expected<SmallImage, Fault> SmallImageOf(
-    const contract::product::RenderProduct& product,
+    const shared::product::RenderProduct& product,
     base::quantity::ProductIndex index, std::vector<float> pixels) {
   SmallImage small{
-      .image =
-          contract::pass::LearningImage(contract::product::ImageOf(product)),
+      .image = shared::pass::LearningImage(shared::product::ImageOf(product)),
       .pixels = std::move(pixels),
   };
-  const contract::product::PixelWindow& window = small.image.window;
+  const shared::product::PixelWindow& window = small.image.window;
   if (small.pixels.size() !=
       static_cast<std::size_t>(std::max(window.width(), 0)) *
           static_cast<std::size_t>(std::max(window.height(), 0)) *
-          contract::pass::kSmallImageChannels.Value()) {
+          shared::pass::kSmallImageChannels.Value()) {
     return std::unexpected(Fault(std::format(
         "a small image of product {} has {} floats, not those of {} × {} "
         "pixels",
@@ -125,21 +124,21 @@ std::chrono::nanoseconds ZoneIntervalOf(const FilmInterval& interval) {
 //
 // The lost passes are a message's, so they may be any number. Added to the
 // film's, those of an image tile may be more than their count holds, and
-// contract::film::Sum then gives no sum. They are then more than any render
+// shared::film::Sum then gives no sum. They are then more than any render
 // node holds, so they contradict the film too.
 bool IsLosingItsArrivingFilm(const ProductFrameState& product_frame,
                              base::identity::RenderNodeId sender,
-                             const contract::film::ZonePasses& lost) {
+                             const shared::film::ZonePasses& lost) {
   if (product_frame.product_film == nullptr) {
     return false;
   }
-  const contract::film::ZonePasses arriving =
+  const shared::film::ZonePasses arriving =
       product_frame.product_film->ArrivingFrom(sender);
   if (arriving.IsEmpty()) {
     return false;
   }
-  const std::optional<contract::film::ZonePasses> both =
-      contract::film::Sum(arriving, lost);
+  const std::optional<shared::film::ZonePasses> both =
+      shared::film::Sum(arriving, lost);
   return !both.has_value() || !product_frame.ledger->IsHolding(sender, *both);
 }
 
@@ -149,9 +148,9 @@ bool IsLosingItsArrivingFilm(const ProductFrameState& product_frame,
 // raw number, in passes of the whole image per second: the coordinator node
 // measures its rates so (Rates). This is the boundary where a measured rate
 // becomes the typed rate that the share by rate reads.
-contract::pass::WorkRate WorkRateOf(double rate,
-                                    base::quantity::ImageTileCount image) {
-  return contract::pass::WorkRate(rate * static_cast<double>(image.Value()));
+shared::pass::WorkRate WorkRateOf(double rate,
+                                  base::quantity::ImageTileCount image) {
+  return shared::pass::WorkRate(rate * static_cast<double>(image.Value()));
 }
 
 }  // namespace
@@ -230,7 +229,7 @@ double FramePasses::ReturnHeld(const Member& member) {
   double passes = 0.0;
   for (const std::unique_ptr<ProductFrameState>& product_frame :
        *product_frames_) {
-    const contract::film::ZonePasses returned =
+    const shared::film::ZonePasses returned =
         product_frame->ledger->Return(number);
     passes += product_frame->ImagePassesOf(returned);
     if (!returned.IsEmpty()) {
@@ -270,7 +269,7 @@ std::expected<double, Fault> FramePasses::ReturnLost(
         std::format("passes lost of {} that its film arriving holds",
                     (*product_frame)->product.file));
   }
-  const contract::film::ZonePasses returned =
+  const shared::film::ZonePasses returned =
       (*product_frame)->ledger->Return(member.figures.number, lost->passes);
   (*product_frame)->progress.Dropped(member.figures.number, lost->finished);
   UMBRA_LOG_DEBUG(kCluster, "lost: {}, {:.3g} passes of {} returned",
@@ -327,7 +326,7 @@ ProductFrameState* UMBRA_NULLABLE FramePasses::HandZone(Member& member) {
     if (product_frame->ended == ProductFrameState::Told::kYes) {
       continue;
     }
-    const contract::pass::TakenZone taken = TakeZone(member, *product_frame);
+    const shared::pass::TakenZone taken = TakeZone(member, *product_frame);
     if (!taken.IsEmpty()) {
       Hand(member, *product_frame, taken);
       return product_frame.get();
@@ -361,7 +360,7 @@ void FramePasses::AnswerWaitingRequests() {
   }
 }
 
-contract::pass::TakenZone FramePasses::TakeZone(
+shared::pass::TakenZone FramePasses::TakeZone(
     const Member& member, ProductFrameState& product_frame) {
   const base::quantity::PassCount passes = product_frame.ledger->NextPasses();
   if (passes == base::quantity::PassCount()) {
@@ -381,27 +380,27 @@ base::quantity::ImageTilePassTotal FramePasses::ZoneWork(
         std::uint64_t{product_frame.first_zone.Value()} * passes.Value());
   }
   const base::quantity::ImageTileCount image = product_frame.zone.size();
-  const contract::pass::WorkRate rate = WorkRateOf(own->second, image);
+  const shared::pass::WorkRate rate = WorkRateOf(own->second, image);
   return std::min(
-      contract::pass::WorkIn(rate, member.film_interval.interval),
-      contract::pass::ShareByRate(product_frame.ledger->PassesLeft(), rate,
-                                  OtherTakersOf(member, product, image)));
+      shared::pass::WorkIn(rate, member.film_interval.interval),
+      shared::pass::ShareByRate(product_frame.ledger->PassesLeft(), rate,
+                                OtherTakersOf(member, product, image)));
 }
 
-contract::pass::OtherTakers FramePasses::OtherTakersOf(
+shared::pass::OtherTakers FramePasses::OtherTakersOf(
     const Member& member, base::quantity::ProductIndex product,
     base::quantity::ImageTileCount image) const {
-  contract::pass::OtherTakers others;
+  shared::pass::OtherTakers others;
   // Their rates added up, in passes of the whole image per second.
   double together = 0.0;
   for (const Member* const other : members_->accepted()) {
     if (other == &member || !other->IsLive() || !other->HasFitDevice()) {
       continue;
     }
-    others.count += contract::pass::TakerCount(1);
+    others.count += shared::pass::TakerCount(1);
     const auto found = pace_->rates.find({other->figures.number, product});
     if (found != pace_->rates.end()) {
-      others.rated += contract::pass::TakerCount(1);
+      others.rated += shared::pass::TakerCount(1);
       together += found->second;
     }
   }
@@ -410,7 +409,7 @@ contract::pass::OtherTakers FramePasses::OtherTakersOf(
 }
 
 void FramePasses::Hand(Member& member, ProductFrameState& product_frame,
-                       const contract::pass::TakenZone& taken) {
+                       const shared::pass::TakenZone& taken) {
   const base::identity::RenderNodeId number = member.figures.number;
   const auto now = (*pace_->clock)();
   product_frame.since.try_emplace(number, now);
@@ -491,10 +490,10 @@ std::expected<void, Fault> FramePasses::Authorize(
 
 void FramePasses::Ready(Member& member,
                         network::protocol::ProductFrame product) {
-  contract::film::ProductFilm& product_film =
+  shared::film::ProductFilm& product_film =
       *product_frames_->at(product.product.Position())->product_film;
   if (product_film.Ready(member.figures.number) ==
-      contract::film::ProductFilm::Answer::kWait) {
+      shared::film::ProductFilm::Answer::kWait) {
     return;
   }
   Grant(member, product);
@@ -590,12 +589,12 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
                   into.product.file, into.FoldedPasses(), into.wanted,
                   into.product_film->films(), member.Name());
   const base::quantity::ImageTilePassTotal folded =
-      contract::film::ImageTilePasses(into.arriving);
+      shared::film::ImageTilePasses(into.arriving);
   into.ledger->Folded(number, into.arriving);
   FrameMeasures::Taking& taking = measures_->TakingOf(member);
   taking.folded_passes += into.ImagePassesOf(into.arriving);
   taking.measures.passes = WholePassesOf(taking.folded_passes);
-  taking.measures.films += contract::film::PartialFilmCount(1);
+  taking.measures.films += shared::film::PartialFilmCount(1);
   measures_->Measure(member, into);
   measures_->Cost(member, into);
   into.progress.Folded(number, folded);
@@ -654,7 +653,7 @@ void FramePasses::BeginProgress() {
         ProductProgress(product_frame->zone.size(), product_frame->phase.get());
     if (product_frame->resumed != nullptr) {
       product_frame->progress.Resumed(
-          contract::film::ImageTilePasses(product_frame->resumed->passes));
+          shared::film::ImageTilePasses(product_frame->resumed->passes));
     }
   }
 }
@@ -727,7 +726,7 @@ std::expected<void, Fault> FramePasses::ShowSmallImage(
         Fault(std::format("a small image of product {}, of {}", product,
                           product_frames_->size())));
   }
-  const contract::product::RenderProduct& traced =
+  const shared::product::RenderProduct& traced =
       product_frames_->at(product.Position())->product;
   auto small = SmallImageOf(traced, product, std::move(pixels));
   if (!small.has_value()) {

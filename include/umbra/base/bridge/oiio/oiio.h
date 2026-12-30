@@ -15,7 +15,7 @@
 // - digests of files and bytes, with OpenImageIO's SHA-1. A digest is a short
 //   number computed from a content, and tells whether two contents are the
 //   same. The stage identity compares the files of a scene and its color config
-//   by them (include/umbra/contract/stage_identity/stage_identity.h).
+//   by them (include/umbra/shared/stage_identity/stage_identity.h).
 //
 // What the bridge adds. It returns OpenImageIO's errors and exceptions as
 // errors. It has OpenImageIO run its loops on the oneTBB pool that all of umbra
@@ -50,7 +50,7 @@
 //   └──────────────────────────┘
 //
 // The data window may be smaller than the display window, as here, or reach
-// beyond it. See include/umbra/contract/product/image.h.
+// beyond it. See include/umbra/shared/product/image.h.
 //
 // Parts. A multipart file holds several images, its parts, each with a header
 // and channels of its own. A checkpoint is one multipart file.

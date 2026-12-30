@@ -15,14 +15,14 @@ umbra_add_module(
   base::identity
   base::machine
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
   device::pipeline
   render::backend::guiding
   render::backend::integrator
+  shared::film
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product
   LINK
   ${CMAKE_DL_LIBS})
 # Reported with the GPU module, apart from the rest (UmbraCoverage.cmake).

@@ -17,7 +17,7 @@
 // - A render product is rendered in sample passes. A sample is one try at the
 //   light that a pixel receives. One try is rough, so a pixel averages many.
 // - A sample pass takes one sample of every pixel: pass s takes sample s
-//   (include/umbra/contract/pass/image_tile_counter.h).
+//   (include/umbra/shared/pass/image_tile_counter.h).
 //
 //   run ─► frames ─► render products ─► sample passes ─► one sample per pixel
 //
@@ -26,7 +26,7 @@
 // Each number is 32 bits wide, in memory, in the files and between machines
 // (include/umbra/network/protocol/protocol.h). That is wide enough: umbra
 // counts at most 2²⁴ samples per pixel
-// (include/umbra/contract/film/film_layout.h), and a product has one pass for
+// (include/umbra/shared/film/film_layout.h), and a product has one pass for
 // each of them.
 //
 // Totals. A total sums the passes of several products, frames or render nodes.
@@ -108,7 +108,7 @@ struct SummedPass {
 };
 
 // Is the tag of the batches that a device's log records
-// (include/umbra/contract/pass/batch_log.h). A batch holds at least one
+// (include/umbra/shared/pass/batch_log.h). A batch holds at least one
 // pass, so 32 bits hold every batch of a product.
 struct Batch {
   using Rep = std::uint32_t;
@@ -128,7 +128,7 @@ struct Pixel {
 
 // Is the tag of the image tiles of a data window: the squares of pixels that
 // a CPU thread renders, numbered along the product's image tile order
-// (include/umbra/contract/product/image_tiles.h). Image tile 0 is the first of
+// (include/umbra/shared/product/image_tiles.h). Image tile 0 is the first of
 // the path.
 struct ImageTile {
   using Rep = std::uint32_t;
@@ -144,7 +144,7 @@ struct ImageTilePass {
 
 // Is the tag of the channels of a render var: the floats of its value at
 // one pixel. A depth has 1, a color 3 and a color with its alpha 4
-// (include/umbra/contract/product/render_vars.h).
+// (include/umbra/shared/product/render_vars.h).
 struct Channel {
   using Rep = std::uint32_t;
 };

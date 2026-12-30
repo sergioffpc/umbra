@@ -35,14 +35,14 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::directory {
 namespace {
@@ -153,12 +153,11 @@ TEST(RunDirectoryTest, ACropEndsTheNameOfItsOwnDirectory) {
           RunFrames{.first = base::quantity::TimeCode(1),
                     .last = base::quantity::TimeCode(24),
                     .step = base::quantity::TimeCodeInterval(1)},
-          contract::product::Crop{.size = {256, 256}, .offset = {812, 440}}),
+          shared::product::Crop{.size = {256, 256}, .offset = {812, 440}}),
       std::filesystem::path("output/shot010/final/1-24.crop-256x256+812+440"));
   EXPECT_EQ(
-      RunDirectory(
-          "output", "still.usda", "final", std::nullopt,
-          contract::product::Crop{.size = {37, 21}, .offset = {-13, 7}}),
+      RunDirectory("output", "still.usda", "final", std::nullopt,
+                   shared::product::Crop{.size = {37, 21}, .offset = {-13, 7}}),
       std::filesystem::path("output/still/final/default.crop-37x21-13+7"));
 }
 
@@ -308,10 +307,10 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .data_origin = {0, 0},
       .data_size = {1, 1},
       .samples_per_pixel = base::quantity::SampleCount(4),
-      .passes = contract::film::ZonePasses(
-          {.first = base::quantity::ImageTileIndex(0),
-           .end = base::quantity::ImageTileIndex(1)},
-          base::quantity::PassCount(2)),
+      .passes =
+          shared::film::ZonePasses({.first = base::quantity::ImageTileIndex(0),
+                                    .end = base::quantity::ImageTileIndex(1)},
+                                   base::quantity::PassCount(2)),
       .view = {},
       .samples = {2.0F},
       .vars = {{.name = "color",
@@ -326,7 +325,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
-      .kind = contract::metric::DeviceKind::kCpu,
+      .kind = shared::metric::DeviceKind::kCpu,
       .layers = {},
       .color_config = {},
   };
@@ -475,7 +474,7 @@ TEST(HeldTwiceListTest, NamesEachFrameAndItsTwoDirectories) {
 // Every product is checked, and the error names the one whose file leads out of
 // the run directory. A run without products writes the image that umbra names.
 TEST(CheckProductFilesTest, RefusesAProductThatLeadsOut) {
-  const std::array<contract::product::PlannedProduct, 2> products = {{
+  const std::array<shared::product::PlannedProduct, 2> products = {{
       {.path = "/Render/beauty", .name = "color/beauty.$F4.exr", .vars = {}},
       {.path = "/Render/depth", .name = "/mnt/shots/depth.$F4.exr", .vars = {}},
   }};
@@ -495,7 +494,7 @@ using RunTimeCodes = std::vector<std::optional<base::quantity::TimeCode>>;
 // A run of several frames needs a frame token in every product's name. The
 // case names the product without one, and accepts one frame without tokens.
 TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {
-  const std::array<contract::product::PlannedProduct, 2> products = {{
+  const std::array<shared::product::PlannedProduct, 2> products = {{
       {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
       {.path = "/Render/depth", .name = "depth.exr", .vars = {}},
   }};
@@ -514,7 +513,7 @@ TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {
 
 // With a whole step, $F4 gives each frame a file of its own.
 TEST(CheckFrameTokensTest, TakesTheWholePartWithAWholeStep) {
-  const std::array<contract::product::PlannedProduct, 1> products = {{
+  const std::array<shared::product::PlannedProduct, 1> products = {{
       {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
   }};
 
@@ -529,7 +528,7 @@ TEST(CheckFrameTokensTest, TakesTheWholePartWithAWholeStep) {
 // The error names the product, the two time codes, the file and the token that
 // keeps the fraction. With $FF, the same frames pass.
 TEST(CheckFrameTokensTest, RefusesTwoFramesOfOneFileName) {
-  const std::array<contract::product::PlannedProduct, 2> products = {{
+  const std::array<shared::product::PlannedProduct, 2> products = {{
       {.path = "/Render/depth", .name = "depth.$FF.exr", .vars = {}},
       {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
   }};

@@ -26,12 +26,12 @@
 #include <string_view>
 
 #include "umbra/base/core/error.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::commit {
 
@@ -44,7 +44,7 @@ using ::umbra::base::core::ErrorCode;
 static_assert(backend::camera::kMaxCameraSamples >=
               delegate::kMaxMotionSamples.Value());
 
-std::expected<contract::prim::CameraId, Error> Cameras::Index(
+std::expected<shared::prim::CameraId, Error> Cameras::Index(
     const pxr::SdfPath& path, std::string_view owner) {
   if (path.IsEmpty()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
@@ -62,7 +62,7 @@ std::expected<contract::prim::CameraId, Error> Cameras::Index(
   }
   delegate::CameraPrim& camera = *synced->second;
   const auto [held, added] = ledger_->cameras.Hold(path);
-  const contract::prim::CameraId camera_id = held.second.id;
+  const shared::prim::CameraId camera_id = held.second.id;
   // Place resamples the camera's transform over this commit's shutter. So
   // it runs only when the change set is about to view the host copy.
   if (added) {

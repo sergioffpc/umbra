@@ -23,13 +23,13 @@
 #include "check_result.h"
 #include "check_state.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::validation::internal {
 namespace {
 
 // Fails, naming `owner`, when `texture` is not held.
-Checked CheckTextureHeld(contract::prim::TextureId texture,
+Checked CheckTextureHeld(shared::prim::TextureId texture,
                          const Textures& textures, std::string_view owner) {
   if (!textures.Contains(texture)) {
     return Inconsistent(std::format("{}: texture {} is not held", owner,
@@ -41,12 +41,12 @@ Checked CheckTextureHeld(contract::prim::TextureId texture,
 // Checks a parameter of a node: the value of an input that no other node feeds.
 // A texture must be held, and an array of numbers must be aligned. Any other
 // value is right as it is.
-Checked CheckParameter(const contract::prim::Parameter& parameter,
+Checked CheckParameter(const shared::prim::Parameter& parameter,
                        const Textures& textures, std::string_view owner) {
   const std::string what = std::format("parameter {}", parameter.name);
   return std::visit(
       [&]<typename T>(const T& value) -> Checked {
-        if constexpr (std::is_same_v<T, contract::prim::TextureId>) {
+        if constexpr (std::is_same_v<T, shared::prim::TextureId>) {
           return CheckTextureHeld(value, textures, owner);
         } else if constexpr (std::is_same_v<T, std::span<const float>> ||
                              std::is_same_v<T, std::span<const std::int32_t>>) {
@@ -61,16 +61,16 @@ Checked CheckParameter(const contract::prim::Parameter& parameter,
 // Checks a node, named `name`, of a material of `nodes` nodes. A connection
 // names the node it comes from by position, which must be below `nodes`. Then
 // each parameter is checked.
-Checked CheckNode(const contract::prim::MaterialNode& node, std::size_t nodes,
+Checked CheckNode(const shared::prim::MaterialNode& node, std::size_t nodes,
                   const Textures& textures, std::string_view name) {
-  for (const contract::prim::Connection& connection : node.connections) {
+  for (const shared::prim::Connection& connection : node.connections) {
     if (connection.node.Position() >= nodes) {
       return Inconsistent(std::format("{}: input {} comes from node {}, of {}",
                                       name, connection.input,
                                       connection.node.Position(), nodes));
     }
   }
-  for (const contract::prim::Parameter& parameter : node.parameters) {
+  for (const shared::prim::Parameter& parameter : node.parameters) {
     if (auto checked = CheckParameter(parameter, textures, name);
         !checked.has_value()) {
       return checked;
@@ -80,14 +80,12 @@ Checked CheckNode(const contract::prim::MaterialNode& node, std::size_t nodes,
 }
 
 // The texture of a light's shape, if any. Only a rect and a dome have one.
-std::optional<contract::prim::TextureId> TextureOf(
-    const contract::prim::Light::Shape& shape) {
-  if (const auto* const rect =
-          std::get_if<contract::prim::Light::Rect>(&shape)) {
+std::optional<shared::prim::TextureId> TextureOf(
+    const shared::prim::Light::Shape& shape) {
+  if (const auto* const rect = std::get_if<shared::prim::Light::Rect>(&shape)) {
     return rect->texture;
   }
-  if (const auto* const dome =
-          std::get_if<contract::prim::Light::Dome>(&shape)) {
+  if (const auto* const dome = std::get_if<shared::prim::Light::Dome>(&shape)) {
     return dome->texture;
   }
   return std::nullopt;
@@ -98,9 +96,8 @@ std::optional<contract::prim::TextureId> TextureOf(
 // brightness in candelas. So 3 vertical angles and 2 horizontal ones need 6
 // candelas. Its arrays are aligned. src/render/frontend/delegate/ies_profile.h
 // explains the profile.
-Checked CheckIesProfile(
-    const std::optional<contract::prim::IesProfile>& profile,
-    std::string_view owner) {
+Checked CheckIesProfile(const std::optional<shared::prim::IesProfile>& profile,
+                        std::string_view owner) {
   if (!profile.has_value()) {
     return {};
   }
@@ -123,7 +120,7 @@ Checked CheckIesProfile(
 
 }  // namespace
 
-Checked CheckMaterial(const contract::prim::MaterialNetwork& material,
+Checked CheckMaterial(const shared::prim::MaterialNetwork& material,
                       const Textures& textures) {
   const std::string owner = std::format(
       "material {} ({})", std::to_underlying(material.id), material.path);
@@ -132,7 +129,7 @@ Checked CheckMaterial(const contract::prim::MaterialNetwork& material,
     return Inconsistent(std::format("{}: its surface is node {}, of {}", owner,
                                     material.surface.node.Position(), nodes));
   }
-  for (const contract::prim::MaterialNode& node : material.nodes) {
+  for (const shared::prim::MaterialNode& node : material.nodes) {
     if (auto checked = CheckNode(node, nodes, textures,
                                  std::format("{}, node {}", owner, node.name));
         !checked.has_value()) {
@@ -142,18 +139,17 @@ Checked CheckMaterial(const contract::prim::MaterialNetwork& material,
   return {};
 }
 
-Checked CheckLight(const contract::prim::Light& light,
-                   const Textures& textures) {
+Checked CheckLight(const shared::prim::Light& light, const Textures& textures) {
   const std::string owner =
       std::format("light {} ({})", std::to_underlying(light.id), light.path);
-  if (const std::optional<contract::prim::TextureId> texture =
+  if (const std::optional<shared::prim::TextureId> texture =
           TextureOf(light.shape)) {
     if (auto held = CheckTextureHeld(*texture, textures, owner);
         !held.has_value()) {
       return held;
     }
   }
-  for (const contract::prim::LightInstance& instance : light.instances) {
+  for (const shared::prim::LightInstance& instance : light.instances) {
     if (!instance.primvars.empty()) {
       return Inconsistent(std::format("{}: an instance has primvars", owner));
     }
@@ -174,7 +170,7 @@ Checked CheckLight(const contract::prim::Light& light,
   return CheckInstances<base::math::Light>(light.instances, owner);
 }
 
-Checked CheckCamera(const contract::prim::Camera& camera) {
+Checked CheckCamera(const shared::prim::Camera& camera) {
   const std::string owner =
       std::format("camera {} ({})", std::to_underlying(camera.id), camera.path);
   if (camera.camera_to_world.empty()) {
@@ -183,7 +179,7 @@ Checked CheckCamera(const contract::prim::Camera& camera) {
   return CheckAligned(camera.camera_to_world, owner, "transforms");
 }
 
-Checked CheckTexture(const contract::prim::Texture& texture) {
+Checked CheckTexture(const shared::prim::Texture& texture) {
   const std::string owner = std::format(
       "texture {} ({})", std::to_underlying(texture.id), texture.file);
   if (!texture.file.starts_with('/')) {

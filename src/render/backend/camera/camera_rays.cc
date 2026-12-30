@@ -12,7 +12,7 @@
 // MakeCameraModel:
 // 1. Make the screen window:
 //    a. Conform the camera's aperture, the size of its film, to the image's
-//       aspect ratio (include/umbra/contract/product/image.h).
+//       aspect ratio (include/umbra/shared/product/image.h).
 //    b. Shift it by the aperture offset.
 //    c. For a perspective camera, divide it by the focal length. That takes the
 //       film to the plane at a distance of 1.
@@ -70,10 +70,10 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_model.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::render::backend::camera {
 namespace {
@@ -84,7 +84,7 @@ namespace {
 // outside the shutter takes the nearer end. A shutter that lasts no time gives
 // 0.
 base::quantity::ShutterFraction FrameTime(
-    const contract::product::Shutter& shutter) {
+    const shared::product::Shutter& shutter) {
   const base::quantity::FrameOffset frame;
   const base::quantity::FrameOffset span = shutter.close - shutter.open;
   return span > base::quantity::FrameOffset()
@@ -105,15 +105,15 @@ struct ScreenWindow {
 // camera, and is in meters for an orthographic one. So its coordinates are
 // plain numbers. A perspective camera with a focal length of 0 counts as one of
 // 1 m, so the code never divides by 0.
-ScreenWindow ScreenWindowOf(const contract::prim::Camera& camera,
-                            const contract::product::Image& image) {
-  const contract::product::ConformedAperture conformed =
-      contract::product::ConformAperture(
+ScreenWindow ScreenWindowOf(const shared::prim::Camera& camera,
+                            const shared::product::Image& image) {
+  const shared::product::ConformedAperture conformed =
+      shared::product::ConformAperture(
           camera.aperture, image.resolution,
           static_cast<double>(image.pixel_aspect_ratio),
           image.aspect_ratio_conform_policy);
   const double scale =
-      camera.projection == contract::prim::Projection::kPerspective &&
+      camera.projection == shared::prim::Projection::kPerspective &&
               camera.focal_length > base::quantity::Meters<double>()
           ? 1.0 / camera.focal_length.Value()
           : 1.0;
@@ -136,11 +136,10 @@ ScreenWindow ScreenWindowOf(const contract::prim::Camera& camera,
 // the cases where the lens is a pinhole
 // (include/umbra/render/backend/camera/camera_model.h), it leaves `model`
 // alone, with its radius of 0.
-void SetLens(const contract::prim::Camera& camera,
-             contract::product::DepthOfField depth_of_field,
-             CameraModel& model) {
-  if (camera.projection == contract::prim::Projection::kPerspective &&
-      depth_of_field == contract::product::DepthOfField::kEnabled &&
+void SetLens(const shared::prim::Camera& camera,
+             shared::product::DepthOfField depth_of_field, CameraModel& model) {
+  if (camera.projection == shared::prim::Projection::kPerspective &&
+      depth_of_field == shared::product::DepthOfField::kEnabled &&
       camera.f_stop > 0.0 &&
       camera.focus_distance > base::quantity::Meters<double>()) {
     model.lens_radius = base::quantity::Meters<float>(camera.focal_length /
@@ -239,8 +238,8 @@ base::math::Projectiond<base::math::Camera> PerspectiveToNdc(
 
 }  // namespace
 
-CameraModel MakeCameraModel(const contract::prim::Camera& camera,
-                            const contract::product::FrameParameters& frame) {
+CameraModel MakeCameraModel(const shared::prim::Camera& camera,
+                            const shared::product::FrameParameters& frame) {
   const ScreenWindow screen = ScreenWindowOf(camera, frame.image);
   CameraModel model{
       .projection = camera.projection,
@@ -280,8 +279,7 @@ CameraModel MakeCameraModel(const contract::prim::Camera& camera,
 }
 
 base::math::Projectiond<base::math::Camera> CameraToNdc(
-    const contract::prim::Camera& camera,
-    const contract::product::Image& image) {
+    const shared::prim::Camera& camera, const shared::product::Image& image) {
   const ScreenWindow screen = ScreenWindowOf(camera, image);
   const ScreenDepth window{
       .min_x = static_cast<double>(screen.min.x()),
@@ -291,7 +289,7 @@ base::math::Projectiond<base::math::Camera> CameraToNdc(
       .near = camera.clipping_range.at(0),
       .far = camera.clipping_range.at(1),
   };
-  return camera.projection == contract::prim::Projection::kOrthographic
+  return camera.projection == shared::prim::Projection::kOrthographic
              ? OrthographicToNdc(window)
              : PerspectiveToNdc(window);
 }

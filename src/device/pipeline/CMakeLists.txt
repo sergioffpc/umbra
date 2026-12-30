@@ -19,9 +19,9 @@ umbra_add_module(
   base::machine
   base::quantity
   base::thread
-  contract::film
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
-  render::backend::guiding)
+  render::backend::guiding
+  shared::film
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product)

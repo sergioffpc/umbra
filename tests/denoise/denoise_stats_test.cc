@@ -37,17 +37,17 @@
 #include "../coordinator/checkpoint/scratch_directory.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::denoise {
 namespace {
 
 using ::umbra::base::core::ErrorCode;
 using ::umbra::base::quantity::TimeCode;
-using ::umbra::contract::metric::DeviceKind;
 using ::umbra::coordinator::checkpoint::ScratchDirectory;
+using ::umbra::shared::metric::DeviceKind;
 using Seconds = std::chrono::duration<double>;
 
 // The result of frame `frame` of `product`, which ended as `outcome` after

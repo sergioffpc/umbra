@@ -4,7 +4,7 @@
 // Counts the bytes that Embree allocates for each CPU device. They are the
 // bytes of the device's BVHs, and of what Embree keeps beside them. The run
 // reports them with the rest of the device's memory
-// (include/umbra/contract/metric/commit_figures.h).
+// (include/umbra/shared/metric/commit_figures.h).
 //
 // The problem. Embree builds the BVHs, and allocates their memory by itself. It
 // reports each allocation, by calling a function that umbra gives it, the

@@ -49,7 +49,7 @@ Private headers (`src/device/validation/`):
 - `check_state.h`: the record that the check keeps of each prim, and the digest
   of all of them, which does not depend on their ids;
 - `check_digest.h`: how the values of a prim become a digest. It walks each
-  prim's member lists (`include/umbra/contract/prim/members.h`);
+  prim's member lists (`include/umbra/shared/prim/members.h`);
 - `check_prototype.h`: the rules for a prototype, added whole or updated in
   part;
 - `check_replaced_prims.h`: the rules for the prims always given whole: a

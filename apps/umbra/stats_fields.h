@@ -237,7 +237,7 @@ struct ProductTimes {
 // The rays that one device or several traced, with the samples they were for
 // and the time they took. The rays per sample tell how long the paths of light
 // are, and the rays per second how fast the devices trace
-// (include/umbra/contract/pass/ray_counts.h).
+// (include/umbra/shared/pass/ray_counts.h).
 struct Rays {
   // The rays from the camera.
   std::uint64_t camera = 0;

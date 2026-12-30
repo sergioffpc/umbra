@@ -66,18 +66,18 @@
 // docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 //
 // What a checkpoint holds. A frame has one or more products, which are the
-// image files that it writes (include/umbra/contract/product/render_product.h).
+// image files that it writes (include/umbra/shared/product/render_product.h).
 // For each product, the coordinator node keeps a product film
-// (include/umbra/contract/film/product_film.h). The checkpoint copies three
+// (include/umbra/shared/film/product_film.h). The checkpoint copies three
 // things from it:
 //
 // - the means: for each pixel and each quantity of the image, such as the
 //   color, the mean of the samples rendered so far;
 // - the counts: how many samples each pixel's means average;
 // - the zone passes: how many sample passes those samples come from, in each
-//   zone of the image (include/umbra/contract/film/zone_passes.h). A sample
+//   zone of the image (include/umbra/shared/film/zone_passes.h). A sample
 //   pass is one sample of every pixel, and a zone is a run of image tiles
-//   (include/umbra/contract/product/image_tiles.h). A pixel in no zone holds no
+//   (include/umbra/shared/product/image_tiles.h). A pixel in no zone holds no
 //   sample.
 //
 // Why that is enough. The passes are numbered, and a pass computes the same
@@ -156,8 +156,8 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/product/film_value.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/product/film_value.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -255,7 +255,7 @@ class RunControl {
 
 // One render var of a product in a checkpoint. A render var is one quantity
 // of an image, such as its color or its depth
-// (include/umbra/contract/product/render_vars.h). The checkpoint holds only
+// (include/umbra/shared/product/render_vars.h). The checkpoint holds only
 // the vars that the devices render.
 struct CheckpointVar {
   // The var's name, which names its layer in the product's file.
@@ -263,9 +263,9 @@ struct CheckpointVar {
   // The var's values per pixel, 1 to 4.
   base::quantity::ChannelCount channels{1};
   // What those values are: light as CIE XYZ, or the var's own channels
-  // (include/umbra/contract/product/film_value.h). A resumed run goes on only
+  // (include/umbra/shared/product/film_value.h). A resumed run goes on only
   // when its film holds the same.
-  contract::product::FilmValue value = contract::product::FilmValue::kAsShown;
+  shared::product::FilmValue value = shared::product::FilmValue::kAsShown;
   // The running mean of the samples of the product's passes: `channels`
   // values per pixel of the data window. The pixels run row by row from its
   // top left. All are 0 for a product of no pass.
@@ -293,18 +293,18 @@ struct CheckpointProduct {
   std::string file;
   // The product's resolution, width then height, and its data window, the
   // rectangle of pixels that is rendered: the window's top left pixel, then its
-  // width and its height (include/umbra/contract/product/image.h).
+  // width and its height (include/umbra/shared/product/image.h).
   std::array<std::int32_t, 2> resolution{};
   std::array<std::int32_t, 2> data_origin{};
   std::array<std::int32_t, 2> data_size{};
   // The product's samples per pixel: the passes it renders in all.
   base::quantity::SampleCount samples_per_pixel;
   // The passes that the product's means average, in each zone of its image.
-  contract::film::ZonePasses passes;
+  shared::film::ZonePasses passes;
   // How its camera sees the frame. It means nothing for a product of no pass.
   CheckpointView view;
   // The count plane of the product film: how many samples each pixel's means
-  // average (include/umbra/contract/film/film_layout.h). It holds one float
+  // average (include/umbra/shared/film/film_layout.h). It holds one float
   // per pixel of the data window, row by row from the window's top left.
   // All are 0 for a product of no pass.
   std::vector<float> samples;

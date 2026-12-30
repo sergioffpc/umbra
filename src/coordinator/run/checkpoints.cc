@@ -35,11 +35,11 @@
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 
@@ -161,13 +161,13 @@ void Checkpoints::RemoveReplaced() {
   }
 }
 
-contract::metric::CheckpointStatistics Checkpoints::Statistics() {
+shared::metric::CheckpointStatistics Checkpoints::Statistics() {
   AwaitWrite();
   const std::scoped_lock lock(mutex_);
   return statistics_;
 }
 
-std::vector<contract::metric::CheckpointWriteStatistics>
+std::vector<shared::metric::CheckpointWriteStatistics>
 Checkpoints::TakeWrites() {
   const std::scoped_lock lock(mutex_);
   return std::exchange(writes_, {});
@@ -192,13 +192,13 @@ std::expected<void, Error> Checkpoints::Write(
   }
   const base::machine::IoFigures io_figures = meter.Read();
   phase.Add(1);
-  const contract::metric::PhaseTime time =
+  const shared::metric::PhaseTime time =
       phase.Finish({{.value = written->bytes, .noun = ""}});
   {
     const std::scoped_lock lock(mutex_);
     on_disk_.insert(path);
     statistics_.time += time;
-    statistics_.written += contract::metric::CheckpointCount(1);
+    statistics_.written += shared::metric::CheckpointCount(1);
     statistics_.bytes += written->bytes;
     writes_.push_back(
         {.time = time, .bytes = written->bytes, .io = io_figures});

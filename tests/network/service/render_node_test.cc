@@ -61,23 +61,23 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_hand_off.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_hand_off.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::network::service {
 namespace {
@@ -109,7 +109,7 @@ protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
 }
 
 // The batch of the passes from `first` up to, and not including, `end`.
-contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::PassIndex(first),
       .end = base::quantity::PassIndex(end),
@@ -164,22 +164,22 @@ constexpr std::size_t kMeans = 4;
 constexpr std::size_t kFloats = kPixels + kMeans;
 // The image tiles of every zone: the one image tile of the stage's image. The
 // render node names the passes of its films and losses in it.
-constexpr contract::product::Zone kZone{
+constexpr shared::product::Zone kZone{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
 };
 
 // The layout of that film.
-contract::film::FilmLayout LayoutOfFilm() {
-  contract::film::FilmLayout layout;
+shared::film::FilmLayout LayoutOfFilm() {
+  shared::film::FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = contract::film::FilmFloatIndex(kPixels),
+      .offset = shared::film::FilmFloatIndex(kPixels),
       .channels = base::quantity::ChannelCount(2),
-      .source = contract::product::VarSource::kColor,
+      .source = shared::product::VarSource::kColor,
   };
-  layout.count = contract::film::PlaneCount(1);
+  layout.count = shared::film::PlaneCount(1);
   layout.pixels = base::quantity::PixelCount(kPixels);
-  layout.floats = contract::film::FilmFloatCount(kFloats);
+  layout.floats = shared::film::FilmFloatCount(kFloats);
   return layout;
 }
 
@@ -203,23 +203,23 @@ struct Rendering {
 // product's render pass.
 struct ProductRender {
   ProductRender()
-      : vars{contract::product::FilmVar{
-            .source = contract::product::VarSource::kColor,
+      : vars{shared::product::FilmVar{
+            .source = shared::product::VarSource::kColor,
             .pixels = buffer,
             .channels = base::quantity::ChannelCount(2),
         }},
         partial(hosts, layout, tiles, vars, requests) {}
 
-  contract::film::FilmLayout layout = LayoutOfFilm();
+  shared::film::FilmLayout layout = LayoutOfFilm();
   // The image tiles of the film's two pixels: one image tile, that of kZone.
-  contract::film::FilmImageTiles tiles{
+  shared::film::FilmImageTiles tiles{
       {.first = {0, 0}, .end = {static_cast<std::int32_t>(kPixels), 1}},
-      contract::product::ImageTileOrder::kHilbert};
+      shared::product::ImageTileOrder::kHilbert};
   std::vector<float> buffer = std::vector<float>(kMeans, 0.0F);
-  std::array<contract::product::FilmVar, 1> vars;
-  contract::product::CopyRequest requests;
-  std::array<contract::film::HostFilm, 1> hosts;
-  contract::pass::PartialFilms partial;
+  std::array<shared::product::FilmVar, 1> vars;
+  shared::product::CopyRequest requests;
+  std::array<shared::film::HostFilm, 1> hosts;
+  shared::pass::PartialFilms partial;
 };
 
 // How the stage's device behaves, besides what it renders, and what it
@@ -266,7 +266,7 @@ class FakeStage final : public NodeStage {
   // opens. It renders as `rendering` says, moves `clock` on, and behaves as
   // `watch` says. All of them outlive the stage.
   // NOLINTNEXTLINE(readability-function-size): the stage's inputs.
-  FakeStage(contract::pass::ProductPasses& passes, Rendering rendering,
+  FakeStage(shared::pass::ProductPasses& passes, Rendering rendering,
             ManualClock& clock, Gate& gate, std::uint32_t devices,
             DeviceWatch& watch)
       : passes_(&passes),
@@ -276,9 +276,9 @@ class FakeStage final : public NodeStage {
         devices_(devices),
         watch_(&watch) {}
 
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::stage_identity::StageIdentity{};
+    return shared::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -315,14 +315,14 @@ class FakeStage final : public NodeStage {
           base::core::ErrorCode::kInvalidArgument, "no product"));
     }
     ProductRender& render = *committed_.render;
-    contract::product::FrameParameters frame;
+    shared::product::FrameParameters frame;
     // A window of one image tile, the image of kZone.
     frame.image.window = {.first = {0, 0}, .end = {1, 1}};
     frame.samples_per_pixel = base::quantity::SampleCount(rendering_.samples);
     frame.copies = &render.requests;
     frame.partial_films = committed_.schedule;
     gate_->Wait();
-    contract::pass::ImageTileCounter counter(
+    shared::pass::ImageTileCounter counter(
         base::quantity::SampleCount(rendering_.samples), *committed_.feed);
     auto rendered = RenderOn(counter, frame, render, watch_->fails_after);
     if (!rendered.has_value() && watch_->fails_after.has_value()) {
@@ -339,7 +339,7 @@ class FakeStage final : public NodeStage {
  private:
   // What a device does before its feed makes it wait: `hand_over`. A failure
   // stays, and the device takes nothing more.
-  class HandOverIdle final : public contract::pass::FeedIdle {
+  class HandOverIdle final : public shared::pass::FeedIdle {
    public:
     explicit HandOverIdle(
         std::function<std::expected<void, base::core::Error>()> hand_over)
@@ -366,11 +366,11 @@ class FakeStage final : public NodeStage {
   // does.
   template <typename Render>
   std::expected<void, base::core::Error> RenderZone(
-      contract::pass::ImageTileCounter& counter,
-      const contract::pass::TakenZone& zone, const Render& render) const {
+      shared::pass::ImageTileCounter& counter,
+      const shared::pass::TakenZone& zone, const Render& render) const {
     for (base::quantity::PassIndex first = zone.passes.first;
          first < zone.passes.end;) {
-      const contract::film::PassBatch step{
+      const shared::film::PassBatch step{
           .first = first,
           .end = std::min(zone.passes.end,
                           first + base::quantity::PassCount(rendering_.batch)),
@@ -389,19 +389,19 @@ class FakeStage final : public NodeStage {
   // the counter what it lost.
   // NOLINTNEXTLINE(readability-function-size): the device's two callbacks.
   std::expected<void, base::core::Error> RenderOn(
-      contract::pass::ImageTileCounter& counter,
-      const contract::product::FrameParameters& frame, ProductRender& render,
+      shared::pass::ImageTileCounter& counter,
+      const shared::product::FrameParameters& frame, ProductRender& render,
       std::optional<std::uint32_t> fails_after) {
-    contract::film::FilmHandOff hand_off(frame, render.layout,
-                                         render.hosts.front());
+    shared::film::FilmHandOff hand_off(frame, render.layout,
+                                       render.hosts.front());
     std::vector<float> film(kFloats, -1.0F);
     const auto copy = [&film](std::span<float> into) {
       std::ranges::copy(film, into.begin());
       return std::expected<void, base::core::Error>();
     };
     std::uint32_t batches = 0;
-    const auto render_step = [&](contract::product::Zone zone,
-                                 contract::film::PassBatch batch)
+    const auto render_step = [&](shared::product::Zone zone,
+                                 shared::film::PassBatch batch)
         -> std::expected<void, base::core::Error> {
       if (fails_after.has_value() && batches++ == *fails_after) {
         return std::unexpected(base::core::Error(
@@ -410,15 +410,15 @@ class FakeStage final : public NodeStage {
       for (base::quantity::PassIndex pass = batch.first; pass < batch.end;
            ++pass) {
         // Each pass adds one sample to the mean of those before it.
-        const contract::film::PassCounts counts{
+        const shared::film::PassCounts counts{
             .before = base::quantity::SamplesIn(hand_off.held().In(zone) +
                                                 (pass - batch.first)),
             .batch = base::quantity::SampleCount(1),
         };
         for (std::size_t value = 0; value < kMeans; ++value) {
           float& mean = film.at(kPixels + value);
-          mean = contract::film::UpdateMean(mean, SampleOf(pass.Value(), value),
-                                            counts);
+          mean = shared::film::UpdateMean(mean, SampleOf(pass.Value(), value),
+                                          counts);
         }
       }
       const std::uint32_t passes = batch.size().Value();
@@ -427,7 +427,7 @@ class FakeStage final : public NodeStage {
           static_cast<float>(hand_off.held().In(zone).Value() + passes));
       clock_->Advance(rendering_.pass_time * passes);
       watch_->rendered += passes;
-      hand_off.Add(contract::film::ZonePasses(zone, batch.size()));
+      hand_off.Add(shared::film::ZonePasses(zone, batch.size()));
       hand_off.Schedule();
       std::expected<void, base::core::Error> handed;
       if (hand_off.IsAsked()) {
@@ -450,16 +450,16 @@ class FakeStage final : public NodeStage {
     });
     std::expected<void, base::core::Error> rendered;
     while (rendered.has_value()) {
-      const contract::pass::TakenZone zone = counter.TakeZone(kZone, {}, idle);
+      const shared::pass::TakenZone zone = counter.TakeZone(kZone, {}, idle);
       if (!idle.handed().has_value()) {
         hand_off.Taking(
-            contract::film::ZonePasses(zone.zone, zone.passes.size()));
+            shared::film::ZonePasses(zone.zone, zone.passes.size()));
         rendered = idle.handed();
       } else if (zone.IsEmpty()) {
         break;
       } else {
         hand_off.Taking(
-            contract::film::ZonePasses(zone.zone, zone.passes.size()));
+            shared::film::ZonePasses(zone.zone, zone.passes.size()));
         rendered = RenderZone(counter, zone, render_step);
       }
     }
@@ -475,7 +475,7 @@ class FakeStage final : public NodeStage {
   // Waits for the render node to send what the device handed over, if
   // anything, as a device slower than the network does. So the passes of
   // each partial film are those handed over when it was due.
-  static void AwaitSent(const contract::pass::PartialFilms& partial) {
+  static void AwaitSent(const shared::pass::PartialFilms& partial) {
     const auto start = std::chrono::steady_clock::now();
     while (partial.HandedOver() > base::quantity::ImageTilePassTotal() &&
            std::chrono::steady_clock::now() - start < kPatience) {
@@ -483,7 +483,7 @@ class FakeStage final : public NodeStage {
     }
   }
 
-  contract::pass::ProductPasses* passes_;
+  shared::pass::ProductPasses* passes_;
   Rendering rendering_;
   ManualClock* clock_;
   Gate* gate_;
@@ -494,9 +494,9 @@ class FakeStage final : public NodeStage {
   // A frame's product: its feed, what it renders into, and its partial
   // films' schedule. Each is null before the frame's sync.
   struct Frame {
-    contract::pass::PassFeed* UMBRA_NULLABLE feed = nullptr;
+    shared::pass::PassFeed* UMBRA_NULLABLE feed = nullptr;
     std::unique_ptr<ProductRender> render;
-    contract::product::FilmSchedule* UMBRA_NULLABLE schedule = nullptr;
+    shared::product::FilmSchedule* UMBRA_NULLABLE schedule = nullptr;
   };
   // The frame synced last and not yet committed, and the frame committed
   // last.
@@ -692,16 +692,16 @@ class RenderNodeRun {
     RenderNode node{.devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
-          {.name = contract::metric::DeviceName(
+          {.name = shared::metric::DeviceName(
                base::identity::NumaNode{static_cast<std::int32_t>(index)}),
-           .kind = contract::metric::DeviceKind::kCpu,
+           .kind = shared::metric::DeviceKind::kCpu,
            .memory_bytes = base::quantity::Bytes()});
     }
     thread_ = std::jthread([this, node = std::move(node), rendering, devices] {
       end_ = ServeRun(
           link_, node,
           [this, rendering, devices](const protocol::RunMessage& /*run*/,
-                                     contract::pass::ProductPasses& passes)
+                                     shared::pass::ProductPasses& passes)
               -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
             return std::make_unique<FakeStage>(passes, rendering, clock_, gate_,
                                                devices, watch_);
@@ -833,7 +833,7 @@ class RenderNodeRun {
         EXPECT_TRUE(lost.has_value());
         if (lost.has_value()) {
           EXPECT_EQ(lost->passes,
-                    contract::film::ZonePasses(kZone, lost->passes.In(kZone)));
+                    shared::film::ZonePasses(kZone, lost->passes.In(kZone)));
           returned_ =
               std::pair(handed_ - lost->passes.In(kZone).Value(), handed_);
           lost_.push_back(*lost);
@@ -843,7 +843,7 @@ class RenderNodeRun {
         EXPECT_TRUE(head.has_value());
         EXPECT_EQ(head->floats.Value(), kFloats);
         EXPECT_EQ(head->passes,
-                  contract::film::ZonePasses(kZone, head->passes.In(kZone)));
+                  shared::film::ZonePasses(kZone, head->passes.In(kZone)));
         arriving = Film{.first = folded_,
                         .end = folded_ + head->passes.In(kZone).Value(),
                         .means = {}};
@@ -1230,7 +1230,7 @@ TEST(RenderNodeTest, SendsThePassesOfAFailedDeviceBackAndRendersOn) {
   // failed on, and those after it. The others it finished.
   EXPECT_GE(lost.passes.In(kZone), base::quantity::PassCount(6));
   EXPECT_EQ(lost.finished + base::quantity::ImageTilePassTotal(6),
-            contract::film::ImageTilePasses(lost.passes));
+            shared::film::ImageTilePasses(lost.passes));
   std::uint32_t end = 0;
   for (const Film& film : films) {
     EXPECT_EQ(film.first, end);
@@ -1337,7 +1337,7 @@ class OpenedBy {
           end_ =
               ServeRun(link,
                        {.devices = {{.name = "cpu0",
-                                     .kind = contract::metric::DeviceKind::kCpu,
+                                     .kind = shared::metric::DeviceKind::kCpu,
                                      .memory_bytes = base::quantity::Bytes()}},
                         .origin = origin},
                        open, protocol::SteadyClock(), leave, silence);
@@ -1367,11 +1367,11 @@ protocol::RunMessage OneFrameRun() {
 // `finished` says.
 class IdentifiedStage final : public NodeStage {
  public:
-  explicit IdentifiedStage(contract::stage_identity::StageIdentity identity,
+  explicit IdentifiedStage(shared::stage_identity::StageIdentity identity,
                            std::expected<void, base::core::Error> finished = {})
       : identity_(std::move(identity)), finished_(std::move(finished)) {}
 
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
     return identity_;
   }
@@ -1389,7 +1389,7 @@ class IdentifiedStage final : public NodeStage {
   }
 
  private:
-  contract::stage_identity::StageIdentity identity_;
+  shared::stage_identity::StageIdentity identity_;
   std::expected<void, base::core::Error> finished_;
 };
 
@@ -1405,13 +1405,13 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
       .host = base::identity::HostName("render-02"),
       .control = std::move(pair.render_node),
   };
-  const contract::stage_identity::StageIdentity identity{
+  const shared::stage_identity::StageIdentity identity{
       .layers = {{.identifier = "/scene.usda", .sha1 = "aaaa"}},
       .color_config = {.source = "ocio://cg-config-latest", .sha1 = "bbbb"},
   };
   OpenedBy node(
       link,
-      [&identity](const protocol::RunMessage&, contract::pass::ProductPasses&)
+      [&identity](const protocol::RunMessage&, shared::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::make_unique<IdentifiedStage>(identity);
       });
@@ -1445,10 +1445,10 @@ TEST(RenderNodeTest, JoinsSayingHowItCameToTheRun) {
     };
     OpenedBy node(
         link,
-        [](const protocol::RunMessage&, contract::pass::ProductPasses&)
+        [](const protocol::RunMessage&, shared::pass::ProductPasses&)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<IdentifiedStage>(
-              contract::stage_identity::StageIdentity{});
+              shared::stage_identity::StageIdentity{});
         },
         {}, protocol::SteadyClock(), origin);
     ASSERT_TRUE(
@@ -1482,10 +1482,10 @@ TEST(RenderNodeTest, ARunThatEndsBeforeTheRenderNodeJoinsHasEnded) {
     };
     OpenedBy node(
         link,
-        [](const protocol::RunMessage&, contract::pass::ProductPasses&)
+        [](const protocol::RunMessage&, shared::pass::ProductPasses&)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<IdentifiedStage>(
-              contract::stage_identity::StageIdentity{});
+              shared::stage_identity::StageIdentity{});
         });
     if (run_sent) {
       ASSERT_TRUE(
@@ -1509,7 +1509,7 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   };
   OpenedBy node(
       link,
-      [](const protocol::RunMessage&, contract::pass::ProductPasses&)
+      [](const protocol::RunMessage&, shared::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::unexpected(base::core::Error(
             base::core::ErrorCode::kNotFound, "no such file"));
@@ -1541,9 +1541,9 @@ transport::Link LinkOf(transport::ConnectionPair& pair) {
 // Opens a stage that renders nothing, at once.
 std::expected<std::unique_ptr<NodeStage>, base::core::Error> OpenAtOnce(
     const protocol::RunMessage& /*run*/,
-    contract::pass::ProductPasses& /*passes*/) {
+    shared::pass::ProductPasses& /*passes*/) {
   return std::make_unique<IdentifiedStage>(
-      contract::stage_identity::StageIdentity{});
+      shared::stage_identity::StageIdentity{});
 }
 
 // Expects `message` to be the leave of a render node that was asked to stop
@@ -1567,18 +1567,18 @@ TEST(RenderNodeTest, OpensTheStageOfTheRunWithItsImageTileOrder) {
   transport::Link link = LinkOf(pair);
   std::promise<protocol::RunMessage> opened;
   OpenedBy node(link, [&opened](const protocol::RunMessage& run,
-                                contract::pass::ProductPasses& passes) {
+                                shared::pass::ProductPasses& passes) {
     opened.set_value(run);
     return OpenAtOnce(run, passes);
   });
   protocol::RunMessage run = OneFrameRun();
-  run.image_tile_order = contract::product::ImageTileOrder::kSpiral;
+  run.image_tile_order = shared::product::ImageTileOrder::kSpiral;
   ASSERT_TRUE(protocol::Send(*pair.coordinator_node, run).has_value());
 
   const protocol::RunMessage seen = opened.get_future().get();
   EXPECT_EQ(seen.scene, "/scene.usda");
   EXPECT_EQ(seen.settings, "/Render/final");
-  EXPECT_EQ(seen.image_tile_order, contract::product::ImageTileOrder::kSpiral);
+  EXPECT_EQ(seen.image_tile_order, shared::product::ImageTileOrder::kSpiral);
   pair.coordinator_node->Close();
   EXPECT_EQ(node.End(), RunEnd::kCoordinatorNodeLost);
 }
@@ -1591,12 +1591,12 @@ TEST(RenderNodeTest, LeavesARunOfTheOtherKindBeforeItOpensTheStage) {
   transport::Link link = LinkOf(pair);
   std::atomic<bool> opened{false};
   OpenedBy node(link, [&opened](const protocol::RunMessage& run,
-                                contract::pass::ProductPasses& passes) {
+                                shared::pass::ProductPasses& passes) {
     opened = true;
     return OpenAtOnce(run, passes);
   });
   protocol::RunMessage run = OneFrameRun();
-  run.kind = contract::metric::DeviceKind::kGpu;
+  run.kind = shared::metric::DeviceKind::kGpu;
   ASSERT_TRUE(protocol::Send(*pair.coordinator_node, run).has_value());
 
   const Message leave = FirstOf(*pair.coordinator_node);
@@ -1636,7 +1636,7 @@ TEST(RenderNodeTest, LeavesWhenAskedToStopWhileItsStageOpens) {
   OpenedBy node(
       link,
       [&stop](const protocol::RunMessage& run,
-              contract::pass::ProductPasses& passes) {
+              shared::pass::ProductPasses& passes) {
         stop.request_stop();
         return OpenAtOnce(run, passes);
       },
@@ -1719,7 +1719,7 @@ TEST(RenderNodeTest, KeepsTheCoordinatorNodeWhileItsStageOpensForLong) {
   OpenedBy node(
       link,
       [&](const protocol::RunMessage& run,
-          contract::pass::ProductPasses& passes) {
+          shared::pass::ProductPasses& passes) {
         opening.Open();
         beaten.Wait();
         return OpenAtOnce(run, passes);
@@ -1755,10 +1755,10 @@ TEST(RenderNodeTest, LeavesForAProblemWhenItsDeviceFails) {
   };
   OpenedBy node(
       link,
-      [](const protocol::RunMessage&, contract::pass::ProductPasses&)
+      [](const protocol::RunMessage&, shared::pass::ProductPasses&)
           -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
         return std::make_unique<IdentifiedStage>(
-            contract::stage_identity::StageIdentity{},
+            shared::stage_identity::StageIdentity{},
             std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                               "cpu0: out of luck")));
       });

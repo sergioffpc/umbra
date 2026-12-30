@@ -86,14 +86,14 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/render_pass.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -145,10 +145,10 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   ~FrameInProgress() override;
 
   // See statistics_.
-  [[nodiscard]] contract::metric::FrameStatistics& statistics() {
+  [[nodiscard]] shared::metric::FrameStatistics& statistics() {
     return statistics_;
   }
-  [[nodiscard]] const contract::metric::FrameStatistics& statistics() const {
+  [[nodiscard]] const shared::metric::FrameStatistics& statistics() const {
     return statistics_;
   }
 
@@ -163,26 +163,26 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   // out. They are empty otherwise, as when a commit failed or never started.
   // TakeCommitStatistics moves them out, and leaves them empty.
   // ReadCommitStatistics copies them.
-  [[nodiscard]] contract::metric::CommitStatistics TakeCommitStatistics();
-  [[nodiscard]] contract::metric::CommitStatistics ReadCommitStatistics() const;
+  [[nodiscard]] shared::metric::CommitStatistics TakeCommitStatistics();
+  [[nodiscard]] shared::metric::CommitStatistics ReadCommitStatistics() const;
 
   // Keeps what the frame's commit gave: settings_, parameters_ and changes_.
   void Adopt(delegate::RenderSettings settings,
-             contract::product::FrameParameters parameters,
-             std::shared_ptr<const contract::prim::ChangeSet> changes);
+             shared::product::FrameParameters parameters,
+             std::shared_ptr<const shared::prim::ChangeSet> changes);
   // See settings_. It is empty before Adopt.
   [[nodiscard]] const delegate::RenderSettings& settings() const
       UMBRA_LIFETIMEBOUND {
     return settings_;
   }
   // See parameters_. It is empty before Adopt.
-  [[nodiscard]] const contract::product::FrameParameters& parameters() const
+  [[nodiscard]] const shared::product::FrameParameters& parameters() const
       UMBRA_LIFETIMEBOUND {
     return parameters_;
   }
 
   // See changes_. It is null before Adopt.
-  [[nodiscard]] const contract::prim::ChangeSet* UMBRA_NULLABLE
+  [[nodiscard]] const shared::prim::ChangeSet* UMBRA_NULLABLE
   changes() const UMBRA_LIFETIMEBOUND {
     return changes_.get();
   }
@@ -211,7 +211,7 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   void Hold(device::pipeline::FramePipeline& pipeline
                 UMBRA_LIFETIME_CAPTURE_BY_THIS,
             std::vector<device::pipeline::ProductRender> renders,
-            contract::pass::FrameGuidance* UMBRA_NULLABLE guidance
+            shared::pass::FrameGuidance* UMBRA_NULLABLE guidance
                 UMBRA_LIFETIME_CAPTURE_BY_THIS);
   void Hand();
   // Whether the frame is handed, so the devices commit and render it.
@@ -267,17 +267,17 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   FramesInProgress* owner_;
   // The frame's figures. Its phases fill them as each phase ends. See
   // Session::statistics.
-  contract::metric::FrameStatistics statistics_;
+  shared::metric::FrameStatistics statistics_;
   // See StartCommit. It is null before StartCommit.
   std::unique_ptr<CommitTally> commit_;
   // The render settings that the frame's commit gave. They stay on the host.
   delegate::RenderSettings settings_;
   // The frame parameters that the frame's commit gave. Its render passes read
   // them.
-  contract::product::FrameParameters parameters_;
+  shared::product::FrameParameters parameters_;
   // The change set that every device commits as it moves to the frame. It
   // views the host copies until they are freed.
-  std::shared_ptr<const contract::prim::ChangeSet> changes_;
+  std::shared_ptr<const shared::prim::ChangeSet> changes_;
   // The frame's products, in the render settings' order.
   std::vector<FrameProduct> products_;
   // What the frame pipeline renders, one per product. See Hold.

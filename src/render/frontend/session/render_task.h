@@ -33,7 +33,7 @@
 // have to change.
 //
 // The task renders nothing itself. In step 7 it prepares the frame's render
-// products, the image files (include/umbra/contract/product/render_vars.h). For
+// products, the image files (include/umbra/shared/product/render_vars.h). For
 // each it makes the render buffers, the memory that the image goes into. The
 // session gives the frame to the devices later, when it commits the frame
 // (FrameInProgress::Hand). The devices then render it on threads of their own
@@ -68,10 +68,10 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/pass/product_passes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -109,7 +109,7 @@ class RenderTask final : public pxr::HdTask {
   // frame wants (Session::EstimateFrame).
   RenderTask(delegate::RenderDelegate& delegate UMBRA_LIFETIMEBOUND,
              pxr::SdfPath settings,
-             contract::pass::ProductPasses* UMBRA_NULLABLE passes
+             shared::pass::ProductPasses* UMBRA_NULLABLE passes
                  UMBRA_LIFETIMEBOUND);
 
   // Runs after the cameras and lights sync, and before the meshes. It takes
@@ -205,7 +205,7 @@ class RenderTask final : public pxr::HdTask {
   pxr::HdRenderIndex* UMBRA_NULLABLE index_ = nullptr;
   // Where the products' passes come from and their films go. It outlives the
   // task. Null for a task that only syncs.
-  contract::pass::ProductPasses* UMBRA_NULLABLE passes_;
+  shared::pass::ProductPasses* UMBRA_NULLABLE passes_;
   // See SetFrame. It is null before SetFrame.
   FrameInProgress* UMBRA_NULLABLE frame_ = nullptr;
   // What the last Execute gave, until TakeResult takes it.

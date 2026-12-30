@@ -34,10 +34,10 @@
 #include "memory_exr.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/zone_passes.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/shared/film/zone_passes.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -57,7 +57,7 @@ bool HoldsItsOwnPasses(const StoredCheckpoint& stored) {
       [](const coordinator::checkpoint::CheckpointProduct& product) {
         return std::ranges::all_of(
             product.passes.zones(),
-            [&product](const contract::film::ZoneCount& held) {
+            [&product](const shared::film::ZoneCount& held) {
               return held.passes <=
                      base::quantity::PassesOf(product.samples_per_pixel);
             });

@@ -76,21 +76,21 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/material/base_color.h"
 #include "umbra/render/backend/spectrum/uplift.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -140,14 +140,14 @@ class Stage {
                  Look look = Look::kFallback) {
     Square& square = squares_.emplace_back();
     square.points = {
-        contract::prim::Float3{.value = {away - 1.0F, -1.0F, 0.0F},
-                               .padding = 0.0F},
-        contract::prim::Float3{.value = {away + 1.0F, -1.0F, 0.0F},
-                               .padding = 0.0F},
-        contract::prim::Float3{.value = {away + 1.0F, 1.0F, 0.0F},
-                               .padding = 0.0F},
-        contract::prim::Float3{.value = {away - 1.0F, 1.0F, 0.0F},
-                               .padding = 0.0F},
+        shared::prim::Float3{.value = {away - 1.0F, -1.0F, 0.0F},
+                             .padding = 0.0F},
+        shared::prim::Float3{.value = {away + 1.0F, -1.0F, 0.0F},
+                             .padding = 0.0F},
+        shared::prim::Float3{.value = {away + 1.0F, 1.0F, 0.0F},
+                             .padding = 0.0F},
+        shared::prim::Float3{.value = {away - 1.0F, 1.0F, 0.0F},
+                             .padding = 0.0F},
     };
     square.samples = {square.points};
     square.to_world = {
@@ -156,16 +156,16 @@ class Stage {
             placed * world_,
     };
     square.instances = {
-        contract::prim::Instance{.to_world = square.to_world, .primvars = {}}};
-    contract::prim::Prototype& prototype = prototypes_.emplace_back();
-    prototype.id = contract::prim::PrototypeId{
+        shared::prim::Instance{.to_world = square.to_world, .primvars = {}}};
+    shared::prim::Prototype& prototype = prototypes_.emplace_back();
+    prototype.id = shared::prim::PrototypeId{
         static_cast<std::uint32_t>(prototypes_.size() - 1)};
     prototype.path = "/square";
     prototype.points = square.samples;
     prototype.triangles = kTriangles;
     prototype.source_faces = kSourceFaces;
     prototype.face_vertex_counts = kFaceVertexCounts;
-    prototype.sidedness = contract::prim::Sidedness::kDoubleSided;
+    prototype.sidedness = shared::prim::Sidedness::kDoubleSided;
     prototype.instances = square.instances;
     if (look == Look::kWhite) {
       prototype.materials = kWhite;
@@ -173,7 +173,7 @@ class Stage {
   }
 
   // Adds a white light of luminance 1, of `shape`, placed by `placed`.
-  void AddLight(const contract::prim::Light::Shape& shape,
+  void AddLight(const shared::prim::Light::Shape& shape,
                 const InWorld& placed) {
     PlacedLight& light = placed_lights_.emplace_back();
     light.to_world = {
@@ -181,14 +181,14 @@ class Stage {
             placed * world_,
     };
     light.instances = {
-        contract::prim::LightInstance{
+        shared::prim::LightInstance{
             .to_world = light.to_world,
             .primvars = {},
         },
     };
-    contract::prim::Light& added = lights_.emplace_back();
+    shared::prim::Light& added = lights_.emplace_back();
     added.id =
-        contract::prim::LightId{static_cast<std::uint32_t>(lights_.size() - 1)};
+        shared::prim::LightId{static_cast<std::uint32_t>(lights_.size() - 1)};
     added.path = "/light";
     added.shape = shape;
     added.instances = light.instances;
@@ -199,10 +199,10 @@ class Stage {
   // tiles are `image_tile_size` pixels a side, numbered in `order`.
   [[nodiscard]] std::vector<float> Render(
       const View& view, std::int32_t side, std::uint32_t samples,
-      std::int32_t image_tile_size = contract::product::kImageTileSize.x(),
-      contract::product::ImageTileOrder order =
-          contract::product::ImageTileOrder::kHilbert) const {
-    contract::pass::BatchLog unrecorded;
+      std::int32_t image_tile_size = shared::product::kImageTileSize.x(),
+      shared::product::ImageTileOrder order =
+          shared::product::ImageTileOrder::kHilbert) const {
+    shared::pass::BatchLog unrecorded;
     return Render(view, {.side = side, .samples = samples, .order = order},
                   image_tile_size, unrecorded);
   }
@@ -214,11 +214,11 @@ class Stage {
       const View& view, std::int32_t side, std::uint32_t samples,
       const render::backend::guiding::FieldArrays& field,
       std::uint32_t frame = 0) const {
-    contract::pass::BatchLog unrecorded;
+    shared::pass::BatchLog unrecorded;
     return Render(
         view,
         {.side = side, .samples = samples, .frame = frame, .field = &field},
-        contract::product::kImageTileSize.x(), unrecorded);
+        shared::product::kImageTileSize.x(), unrecorded);
   }
 
   // The guiding var of every pixel of a square image of `side` pixels, as X,
@@ -227,13 +227,13 @@ class Stage {
   [[nodiscard]] std::vector<float> RenderGuiding(
       const View& view, std::int32_t side, std::uint32_t samples,
       const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field) const {
-    contract::pass::BatchLog unrecorded;
+    shared::pass::BatchLog unrecorded;
     return Render(view,
                   {.side = side,
                    .samples = samples,
                    .field = field,
-                   .source = contract::product::VarSource::kGuiding},
-                  contract::product::kImageTileSize.x(), unrecorded);
+                   .source = shared::product::VarSource::kGuiding},
+                  shared::product::kImageTileSize.x(), unrecorded);
   }
 
   // Render, with the samples of the frame numbered `frame`.
@@ -241,20 +241,20 @@ class Stage {
                                                std::int32_t side,
                                                std::uint32_t samples,
                                                std::uint32_t frame) const {
-    contract::pass::BatchLog unrecorded;
+    shared::pass::BatchLog unrecorded;
     return Render(view, {.side = side, .samples = samples, .frame = frame},
-                  contract::product::kImageTileSize.x(), unrecorded);
+                  shared::product::kImageTileSize.x(), unrecorded);
   }
 
   // The rays a device traces to render the image of `side` pixels a side
   // that Render renders, with `samples` samples per pixel.
-  [[nodiscard]] contract::pass::RayCounts RaysOf(const View& view,
-                                                 std::int32_t side,
-                                                 std::uint32_t samples) const {
-    contract::pass::BatchLog log;
+  [[nodiscard]] shared::pass::RayCounts RaysOf(const View& view,
+                                               std::int32_t side,
+                                               std::uint32_t samples) const {
+    shared::pass::BatchLog log;
     const std::vector<float> color =
         Render(view, {.side = side, .samples = samples},
-               contract::product::kImageTileSize.x(), log);
+               shared::product::kImageTileSize.x(), log);
     EXPECT_FALSE(color.empty());
     return log.rays();
   }
@@ -263,30 +263,30 @@ class Stage {
   // square image of `side` pixels seen from `view`. The device's image tiles
   // are `image_tile_size` pixels a side. The passes are those from `skipped`
   // on, counted from the first pass of a learning phase.
-  [[nodiscard]] std::vector<contract::pass::LightSample> Learn(
+  [[nodiscard]] std::vector<shared::pass::LightSample> Learn(
       const View& view, std::int32_t side, std::uint32_t passes,
-      std::int32_t image_tile_size = contract::product::kImageTileSize.x(),
+      std::int32_t image_tile_size = shared::product::kImageTileSize.x(),
       std::uint32_t skipped = 0) const {
     CpuDevice device(base::identity::NumaNode{0},
                      {image_tile_size, image_tile_size});
     const auto committed = device.Commit(ChangesOf(view));
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
-    const contract::product::FrameParameters frame{
+    const shared::product::FrameParameters frame{
         .number = base::quantity::FrameIndex(0),
         .shutter = {},
-        .camera = contract::prim::CameraId{0},
+        .camera = shared::prim::CameraId{0},
         .image = {.resolution = {side, side},
                   .window = {.first = {0, 0}, .end = {side, side}}},
         .samples_per_pixel = base::quantity::SampleCount(passes),
         .vars = {},
     };
     const base::quantity::PassIndex first =
-        contract::pass::kLearningFirstPass + base::quantity::PassCount(skipped);
+        shared::pass::kLearningFirstPass + base::quantity::PassCount(skipped);
     auto samples = device.Learn(
         frame,
         {.first = first, .end = first + base::quantity::PassCount(passes)}, {});
     EXPECT_TRUE(samples.has_value()) << samples.error().message();
-    return samples.value_or(std::vector<contract::pass::LightSample>());
+    return samples.value_or(std::vector<shared::pass::LightSample>());
   }
 
   // The X, Y and Z of every pixel of a square image of `side` pixels, seen
@@ -294,22 +294,22 @@ class Stage {
   [[nodiscard]] std::vector<float> LearnColor(const View& view,
                                               std::int32_t side) const {
     CpuDevice device(base::identity::NumaNode{0},
-                     contract::product::kImageTileSize);
+                     shared::product::kImageTileSize);
     const auto committed = device.Commit(ChangesOf(view));
     EXPECT_TRUE(committed.has_value()) << committed.error().message();
     const auto pixels =
         static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     const std::array vars = {
-        contract::product::FilmVar{
-            .source = contract::product::VarSource::kColor,
+        shared::product::FilmVar{
+            .source = shared::product::VarSource::kColor,
             .pixels = {},
             .channels = base::quantity::ChannelCount(3),
         },
     };
-    const contract::product::FrameParameters frame{
+    const shared::product::FrameParameters frame{
         .number = base::quantity::FrameIndex(0),
         .shutter = {},
-        .camera = contract::prim::CameraId{0},
+        .camera = shared::prim::CameraId{0},
         .image = {.resolution = {side, side},
                   .window = {.first = {0, 0}, .end = {side, side}}},
         .samples_per_pixel = base::quantity::SampleCount(1),
@@ -335,24 +335,24 @@ class Stage {
     std::uint32_t samples = 0;
     std::uint32_t frame = 0;
     const render::backend::guiding::FieldArrays* UMBRA_NULLABLE field = nullptr;
-    contract::product::ImageTileOrder order =
-        contract::product::ImageTileOrder::kHilbert;
-    contract::product::VarSource source = contract::product::VarSource::kColor;
+    shared::product::ImageTileOrder order =
+        shared::product::ImageTileOrder::kHilbert;
+    shared::product::VarSource source = shared::product::VarSource::kColor;
   };
 
   // Render, with the device's batches counted into `log`.
   // The change set of the stage, with a camera placed by `view`. It views
   // the camera that `cameras_` holds, which it overwrites.
-  [[nodiscard]] contract::prim::ChangeSet ChangesOf(const View& view) const {
+  [[nodiscard]] shared::prim::ChangeSet ChangesOf(const View& view) const {
     camera_to_world_ = {
         base::math::Transformd<base::math::Camera, base::math::World>() *
             view.placed * world_,
     };
     cameras_ = {
-        contract::prim::Camera{
-            .id = contract::prim::CameraId{0},
+        shared::prim::Camera{
+            .id = shared::prim::CameraId{0},
             .path = "/camera",
-            .projection = contract::prim::Projection::kPerspective,
+            .projection = shared::prim::Projection::kPerspective,
             .camera_to_world = camera_to_world_,
             .focal_length = Meters(1.0),
             .aperture = {Meters(view.aperture), Meters(view.aperture)},
@@ -363,15 +363,13 @@ class Stage {
             .exposure_scale = 1.0F,
         },
     };
-    contract::prim::ChangeSet changes;
-    changes.ids.prototypes =
-        contract::prim::IdCount<contract::prim::PrototypeId>(
-            static_cast<std::uint32_t>(prototypes_.size()));
-    changes.ids.lights = contract::prim::IdCount<contract::prim::LightId>(
+    shared::prim::ChangeSet changes;
+    changes.ids.prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(
+        static_cast<std::uint32_t>(prototypes_.size()));
+    changes.ids.lights = shared::prim::IdCount<shared::prim::LightId>(
         static_cast<std::uint32_t>(lights_.size()));
-    changes.ids.materials =
-        contract::prim::IdCount<contract::prim::MaterialId>(1);
-    changes.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+    changes.ids.materials = shared::prim::IdCount<shared::prim::MaterialId>(1);
+    changes.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
     changes.materials.added = kMaterials;
@@ -381,7 +379,7 @@ class Stage {
 
   [[nodiscard]] std::vector<float> Render(const View& view, const Image& image,
                                           std::int32_t image_tile_size,
-                                          contract::pass::BatchLog& log) const {
+                                          shared::pass::BatchLog& log) const {
     CpuDevice device(base::identity::NumaNode{0},
                      {image_tile_size, image_tile_size});
     const auto committed = device.Commit(ChangesOf(view));
@@ -394,23 +392,23 @@ class Stage {
 
   // A square's arrays, which its prototype views.
   struct Square {
-    std::array<contract::prim::Float3, 4> points{};
-    std::array<std::span<const contract::prim::Float3>, 1> samples;
+    std::array<shared::prim::Float3, 4> points{};
+    std::array<std::span<const shared::prim::Float3>, 1> samples;
     std::array<base::math::Transformd<base::math::Object, base::math::World>, 1>
         to_world;
-    std::array<contract::prim::Instance, 1> instances;
+    std::array<shared::prim::Instance, 1> instances;
   };
   // A light's arrays, which its record views.
   struct PlacedLight {
     std::array<base::math::Transformd<base::math::Light, base::math::World>, 1>
         to_world;
-    std::array<contract::prim::LightInstance, 1> instances;
+    std::array<shared::prim::LightInstance, 1> instances;
   };
 
   // Renders the camera of `device` and returns its var of `image.source`. The
   // device counts its batches into `log`.
   static std::vector<float> RenderFilm(CpuDevice& device, const Image& image,
-                                       contract::pass::BatchLog& log) {
+                                       shared::pass::BatchLog& log) {
     const std::int32_t side = image.side;
     const std::uint32_t samples = image.samples;
     const auto pixels =
@@ -418,16 +416,16 @@ class Stage {
     std::vector<float> color(3 * pixels);
     std::vector<float> counts(pixels);
     const std::array vars = {
-        contract::product::FilmVar{
+        shared::product::FilmVar{
             .source = image.source,
             .pixels = color,
             .channels = base::quantity::ChannelCount(3),
         },
     };
-    const contract::product::FrameParameters frame{
+    const shared::product::FrameParameters frame{
         .number = base::quantity::FrameIndex(image.frame),
         .shutter = {},
-        .camera = contract::prim::CameraId{0},
+        .camera = shared::prim::CameraId{0},
         .image =
             {
                 .resolution = {side, side},
@@ -441,18 +439,17 @@ class Stage {
         .samples_per_pixel = base::quantity::SampleCount(samples),
         .vars = vars,
     };
-    contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
-    std::array<contract::film::HostFilm, 1> films;
+    shared::pass::ImageTileCounter passes(frame.samples_per_pixel);
+    std::array<shared::film::HostFilm, 1> films;
     const auto rendered = device.Render(frame, passes, films.front(), log);
     EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
     // The film holds every pass of each of the device's image tiles, as each
     // pixel's count says.
-    EXPECT_GT(
-        contract::film::TakeFilms(films,
-                                  contract::film::PlanFilm(frame).value_or(
-                                      contract::film::FilmLayout()),
-                                  {.counts = counts, .vars = vars}),
-        base::quantity::ImageTilePassTotal());
+    EXPECT_GT(shared::film::TakeFilms(films,
+                                      shared::film::PlanFilm(frame).value_or(
+                                          shared::film::FilmLayout()),
+                                      {.counts = counts, .vars = vars}),
+              base::quantity::ImageTilePassTotal());
     EXPECT_THAT(counts,
                 testing::Each(testing::Eq(static_cast<float>(samples))));
     return color;
@@ -460,16 +457,16 @@ class Stage {
 
   // A square's topology: two triangles of one quad.
   static constexpr std::array kTriangles = {
-      contract::prim::Triangle{0, 1, 2},
-      contract::prim::Triangle{0, 2, 3},
+      shared::prim::Triangle{0, 1, 2},
+      shared::prim::Triangle{0, 2, 3},
   };
   static constexpr std::array<std::uint32_t, 2> kSourceFaces{};
   static constexpr std::array<std::uint32_t, 1> kFaceVertexCounts{4};
   // A material that sends back all of the light.
-  static const std::array<contract::prim::Parameter, 1> kWhiteParameters;
-  static const std::array<contract::prim::MaterialNode, 1> kWhiteNodes;
-  static const std::array<contract::prim::MaterialNetwork, 1> kMaterials;
-  static constexpr std::array kWhite = {contract::prim::MaterialId{0}};
+  static const std::array<shared::prim::Parameter, 1> kWhiteParameters;
+  static const std::array<shared::prim::MaterialNode, 1> kWhiteNodes;
+  static const std::array<shared::prim::MaterialNetwork, 1> kMaterials;
+  static constexpr std::array kWhite = {shared::prim::MaterialId{0}};
 
   // What places the whole stage in the world.
   InWorld world_;
@@ -477,36 +474,36 @@ class Stage {
   mutable std::array<
       base::math::Transformd<base::math::Camera, base::math::World>, 1>
       camera_to_world_;
-  mutable std::array<contract::prim::Camera, 1> cameras_;
+  mutable std::array<shared::prim::Camera, 1> cameras_;
   // The arrays live in deques, whose items stay where they are as more are
   // added.
   std::deque<Square> squares_;
   std::deque<PlacedLight> placed_lights_;
-  std::vector<contract::prim::Prototype> prototypes_;
-  std::vector<contract::prim::Light> lights_;
+  std::vector<shared::prim::Prototype> prototypes_;
+  std::vector<shared::prim::Light> lights_;
 };
 
-const std::array<contract::prim::Parameter, 1> Stage::kWhiteParameters = {
-    contract::prim::Parameter{
+const std::array<shared::prim::Parameter, 1> Stage::kWhiteParameters = {
+    shared::prim::Parameter{
         .name = "diffuseColor",
         .value = base::colorimetry::Color{.rgb = {1.0F, 1.0F, 1.0F}},
     },
 };
-const std::array<contract::prim::MaterialNode, 1> Stage::kWhiteNodes = {
-    contract::prim::MaterialNode{
+const std::array<shared::prim::MaterialNode, 1> Stage::kWhiteNodes = {
+    shared::prim::MaterialNode{
         .name = "surface",
-        .kind = contract::prim::ShaderKind::kMaterialX,
+        .kind = shared::prim::ShaderKind::kMaterialX,
         .shader = "ND_UsdPreviewSurface_surfaceshader",
         .parameters = kWhiteParameters,
         .connections = {},
     },
 };
-const std::array<contract::prim::MaterialNetwork, 1> Stage::kMaterials = {
-    contract::prim::MaterialNetwork{
-        .id = contract::prim::MaterialId{0},
+const std::array<shared::prim::MaterialNetwork, 1> Stage::kMaterials = {
+    shared::prim::MaterialNetwork{
+        .id = shared::prim::MaterialId{0},
         .path = "/white",
         .nodes = kWhiteNodes,
-        .surface = {.node = contract::prim::NodeIndex(0), .name = "out"},
+        .surface = {.node = shared::prim::NodeIndex(0), .name = "out"},
     },
 };
 
@@ -555,7 +552,7 @@ class CpuPathTracerTest : public testing::Test {
 
 // A disk light of radius 1 m, 2 m above the origin, facing down.
 void AddDisk(Stage& stage) {
-  stage.AddLight(contract::prim::Light::Disk{.radius = Meters(1.0)},
+  stage.AddLight(shared::prim::Light::Disk{.radius = Meters(1.0)},
                  InWorld::Translation(0.0, 0.0, 2.0));
 }
 
@@ -613,12 +610,12 @@ TEST_F(CpuPathTracerTest, CountsACameraAndABounceRayOfEachPathToTheSky) {
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
   constexpr std::int32_t kSide = 8;
   constexpr std::uint32_t kSamples = 16;
-  constexpr contract::pass::RayCount kSampled(kSide * kSide * kSamples);
+  constexpr shared::pass::RayCount kSampled(kSide * kSide * kSamples);
   EXPECT_EQ(stage.RaysOf(AtTheOrigin(), kSide, kSamples),
-            (contract::pass::RayCounts{
+            (shared::pass::RayCounts{
                 .camera = kSampled,
                 .bounce = kSampled,
-                .shadow = contract::pass::RayCount(0),
+                .shadow = shared::pass::RayCount(0),
             }));
 }
 
@@ -633,9 +630,9 @@ TEST_F(CpuPathTracerTest, CountsAShadowRayOfEachSurfaceUnderALight) {
   AddDisk(stage);
   constexpr std::int32_t kSide = 8;
   constexpr std::uint32_t kSamples = 16;
-  constexpr contract::pass::RayCount kSampled(kSide * kSide * kSamples);
+  constexpr shared::pass::RayCount kSampled(kSide * kSide * kSamples);
   EXPECT_EQ(stage.RaysOf(AtTheOrigin(), kSide, kSamples),
-            (contract::pass::RayCounts{
+            (shared::pass::RayCounts{
                 .camera = kSampled,
                 .bounce = kSampled,
                 .shadow = kSampled,
@@ -649,7 +646,7 @@ TEST_F(CpuPathTracerTest, CountsAShadowRayOfEachSurfaceUnderALight) {
 // 24 / (π·0.7²).
 TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLights) {
   Stage stage;
-  const contract::prim::Light::Shape wall = contract::prim::Light::Rect{
+  const shared::prim::Light::Shape wall = shared::prim::Light::Rect{
       .width = Meters(2.0),
       .height = Meters(2.0),
       .texture = {},
@@ -690,7 +687,7 @@ TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLights) {
 // mean.
 TEST_F(CpuPathTracerTest, IsEvenInsideAClosedBoxOfLightsWhateverBounces) {
   Stage stage;
-  const contract::prim::Light::Shape wall = contract::prim::Light::Rect{
+  const shared::prim::Light::Shape wall = shared::prim::Light::Rect{
       .width = Meters(2.0),
       .height = Meters(2.0),
       .texture = {},
@@ -736,10 +733,10 @@ std::vector<float> RenderPlaced(const InWorld& world, float away = 0.0F) {
   Stage stage(world);
   stage.AddSquare(Turn(0.2, -0.3), away);
   stage.AddLight(
-      contract::prim::Light::Rect{
+      shared::prim::Light::Rect{
           .width = Meters(1.0), .height = Meters(1.0), .texture = {}},
       InWorld::Translation(0.0, 0.0, 1.0));
-  stage.AddLight(contract::prim::Light::Sphere{.radius = Meters(0.1)},
+  stage.AddLight(shared::prim::Light::Sphere{.radius = Meters(0.1)},
                  InWorld::Translation(-0.5, 0.4, 0.6));
   return stage.Render(
       {
@@ -793,7 +790,7 @@ TEST_F(CpuPathTracerTest, NeverShadowsItself) {
 // The case is the light alone, 1 m in front of the camera. The whole image
 // shows the side that emits, or the other side.
 TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
-  const contract::prim::Light::Shape wide = contract::prim::Light::Rect{
+  const shared::prim::Light::Shape wide = shared::prim::Light::Rect{
       .width = Meters(4.0),
       .height = Meters(4.0),
       .texture = {},
@@ -813,7 +810,7 @@ TEST_F(CpuPathTracerTest, ShowsTheFrontOfALight) {
 // The image is the same whatever the image tile size. The wavefront stages cut
 // an image tile into blocks and waves. A pixel adds its samples in the same
 // order whatever the cut. The case renders one scene with image tiles of 1, 7,
-// contract::product::kImageTileSize and 33 pixels, against image tiles of 64.
+// shared::product::kImageTileSize and 33 pixels, against image tiles of 64.
 TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheImageTileSize) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
@@ -823,7 +820,7 @@ TEST_F(CpuPathTracerTest, IsTheSameImageWhateverTheImageTileSize) {
   };
   const std::vector<float> whole = stage.Render(view, 40, 10, 64);
   for (const std::int32_t image_tile_size :
-       {1, 7, contract::product::kImageTileSize.x(), 33}) {
+       {1, 7, shared::product::kImageTileSize.x(), 33}) {
     SCOPED_TRACE(image_tile_size);
     EXPECT_THAT(stage.Render(view, 40, 10, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), whole));
@@ -841,13 +838,13 @@ TEST_F(CpuPathTracerTest, IsTheSameImageInEveryImageTileOrder) {
   const View view{
       .placed = InWorld::Translation(0.0, 0.0, 4.0) * Turn(0.0, kPi / 3.0),
   };
-  const std::vector<float> scanline = stage.Render(
-      view, 40, 10, 7, contract::product::ImageTileOrder::kScanline);
+  const std::vector<float> scanline =
+      stage.Render(view, 40, 10, 7, shared::product::ImageTileOrder::kScanline);
   EXPECT_THAT(scanline, testing::Contains(testing::Gt(0.0F)));
-  for (const contract::product::ImageTileOrder order :
-       {contract::product::ImageTileOrder::kHilbert,
-        contract::product::ImageTileOrder::kSpiral}) {
-    SCOPED_TRACE(contract::product::ImageTileOrderLabel(order));
+  for (const shared::product::ImageTileOrder order :
+       {shared::product::ImageTileOrder::kHilbert,
+        shared::product::ImageTileOrder::kSpiral}) {
+    SCOPED_TRACE(shared::product::ImageTileOrderLabel(order));
     EXPECT_THAT(stage.Render(view, 40, 10, 7, order),
                 testing::Pointwise(testing::FloatNear(1e-5F), scanline));
   }
@@ -869,10 +866,10 @@ TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
   stage.AddSquare(InWorld::Scaling(0.4, 0.2, 0.4) * Turn(-0.5, 0.7) *
                       InWorld::Translation(0.4, 0.5, -0.3),
                   0.0F, Look::kWhite);
-  stage.AddLight(contract::prim::Light::Sphere{.radius = Meters(0.25)},
+  stage.AddLight(shared::prim::Light::Sphere{.radius = Meters(0.25)},
                  InWorld::Translation(0.5, -0.4, 0.2));
-  stage.AddLight(contract::prim::Light::Cylinder{.length = Meters(0.6),
-                                                 .radius = Meters(0.1)},
+  stage.AddLight(shared::prim::Light::Cylinder{.length = Meters(0.6),
+                                               .radius = Meters(0.1)},
                  Turn(0.2, 0.5) * InWorld::Translation(-0.5, 0.5, 0.1));
   const View view{.placed = InWorld::Translation(0.0, 0.0, 2.0)};
   constexpr std::int32_t kSide = 45;
@@ -880,7 +877,7 @@ TEST_F(CpuPathTracerTest, MeetsTheSameAloneAndInAPacket) {
   EXPECT_THAT(alone, testing::Contains(0.0F));
   EXPECT_THAT(alone, testing::Contains(testing::Gt(0.0F)));
   for (const std::int32_t image_tile_size :
-       {5, 7, 13, contract::product::kImageTileSize.x(), 64}) {
+       {5, 7, 13, shared::product::kImageTileSize.x(), 64}) {
     SCOPED_TRACE(image_tile_size);
     EXPECT_THAT(stage.Render(view, kSide, 1, image_tile_size),
                 testing::Pointwise(testing::FloatNear(1e-5F), alone));
@@ -1149,9 +1146,9 @@ TEST_F(CpuPathTracerTest, ShowsNoGuidingInAFrameWithoutAField) {
 
 // The light samples of `samples` in a fixed order, to compare two sets
 // whatever order the threads kept them in.
-std::vector<contract::pass::LightSample> Sorted(
-    std::vector<contract::pass::LightSample> samples) {
-  const auto key = [](const contract::pass::LightSample& sample) {
+std::vector<shared::pass::LightSample> Sorted(
+    std::vector<shared::pass::LightSample> samples) {
+  const auto key = [](const shared::pass::LightSample& sample) {
     return std::tuple(sample.position.x(), sample.position.y(),
                       sample.position.z(), sample.direction.x(),
                       sample.direction.y(), sample.direction.z(), sample.light,
@@ -1174,16 +1171,16 @@ TEST_F(CpuPathTracerTest, KeepsTheLightOfEachBounceAndWhereItCameFrom) {
   AddDisk(stage);
   constexpr std::int32_t kSide = 16;
   constexpr std::uint32_t kPasses = 4;
-  const std::vector<contract::pass::LightSample> samples = stage.Learn(
+  const std::vector<shared::pass::LightSample> samples = stage.Learn(
       {.placed = InWorld::Translation(0.0, 0.0, 1.5), .aperture = 1.0}, kSide,
       kPasses);
   ASSERT_FALSE(samples.empty());
   EXPECT_LE(samples.size(),
-            kSide * kSide * kPasses * contract::pass::kMostSampledBounces);
+            kSide * kSide * kPasses * shared::pass::kMostSampledBounces);
   std::size_t lit = 0;
   std::size_t escaped = 0;
-  for (const contract::pass::LightSample& sample : samples) {
-    ASSERT_TRUE(contract::pass::IsLightSample(sample));
+  for (const shared::pass::LightSample& sample : samples) {
+    ASSERT_TRUE(shared::pass::IsLightSample(sample));
     if (std::isinf(sample.distance.Value())) {
       ++escaped;
       EXPECT_EQ(sample.light, 0.0F);
@@ -1213,7 +1210,7 @@ void AddClosedBoxAroundALight(Stage& stage) {
     stage.AddSquare(InWorld::Translation(0.0, 0.0, 1.0) * turn, 0.0F,
                     Look::kWhite);
   }
-  stage.AddLight(contract::prim::Light::Disk{.radius = Meters(0.05)},
+  stage.AddLight(shared::prim::Light::Disk{.radius = Meters(0.05)},
                  InWorld::Translation(0.0, 0.0, -0.5));
 }
 
@@ -1227,10 +1224,10 @@ TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
   AddClosedBoxAroundALight(stage);
   constexpr std::int32_t kSide = 16;
   constexpr std::uint32_t kPasses = 4;
-  constexpr std::size_t kRoom = std::size_t{kSide} * kSide * kPasses *
-                                contract::pass::kMostSampledBounces;
+  constexpr std::size_t kRoom =
+      std::size_t{kSide} * kSide * kPasses * shared::pass::kMostSampledBounces;
 
-  const std::vector<contract::pass::LightSample> samples =
+  const std::vector<shared::pass::LightSample> samples =
       stage.Learn(UnderTheCeiling(), kSide, kPasses);
 
   EXPECT_LE(samples.size(), kRoom);
@@ -1245,7 +1242,7 @@ TEST_F(CpuPathTracerTest, KeepsTheSamplesOfThePathsFirstBouncesAlone) {
 TEST_F(CpuPathTracerTest, KeepsTheSameSamplesWhateverTheImageTileSize) {
   Stage stage;
   AddBoxWithAnOpening(stage);
-  const std::vector<contract::pass::LightSample> samples =
+  const std::vector<shared::pass::LightSample> samples =
       stage.Learn(UnderTheCeiling(), 24, 4, 16);
   ASSERT_FALSE(samples.empty());
   EXPECT_EQ(Sorted(stage.Learn(UnderTheCeiling(), 24, 4, 5)), Sorted(samples));
@@ -1264,8 +1261,8 @@ TEST_F(CpuPathTracerTest, KeepsTheSameSamplesOnAnyNumberOfThreads) {
   AddClosedBoxAroundALight(stage);
   constexpr std::int32_t kSide = 24;
   constexpr std::uint32_t kPasses = 4;
-  constexpr std::size_t kRoom = std::size_t{kSide} * kSide * kPasses *
-                                contract::pass::kMostSampledBounces;
+  constexpr std::size_t kRoom =
+      std::size_t{kSide} * kSide * kPasses * shared::pass::kMostSampledBounces;
   // The samples that the device keeps when oneTBB lets `threads` threads
   // work at once, the calling one included.
   const auto traced_by = [&stage](std::size_t threads) {
@@ -1273,7 +1270,7 @@ TEST_F(CpuPathTracerTest, KeepsTheSameSamplesOnAnyNumberOfThreads) {
         tbb::global_control::max_allowed_parallelism, threads);
     return Sorted(stage.Learn(UnderTheCeiling(), kSide, kPasses, 5));
   };
-  const std::vector<contract::pass::LightSample> alone = traced_by(1);
+  const std::vector<shared::pass::LightSample> alone = traced_by(1);
   ASSERT_GT(alone.size(), kRoom * 3 / 4);
   // Each number of threads once. The machine says 0 threads when it does not
   // know how many it has.
@@ -1298,9 +1295,9 @@ TEST_F(CpuPathTracerTest, KeepsEverySampleOfAnOutputThatIsFull) {
   AddClosedBoxAroundALight(stage);
   constexpr std::int32_t kSide = 2;
   constexpr std::size_t kRoom =
-      std::size_t{kSide} * kSide * contract::pass::kMostSampledBounces;
+      std::size_t{kSide} * kSide * shared::pass::kMostSampledBounces;
   constexpr std::uint32_t kPassesTried = 256;
-  std::vector<contract::pass::LightSample> together;
+  std::vector<shared::pass::LightSample> together;
   std::uint32_t pass = 0;
   for (; pass < kPassesTried; ++pass) {
     together = stage.Learn(UnderTheCeiling(), kSide, 1, kSide, pass);
@@ -1310,7 +1307,7 @@ TEST_F(CpuPathTracerTest, KeepsEverySampleOfAnOutputThatIsFull) {
   }
   ASSERT_EQ(together.size(), kRoom)
       << "no pass of the first " << kPassesTried << " fills the output";
-  const std::vector<contract::pass::LightSample> apart =
+  const std::vector<shared::pass::LightSample> apart =
       stage.Learn(UnderTheCeiling(), kSide, 1, 1, pass);
   EXPECT_EQ(Sorted(apart), Sorted(together));
 }
@@ -1335,12 +1332,12 @@ TEST_F(CpuPathTracerTest, LeavesTheColorsOfTheSmallImageInItsFilm) {
 TEST_F(CpuPathTracerTest, LightFromADomeComesFromInfinitelyFarAndTrainsLobes) {
   Stage stage;
   stage.AddSquare(InWorld::Scaling(5.0, 5.0, 5.0));
-  stage.AddLight(contract::prim::Light::Dome{}, InWorld());
-  const std::vector<contract::pass::LightSample> samples = stage.Learn(
+  stage.AddLight(shared::prim::Light::Dome{}, InWorld());
+  const std::vector<shared::pass::LightSample> samples = stage.Learn(
       {.placed = InWorld::Translation(0.0, 0.0, 1.5), .aperture = 1.0}, 32, 4);
   ASSERT_FALSE(samples.empty());
   std::vector<openpgl::Sample> training;
-  for (const contract::pass::LightSample& sample : samples) {
+  for (const shared::pass::LightSample& sample : samples) {
     EXPECT_TRUE(std::isinf(sample.distance.Value()));
     EXPECT_GT(sample.light, 0.0F);
     training.push_back({

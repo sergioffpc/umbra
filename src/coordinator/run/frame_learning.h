@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The coordinator node's side of a frame's learning phase
-// (include/umbra/contract/pass/learning.h says what the phase is).
+// (include/umbra/shared/pass/learning.h says what the phase is).
 //
 // The problem. A guided frame renders with a guiding field that the frame's
 // own paths teach. The coordinator node's own render node traces those paths
@@ -74,14 +74,14 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -108,23 +108,23 @@ namespace umbra::coordinator::run {
 // guiding off.
 [[nodiscard]] std::expected<void, base::core::Error> CheckGuidedFramesLearn(
     const RunRequest& request, std::string_view settings,
-    std::span<const contract::product::PathGuiding> guiding);
+    std::span<const shared::product::PathGuiding> guiding);
 
 // How a frame whose umbra:pathGuiding is `guiding` starts: kGuided when it
 // asks for guiding, and kOffInScene when it does not. kGuided says that the
 // frame learns; whether it is guided in the end depends on its learning
 // phase.
-[[nodiscard]] GuidingOutcome GuidingOf(contract::product::PathGuiding guiding);
+[[nodiscard]] GuidingOutcome GuidingOf(shared::product::PathGuiding guiding);
 
 // Warns once, with one line, that the guiding var is black in the frames that
 // render unguided. Each frame has the products of `products` and the
 // umbra:pathGuiding of `guiding`, both by the frame's index. The guiding var
 // shows a guiding field, and an unguided frame has none
-// (include/umbra/contract/product/render_vars.h). Says nothing when no
+// (include/umbra/shared/product/render_vars.h). Says nothing when no
 // unguided frame has a guiding var.
 void WarnOfBlackGuidingVar(
-    std::span<const std::vector<contract::product::RenderProduct>> products,
-    std::span<const contract::product::PathGuiding> guiding);
+    std::span<const std::vector<shared::product::RenderProduct>> products,
+    std::span<const shared::product::PathGuiding> guiding);
 
 // The cameras that a learning phase traces, and whether a display shows
 // their small images.
@@ -132,11 +132,11 @@ struct LearningCameras {
   // Of the products of each camera prim, the one traced (CamerasOf).
   std::vector<base::quantity::ProductIndex> products;
   // The data window of the small image of each of `products`, in their
-  // order (contract::pass::LearningImage).
-  std::vector<contract::product::PixelWindow> windows;
+  // order (shared::pass::LearningImage).
+  std::vector<shared::product::PixelWindow> windows;
   // Whether the own render node sends the small images: in a run with a
   // display.
-  contract::pass::ImageUse images = contract::pass::ImageUse::kNone;
+  shared::pass::ImageUse images = shared::pass::ImageUse::kNone;
 };
 
 // Whether the field went out in a round, so that the zone requests held
@@ -233,7 +233,7 @@ class FrameLearning {
   // What a training gave: the field's bytes, and its time.
   struct Training {
     std::expected<std::vector<std::byte>, base::core::Error> field;
-    contract::metric::PhaseTime time{};
+    shared::metric::PhaseTime time{};
   };
 
   // Fails the phase while it learns, with `error`.
@@ -244,7 +244,7 @@ class FrameLearning {
   // wait for the round's parts has lasted kHang.
   void CheckTracing(const Members& members);
   // Asks the own render node to trace round `round`.
-  void Learn(contract::pass::RoundIndex round, Members& members);
+  void Learn(shared::pass::RoundIndex round, Members& members);
   // Trains on the round's samples, on the training thread.
   void StartTraining();
   // Acts on what the training gave. Returns whether the field went out.
@@ -263,17 +263,17 @@ class FrameLearning {
   // pass traces one path through each pixel of the small image's data
   // window. A path keeps one light sample of each of its first
   // kMostSampledBounces bounces, and none of the later ones
-  // (include/umbra/contract/pass/learning.h). A device makes room for as
+  // (include/umbra/shared/pass/learning.h). A device makes room for as
   // many, and keeps no more. So a round makes at most
   //
   //   kLearningPasses × kMostSampledBounces × the pixels of every small image
   //
   // The small image has one pixel in kLearningStride of the image, across
-  // and down (contract::pass::LearningImage). With a stride of 4, an image of
+  // and down (shared::pass::LearningImage). With a stride of 4, an image of
   // 1920 × 1080 pixels has a small image of 1920 / 4 = 480 by 1080 / 4 = 270
   // pixels, which is 129600 pixels. A round of 4 passes, of paths of at most
   // 8 samples each, makes at most 4 × 8 × 129600 = 4147200 samples.
-  [[nodiscard]] contract::pass::LightSampleCount MostSamplesOfRound() const;
+  [[nodiscard]] shared::pass::LightSampleCount MostSamplesOfRound() const;
   // Ends the phase now, as `outcome`.
   void End(GuidingOutcome outcome);
 
@@ -281,13 +281,13 @@ class FrameLearning {
   // What the progress calls the phase: "Learning light for frame 1001".
   std::string name_;
   std::vector<base::quantity::ProductIndex> cameras_;
-  contract::pass::ImageUse images_;
+  shared::pass::ImageUse images_;
   // The data window of the small image of each camera.
-  std::vector<contract::product::PixelWindow> windows_;
+  std::vector<shared::product::PixelWindow> windows_;
   const RenderNodeAwaited* awaited_;
   Stage stage_ = Stage::kOff;
   // The round traced or trained.
-  contract::pass::RoundIndex round_;
+  shared::pass::RoundIndex round_;
   // The own render node, once it has committed the frame.
   base::identity::RenderNodeId own_ = base::identity::kNoRenderNode;
   // Why the phase failed, once it has.

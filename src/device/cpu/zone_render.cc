@@ -8,9 +8,9 @@
 //
 // 1. RenderZones sets the count plane of the device film to 0: no pixel holds a
 //    sample of the product yet. The device joins the devices that take zones
-//    of the product (contract::pass::Taker).
+//    of the product (shared::pass::Taker).
 // 2. The device's own thread takes a zone from the counter (TakeZone), as
-//    large as contract::pass::ZoneSize says, and may wait for it. Before it
+//    large as shared::pass::ZoneSize says, and may wait for it. Before it
 //    waits, it has the film handed over. The zones lie in a queue, in the
 //    order the device took them.
 // 3. It starts a worker, a task of the device's arena, for each image tile and
@@ -49,7 +49,7 @@
 //    the counter has no zone left, the workers end as they finish their image
 //    tiles.
 // 9. RenderZones gives the film to the host a last time
-//    (contract::film::FilmHandOff::AtTheEnd).
+//    (shared::film::FilmHandOff::AtTheEnd).
 //
 // Two zones of one image tile may hold different passes, as a resumed product
 // does. An image tile is rendered by one thread at a time, or part by part, so
@@ -78,18 +78,18 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_hand_off.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/takers.h"
-#include "umbra/contract/pass/zone_size.h"
-#include "umbra/contract/product/film_schedule.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
+#include "umbra/shared/film/film_hand_off.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/takers.h"
+#include "umbra/shared/pass/zone_size.h"
+#include "umbra/shared/product/film_schedule.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 #include "zone_work.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -105,11 +105,11 @@ constexpr std::chrono::milliseconds kScheduleInterval(10);
 // The passes of `pieces`, image tile by image tile. Image tiles in a row that
 // hold as many passes make one zone, and the pieces of one image tile add up.
 // Sorts `pieces`.
-contract::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
+shared::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
   std::ranges::sort(pieces, {}, [](const Piece& piece) {
     return std::pair(piece.tile.Value(), piece.passes.first.Value());
   });
-  contract::film::ZonePasses passes;
+  shared::film::ZonePasses passes;
   for (std::size_t first = 0; first < pieces.size();) {
     std::size_t end = first + 1;
     while (end < pieces.size() &&
@@ -132,9 +132,8 @@ contract::film::ZonePasses PassesOf(std::vector<Piece>& pieces) {
 }  // namespace
 
 ZoneRender::ZoneRender(RenderState& state,
-                       const contract::product::FrameParameters& frame,
-                       const BatchSource& passes,
-                       contract::film::HostFilm& host)
+                       const shared::product::FrameParameters& frame,
+                       const BatchSource& passes, shared::film::HostFilm& host)
     : state_(&state),
       frame_(&frame),
       counter_(passes.counter),
@@ -248,7 +247,7 @@ Took ZoneRender::TakeWork(Slot& slot) {
 }
 
 Took ZoneRender::StartImageTile(Slot& slot) {
-  const contract::pass::TakenZone& taken = queue_.front();
+  const shared::pass::TakenZone& taken = queue_.front();
   const base::quantity::ImageTileIndex tile = taken.zone.first + started_;
   std::uint8_t& busy = busy_.at(tile.Position());
   if (busy != 0) {
@@ -287,7 +286,7 @@ Took ZoneRender::StartImageTile(Slot& slot) {
 void ZoneRender::Fetch() {
   fetching_ = Fetching::kYes;
   Idle idle(*this);
-  const contract::pass::TakenZone taken = TakeZone(idle);
+  const shared::pass::TakenZone taken = TakeZone(idle);
   if (const auto began = idle.began(); began.has_value()) {
     log_->Waited(std::chrono::steady_clock::now() - *began);
   }
@@ -295,11 +294,10 @@ void ZoneRender::Fetch() {
   Queue(taken);
 }
 
-contract::pass::TakenZone ZoneRender::TakeZone(Idle& idle) {
-  const contract::pass::ZoneLimit limit = Limit();
+shared::pass::TakenZone ZoneRender::TakeZone(Idle& idle) {
+  const shared::pass::ZoneLimit limit = Limit();
   mutex_.unlock();
-  const contract::pass::TakenZone taken =
-      counter_->TakeZone(image_, limit, idle);
+  const shared::pass::TakenZone taken = counter_->TakeZone(image_, limit, idle);
   mutex_.lock();
   return taken;
 }
@@ -308,14 +306,14 @@ void ZoneRender::TryTakeZone() {
   Queue(counter_->TryTakeZone(image_, Limit()));
 }
 
-contract::pass::Taker& ZoneRender::Taking() {
+shared::pass::Taker& ZoneRender::Taking() {
   UMBRA_ASSERT(taking_.has_value(),
                "the device takes zones from its construction until Run ends, "
                "and only Run and its workers ask for its Taker");
   return *taking_;
 }
 
-contract::pass::ZoneLimit ZoneRender::Limit() {
+shared::pass::ZoneLimit ZoneRender::Limit() {
   Measure();
   return size_->Next({
       .left = counter_->WorkAtHand(image_),
@@ -340,14 +338,14 @@ void ZoneRender::Measure() {
   Taking().Publish(size_->ImageTilePassTime());
 }
 
-void ZoneRender::Queue(const contract::pass::TakenZone& taken) {
+void ZoneRender::Queue(const shared::pass::TakenZone& taken) {
   if (taken.IsEmpty()) {
     return;
   }
   UMBRA_ASSERT(taken.zone.end <= image_.end,
                "a taken's zone lies in the image: the coordinator node cuts "
                "the zones of the image of kImageTileSize, as the device does");
-  hand_off_.Taking(contract::film::ZonePasses(taken.zone, taken.passes.size()));
+  hand_off_.Taking(shared::film::ZonePasses(taken.zone, taken.passes.size()));
   queue_.push_back(taken);
   starving_.store(false, std::memory_order_relaxed);
 }
@@ -368,7 +366,7 @@ void ZoneRender::Spawn() {
 
 std::uint64_t ZoneRender::ImageTilesLeft() const {
   std::uint64_t left = 0;
-  for (const contract::pass::TakenZone& taken : queue_) {
+  for (const shared::pass::TakenZone& taken : queue_) {
     left += taken.zone.size().Value();
   }
   return left - started_.Value();
@@ -402,12 +400,12 @@ Then ZoneRender::Render(Slot& slot, PathBuffer& paths) {
 
 void ZoneRender::RenderStep(Slot& slot, PathBuffer& paths) {
   const auto start = std::chrono::steady_clock::now();
-  const contract::film::PassBatch passes{
+  const shared::film::PassBatch passes{
       .first = slot.reached,
-      .end = contract::pass::StepEnd(slot.reached, slot.passes.end),
+      .end = shared::pass::StepEnd(slot.reached, slot.passes.end),
   };
   base::quantity::PassCount& held = HeldOf(slot.tile);
-  const contract::product::PixelWindow& image_tile =
+  const shared::product::PixelWindow& image_tile =
       state_->inputs.image_tiles.at(slot.tile.Position());
   RenderImageTile(*state_, paths,
                   {
@@ -508,7 +506,7 @@ void ZoneRender::HandOver() {
   Spawn();
 }
 
-contract::film::ZonePasses ZoneRender::TakePieces() {
+shared::film::ZonePasses ZoneRender::TakePieces() {
   for (Slot& slot : slots_) {
     if (slot.split == kNoSplit && slot.reached > slot.told) {
       pieces_.push_back({
@@ -528,7 +526,7 @@ contract::film::ZonePasses ZoneRender::TakePieces() {
       split.told = split.reached;
     }
   }
-  contract::film::ZonePasses passes = PassesOf(pieces_);
+  shared::film::ZonePasses passes = PassesOf(pieces_);
   pieces_.clear();
   return passes;
 }
@@ -590,8 +588,8 @@ void ZoneRender::Restart() {
 }
 
 std::expected<void, base::core::Error> RenderZones(
-    RenderState& state, const contract::product::FrameParameters& frame,
-    const BatchSource& passes, contract::film::HostFilm& host) {
+    RenderState& state, const shared::product::FrameParameters& frame,
+    const BatchSource& passes, shared::film::HostFilm& host) {
   passes.log->Allocate();
   const auto start = std::chrono::steady_clock::now();
   ZoneRender render(state, frame, passes, host);

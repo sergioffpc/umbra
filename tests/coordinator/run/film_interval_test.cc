@@ -46,11 +46,11 @@
 #include "stage_render.h"
 #include "umbra/base/identity/network.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/hints.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/hints.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -217,7 +217,7 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
   EXPECT_NEAR(measures.film_interval_held->wanted.count(), 70.0, kNear);
 
   const auto hint = std::ranges::find(report.hints, "film-interval",
-                                      &contract::metric::Hint::rule);
+                                      &shared::metric::Hint::rule);
   ASSERT_NE(hint, report.hints.end());
   EXPECT_EQ(hint->render_node, base::identity::HostName("render-01"));
   EXPECT_TRUE(hint->finding.contains("receiving them:")) << hint->finding;
@@ -251,7 +251,7 @@ TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
   ASSERT_TRUE(measures.film_interval_held.has_value());
   EXPECT_NEAR(measures.film_interval_held->wanted.count(), 70.0, kNear);
   EXPECT_NE(std::ranges::find(report.hints, "film-interval",
-                              &contract::metric::Hint::rule),
+                              &shared::metric::Hint::rule),
             report.hints.end());
 }
 

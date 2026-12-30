@@ -40,13 +40,13 @@
 #include "commit_textures.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/commit/views.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/material_prim.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -88,7 +88,7 @@ class Materials {
 
   // Counts one more prototype reading each material of `keys`, and gives
   // their ids. umbra's materials are added on their first read.
-  std::vector<contract::prim::MaterialId> Read(
+  std::vector<shared::prim::MaterialId> Read(
       const std::vector<std::string>& keys);
   // Counts one prototype less reading each material of `keys`.
   void Unread(const std::vector<std::string>& keys);
@@ -98,8 +98,7 @@ class Materials {
   void RemoveUnread();
 
   // The id of the display color material, when it is held.
-  [[nodiscard]] std::optional<contract::prim::MaterialId> DisplayColorId()
-      const;
+  [[nodiscard]] std::optional<shared::prim::MaterialId> DisplayColorId() const;
 
   // The error that stops the render. It is the first error of the material
   // prims committed.

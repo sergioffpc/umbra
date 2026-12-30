@@ -33,8 +33,8 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/delegate/gf.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::subdivision {
 namespace {
@@ -58,14 +58,14 @@ ObjectToWorld Translation(double offset_x, double offset_y, double offset_z) {
 // A perspective camera whose image spans 1000 pixels per radian, with its
 // near plane at 0.1 m.
 constexpr ImageScale kPerspective{
-    .projection = contract::prim::Projection::kPerspective,
+    .projection = shared::prim::Projection::kPerspective,
     .pixels_per_unit = Pixels<double>(1000.0),
     .near = base::quantity::Meters<double>(0.1),
 };
 
 // An orthographic camera whose image spans 200 pixels per meter.
 constexpr ImageScale kOrthographic{
-    .projection = contract::prim::Projection::kOrthographic,
+    .projection = shared::prim::Projection::kOrthographic,
     .pixels_per_unit = Pixels<double>(200.0),
     .near = base::quantity::Meters<double>(0.1),
 };
@@ -148,7 +148,7 @@ TEST(EdgeRateTest, CutsAnEdgeIntoTheMostSegmentsAtMost) {
 }
 
 // A unit cube's corners, in object space.
-const std::vector<contract::prim::Float3> kCube{
+const std::vector<shared::prim::Float3> kCube{
     {.value = {-0.5F, -0.5F, -0.5F}},
     {.value = {0.5F, 0.5F, 0.5F}},
 };
@@ -193,7 +193,7 @@ TEST(LargestViewpointTest, IsTheClosestPairOfSamplesOverTheShutter) {
 TEST(LargestViewpointTest, MeasuresToTheBoundsOfTheInstance) {
   // A long box whose center is farther than a small one's, but whose end is
   // closer.
-  const std::vector<contract::prim::Float3> long_box{
+  const std::vector<shared::prim::Float3> long_box{
       {.value = {-5.0F, -0.5F, -0.5F}},
       {.value = {5.0F, 0.5F, 0.5F}},
   };
@@ -222,7 +222,7 @@ ObjectToWorld ScaledAndPlaced(double scale, double offset_z) {
 
 // A square of 0.2 m that faces the eye, in object space. It has no depth, so
 // a scale leaves its distance along z as it is.
-const std::vector<contract::prim::Float3> kSquare{
+const std::vector<shared::prim::Float3> kSquare{
     {.value = {-0.1F, -0.1F, 0.0F}},
     {.value = {0.1F, 0.1F, 0.0F}},
 };
@@ -335,7 +335,7 @@ TEST(LargestViewpointTest, PlacesThePointsAsRowVectors) {
   const ObjectToWorld turn =
       delegate::TransformOfRows<base::math::Object, base::math::World>(
           turn_rows);
-  const std::vector<contract::prim::Float3> segment{
+  const std::vector<shared::prim::Float3> segment{
       {.value = {0.0F, 0.0F, 0.0F}},
       {.value = {1.0F, 0.0F, 0.0F}},
   };

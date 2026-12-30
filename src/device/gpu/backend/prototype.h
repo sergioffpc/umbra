@@ -34,9 +34,9 @@
 #include "umbra/base/bridge/cuda/owners.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -54,12 +54,12 @@ enum class Deformation : std::uint8_t {
   kDeforms,
 };
 
-// A prototype in a GPU's memory. See contract::prim::Prototype
-// (include/umbra/contract/prim/prototype.h) for what each array means.
+// A prototype in a GPU's memory. See shared::prim::Prototype
+// (include/umbra/shared/prim/prototype.h) for what each array means.
 struct GpuPrototype {
   // The prototype's id among the prototypes, and its instance id in the
   // IAS.
-  contract::prim::PrototypeId id{};
+  shared::prim::PrototypeId id{};
   // The prototype's path, for the messages.
   std::string path;
   // Every motion key's points, one after another. Each key holds
@@ -78,7 +78,7 @@ struct GpuPrototype {
   // The count of vertices of each of the mesh's faces.
   base::bridge::cuda::DeviceBuffer face_vertex_counts;
   // Whether the back of the triangles is seen.
-  contract::prim::Sidedness sidedness = contract::prim::Sidedness::kSingleSided;
+  shared::prim::Sidedness sidedness = shared::prim::Sidedness::kSingleSided;
   // The prototype's normals, and its other primvars, by name.
   HeldPrimvar normals;
   std::vector<HeldPrimvar> primvars;
@@ -104,15 +104,15 @@ struct GpuPrototype {
 // upload: its arrays, the records and the primvars of its instances, and its
 // GAS, whose size OptiX gives on `context` without a build. Every one is
 // known to the byte. Fails when OptiX cannot size the GAS.
-[[nodiscard]] Result<contract::metric::RangeByKind> EstimatePrototype(
-    const contract::prim::Prototype& prototype, OptixDeviceContext context);
+[[nodiscard]] Result<shared::metric::RangeByKind> EstimatePrototype(
+    const shared::prim::Prototype& prototype, OptixDeviceContext context);
 
 // Uploads `prototype`, and builds its GAS and the records of its instances.
 // Waits for all of it, so `prototype` may end when AddPrototype returns.
 // The new GAS is rigid. It is built to refit only once its points change
 // alone.
 [[nodiscard]] Result<GpuPrototype> AddPrototype(
-    const contract::prim::Prototype& prototype, const Gpu& gpu);
+    const shared::prim::Prototype& prototype, const Gpu& gpu);
 
 // Applies `update` to `held`, and waits for all of it:
 // 1. uploads the members that the update's flags name;
@@ -120,7 +120,7 @@ struct GpuPrototype {
 // 3. rewrites the instance records, or only their pointers when the GAS
 //    moved.
 [[nodiscard]] Result<void> UpdatePrototype(
-    const contract::prim::UpdatedPrototype& update, GpuPrototype& held,
+    const shared::prim::UpdatedPrototype& update, GpuPrototype& held,
     const Gpu& gpu);
 
 // The count of records `held` adds to the IAS: none while it has no

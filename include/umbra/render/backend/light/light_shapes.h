@@ -101,7 +101,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -141,8 +141,8 @@ static_assert(sizeof(LightShape) == 20);
 // point, a distant light, a dome or a portal. Host code, which a device runs as
 // it commits its lights.
 [[nodiscard]] inline std::optional<LightShape> ShapeOf(
-    const contract::prim::Light::Shape& shape) {
-  namespace prim = contract::prim;
+    const shared::prim::Light::Shape& shape) {
+  namespace prim = shared::prim;
   using base::quantity::Meters;
   if (const auto* const sphere = std::get_if<prim::Light::Sphere>(&shape)) {
     // A sphere of radius 0 is a point, as one treated as a point is.

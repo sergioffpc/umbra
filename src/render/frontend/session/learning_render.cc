@@ -28,41 +28,41 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::render::frontend::session {
 namespace {
 
 using base::core::Error;
 using base::core::ErrorCode;
-using contract::pass::GuidanceStep;
+using shared::pass::GuidanceStep;
 
 // The one var of a unit in a round for a display: the color, as X, Y, Z and
 // alpha.
-constexpr std::array<contract::product::FilmVar, 1> kColor = {
-    contract::product::FilmVar{
-        .source = contract::product::VarSource::kColor,
+constexpr std::array<shared::product::FilmVar, 1> kColor = {
+    shared::product::FilmVar{
+        .source = shared::product::VarSource::kColor,
         .pixels = {},
-        .channels = contract::pass::kSmallImageChannels,
+        .channels = shared::pass::kSmallImageChannels,
     },
 };
 
 // The floats of the sums of a small image over `window`.
-std::size_t FloatsOver(const contract::product::PixelWindow& window) {
+std::size_t FloatsOver(const shared::product::PixelWindow& window) {
   return static_cast<std::size_t>(std::max(window.width(), 0)) *
          static_cast<std::size_t>(std::max(window.height(), 0)) *
-         contract::pass::kSmallImageChannels.Value();
+         shared::pass::kSmallImageChannels.Value();
 }
 
 // The bands of whole rows of `window`, each of at most kBandPixels pixels, or
 // of one row when a row holds more.
-std::vector<contract::product::PixelWindow> BandsOf(
-    const contract::product::PixelWindow& window) {
-  std::vector<contract::product::PixelWindow> bands;
+std::vector<shared::product::PixelWindow> BandsOf(
+    const shared::product::PixelWindow& window) {
+  std::vector<shared::product::PixelWindow> bands;
   if (window.IsEmpty()) {
     return bands;
   }
@@ -81,7 +81,7 @@ std::vector<contract::product::PixelWindow> BandsOf(
 
 std::expected<void, Error> LearningRender::Guide(
     device::pipeline::Device& device) {
-  contract::pass::StepCount done;
+  shared::pass::StepCount done;
   // The bytes of the field that the device holds, once it has been handed
   // one in this frame.
   std::optional<const std::byte*> held;
@@ -161,12 +161,12 @@ std::expected<void, Error> LearningRender::TraceUnit(
   return {};
 }
 
-std::expected<std::vector<contract::pass::LightSample>, Error>
+std::expected<std::vector<shared::pass::LightSample>, Error>
 LearningRender::TraceAndAdd(device::pipeline::Device& device,
                             const GuidanceStep& step, const Unit& unit) {
   const base::quantity::PassIndex pass =
-      contract::pass::LearningPass(step.round, unit.pass);
-  const contract::product::PixelWindow& band = unit.frame.image.window;
+      shared::pass::LearningPass(step.round, unit.pass);
+  const shared::product::PixelWindow& band = unit.frame.image.window;
   const auto pixels = static_cast<std::size_t>(band.width()) *
                       static_cast<std::size_t>(band.height());
   // The unit's film: the count plane, then the color plane, in a round for a
@@ -197,7 +197,7 @@ LearningRender::TraceAndAdd(device::pipeline::Device& device,
 }
 
 void LearningRender::SendImages(const GuidanceStep& step) {
-  if (step.images != contract::pass::ImageUse::kDisplay) {
+  if (step.images != shared::pass::ImageUse::kDisplay) {
     return;
   }
   for (const base::quantity::ProductIndex product : step.products) {
@@ -209,7 +209,7 @@ std::vector<float> LearningRender::MeansAfterRound(
     base::quantity::ProductIndex product) {
   const std::scoped_lock lock(mutex_);
   SmallImage& image = images_.at(product.Value());
-  image.passes += contract::pass::kLearningPasses;
+  image.passes += shared::pass::kLearningPasses;
   const auto passes = static_cast<float>(image.passes.Value());
   std::vector<float> means;
   means.reserve(image.sums.size());
@@ -231,12 +231,12 @@ std::unique_ptr<LearningRender::Round> LearningRender::MakeRound(
     const GuidanceStep& step) {
   auto round = std::make_unique<Round>();
   for (const base::quantity::ProductIndex product : step.products) {
-    contract::product::FrameParameters frame =
+    shared::product::FrameParameters frame =
         *renders_.subspan(product.Position(), 1).front().frame;
-    frame.image = contract::pass::LearningImage(frame.image);
+    frame.image = shared::pass::LearningImage(frame.image);
     frame.vars = {};
     frame.copies = nullptr;
-    if (step.images == contract::pass::ImageUse::kDisplay) {
+    if (step.images == shared::pass::ImageUse::kDisplay) {
       frame.vars = kColor;
       images_.try_emplace(
           product.Value(),
@@ -246,21 +246,21 @@ std::unique_ptr<LearningRender::Round> LearningRender::MakeRound(
               .passes = {},
           });
     }
-    for (const contract::product::PixelWindow& band :
+    for (const shared::product::PixelWindow& band :
          BandsOf(frame.image.window)) {
       frame.image.window = band;
       AddPasses(*round, frame, product);
     }
-    round->passes += contract::pass::kLearningPasses;
+    round->passes += shared::pass::kLearningPasses;
   }
   return round;
 }
 
 void LearningRender::AddPasses(Round& round,
-                               const contract::product::FrameParameters& frame,
+                               const shared::product::FrameParameters& frame,
                                base::quantity::ProductIndex product) {
   for (base::quantity::PassIndex pass;
-       pass.Position() < contract::pass::kLearningPasses.Value(); ++pass) {
+       pass.Position() < shared::pass::kLearningPasses.Value(); ++pass) {
     round.units.push_back({.frame = frame, .pass = pass, .product = product});
   }
 }

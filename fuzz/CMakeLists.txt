@@ -148,10 +148,10 @@ set(umbra_fuzz_cluster_sources
 # pixels of the image tiles a partial film is sent as; they send through the
 # connection of src/network/transport.
 set(umbra_fuzz_remote_sources
-  "${PROJECT_SOURCE_DIR}/src/contract/film/zone_passes.cc"
-  "${PROJECT_SOURCE_DIR}/src/contract/film/zone_pixels.cc"
-  "${PROJECT_SOURCE_DIR}/src/contract/product/image_tiles.cc"
-  "${PROJECT_SOURCE_DIR}/src/contract/pass/learning.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/film/zone_passes.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/film/zone_pixels.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/product/image_tiles.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/pass/learning.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/figures_wire.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/film_sender.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/learning_messages.cc"
@@ -163,8 +163,8 @@ set(umbra_fuzz_ies_tilt_sources
 # The checkpoint's read and its write, over the file in memory.
 set(umbra_fuzz_checkpoint_sources
   memory_exr.cc
-  "${PROJECT_SOURCE_DIR}/src/contract/film/zone_passes.cc"
-  "${PROJECT_SOURCE_DIR}/src/contract/product/image_tiles.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/film/zone_passes.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/product/image_tiles.cc"
   "${PROJECT_SOURCE_DIR}/src/coordinator/checkpoint/checkpoint_file.cc"
   "${PROJECT_SOURCE_DIR}/src/coordinator/checkpoint/resume.cc")
 # The directories of the parsers' private headers.

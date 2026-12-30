@@ -49,11 +49,11 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/prototype.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -142,8 +142,7 @@ void Fan(const pxr::HdMeshTopology& topology,
 // Checks the topology of a mesh of `point_count` points and fans it into
 // triangles.
 std::expected<Triangulation, std::string> Triangulate(
-    const pxr::HdMeshTopology& topology,
-    contract::prim::PointCount point_count) {
+    const pxr::HdMeshTopology& topology, shared::prim::PointCount point_count) {
   auto polygons = CheckTopology(topology, point_count);
   if (!polygons.has_value()) {
     return std::unexpected(polygons.error());
@@ -288,7 +287,7 @@ scene::Primvar SmoothNormals(const HostBuffer<scene::Float3>& points,
   return {
       .name = "normals",
       .rate = scene::PrimvarRate::kPerVertex,
-      .components = contract::prim::ComponentCount(3),
+      .components = shared::prim::ComponentCount(3),
       .values = std::move(numbers),
       .indices = {},
   };
@@ -299,7 +298,7 @@ scene::Primvar SmoothNormals(const HostBuffer<scene::Float3>& points,
 // direction. So it is not taken.
 bool IsNormals(const scene::Primvar& primvar) {
   return primvar.rate != scene::PrimvarRate::kConstant &&
-         primvar.components == contract::prim::ComponentCount(3) &&
+         primvar.components == shared::prim::ComponentCount(3) &&
          std::holds_alternative<HostBuffer<float>>(primvar.values);
 }
 
@@ -353,22 +352,22 @@ std::expected<std::optional<scene::Primvar>, std::string> ConvertPrimvars(
 
 }  // namespace
 
-std::expected<contract::prim::PointCount, std::string> CountPoints(
+std::expected<shared::prim::PointCount, std::string> CountPoints(
     std::span<const scene::Float3> points) {
   if (points.size() > std::numeric_limits<std::uint32_t>::max()) {
     return std::unexpected(std::string("more than 2^32 points"));
   }
-  return contract::prim::PointCount(static_cast<std::uint32_t>(points.size()));
+  return shared::prim::PointCount(static_cast<std::uint32_t>(points.size()));
 }
 
-contract::prim::FaceCount FacesOf(
+shared::prim::FaceCount FacesOf(
     std::span<const std::uint32_t> face_vertex_counts) {
-  return contract::prim::FaceCount(
+  return shared::prim::FaceCount(
       static_cast<std::uint32_t>(face_vertex_counts.size()));
 }
 
 std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
-                                   contract::prim::FaceCount face_count) {
+                                   shared::prim::FaceCount face_count) {
   std::vector<std::uint32_t> faces;
   for (const int hole : holes) {
     if (std::cmp_greater_equal(hole, 0) &&
@@ -380,8 +379,7 @@ std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
 }
 
 std::expected<Polygons, std::string> CheckTopology(
-    const pxr::HdMeshTopology& topology,
-    contract::prim::PointCount point_count) {
+    const pxr::HdMeshTopology& topology, shared::prim::PointCount point_count) {
   const pxr::VtIntArray& face_vertex_indices = topology.GetFaceVertexIndices();
   auto counts =
       CheckedCounts(topology.GetFaceVertexCounts(), face_vertex_indices.size());

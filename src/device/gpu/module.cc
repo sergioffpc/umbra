@@ -76,23 +76,23 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/integrator/light_samples.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
 #include "zone_steps.h"
 
 namespace umbra::device::gpu {
@@ -221,7 +221,7 @@ class Steps final : public internal::GpuSteps {
       : api_(&api), held_(&held) {}
 
   [[nodiscard]] std::expected<RenderedStep, Error> RenderStep(
-      const contract::pass::TakenZone& step) override {
+      const shared::pass::TakenZone& step) override {
     RenderedStep counted;
     return ResultOf(api_->render_step(held_, step.zone, step.passes, &counted))
         .transform([&counted] { return counted; });
@@ -249,9 +249,7 @@ class ModuleBackedDevice final : public pipeline::Device {
   // CUDA ordinal `ordinal`. It takes `held`, and destroys it.
   ModuleBackedDevice(const ModuleApi& api UMBRA_LIFETIMEBOUND,
                      ModuleDevice& held, base::identity::CudaOrdinal ordinal)
-      : api_(&api),
-        held_(&held),
-        name_(contract::metric::DeviceName(ordinal)) {}
+      : api_(&api), held_(&held), name_(shared::metric::DeviceName(ordinal)) {}
   ModuleBackedDevice(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice& operator=(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice(ModuleBackedDevice&&) = delete;
@@ -262,7 +260,7 @@ class ModuleBackedDevice final : public pipeline::Device {
 
   // Has the module make the GPU's programs ready. Gives their time only when
   // OptiX compiled them.
-  [[nodiscard]] std::expected<std::optional<contract::metric::PhaseTime>, Error>
+  [[nodiscard]] std::expected<std::optional<shared::metric::PhaseTime>, Error>
   CompilePrograms() override {
     ReadiedPrograms readied;
     if (auto compiled = ResultOf(api_->compile_programs(held_, &readied));
@@ -272,33 +270,33 @@ class ModuleBackedDevice final : public pipeline::Device {
     if (readied.source == ProgramSource::kCache) {
       return std::nullopt;
     }
-    return contract::metric::PhaseTime(readied.time);
+    return shared::metric::PhaseTime(readied.time);
   }
 
   // Commits through the module. Then it has the module hand back the
   // commit's figures, the bytes held among them, whether the commit failed
   // or not.
   [[nodiscard]] std::expected<void, Error> Commit(
-      const contract::prim::ChangeSet& changes) override {
+      const shared::prim::ChangeSet& changes) override {
     auto committed = ResultOf(api_->commit(held_, &changes));
     api_->commit_figures(held_, &last_commit_);
     return committed;
   }
 
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override {
     return last_commit_;
   }
 
   // Lists the prims, has the module estimate the bytes of each and of no
   // prim, and gives the GPU's VRAM as the capacity.
   [[nodiscard]] std::expected<pipeline::MemoryEstimate, Error> EstimateMemory(
-      const contract::prim::ChangeSet& changes,
-      std::span<const contract::product::FrameParameters> products) override {
+      const shared::prim::ChangeSet& changes,
+      std::span<const shared::product::FrameParameters> products) override {
     auto estimate = pipeline::ListPrims(changes);
     if (!estimate.has_value()) {
       return estimate;
     }
-    std::vector<contract::metric::RangeByKind> prims(estimate->prims.size());
+    std::vector<shared::metric::RangeByKind> prims(estimate->prims.size());
     if (auto estimated = ResultOf(api_->estimate_memory(
             held_, &changes, products, prims, &estimate->unowned));
         !estimated.has_value()) {
@@ -331,15 +329,14 @@ class ModuleBackedDevice final : public pipeline::Device {
   // larger when it has less room than the passes may keep. Then it copies the
   // GPU's film into `film`, when `frame` has vars. Returns a copy of the
   // samples kept.
-  [[nodiscard]] std::expected<std::vector<contract::pass::LightSample>, Error>
-  Learn(const contract::product::FrameParameters& frame,
-        const contract::film::PassBatch& passes,
-        std::span<float> film) override {
+  [[nodiscard]] std::expected<std::vector<shared::pass::LightSample>, Error>
+  Learn(const shared::product::FrameParameters& frame,
+        const shared::film::PassBatch& passes, std::span<float> film) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return std::unexpected(prepared.error());
     }
-    const contract::product::PixelWindow& window = frame.image.window;
+    const shared::product::PixelWindow& window = frame.image.window;
     const auto room = static_cast<std::size_t>(
         render::backend::integrator::LightSampleRoom(
             base::quantity::SampleTotal(
@@ -348,7 +345,7 @@ class ModuleBackedDevice final : public pipeline::Device {
                 passes.size().Value()))
             .Value());
     if (learned_.size() < room) {
-      learned_ = std::vector<contract::pass::LightSample>(room);
+      learned_ = std::vector<shared::pass::LightSample>(room);
     }
     LearnedBatch learned;
     if (auto traced = ResultOf(api_->learn(
@@ -362,7 +359,7 @@ class ModuleBackedDevice final : public pipeline::Device {
         return std::unexpected(copied.error());
       }
     }
-    const std::span<const contract::pass::LightSample> kept =
+    const std::span<const shared::pass::LightSample> kept =
         std::span(learned_).first(
             static_cast<std::size_t>(learned.kept.Value()));
     return std::vector(kept.begin(), kept.end());
@@ -379,9 +376,9 @@ class ModuleBackedDevice final : public pipeline::Device {
   // crosses the boundary. A render that fails tells `passes` the passes lost
   // with the GPU's film.
   [[nodiscard]] std::expected<void, Error> Render(
-      const contract::product::FrameParameters& frame,
-      contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-      contract::pass::BatchLog& batches) override {
+      const shared::product::FrameParameters& frame,
+      shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+      shared::pass::BatchLog& batches) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return prepared;
@@ -406,11 +403,11 @@ class ModuleBackedDevice final : public pipeline::Device {
   // "gpu<ordinal>".
   std::string name_;
   // What the module counted of the last commit.
-  contract::metric::CommitFigures last_commit_;
+  shared::metric::CommitFigures last_commit_;
   // The light samples that a learning render copies out of the GPU, with room
   // for every sample of the largest one so far. Learn makes it, and makes it
   // again only for a larger render.
-  std::vector<contract::pass::LightSample> learned_;
+  std::vector<shared::pass::LightSample> learned_;
 };
 
 }  // namespace
@@ -529,7 +526,7 @@ std::expected<std::unique_ptr<pipeline::Device>, Error> Module::CreateDevice(
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
               std::format("{}: the module created no device",
-                          contract::metric::DeviceName(ordinal))));
+                          shared::metric::DeviceName(ordinal))));
   }
   return std::make_unique<ModuleBackedDevice>(*api_, *held, ordinal);
 }

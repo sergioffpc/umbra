@@ -61,14 +61,14 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -78,27 +78,26 @@ constexpr std::string_view kOpenSettings = "/Render/open";
 
 // The sample passes of a render node whose coordinator node hands out none.
 // Every product's feed is empty, and no partial film is ever due
-// (include/umbra/contract/pass/product_passes.h).
-class NoPasses final : public contract::pass::ProductPasses,
-                       contract::pass::PassFeed,
-                       contract::product::FilmSchedule {
+// (include/umbra/shared/pass/product_passes.h).
+class NoPasses final : public shared::pass::ProductPasses,
+                       shared::pass::PassFeed,
+                       shared::product::FilmSchedule {
  public:
-  [[nodiscard]] contract::pass::PassFeed* FeedOf(
+  [[nodiscard]] shared::pass::PassFeed* FeedOf(
       base::quantity::ProductIndex /*product*/) override {
     return this;
   }
-  [[nodiscard]] contract::product::FilmSchedule& Rendering(
+  [[nodiscard]] shared::product::FilmSchedule& Rendering(
       base::quantity::ProductIndex /*product*/,
-      contract::pass::PartialFilms& /*films*/) override {
+      shared::pass::PartialFilms& /*films*/) override {
     return *this;
   }
   void Finished(base::quantity::ProductIndex /*product*/) override {}
 
  private:
-  [[nodiscard]] contract::pass::TakenZone TakeZone(
-      contract::product::Zone /*image*/,
-      const contract::pass::ZoneLimit& /*limit*/,
-      contract::pass::FeedIdle& /*idle*/) override {
+  [[nodiscard]] shared::pass::TakenZone TakeZone(
+      shared::product::Zone /*image*/, const shared::pass::ZoneLimit& /*limit*/,
+      shared::pass::FeedIdle& /*idle*/) override {
     return {};
   }
   void AfterBatch() override {}
@@ -169,7 +168,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
       state.SkipWithError(std::string(frame.error().message()));
       return;
     }
-    const contract::metric::FrameStatistics& figures = (*session)->statistics();
+    const shared::metric::FrameStatistics& figures = (*session)->statistics();
     state.SetIterationTime((*session)->load_statistics().time.count() +
                            figures.sync.time.count());
     triangles = static_cast<double>(figures.sync.triangles.Value());

@@ -109,17 +109,17 @@ Sources (`src/device/cpu/`):
   tables, the frame's guiding field, the threads' buffers of paths, and the
   inputs of the product. As a product starts, it cuts the data window into
   image tiles of `kImageTileSize` pixels a side, and numbers them in the
-  product's image tile order (`include/umbra/contract/product/image_tiles.h`).
+  product's image tile order (`include/umbra/shared/product/image_tiles.h`).
 - `zone_render.h`: the render of a product's zones. The device's own thread
   takes the zones from the counter, and starts a worker, a task of the arena,
   for each image tile of them. A worker renders its image tile through the
   passes of its zone in steps of `kStepPasses`
-  (`include/umbra/contract/pass/pass_feed.h`), then takes the next image
+  (`include/umbra/shared/pass/pass_feed.h`), then takes the next image
   tile. No thread of the arena waits for a zone. Between two steps, a worker
   pauses while the film goes to the host, when a `CopyRequest` asks, or gives
   its image tile back when the run stops. The film also goes at the end, and
   on a render node before the device waits for a zone. The device takes
-  zones as large as `contract::pass::ZoneSize` says: its share by rate of the
+  zones as large as `shared::pass::ZoneSize` says: its share by rate of the
   work at hand, by the time its steps measure. An image tile whose thread
   finds another idle, with nothing
   left to take, splits into parts that the threads render a step at a time

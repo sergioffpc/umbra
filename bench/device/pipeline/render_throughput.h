@@ -17,7 +17,7 @@
 //
 // What is timed. A case renders one render product (Device::Render). The device
 // takes its sample passes from a ImageTileCounter
-// (include/umbra/contract/pass/image_tile_counter.h), on the case's thread. The
+// (include/umbra/shared/pass/image_tile_counter.h), on the case's thread. The
 // time holds the batches that the device takes, their renders, and the copy of
 // its film to the host. It is what rendering a product costs a render node of
 // one device, beyond the merge of the film. The scene is committed once, before
@@ -46,7 +46,7 @@
 // - samples: the samples per second, w·h·s over the time;
 // - rays: the rays per second that the device traced, of every kind;
 // - camera_rays, bounce_rays and shadow_rays: the rays per second of each kind
-//   (include/umbra/contract/pass/ray_counts.h);
+//   (include/umbra/shared/pass/ray_counts.h);
 // - passes: the samples per pixel, s;
 // - batches: the batches of one render;
 // - allocs_per_batch: the allocations of one render over its batches;

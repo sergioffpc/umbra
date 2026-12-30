@@ -23,7 +23,7 @@
 #include "stats_files.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/identity/network.h"
-#include "umbra/contract/metric/hints.h"
+#include "umbra/shared/metric/hints.h"
 
 namespace umbra::stats {
 namespace {
@@ -32,7 +32,7 @@ using ::umbra::base::bridge::json::Value;
 
 // The hint of a report's `hints` entry, as the log writes it.
 std::string HintText(const Value& hint) {
-  return contract::metric::HintLine({
+  return shared::metric::HintLine({
       .rule = std::string(Text(hint, "rule")),
       .render_node =
           base::identity::HostName(std::string(Text(hint, "render_node"))),

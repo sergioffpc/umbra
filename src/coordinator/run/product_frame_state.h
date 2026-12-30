@@ -9,10 +9,10 @@
 // - the ledger, which says where each pass is
 //   (src/coordinator/run/pass_ledger.h);
 // - the product film, in which the coordinator node adds up what the render
-//   nodes send (include/umbra/contract/film/product_film.h).
+//   nodes send (include/umbra/shared/film/product_film.h).
 //
 // The render nodes and the coordinator node lay the numbers of a film out in
-// the same way (contract::film::PlanFilm). So a film that arrives folds number
+// the same way (shared::film::PlanFilm). So a film that arrives folds number
 // by number. frame_passes.h hands out the passes and folds the films, and
 // frame_write.h writes the product once it is whole.
 //
@@ -47,16 +47,16 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/buffer_layout.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/product_progress.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/buffer_layout.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -65,27 +65,27 @@ namespace umbra::coordinator::run {
 // The state of one product frame, as the file's description says.
 struct ProductFrameState {
   // The render product, as its file is written.
-  contract::product::RenderProduct product;
+  shared::product::RenderProduct product;
   // What each render buffer of the product holds, and in how many channels
-  // (contract::product::LayoutOf), one per render var of the product, in its
+  // (shared::product::LayoutOf), one per render var of the product, in its
   // order.
-  std::vector<contract::product::BufferSlot> slots;
+  std::vector<shared::product::BufferSlot> slots;
   // How the film lays out its planes, one for each slot that a device renders,
-  // in the order of the slots (include/umbra/contract/film/film_layout.h).
-  contract::film::FilmLayout layout;
+  // in the order of the slots (include/umbra/shared/film/film_layout.h).
+  shared::film::FilmLayout layout;
   // Where each pass of the product is: not handed out yet, held by a
   // render node, returned, or folded. HandOut makes it.
   std::unique_ptr<PassLedger> ledger;
   // The zone of the whole image of the product's window
-  // (include/umbra/contract/product/image_tiles.h). HandOut sets it.
-  contract::product::Zone zone;
+  // (include/umbra/shared/product/image_tiles.h). HandOut sets it.
+  shared::product::Zone zone;
   // The path along which the image tiles of the product's window are
   // numbered, from the settings' umbra:imageTileOrder. A zone names its image
   // tiles by those numbers, so the product film finds the pixels of a film's
-  // zones with it (include/umbra/contract/film/zone_pixels.h). HandOut sets
+  // zones with it (include/umbra/shared/film/zone_pixels.h). HandOut sets
   // it.
-  contract::product::ImageTileOrder image_tile_order =
-      contract::product::ImageTileOrder::kHilbert;
+  shared::product::ImageTileOrder image_tile_order =
+      shared::product::ImageTileOrder::kHilbert;
   // The image tiles of the first zone that a render node with no rate yet
   // gets (FramePasses::TakeZone): kCpuZoneImageTiles in a run on CPU devices,
   // and kGpuZoneImageTiles in a run on GPUs, whose wave a zone of that size
@@ -93,7 +93,7 @@ struct ProductFrameState {
   base::quantity::ImageTileCount first_zone;
   // The product film, whose memory serves the whole run. Null while the write
   // of the frame before still reads from it.
-  contract::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;
+  shared::film::ProductFilm* UMBRA_NULLABLE product_film = nullptr;
   // The product of the checkpoint that this product frame goes on from. Null
   // when it starts with no pass.
   std::shared_ptr<const checkpoint::CheckpointProduct> resumed;
@@ -104,7 +104,7 @@ struct ProductFrameState {
   ProductFrameFigures figures;
   // The passes of the partial film that is arriving, in each zone, from its
   // header. Only one film of a product arrives at a time (ProductFilm).
-  contract::film::ZonePasses arriving;
+  shared::film::ZonePasses arriving;
   // When the coordinator node let the last film come (kFilmSend), on its clock,
   // and how long the chunks of that film have taken to fold so far. The cost of
   // the film comes from both (include/umbra/coordinator/run/film_interval.h).
@@ -135,12 +135,12 @@ struct ProductFrameState {
   // image tiles of the image. A pass of half the image is half a pass.
   // NOLINTNEXTLINE(custom-umbra-unit-return): rates divide its fraction.
   [[nodiscard]] double ImagePassesOf(
-      const contract::film::ZonePasses& passes) const {
+      const shared::film::ZonePasses& passes) const {
     const base::quantity::ImageTileCount tiles = zone.size();
     return tiles == base::quantity::ImageTileCount()
                ? 0.0
                : static_cast<double>(
-                     contract::film::ImageTilePasses(passes).Value()) /
+                     shared::film::ImageTilePasses(passes).Value()) /
                      static_cast<double>(tiles.Value());
   }
 
@@ -169,7 +169,7 @@ inline base::quantity::PassTotal WholePassesOf(double image_passes) {
 // as ProductFrameOf does.
 std::expected<std::vector<std::unique_ptr<ProductFrameState>>,
               base::core::Error>
-ProductFramesOf(std::vector<contract::product::RenderProduct> products,
+ProductFramesOf(std::vector<shared::product::RenderProduct> products,
                 base::quantity::FrameIndex frame);
 
 // The frame at `time_code` as a checkpoint holds it, from its product frames.
@@ -228,8 +228,8 @@ std::expected<void, base::core::Error> Resume(
 // the others.
 void HandOut(ProductFrameState& product_frame,
              std::optional<base::quantity::PassCount> to_pass,
-             contract::metric::DeviceKind kind,
-             contract::product::ImageTileOrder order);
+             shared::metric::DeviceKind kind,
+             shared::product::ImageTileOrder order);
 
 // Starts the product film of `product_frame`: the one of its product among
 // `product_films`, which nothing else reads. The film gets the image tiles
@@ -239,7 +239,7 @@ void HandOut(ProductFrameState& product_frame,
 // frame is larger than what was reserved.
 std::expected<void, base::core::Error> StartFilm(
     ProductFrameState& product_frame,
-    std::vector<contract::film::ProductFilm>& product_films);
+    std::vector<shared::film::ProductFilm>& product_films);
 
 }  // namespace umbra::coordinator::run
 

@@ -8,12 +8,12 @@
 // The problem. A render may take hours. A wrong camera or a missing lamp shows
 // after a few samples per pixel, and nobody wants to wait for the file to see
 // it. umbra renders an image in sample passes, each one more sample of every
-// pixel (include/umbra/contract/pass/image_tile_counter.h). So the whole image
+// pixel (include/umbra/shared/pass/image_tile_counter.h). So the whole image
 // is there early on, only noisy, and the noise fades as the passes add up.
 //
 // The solution. The coordinator node, the process that directs the render, adds
 // up what the render nodes send into a product film, the image so far
-// (include/umbra/contract/film/film_layout.h). Each time it has added
+// (include/umbra/shared/film/film_layout.h). Each time it has added
 // something, it copies the product film for the display, and tells the display
 // (src/coordinator/run/film_display.h). A render with two products, a beauty
 // and an aux image, gives for example these calls:
@@ -26,15 +26,15 @@
 // when the run stops before that.
 //
 // What does not show. A var that no device renders stays black on the display
-// (include/umbra/contract/product/render_vars.h).
+// (include/umbra/shared/product/render_vars.h).
 
 #pragma once
 
 #include <span>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -64,12 +64,12 @@ class Display {
 
   // Starts showing `product`. `vars` holds every var of the product, in its
   // order. Their pixels stay valid until End.
-  virtual void Begin(const contract::product::RenderProduct& product,
-                     std::span<const contract::product::RenderedVar> vars) = 0;
+  virtual void Begin(const shared::product::RenderProduct& product,
+                     std::span<const shared::product::RenderedVar> vars) = 0;
   // Says that the pixels of `region`, a part of the product's data window or
   // all of it, have changed. They hold the mean of more samples than before,
   // or a small image of the learning phase.
-  virtual void Update(const contract::product::PixelWindow& region) = 0;
+  virtual void Update(const shared::product::PixelWindow& region) = 0;
   // Says that the product shows no longer, and that its pixels are about to
   // go.
   virtual void End() = 0;

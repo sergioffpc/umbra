@@ -19,7 +19,7 @@
 // - `write`, for each product: the same figures of writing its file;
 // - `received_bytes`, for each render node: the bytes that the coordinator node
 //   received from it. Most are partial films, the images on their way to be
-//   added up (include/umbra/contract/pass/product_passes.h);
+//   added up (include/umbra/shared/pass/product_passes.h);
 // - `checkpoints`: the same figures of writing each checkpoint, a file from
 //   which the run can go on after its process has ended
 //   (include/umbra/coordinator/checkpoint/checkpoint.h).

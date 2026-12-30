@@ -72,10 +72,6 @@
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/instancer.h"
 #include "umbra/render/frontend/delegate/light.h"
@@ -89,16 +85,20 @@
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 #include "umbra/render/frontend/subdivision/subdivision.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prototype.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
 
 // The points of `points`, one motion sample of a converted mesh. Devices
 // index a mesh's points in 32 bits, so a mesh holds no more.
-contract::prim::PointCount PointsIn(std::span<const scene::Float3> points) {
+shared::prim::PointCount PointsIn(std::span<const scene::Float3> points) {
   UMBRA_ASSERT(points.size() <= std::numeric_limits<std::uint32_t>::max(),
                "a mesh's points are indexed in 32 bits");
-  return contract::prim::PointCount(static_cast<std::uint32_t>(points.size()));
+  return shared::prim::PointCount(static_cast<std::uint32_t>(points.size()));
 }
 
 // Gives `bits` kDirtyEmission when `locators` hold a mesh's light data
@@ -270,7 +270,7 @@ void MeshPrim::Sync(pxr::HdSceneDelegate* delegate,
                     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                     pxr::HdDirtyBits* dirty_bits,
                     const pxr::TfToken& /*repr*/) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kMesh);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kMesh);
   const pxr::HdDirtyBits bits = *dirty_bits;
   delegate_ = delegate;
   _UpdateVisibility(delegate, dirty_bits);
@@ -279,10 +279,10 @@ void MeshPrim::Sync(pxr::HdSceneDelegate* delegate,
     SetMaterialId(delegate->GetMaterialId(GetId()));
   }
   const bool placed = state_ == MeshState::kConverted &&
-                      instance_count_ > contract::prim::InstanceCount();
+                      instance_count_ > shared::prim::InstanceCount();
   if (!IsVisible()) {
     state_ = MeshState::kInvisible;
-    instance_count_ = contract::prim::InstanceCount();
+    instance_count_ = shared::prim::InstanceCount();
   } else if (placed) {
     Update(*delegate, bits);
   } else {
@@ -299,11 +299,11 @@ void MeshPrim::LogSync() const {
     return;
   }
   const std::size_t triangles = mesh_.triangles.size();
-  UMBRA_LOG_TRACE(
-      kUsd, "synced {} ({} triangle{}, {} instance{})", GetId().GetString(),
-      base::diagnostic::FormatCount(triangles), triangles == 1 ? "" : "s",
-      base::diagnostic::FormatCount(instance_count_.Value()),
-      instance_count_ == contract::prim::InstanceCount(1) ? "" : "s");
+  UMBRA_LOG_TRACE(kUsd, "synced {} ({} triangle{}, {} instance{})",
+                  GetId().GetString(), base::diagnostic::FormatCount(triangles),
+                  triangles == 1 ? "" : "s",
+                  base::diagnostic::FormatCount(instance_count_.Value()),
+                  instance_count_ == shared::prim::InstanceCount(1) ? "" : "s");
 }
 
 void MeshPrim::LogDiced(const ConvertedMesh& diced,
@@ -315,7 +315,7 @@ void MeshPrim::LogDiced(const ConvertedMesh& diced,
       "diced {}: {} face{}, rates {}–{}, {} round{}, {} triangle{}, the "
       "longest edge {:.3g} pixels for a dicing rate of {}, {}",
       GetId().GetString(), base::diagnostic::FormatCount(refine.faces.Value()),
-      refine.faces == contract::prim::FaceCount(1) ? "" : "s",
+      refine.faces == shared::prim::FaceCount(1) ? "" : "s",
       refine.min_edge_rate, refine.max_edge_rate, refine.rounds,
       refine.rounds == subdivision::RoundCount(1) ? "" : "s",
       base::diagnostic::FormatCount(triangles), triangles == 1 ? "" : "s",
@@ -355,7 +355,7 @@ constexpr pxr::HdDirtyBits kRefineBits =
 }  // namespace
 
 void MeshPrim::Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
-  using contract::prim::ChangeFlags;
+  using shared::prim::ChangeFlags;
   const MotionOutcome outcome = points_outcome_;
   ConvertGeometry(delegate);
   if (state_ != MeshState::kConverted) {
@@ -376,7 +376,7 @@ void MeshPrim::Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
 
 void MeshPrim::RefineForView() {
   if (delegate_ == nullptr || !IsRefined() ||
-      instance_count_ == contract::prim::InstanceCount()) {
+      instance_count_ == shared::prim::InstanceCount()) {
     return;
   }
   // Hydra syncs the mesh after the tasks, and that sync refines it.
@@ -394,29 +394,29 @@ void MeshPrim::Update(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
     return;
   }
   const MotionOutcome outcome = points_outcome_;
-  const std::optional<contract::prim::ChangeFlags> geometry =
+  const std::optional<shared::prim::ChangeFlags> geometry =
       UpdateGeometry(delegate, bits);
   if (!geometry.has_value()) {
     return;
   }
-  contract::prim::ChangeFlags flags = *geometry;
+  shared::prim::ChangeFlags flags = *geometry;
   // Points whose topology changes within the shutter leave the instances
   // without blur. Points that stop changing give the blur back.
   if ((bits & kPlacementBits) != 0U || points_outcome_ != outcome) {
     Place(delegate);
-    flags = flags | contract::prim::ChangeFlags::kPlacement;
+    flags = flags | shared::prim::ChangeFlags::kPlacement;
   }
   if ((bits & kDirtyEmission) != 0U) {
     ReadEmission(delegate);
-    flags = flags | contract::prim::ChangeFlags::kEmission;
+    flags = flags | shared::prim::ChangeFlags::kEmission;
   }
   changes_ = changes_ | flags;
   KeepChanged();
 }
 
-contract::prim::ChangeFlags MeshPrim::DirtiedOf(pxr::HdDirtyBits bits) const {
+shared::prim::ChangeFlags MeshPrim::DirtiedOf(pxr::HdDirtyBits bits) const {
   using Tracker = pxr::HdChangeTracker;
-  using contract::prim::ChangeFlags;
+  using shared::prim::ChangeFlags;
   ChangeFlags flags = ChangeFlags::kNone;
   // Sidedness is a member of the topology on devices.
   if ((bits & (Tracker::DirtyTopology | Tracker::DirtyDoubleSided)) != 0U) {
@@ -438,10 +438,10 @@ contract::prim::ChangeFlags MeshPrim::DirtiedOf(pxr::HdDirtyBits bits) const {
   return flags;
 }
 
-std::optional<contract::prim::ChangeFlags> MeshPrim::UpdateGeometry(
+std::optional<shared::prim::ChangeFlags> MeshPrim::UpdateGeometry(
     pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits) {
-  using contract::prim::ChangeFlags;
-  using contract::prim::HasAny;
+  using shared::prim::ChangeFlags;
+  using shared::prim::HasAny;
   const ChangeFlags dirtied = DirtiedOf(bits);
   // The materials of the triangles of subsets need the triangles.
   const bool whole =
@@ -464,17 +464,17 @@ std::optional<contract::prim::ChangeFlags> MeshPrim::UpdateGeometry(
   return ReconvertGeometry(delegate, dirtied | ChangeFlags::kTopology);
 }
 
-std::optional<contract::prim::ChangeFlags> MeshPrim::ReconvertGeometry(
-    pxr::HdSceneDelegate& delegate, contract::prim::ChangeFlags dirtied) {
-  using contract::prim::ChangeFlags;
-  const contract::prim::PointCount point_count = point_count_;
+std::optional<shared::prim::ChangeFlags> MeshPrim::ReconvertGeometry(
+    pxr::HdSceneDelegate& delegate, shared::prim::ChangeFlags dirtied) {
+  using shared::prim::ChangeFlags;
+  const shared::prim::PointCount point_count = point_count_;
   const DisplayColor display_color = display_color_;
   ConvertGeometry(delegate);
   if (state_ != MeshState::kConverted) {
     return std::nullopt;
   }
   // A different count of points invalidates every index into them.
-  if (contract::prim::HasAny(dirtied, ChangeFlags::kTopology) ||
+  if (shared::prim::HasAny(dirtied, ChangeFlags::kTopology) ||
       point_count_ != point_count) {
     return ChangeFlags::kTopology | ChangeFlags::kPrimvars |
            ChangeFlags::kMaterials;
@@ -533,7 +533,7 @@ void MeshPrim::ConvertGeometry(pxr::HdSceneDelegate& delegate) {
                        : Dice(source);
   if (!converted.has_value()) {
     state_ = MeshState::kInvalid;
-    instance_count_ = contract::prim::InstanceCount();
+    instance_count_ = shared::prim::InstanceCount();
     invalid_reason_ = std::move(converted.error());
     return;
   }
@@ -560,7 +560,7 @@ std::expected<ConvertedMesh, std::string> MeshPrim::Dice(
         .end = end,
         .cage_triangles = diced->refine.cage_triangles,
         .triangles =
-            contract::metric::TriangleCount(diced->mesh.triangles.size()),
+            shared::metric::TriangleCount(diced->mesh.triangles.size()),
     });
     LogDiced(*diced, end.wall - start.wall);
   }
@@ -631,7 +631,7 @@ void MeshPrim::Place(pxr::HdSceneDelegate& delegate) {
   placement_outcome_ = placement.outcome;
   instances_ = HostInstances<base::math::Object>(
       placement.instances, meters_per_unit_, KeepPrimvars::kYes);
-  instance_count_ = contract::prim::InstanceCount(instances_.size());
+  instance_count_ = shared::prim::InstanceCount(instances_.size());
 }
 
 void MeshPrim::ReadEmission(pxr::HdSceneDelegate& delegate) {
@@ -640,7 +640,7 @@ void MeshPrim::ReadEmission(pxr::HdSceneDelegate& delegate) {
 }
 
 void MeshPrim::KeepChanged() {
-  using contract::prim::HasAny;
+  using shared::prim::HasAny;
   const scene::MeshMemberFlags& members = scene::kMeshMembers;
   // What the commit does not hand over need not wait for it in memory.
   if (!HasAny(changes_, members.points)) {
@@ -672,7 +672,7 @@ void MeshPrim::FreeHostCopy() {
   mesh_ = {};
   mesh_.path = std::move(path);
   instances_ = {};
-  changes_ = contract::prim::ChangeFlags::kNone;
+  changes_ = shared::prim::ChangeFlags::kNone;
 }
 
 pxr::HdDirtyBits MeshPrim::_PropagateDirtyBits(pxr::HdDirtyBits bits) const {

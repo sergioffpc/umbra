@@ -83,9 +83,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/shared/metric/device_kind.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -105,7 +105,7 @@ struct DenoisedFrame {
   // The frame's time code. None for the frame of the default time.
   std::optional<base::quantity::TimeCode> time_code;
   // The kind of device that denoised it.
-  contract::metric::DeviceKind device = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind device = shared::metric::DeviceKind::kCpu;
   // The time of its read, its denoise and its write.
   std::chrono::duration<double> time{};
   // Whether its run had finished it when it was denoised.

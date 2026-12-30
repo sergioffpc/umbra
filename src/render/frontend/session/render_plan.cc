@@ -43,10 +43,10 @@
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/render/frontend/commit/commit_products.h"
 #include "umbra/render/frontend/delegate/edge.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::render::frontend::session {
 
@@ -182,8 +182,8 @@ ReadPlannedSettingsOf(
     auto one = base::bridge::usd::ReadRenderSettings(
         **stage, settings_path, time_code,
         {
-            .samples = contract::product::kSamplesPerPixelName,
-            .guiding = contract::product::kPathGuidingName,
+            .samples = shared::product::kSamplesPerPixelName,
+            .guiding = shared::product::kPathGuidingName,
             .image_tile_order = {},
         });
     if (!one.has_value()) {

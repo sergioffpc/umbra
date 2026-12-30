@@ -264,7 +264,7 @@ class WireReader {
 
   // The next count of passes of a product frame, as PutPasses wrote it in
   // 64 bits. Every pass number and count of umbra has 32 bits
-  // (include/umbra/contract/film/film_layout.h). So a larger count fails the
+  // (include/umbra/shared/film/film_layout.h). So a larger count fails the
   // reader.
   [[nodiscard]] base::quantity::PassCount GetPasses() {
     return base::quantity::PassCount(GetNarrowed());

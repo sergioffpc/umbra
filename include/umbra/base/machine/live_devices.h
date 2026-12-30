@@ -14,7 +14,7 @@
 //
 // - The time the device waited for work, since it was made. The work is sample
 //   passes: one pass is one sample of every pixel
-//   (include/umbra/contract/pass/image_tile_counter.h). A render node's device
+//   (include/umbra/shared/pass/image_tile_counter.h). A render node's device
 //   waits for the passes that the coordinator node hands out. The sum includes
 //   the wait in progress. How much it grew in the last second is the share of
 //   that second that the device waited

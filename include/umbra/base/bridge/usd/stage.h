@@ -56,7 +56,7 @@
 //
 // Why umbra lists the clips. A coordinator node checks that each render node
 // renders the same scene. It compares the content of every layer of the stage,
-// the stage identity (include/umbra/contract/stage_identity/stage_identity.h).
+// the stage identity (include/umbra/shared/stage_identity/stage_identity.h).
 // But clips are not combined into the tree when the stage opens. OpenUSD opens
 // a clip only when a program first asks for a value from it. So the layers that
 // OpenUSD reports depend on what the process has read so far, and two machines
@@ -102,7 +102,7 @@ enum class Payloads : std::uint8_t {
     const std::string& path, Payloads payloads = Payloads::kLoaded);
 
 // Every layer that `stage` uses or names through value clips, as the stage
-// identity takes them (include/umbra/contract/stage_identity/stage_identity.h).
+// identity takes them (include/umbra/shared/stage_identity/stage_identity.h).
 // Each layer gives its file, or its text when no regular file holds it. The
 // layers and manifests of every clip set are listed, each once, whether or not
 // a value was read from them. So the render delegate of a render node and the

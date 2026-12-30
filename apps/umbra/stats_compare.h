@@ -66,7 +66,7 @@
 //
 // The rays and the IO. Rays have no mark. They come as a total, per sample and
 // per second, which tells a scene with longer paths from slower or fewer
-// devices (include/umbra/contract/pass/ray_counts.h). The IO comes last among a
+// devices (include/umbra/shared/pass/ray_counts.h). The IO comes last among a
 // frame's phases, summed over the render nodes and the products
 // (apps/umbra/stats_io.h). An IO figure shows when both runs hold it, unless it
 // is zero in both. It has no `*` either.

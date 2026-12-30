@@ -50,18 +50,18 @@
 
 #include "check_digest.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/members.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/id_table.h"
 #include "umbra/device/validation/change_set_check.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/members.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::validation::internal {
 
 // What the check keeps of a prototype: a triangle mesh with the instances that
-// place it (include/umbra/contract/prim/prototype.h).
+// place it (include/umbra/shared/prim/prototype.h).
 struct PrototypeRecord {
   // Its prim's path, which an update must repeat.
   std::string path;
@@ -78,15 +78,15 @@ struct PrototypeRecord {
   std::size_t triangles = 0;
   // The ids of its materials, its own first. Each must stay held for as long as
   // the prototype is.
-  std::vector<contract::prim::MaterialId> materials;
+  std::vector<shared::prim::MaterialId> materials;
   // The digest of each of its members, in the order of Prototype's member
   // list. An update replaces the digests of the members that its flags name.
   // kPrototypeMemberChanges says which flags name each member.
-  std::array<Digested, contract::prim::kMemberCount<contract::prim::Prototype>>
+  std::array<Digested, shared::prim::kMemberCount<shared::prim::Prototype>>
       members{};
 };
 
-// What the check keeps of a light (include/umbra/contract/prim/light.h).
+// What the check keeps of a light (include/umbra/shared/prim/light.h).
 struct LightRecord {
   // Its prim's path.
   std::string path;
@@ -95,7 +95,7 @@ struct LightRecord {
   std::size_t shape = 0;
   // The ids of the portals of a dome light: the openings, such as windows, that
   // its light comes in through. It is empty for every other light.
-  std::vector<contract::prim::LightId> portals;
+  std::vector<shared::prim::LightId> portals;
   // The digest of the light.
   Digested digest;
 };
@@ -103,8 +103,7 @@ struct LightRecord {
 // The index of a portal in Light::Shape: the shape of every light that a dome
 // light names as its portal.
 constexpr std::size_t kPortalShape =
-    contract::prim::Light::Shape(
-        std::in_place_type<contract::prim::Light::Portal>)
+    shared::prim::Light::Shape(std::in_place_type<shared::prim::Light::Portal>)
         .index();
 
 // What the check keeps of a material: its path and its digest.
@@ -135,12 +134,11 @@ struct TextureRecord {
 };
 
 // The prims of each kind the check holds, by id.
-using Prototypes =
-    memory::IdTable<PrototypeRecord, contract::prim::PrototypeId>;
-using Lights = memory::IdTable<LightRecord, contract::prim::LightId>;
-using Materials = memory::IdTable<MaterialRecord, contract::prim::MaterialId>;
-using Cameras = memory::IdTable<CameraRecord, contract::prim::CameraId>;
-using Textures = memory::IdTable<TextureRecord, contract::prim::TextureId>;
+using Prototypes = memory::IdTable<PrototypeRecord, shared::prim::PrototypeId>;
+using Lights = memory::IdTable<LightRecord, shared::prim::LightId>;
+using Materials = memory::IdTable<MaterialRecord, shared::prim::MaterialId>;
+using Cameras = memory::IdTable<CameraRecord, shared::prim::CameraId>;
+using Textures = memory::IdTable<TextureRecord, shared::prim::TextureId>;
 
 }  // namespace umbra::device::validation::internal
 
@@ -167,21 +165,21 @@ using State = ChangeSetCheck::State;
 // Records in `record` the members of `prototype` that `changes` names: their
 // digests, and the sizes and materials that the checks read. The rest of the
 // record stays, as the rest of a device's copy does.
-void Record(const contract::prim::Prototype& prototype,
-            contract::prim::ChangeFlags changes, PrototypeRecord& record);
+void Record(const shared::prim::Prototype& prototype,
+            shared::prim::ChangeFlags changes, PrototypeRecord& record);
 
 // The record of a light: its path, shape, portals and digest.
-LightRecord RecordOf(const contract::prim::Light& light);
+LightRecord RecordOf(const shared::prim::Light& light);
 
 // The record of a material: its path and digest.
-MaterialRecord RecordOf(const contract::prim::MaterialNetwork& material);
+MaterialRecord RecordOf(const shared::prim::MaterialNetwork& material);
 
 // The record of a camera: its path and digest.
-CameraRecord RecordOf(const contract::prim::Camera& camera);
+CameraRecord RecordOf(const shared::prim::Camera& camera);
 
 // The record of a texture: its file and color space, copied, and its
 // digest.
-TextureRecord RecordOf(const contract::prim::Texture& texture);
+TextureRecord RecordOf(const shared::prim::Texture& texture);
 
 // The digest of every prim that `state` holds, whatever their ids. See the top
 // of this file.

@@ -15,11 +15,11 @@ umbra_add_test(
   base::core
   base::math
   base::quantity
-  contract::prim
-  contract::product
   device::pipeline
   render::backend::camera
-  render::backend::pixel)
+  render::backend::pixel
+  shared::prim
+  shared::product)
 target_link_libraries(umbra_render_backend_camera_tests PRIVATE
                       umbra_base_math_test_support
                       umbra_render_backend_integrator_test_support)

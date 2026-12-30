@@ -53,7 +53,6 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
 #include "umbra/base/quantity/uniform_number.h"
-#include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
@@ -61,6 +60,7 @@
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/prim/light.h"
 
 namespace umbra::render::backend::light {
 namespace {
@@ -76,7 +76,7 @@ using ToWorld = base::math::Transformd<base::math::Light, base::math::World>;
 using Density = density::SolidAngleDensity<base::math::World>;
 
 // A rect 1 m by 1 m.
-const contract::prim::Light::Shape kSquare = contract::prim::Light::Rect{
+const shared::prim::Light::Shape kSquare = shared::prim::Light::Rect{
     .width = Meters(1.0),
     .height = Meters(1.0),
     .texture = {},
@@ -86,10 +86,10 @@ const contract::prim::Light::Shape kSquare = contract::prim::Light::Rect{
 class Sampled {
  public:
   // `scene` is the sphere around the scene, for the infinite emitters.
-  explicit Sampled(std::initializer_list<const contract::prim::Light*> lights,
+  explicit Sampled(std::initializer_list<const shared::prim::Light*> lights,
                    const SceneSphere& scene = {}) {
     spectrum::InitializeSpectralTables(*tables_);
-    for (const contract::prim::Light* const light : lights) {
+    for (const shared::prim::Light* const light : lights) {
       AddEmitters(*light, arrays_);
     }
     FinishEmitters(arrays_, scene);
@@ -275,7 +275,7 @@ TEST(SampleLightTest, GivesNothingWhereItHasNoDensity) {
                                            ToWorld::Scaling(0.0, 0.0, 0.0),
                                        });
   const PlacedLight around(kSquare, {ToWorld()});
-  for (const contract::prim::Light* const light :
+  for (const shared::prim::Light* const light :
        {&edge_on.light, &vanishing.light, &around.light}) {
     const LightSample sample = Sampled({light}).At(
         {.choice = base::quantity::UniformNumber(0.5F), .point = {0.5F, 0.5F}},
@@ -301,13 +301,13 @@ TEST(DensityOfTest, IsTheDensityOfTheSample) {
           0.3, -0.2, 2.0);
   PlacedLight bright(kSquare, {ToWorld::Translation(1.0, 0.0, 3.0)});
   bright.light.intensity = base::quantity::Nits<float>(3.0F);
-  for (const contract::prim::Light::Shape& shape : {
-           contract::prim::Light::Shape(
-               contract::prim::Light::Sphere{.radius = Meters(0.5)}),
-           contract::prim::Light::Shape(
-               contract::prim::Light::Disk{.radius = Meters(0.5)}),
+  for (const shared::prim::Light::Shape& shape : {
+           shared::prim::Light::Shape(
+               shared::prim::Light::Sphere{.radius = Meters(0.5)}),
+           shared::prim::Light::Shape(
+               shared::prim::Light::Disk{.radius = Meters(0.5)}),
            kSquare,
-           contract::prim::Light::Shape(contract::prim::Light::Cylinder{
+           shared::prim::Light::Shape(shared::prim::Light::Cylinder{
                .length = Meters(1.0), .radius = Meters(0.2)}),
        }) {
     const PlacedLight light(shape, {placed});
@@ -346,14 +346,14 @@ TEST(DensityOfTest, IsZeroForALightNeverChosen) {
 // above the origin is a delta, toward +Z. It gives J / d² = 1/4 lux, which
 // the sample holds divided by the choice's 1/2.
 TEST(SampleLightTest, DrawsAPointAsADelta) {
-  PlacedLight above(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+  PlacedLight above(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                     {ToWorld::Translation(0.0, 0.0, 2.0)});
   above.light.intensity = base::quantity::Nits<float>(4.0F);
-  above.light.normalization = contract::prim::Normalization::kNormalized;
-  PlacedLight below(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+  above.light.normalization = shared::prim::Normalization::kNormalized;
+  PlacedLight below(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                     {ToWorld::Translation(0.0, 0.0, -2.0)});
   below.light.intensity = base::quantity::Nits<float>(4.0F);
-  below.light.normalization = contract::prim::Normalization::kNormalized;
+  below.light.normalization = shared::prim::Normalization::kNormalized;
   const Sampled lights({&above.light, &below.light});
   const LightSample sample = lights.At(
       {.choice = base::quantity::UniformNumber(0.2F), .point = {0.3F, 0.6F}});
@@ -376,9 +376,9 @@ TEST(SampleLightTest, DrawsAPointAsADelta) {
 // for a spot above it, and not for one below it.
 TEST(SampleLightTest, LightsOnlyWithinASpotsCone) {
   for (const double height : {2.0, -2.0}) {
-    PlacedLight spot(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+    PlacedLight spot(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                      {ToWorld::Translation(0.0, 0.0, height)});
-    spot.light.normalization = contract::prim::Normalization::kNormalized;
+    spot.light.normalization = shared::prim::Normalization::kNormalized;
     spot.light.cone_angle =
         base::quantity::Radians<float>(std::numbers::pi_v<float> / 6);
     const LightSample sample =
@@ -394,7 +394,7 @@ TEST(SampleLightTest, LightsOnlyWithinASpotsCone) {
 // for a sphere of 2 m whose center is 1 m from the point.
 TEST(SampleLightTest, DrawsAParallelDistantLightAsADelta) {
   PlacedLight sun(
-      contract::prim::Light::Distant{},
+      shared::prim::Light::Distant{},
       {ToWorld() *
        base::math::Transformd<base::math::World, base::math::World>::
            EulerRotation(
@@ -419,11 +419,11 @@ TEST(SampleLightTest, DrawsAParallelDistantLightAsADelta) {
 // solid angle, has the more power.
 TEST(DensityTowardTest, IsTheDensityOfTheSample) {
   PlacedLight sun(
-      contract::prim::Light::Distant{
+      shared::prim::Light::Distant{
           .angular_diameter =
               base::quantity::Radians<double>(std::numbers::pi / 3.0)},
       {ToWorld()});
-  const PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
+  const PlacedLight sky(shared::prim::Light::Dome{}, {ToWorld()});
   const Sampled lights(
       {&sun.light, &sky.light},
       {.center = {}, .radius = base::quantity::Meters<float>(1.0F)});

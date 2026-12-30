@@ -50,7 +50,7 @@
 //
 // One kind of device. --devices also says whether the run renders on CPU
 // devices or on GPU devices. It never renders on both
-// (include/umbra/contract/metric/device_kind.h). The coordinator node tells the
+// (include/umbra/shared/metric/device_kind.h). The coordinator node tells the
 // kind to each render node that joins, and one of the other kind takes no part.
 // A render on CPUs that leaves a usable GPU of the machine idle ends with a
 // hint that says so.
@@ -67,7 +67,7 @@
 //   another machine holds the name. It withdraws the name when the run ends.
 // - It accepts a render node only when the stage that the render node opened
 //   has the coordinator node's stage identity
-//   (include/umbra/contract/stage_identity/stage_identity.h). Otherwise one
+//   (include/umbra/shared/stage_identity/stage_identity.h). Otherwise one
 //   image could mix two versions of a scene.
 // - --interface=<name> limits the announcement and the listening socket to one
 //   network interface. --port=<port> chooses the port to listen on, and
@@ -117,7 +117,7 @@
 // × 256 pixels whose top left pixel is (812, 440). The pixels count in the
 // resolution of the render settings, from the top left of the image, as
 // oiiotool writes them, and an offset may be negative
-// (include/umbra/contract/product/crop.h). Each product renders the part of
+// (include/umbra/shared/product/crop.h). Each product renders the part of
 // its own data window that the crop covers too. A product that the crop leaves
 // without a pixel does not render, and a warning says so. A crop that leaves
 // every product without a pixel is refused before the stage opens in Hydra.

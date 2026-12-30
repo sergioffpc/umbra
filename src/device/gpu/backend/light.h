@@ -61,10 +61,10 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -75,7 +75,7 @@ namespace umbra::device::gpu::backend {
 // GAS, and the records of its instances in the IAS.
 struct GpuLight {
   // The light's id among the lights, and its instance id in the IAS.
-  contract::prim::LightId id{};
+  shared::prim::LightId id{};
   // The light's path, for the messages.
   std::string path;
   // The light's LightRecord (light_record.h).
@@ -111,14 +111,14 @@ struct GpuLight {
 // of its instances. Every one is known to the byte. Its emitters join the
 // device's table, which belongs to no light. Fails when OptiX cannot size the
 // GAS.
-[[nodiscard]] Result<contract::metric::RangeByKind> EstimateLight(
-    const contract::prim::Light& light, OptixDeviceContext context);
+[[nodiscard]] Result<shared::metric::RangeByKind> EstimateLight(
+    const shared::prim::Light& light, OptixDeviceContext context);
 
 // Uploads `light`, and makes its emitters. When the light has a shape, also
 // builds its GAS and the records of its instances. Waits for all of it, so
 // `light` may end when UploadLight returns. A light is uploaded whole at each
 // update.
-[[nodiscard]] Result<GpuLight> UploadLight(const contract::prim::Light& light,
+[[nodiscard]] Result<GpuLight> UploadLight(const shared::prim::Light& light,
                                            const Gpu& gpu);
 
 // The count of records `held` adds to the IAS: none when it has no shape.
@@ -150,13 +150,12 @@ struct HeldEmitters {
     cudaStream_t stream);
 
 // A camera's parameters, in a GPU's memory, in float. See
-// contract::prim::Camera (include/umbra/contract/prim/camera.h) for each, and
+// shared::prim::Camera (include/umbra/shared/prim/camera.h) for each, and
 // include/umbra/render/backend/camera/camera_rays.h for the camera model they
 // make.
 struct CameraRecord {
   // Perspective or orthographic.
-  contract::prim::Projection projection =
-      contract::prim::Projection::kPerspective;
+  shared::prim::Projection projection = shared::prim::Projection::kPerspective;
   // The distance from the lens to the film for an object at infinity.
   base::quantity::Meters<float> focal_length{0.0F};
   // The film's size, horizontal then vertical.
@@ -183,7 +182,7 @@ struct GpuCamera {
   HeldPlacements placements;
   // The camera, without its path, and with camera_to_world empty. Those
   // two are views into the change set, which ends with the commit.
-  contract::prim::Camera parameters;
+  shared::prim::Camera parameters;
   // The camera's transforms, one per motion sample, owned here. They are
   // what the camera_to_world of `parameters` viewed.
   std::vector<base::math::Transformd<base::math::Camera, base::math::World>>
@@ -193,18 +192,18 @@ struct GpuCamera {
 // The camera that `held` holds, as the host made it. Its camera_to_world
 // is a view of the keys of `held`. ViewOf is cheap. Its result is valid
 // while `held` is.
-[[nodiscard]] contract::prim::Camera ViewOf(
+[[nodiscard]] shared::prim::Camera ViewOf(
     const GpuCamera& held UMBRA_LIFETIMEBOUND);
 
 // The bytes that UploadCamera would hold of `camera`: its record and its
 // transform's keys, known to the byte.
-[[nodiscard]] contract::metric::RangeByKind EstimateCamera(
-    const contract::prim::Camera& camera);
+[[nodiscard]] shared::metric::RangeByKind EstimateCamera(
+    const shared::prim::Camera& camera);
 
 // Uploads `camera`, and keeps a host copy of it. The upload is queued on
 // `stream`. The commit waits for the stream before `camera` ends.
-[[nodiscard]] Result<GpuCamera> UploadCamera(
-    const contract::prim::Camera& camera, cudaStream_t stream);
+[[nodiscard]] Result<GpuCamera> UploadCamera(const shared::prim::Camera& camera,
+                                             cudaStream_t stream);
 
 }  // namespace umbra::device::gpu::backend
 

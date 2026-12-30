@@ -24,15 +24,15 @@ umbra_add_test(
   base::machine
   base::math
   base::quantity
-  contract::film
-  contract::pass
-  contract::prim
-  contract::product
   device::gpu
   render::backend::integrator
   render::backend::light
   render::backend::sampler
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::film
+  shared::pass
+  shared::prim
+  shared::product)
 target_include_directories(
   umbra_device_gpu_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/device/gpu"
   "${PROJECT_SOURCE_DIR}/src/device/gpu/backend")
@@ -57,11 +57,6 @@ if(UMBRA_GPU_ENABLED)
     base::identity
     base::math
     base::quantity
-    contract::film
-    contract::metric
-    contract::pass
-    contract::prim
-    contract::product
     device::cpu
     device::gpu
     device::pipeline
@@ -71,6 +66,11 @@ if(UMBRA_GPU_ENABLED)
     render::backend::pixel
     render::backend::sampler
     render::backend::spectrum
+    shared::film
+    shared::metric
+    shared::pass
+    shared::prim
+    shared::product
     LABELS
     gpu)
   target_link_libraries(umbra_device_gpu_module_tests PRIVATE

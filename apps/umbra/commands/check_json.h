@@ -5,7 +5,7 @@
 // verdicts and its hints, or the same figures as one line of JSON.
 //
 // The text is the check's text (include/umbra/device/pipeline/memory_check.h),
-// then each hint as the run's hints read (contract::metric::HintLine).
+// then each hint as the run's hints read (shared::metric::HintLine).
 //
 // The line of JSON, broken here to fit, with one group and no hint:
 //
@@ -44,8 +44,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/hints.h"
 #include "umbra/device/pipeline/memory_check.h"
+#include "umbra/shared/metric/hints.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -72,7 +72,7 @@ struct CheckReport {
   // The groups of devices, with their verdicts and trees.
   std::span<const device::pipeline::DeviceGroup> groups;
   // The hints of the check.
-  std::span<const contract::metric::Hint> hints;
+  std::span<const shared::metric::Hint> hints;
 };
 
 // Prints `report` on stdout as `output` says. Returns kExitSuccess, or

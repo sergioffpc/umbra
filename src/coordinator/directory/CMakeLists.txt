@@ -10,4 +10,4 @@ umbra_add_module(
   DEPENDS
   base::core
   base::quantity
-  contract::product)
+  shared::product)

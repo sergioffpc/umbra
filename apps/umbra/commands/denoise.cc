@@ -40,7 +40,6 @@
 #include "umbra/base/machine/cpu_affinity.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/denoise/denoise.h"
@@ -48,6 +47,7 @@
 #include "umbra/denoise/denoise_stats.h"
 #include "umbra/denoise/denoiser.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::commands {
 namespace {
@@ -86,8 +86,7 @@ std::expected<devices::DeviceChoice, Error> ParseDenoiseDevices(
     return std::unexpected(choice.error());
   }
   if (choice->pick == devices::DevicePick::kNone) {
-    const std::string_view kind =
-        contract::metric::DeviceKindName(choice->kind);
+    const std::string_view kind = shared::metric::DeviceKindName(choice->kind);
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
         std::format("denoise: --devices=none,{} names no device, and umbra "
@@ -388,7 +387,7 @@ std::expected<denoise::DenoiseDevice, Error> CpuDenoiseDevice(
 std::expected<std::vector<denoise::DenoiseDevice>, Error> DenoiseDevicesOf(
     const devices::DeviceChoice& choice,
     std::span<const devices::RenderDevice> chosen) {
-  if (choice.kind == contract::metric::DeviceKind::kCpu) {
+  if (choice.kind == shared::metric::DeviceKind::kCpu) {
     return CpuDenoiseDevice(choice, chosen)
         .transform([](denoise::DenoiseDevice device) {
           return std::vector{std::move(device)};

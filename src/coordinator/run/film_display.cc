@@ -5,7 +5,7 @@
 // src/coordinator/run/film_display.h says why it is copied.
 //
 // 1. Find the plane of each render var in the film. A plane holds one var for
-//    all the pixels (include/umbra/contract/film/film_layout.h). The planes
+//    all the pixels (include/umbra/shared/film/film_layout.h). The planes
 //    follow the order of the product's slots. A slot that no device renders has
 //    none, and is skipped.
 // 2. Give each render var a buffer of its own, for the pixels of the data
@@ -28,14 +28,14 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/buffer_layout.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/coordinator/image/film_color.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/buffer_layout.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -72,21 +72,21 @@ std::vector<std::size_t> Along(const Axis& image, const Axis& small) {
 }  // namespace
 
 FilmDisplay::FilmDisplay(image::Display& display,
-                         const contract::product::RenderProduct& product,
-                         std::span<const contract::product::BufferSlot> slots,
-                         const contract::film::FilmLayout& layout)
+                         const shared::product::RenderProduct& product,
+                         std::span<const shared::product::BufferSlot> slots,
+                         const shared::film::FilmLayout& layout)
     : display_(&display), product_(&product) {
   UMBRA_EXPECTS(
       slots.size() >= product.vars.size(),
-      "every var has a slot, the first ones (contract::product::LayoutOf)");
+      "every var has a slot, the first ones (shared::product::LayoutOf)");
   const auto pixels = static_cast<std::size_t>(product.window.width()) *
                       static_cast<std::size_t>(product.window.height());
   std::size_t plane = 0;
   for (std::size_t index = 0; index < product.vars.size(); ++index) {
-    const contract::product::RenderVar& var = product.vars.at(index);
+    const shared::product::RenderVar& var = product.vars.at(index);
     planes_.emplace_back();
-    const contract::product::RenderVarTraits& traits =
-        contract::product::RenderVarOf(slots.subspan(index, 1).front().source);
+    const shared::product::RenderVarTraits& traits =
+        shared::product::RenderVarOf(slots.subspan(index, 1).front().source);
     if (traits.rendered.has_value()) {
       planes_.back() = Plane{
           .offset = layout.storage.at(plane).offset.Position(),
@@ -106,7 +106,7 @@ FilmDisplay::FilmDisplay(image::Display& display,
 FilmDisplay::~FilmDisplay() { display_->End(); }
 
 void FilmDisplay::Preview(const SmallImage& small) {
-  const contract::product::PixelWindow& window = small.image.window;
+  const shared::product::PixelWindow& window = small.image.window;
   if (window.IsEmpty() || product_->resolution.at(0) <= 0 ||
       product_->resolution.at(1) <= 0) {
     small_.reset();
@@ -138,7 +138,7 @@ void FilmDisplay::Preview(const SmallImage& small) {
           }),
       .width = static_cast<std::size_t>(window.width()),
   };
-  image::ShowPlane(contract::product::FilmValue::kXyz, small.pixels,
+  image::ShowPlane(shared::product::FilmValue::kXyz, small.pixels,
                    shown.pixels);
   small_ = std::move(shown);
 }
@@ -169,8 +169,7 @@ void FilmDisplay::ShowSmallImage(const Shown& small,
   const std::span<const float> counts = film.first(film.empty() ? 0 : pixels);
   for (std::size_t index = 0; index < pixels_.size(); ++index) {
     const std::optional<Plane>& plane = planes_.at(index);
-    if (plane.has_value() &&
-        plane->value == contract::product::FilmValue::kXyz) {
+    if (plane.has_value() && plane->value == shared::product::FilmValue::kXyz) {
       ShowSmallImageIn(small, counts, pixels_.at(index));
     }
   }
@@ -182,7 +181,7 @@ void FilmDisplay::ShowSmallImage(const Shown& small,
 void FilmDisplay::ShowSmallImageIn(const Shown& small,
                                    std::span<const float> counts,
                                    std::span<float> var) {
-  constexpr std::size_t kChannels = contract::pass::kSmallImageChannels.Value();
+  constexpr std::size_t kChannels = shared::pass::kSmallImageChannels.Value();
   const std::size_t pixels = small.columns.size() * small.rows.size();
   const std::size_t channels = var.size() / pixels;
   for (std::size_t pixel = 0; pixel < pixels; ++pixel) {

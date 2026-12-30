@@ -57,7 +57,7 @@ Public headers (`include/umbra/render/frontend/delegate/`):
   - `render_settings.h`: `RenderSettings`, the render settings the render
     uses, as the render delegate reads them from the stage. Their render
     products and render vars are `product`'s types
-    (`include/umbra/contract/product/render_product.h`).
+    (`include/umbra/shared/product/render_product.h`).
   - `render_pass.h`: the render pass and the render buffers. The render pass
     prepares a product's render. The coordinator node's blocks feed its
     counter, and it takes the device films as partial films. Its render
@@ -65,7 +65,7 @@ Public headers (`include/umbra/render/frontend/delegate/`):
     from frame to frame: they take the memory of the product's frame
     before, and give theirs to the next frame of the product once its last
     partial film is sent. The render delegate holds the `FilmCarry` that
-    pairs the two (`include/umbra/contract/film/film_carry.h`), and the
+    pairs the two (`include/umbra/shared/film/film_carry.h`), and the
     render task tells it how many products each frame has.
 - Prims and their sync:
   - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`: the

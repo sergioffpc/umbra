@@ -7,7 +7,7 @@
 // What is merged. A film holds, for each pixel, the mean of its samples so far
 // and how many they are. Each device that renders has a film of its own. To get
 // the image, umbra merges the films: first those of the devices of one machine,
-// then those of the machines. include/umbra/contract/film/film_layout.h
+// then those of the machines. include/umbra/shared/film/film_layout.h
 // explains the films and the merge.
 //
 // The problem. A benchmark says that a merge takes 50 ms. Is that slow? Compare
@@ -70,8 +70,8 @@
 
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/film_layout.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -85,16 +85,16 @@ inline constexpr std::uint32_t k8K = 4320;
 // The layout of a film over a 16:9 window `height` pixels tall. The film
 // holds `vars` vars: 1 is the color, and 4 is the color, albedo, depth and
 // normal. Any other count takes the color alone.
-[[nodiscard]] contract::film::FilmLayout FilmLayoutOf(std::uint32_t height,
-                                                      std::uint32_t vars);
+[[nodiscard]] shared::film::FilmLayout FilmLayoutOf(std::uint32_t height,
+                                                    std::uint32_t vars);
 
 // The render buffers of the vars over `buffer`, one var per plane of `layout`.
 // Each var views the floats of its plane in `buffer`. The plane of the counts
 // comes first in `buffer`, and no var views it. A render pass hands such
-// buffers to TakeFilms, the merge (include/umbra/contract/film/host_film.h).
+// buffers to TakeFilms, the merge (include/umbra/shared/film/host_film.h).
 // `buffer` holds layout.floats floats.
-[[nodiscard]] std::vector<contract::product::FilmVar> FilmVarsOver(
-    const contract::film::FilmLayout& layout,
+[[nodiscard]] std::vector<shared::product::FilmVar> FilmVarsOver(
+    const shared::film::FilmLayout& layout,
     std::span<float> buffer UMBRA_LIFETIMEBOUND);
 
 // Whether `bytes` of buffers fit in half the memory that the machine has

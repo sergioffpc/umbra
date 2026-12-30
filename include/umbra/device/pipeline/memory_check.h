@@ -7,7 +7,7 @@
 // This file owns the verdicts, and the layout of their text.
 //
 // The problem. A device's estimate of a frame is a range of bytes
-// (include/umbra/contract/metric/byte_range.h), and a device has a capacity,
+// (include/umbra/shared/metric/byte_range.h), and a device has a capacity,
 // the bytes of its memory. A user wants one answer per device: will the frame
 // fit? A machine often has several devices of the same kind and size, and the
 // same answer for each of them, said once, reads best.
@@ -74,10 +74,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/pipeline/memory_tree.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -100,17 +100,17 @@ struct Judgment {
   // The verdict.
   Verdict verdict = Verdict::kNoCapacity;
   // The frame's whole estimate on the device.
-  contract::metric::ByteRange bytes;
+  shared::metric::ByteRange bytes;
   // The bytes too many, minimum − capacity, of kDoesNotFit. 0 otherwise.
   base::quantity::Bytes too_much{0};
   // The kind whose range is widest, of kCannotTell: the kind that decides.
   // None otherwise.
-  std::optional<contract::metric::MemoryKind> deciding;
+  std::optional<shared::metric::MemoryKind> deciding;
 };
 
 // The verdict on a frame whose estimate is `bytes`, by kind, on a device of
 // `capacity` bytes, or of none it knows.
-[[nodiscard]] Judgment Judge(const contract::metric::RangeByKind& bytes,
+[[nodiscard]] Judgment Judge(const shared::metric::RangeByKind& bytes,
                              std::optional<base::quantity::Bytes> capacity);
 
 // The tree of one device over several frames, `frames`, each a tree that
@@ -127,7 +127,7 @@ struct CheckedDevice {
   // Its name ("gpu0").
   std::string name;
   // Its kind.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // The bytes of its memory, or none when it does not know them.
   std::optional<base::quantity::Bytes> capacity;
   // Its tree of each frame checked, in the order of the frames.
@@ -139,7 +139,7 @@ struct DeviceGroup {
   // The names of its devices, in the order of the check.
   std::vector<std::string> devices;
   // Their kind.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // The bytes of each one's memory, or none when they do not know them.
   std::optional<base::quantity::Bytes> capacity;
   // The verdict on the frame they fit worst.
@@ -162,7 +162,7 @@ struct DeviceGroup {
 // `range` for a person: "1.5 GiB" when it is exact, or when its two ends
 // are written alike, and "1.2 – 1.5 GiB" otherwise. The unit is written once
 // when both ends share it.
-[[nodiscard]] std::string RangeText(const contract::metric::ByteRange& range);
+[[nodiscard]] std::string RangeText(const shared::metric::ByteRange& range);
 
 // The names of `devices`, joined by commas, as a group's line gives them:
 // "gpu0, gpu1".

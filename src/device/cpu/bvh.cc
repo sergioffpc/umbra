@@ -92,8 +92,8 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -111,14 +111,12 @@ using ::umbra::base::core::Error;
 // Gives the points of each motion sample of `prototype` to `geometry`. The
 // geometry reads them in place: slot i is time step i. Float3's 16-byte
 // stride is Embree's FLOAT3 format with padding, so no copy is made.
-void SetPoints(RTCGeometry geometry,
-               const contract::prim::Prototype& prototype) {
+void SetPoints(RTCGeometry geometry, const shared::prim::Prototype& prototype) {
   unsigned int slot = 0;
-  for (const std::span<const contract::prim::Float3> sample :
-       prototype.points) {
+  for (const std::span<const shared::prim::Float3> sample : prototype.points) {
     rtcSetSharedGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, slot,
                                RTC_FORMAT_FLOAT3, sample.data(), 0,
-                               sizeof(contract::prim::Float3), sample.size());
+                               sizeof(shared::prim::Float3), sample.size());
     ++slot;
   }
 }
@@ -128,7 +126,7 @@ void SetPoints(RTCGeometry geometry,
 // attaches nothing when Embree cannot create the geometry. The scene's build
 // then reports Embree's error.
 void AttachTriangles(RTCDevice device, RTCScene scene,
-                     const contract::prim::Prototype& prototype, BvhKind kind) {
+                     const shared::prim::Prototype& prototype, BvhKind kind) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE));
   const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
@@ -144,7 +142,7 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
   SetPoints(geometry, prototype);
   rtcSetSharedGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0,
                              RTC_FORMAT_UINT3, prototype.triangles.data(), 0,
-                             sizeof(contract::prim::Triangle),
+                             sizeof(shared::prim::Triangle),
                              prototype.triangles.size());
   rtcCommitGeometry(geometry);
   rtcAttachGeometryByID(scene, geometry, 0);
@@ -313,8 +311,7 @@ Scene NewRobustScene(RTCDevice device) {
 }  // namespace
 
 std::expected<Scene, Error> BuildPrototype(
-    RTCDevice device, const contract::prim::Prototype& prototype,
-    BvhKind kind) {
+    RTCDevice device, const shared::prim::Prototype& prototype, BvhKind kind) {
   Scene scene = NewRobustScene(device);
   if (scene.get() == nullptr) {
     return std::unexpected(BuildError(device, prototype.path));
@@ -338,7 +335,7 @@ std::expected<Scene, Error> BuildPrototype(
 }
 
 Status RefitPrototype(RTCDevice device, const Scene& scene,
-                      const contract::prim::Prototype& prototype) {
+                      const shared::prim::Prototype& prototype) {
   if (prototype.triangles.empty()) {
     return {};
   }
@@ -373,8 +370,7 @@ Tlas::Tlas(RTCDevice device)
     : device_(device), scene_(NewRobustScene(device)) {}
 
 template <typename Space>
-void Tlas::Add(const Scene& bvh,
-               const contract::prim::Placement<Space>& instance,
+void Tlas::Add(const Scene& bvh, const shared::prim::Placement<Space>& instance,
                const Placement& placement) {
   if (scene_.get() == nullptr || bvh.get() == nullptr) {
     return;
@@ -411,12 +407,12 @@ void Tlas::Add(const Scene& bvh,
 // The placements a TLAS holds: those of prototypes, and those of lights.
 template void Tlas::Add(
     const Scene& bvh,
-    const contract::prim::Placement<base::math::Object>& instance,
+    const shared::prim::Placement<base::math::Object>& instance,
     const Placement& placement);
 // See the placements of prototypes.
 template void Tlas::Add(
     const Scene& bvh,
-    const contract::prim::Placement<base::math::Light>& instance,
+    const shared::prim::Placement<base::math::Light>& instance,
     const Placement& placement);
 
 std::expected<std::pair<Scene, std::vector<Placement>>, Error>

@@ -24,12 +24,12 @@ umbra_add_module(
   base::diagnostic
   base::math
   base::quantity
-  contract::prim
-  contract::product
   device::validation
   render::backend::camera
   render::frontend::delegate
   render::frontend::scene
+  shared::prim
+  shared::product
   LINK
   tf
   sdf)

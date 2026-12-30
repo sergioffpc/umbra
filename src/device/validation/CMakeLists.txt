@@ -13,5 +13,5 @@ umbra_add_module(
   base::diagnostic
   base::math
   base::quantity
-  contract::prim
-  device::memory)
+  device::memory
+  shared::prim)

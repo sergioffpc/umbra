@@ -91,14 +91,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -106,6 +98,14 @@
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -122,16 +122,16 @@ using network::transport::kControlRole;
 using network::transport::MessageKind;
 
 // The passes [first, end).
-contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
 }
 
 // Zone passes of two zones: 4 passes of the image tiles 0 to 2, and 2 of the
 // image tiles 3 to 4.
-contract::film::ZonePasses TwoZones() {
-  contract::film::ZonePasses passes({.first = base::quantity::ImageTileIndex(0),
-                                     .end = base::quantity::ImageTileIndex(3)},
-                                    PassCount(4));
+shared::film::ZonePasses TwoZones() {
+  shared::film::ZonePasses passes({.first = base::quantity::ImageTileIndex(0),
+                                   .end = base::quantity::ImageTileIndex(3)},
+                                  PassCount(4));
   passes.Add({.first = base::quantity::ImageTileIndex(3),
               .end = base::quantity::ImageTileIndex(5)},
              PassCount(2));
@@ -140,7 +140,7 @@ contract::film::ZonePasses TwoZones() {
 
 // `passes` passes in the one image tile of an image of at most 16 × 16 pixels,
 // as every product of the checkpoints is.
-contract::film::ZonePasses InOneImageTile(std::uint32_t passes) {
+shared::film::ZonePasses InOneImageTile(std::uint32_t passes) {
   return {{.first = base::quantity::ImageTileIndex(0),
            .end = base::quantity::ImageTileIndex(1)},
           PassCount(passes)};
@@ -337,7 +337,7 @@ network::protocol::RenderNodeFigures FiguresOfAFrame() {
   figures.frame = FrameIndex(2);
   figures.devices.push_back({
       .name = "cpu0",
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = PassCount(4),
                     .batches = base::quantity::BatchCount(1),
@@ -384,9 +384,9 @@ void WriteLearningSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "learn", MessageKind::kLearn,
                   network::protocol::LearnRound{
                       .frame = FrameIndex(2),
-                      .round = contract::pass::RoundIndex(1),
+                      .round = shared::pass::RoundIndex(1),
                       .products = {ProductIndex(0), ProductIndex(2)},
-                      .images = contract::pass::ImageUse::kDisplay});
+                      .images = shared::pass::ImageUse::kDisplay});
   WriteRemoteSeed(dir, "field", MessageKind::kField,
                   network::protocol::FieldChunk{
                       .frame = FrameIndex(2),
@@ -399,27 +399,27 @@ void WriteLearningSeeds(const std::filesystem::path& dir) {
                       .use = network::protocol::FieldUse::kRendering,
                       .part = network::protocol::ChunkPart::kLast,
                       .bytes = {}});
-  const contract::pass::LightSample near{
+  const shared::pass::LightSample near{
       .position = base::math::Pointf<base::math::World>(1.0F, 2.0F, 3.0F),
       .direction = base::math::Vectorf<base::math::World>(0.0F, 1.0F, 0.0F),
       .light = 0.5F,
       .density = 0.25F,
       .distance = base::quantity::Meters<float>(2.0F),
   };
-  contract::pass::LightSample far = near;
+  shared::pass::LightSample far = near;
   far.distance =
       base::quantity::Meters<float>(std::numeric_limits<float>::infinity());
   WriteRemoteSeed(dir, "samples", MessageKind::kSamples,
                   network::protocol::SampleChunk{
                       .frame = FrameIndex(2),
-                      .round = contract::pass::RoundIndex(0),
+                      .round = shared::pass::RoundIndex(0),
                       .traced = PassCount(8),
                       .part = network::protocol::ChunkPart::kLast,
                       .samples = {near, far}});
   WriteRemoteSeed(dir, "small-image", MessageKind::kSmallImage,
                   network::protocol::SmallImageChunk{
                       .frame = FrameIndex(2),
-                      .round = contract::pass::RoundIndex(1),
+                      .round = shared::pass::RoundIndex(1),
                       .product = ProductIndex(0),
                       .part = network::protocol::ChunkPart::kLast,
                       .pixels = {0.25F, 0.5F, 0.125F, 1.0F}});
@@ -434,13 +434,13 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
       network::protocol::RunMessage{
           .scene = "/scenes/shot.usda",
           .settings = "",
-          .kind = contract::metric::DeviceKind::kGpu,
+          .kind = shared::metric::DeviceKind::kGpu,
           .time_codes = {base::quantity::TimeCode(1.0), std::nullopt}});
   WriteRemoteSeed(
       dir, "ready", MessageKind::kReady,
       network::protocol::NodeReady{
           .devices = {{.name = "cpu0",
-                       .kind = contract::metric::DeviceKind::kCpu,
+                       .kind = shared::metric::DeviceKind::kCpu,
                        .memory_bytes = base::quantity::kKiB}},
           .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
                        .color_config = {.source = "builtin", .sha1 = "cd"}},
@@ -530,13 +530,13 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .figures = std::nullopt});
   WriteLearningSeeds(dir);
   // Five image tiles of one pixel each, in a row: those of TwoZones().
-  const contract::film::FilmImageTiles tiles(
+  const shared::film::FilmImageTiles tiles(
       {.first = {0, 0}, .end = {5, 1}}, {1, 1},
-      contract::product::ImageTileOrder::kScanline);
+      shared::product::ImageTileOrder::kScanline);
   const std::vector<float> counts(5, 4.0F);
   std::vector<float> means(20, 0.5F);
-  const std::array planes = {contract::product::FilmVar{
-      .source = contract::product::VarSource::kColor,
+  const std::array planes = {shared::product::FilmVar{
+      .source = shared::product::VarSource::kColor,
       .pixels = means,
       .channels = base::quantity::ChannelCount(4),
   }};
@@ -622,7 +622,7 @@ coordinator::checkpoint::CheckpointVar CheckpointVarOf(std::string name,
   coordinator::checkpoint::CheckpointVar var{
       .name = std::move(name),
       .channels = base::quantity::ChannelCount(channels),
-      .value = contract::product::FilmValue::kAsShown,
+      .value = shared::product::FilmValue::kAsShown,
       .means = {}};
   for (std::size_t index = 0; index < pixels * channels; ++index) {
     var.means.push_back(0.25F * static_cast<float>(index));
@@ -638,7 +638,7 @@ void WriteCheckpointSeed(
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
-      .kind = contract::metric::DeviceKind::kGpu,
+      .kind = shared::metric::DeviceKind::kGpu,
       .layers = {{.identifier = "/shots/shot010.usda",
                   .sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"},
                  {.identifier = "anon:0x5634:session.usda",

@@ -31,8 +31,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/change_set.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/prim/change_set.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -53,7 +53,7 @@ class RecordingDevice final : public Device {
   }
 
   [[nodiscard]] std::expected<void, Error> Commit(
-      const contract::prim::ChangeSet& /*changes*/) override {
+      const shared::prim::ChangeSet& /*changes*/) override {
     ++commits_;
     thread_ = std::this_thread::get_id();
     if (failure_.has_value()) {
@@ -64,10 +64,10 @@ class RecordingDevice final : public Device {
 
   // Renders nothing: these tests commit only.
   [[nodiscard]] std::expected<void, Error> Render(
-      const contract::product::FrameParameters& /*frame*/,
-      contract::pass::ImageTileCounter& /*passes*/,
-      contract::film::HostFilm& /*film*/,
-      contract::pass::BatchLog& /*batches*/) override {
+      const shared::product::FrameParameters& /*frame*/,
+      shared::pass::ImageTileCounter& /*passes*/,
+      shared::film::HostFilm& /*film*/,
+      shared::pass::BatchLog& /*batches*/) override {
     return {};
   }
 
@@ -90,7 +90,7 @@ class RecordingDevice final : public Device {
 
 // Commits an empty change set on each of `devices`.
 std::expected<void, Error> CommitOnEach(std::span<Device* const> devices) {
-  const contract::prim::ChangeSet changes{};
+  const shared::prim::ChangeSet changes{};
   return OnEachDevice(
       devices, [&changes](Device& device) { return device.Commit(changes); });
 }

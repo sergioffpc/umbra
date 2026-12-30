@@ -31,7 +31,7 @@
 //     └── what they hold ──┘
 //
 // What comes out is the change set: the prims added, updated and removed, each
-// under its id (include/umbra/contract/prim/change_set.h). For example, a car
+// under its id (include/umbra/shared/prim/change_set.h). For example, a car
 // drives past a thousand trees. The first change set adds the car and the
 // trees. The second one gives only the new place of the car.
 //
@@ -69,10 +69,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -89,15 +89,15 @@ struct CommitInputs {
   // number in the products' file names.
   std::optional<base::quantity::TimeCode> time_code;
   // The frame's number in the run. The devices draw the frame's samples by
-  // it (contract::product::FrameParameters).
+  // it (shared::product::FrameParameters).
   base::quantity::FrameIndex number;
   // The path along which the devices number the image tiles of every product
-  // (include/umbra/contract/product/image_tiles.h).
-  contract::product::ImageTileOrder image_tile_order =
-      contract::product::ImageTileOrder::kHilbert;
+  // (include/umbra/shared/product/image_tiles.h).
+  shared::product::ImageTileOrder image_tile_order =
+      shared::product::ImageTileOrder::kHilbert;
   // The rectangle of the image that the run renders, if it has one
-  // (include/umbra/contract/product/crop.h).
-  std::optional<contract::product::Crop> crop = std::nullopt;
+  // (include/umbra/shared/product/crop.h).
+  std::optional<shared::product::Crop> crop = std::nullopt;
 };
 
 // Builds the change set of what changed in the synced prims since the
@@ -151,7 +151,7 @@ struct CommitInputs {
 // A commit that fails gives no change set, but it may have changed the
 // ledger. The ledger may then hold ids that no device has, so the render
 // stops. Commit does not look at the products' files. The coordinator node,
-// which writes them, checks them (include/umbra/contract/product/outputs.h).
+// which writes them, checks them (include/umbra/shared/product/outputs.h).
 //
 // Unsupported render vars are left out, with one warning. One warning each
 // reports, with their count and the first:

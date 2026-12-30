@@ -65,8 +65,6 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/prim/instance.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/motion.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
@@ -74,6 +72,8 @@
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/prim/instance.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -421,7 +421,7 @@ InstancerPrim::InstancerPrim(pxr::HdSceneDelegate* delegate,
 void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
                          pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                          pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kInstancer);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kInstancer);
   _UpdateInstancer(delegate, dirty_bits);
   visibility_ = delegate->GetVisible(GetId()) ? Visibility::kVisible
                                               : Visibility::kInvisible;
@@ -430,10 +430,10 @@ void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
   if (synced_ == Synced::kNotSynced) {
     synced_ = Synced::kSynced;
     counter_->Add();
-    const contract::prim::InstanceCount instances = CountInstances();
+    const shared::prim::InstanceCount instances = CountInstances();
     UMBRA_LOG_TRACE(kUsd, "synced {} ({} instance{})", GetId().GetString(),
                     base::diagnostic::FormatCount(instances.Value()),
-                    instances == contract::prim::InstanceCount(1) ? "" : "s");
+                    instances == shared::prim::InstanceCount(1) ? "" : "s");
   }
 }
 
@@ -472,18 +472,18 @@ void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
   }
 }
 
-contract::prim::InstanceCount InstancerPrim::CountInstances() const {
-  contract::prim::InstanceCount count;
+shared::prim::InstanceCount InstancerPrim::CountInstances() const {
+  shared::prim::InstanceCount count;
   for (const pxr::SdfPath& prototype :
        GetDelegate()->GetInstancerPrototypes(GetId())) {
-    count += contract::prim::InstanceCount(
+    count += shared::prim::InstanceCount(
         GetDelegate()->GetInstanceIndices(GetId(), prototype).size());
   }
   return count;
 }
 
 FlatInstance<base::math::World> InstancerPrim::Instance(
-    contract::prim::InstanceIndex index) const {
+    shared::prim::InstanceIndex index) const {
   const std::size_t position = index.Position();
   FlatInstance<base::math::World> instance;
   instance.transforms =
@@ -511,7 +511,7 @@ std::vector<FlatInstance<base::math::World>> InstancerPrim::OwnInstances(
     // A negative index names no instance.
     if (index >= 0) {
       instances.push_back(Instance(
-          contract::prim::InstanceIndex(static_cast<std::uint64_t>(index))));
+          shared::prim::InstanceIndex(static_cast<std::uint64_t>(index))));
     }
   }
   return instances;

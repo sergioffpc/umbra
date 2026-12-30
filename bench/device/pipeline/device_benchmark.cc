@@ -2,12 +2,12 @@
 // Copyright The Umbra Authors
 //
 // Benchmarks of the merge of the films of the devices of a render (TakeFilms,
-// include/umbra/contract/film/host_film.h).
+// include/umbra/shared/film/host_film.h).
 //
 // The merge. Each device averages its own samples in a film of its own. The
 // merge folds the films of all the devices into one, a mean weighted by each
 // film's samples. A render node runs it for every partial film that it sends
-// its coordinator node (include/umbra/contract/pass/product_passes.h). Its cost
+// its coordinator node (include/umbra/shared/pass/product_passes.h). Its cost
 // grows with the pixels, the render vars and the devices, never with the scene.
 // So on a large film, the merge is the part of a frame that more devices make
 // longer.
@@ -55,8 +55,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/film_layout.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -69,7 +69,7 @@ constexpr base::quantity::PassCount kPasses(16);
 // gathers the zone passes (1) or not (0).
 void BM_TakeFilms(benchmark::State& state) {
   const auto count = static_cast<std::uint32_t>(state.range(0));
-  const contract::film::FilmLayout layout =
+  const shared::film::FilmLayout layout =
       fixtures::FilmLayoutOf(static_cast<std::uint32_t>(state.range(1)),
                              static_cast<std::uint32_t>(state.range(2)));
   const bool with_zones = state.range(3) != 0;
@@ -79,14 +79,14 @@ void BM_TakeFilms(benchmark::State& state) {
     state.SkipWithMessage("its films do not fit in half the memory available");
     return;
   }
-  std::vector<contract::film::HostFilm> films(count);
-  std::vector<contract::film::ZonePasses> held(count);
+  std::vector<shared::film::HostFilm> films(count);
+  std::vector<shared::film::ZonePasses> held(count);
   for (std::uint32_t index = 0; index < count; ++index) {
     const float value = 0.25F * static_cast<float>(index + 1);
     // Each film's zone is an image tile of its own: the merge copies the
     // films whatever their zones.
     const base::quantity::ImageTileIndex tile(index);
-    held[index] = contract::film::ZonePasses(
+    held[index] = shared::film::ZonePasses(
         {.first = tile, .end = tile + base::quantity::ImageTileCount(1)},
         kPasses);
     const auto samples = static_cast<float>(kPasses.Value());
@@ -102,9 +102,9 @@ void BM_TakeFilms(benchmark::State& state) {
     }
   }
   std::vector<float> buffers(layout.floats.Value());
-  const std::vector<contract::product::FilmVar> vars =
+  const std::vector<shared::product::FilmVar> vars =
       fixtures::FilmVarsOver(layout, buffers);
-  const contract::film::FilmBuffers into{
+  const shared::film::FilmBuffers into{
       .counts = std::span(buffers).first(layout.pixels.Value()),
       .vars = vars,
   };
@@ -123,8 +123,8 @@ void BM_TakeFilms(benchmark::State& state) {
     }
     state.ResumeTiming();
     const auto start = std::chrono::steady_clock::now();
-    contract::film::ZonePasses passes;
-    base::quantity::ImageTilePassTotal merged = contract::film::TakeFilms(
+    shared::film::ZonePasses passes;
+    base::quantity::ImageTilePassTotal merged = shared::film::TakeFilms(
         films, layout, into, with_zones ? &passes : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();
@@ -134,8 +134,8 @@ void BM_TakeFilms(benchmark::State& state) {
   // The roofline copies the same films into the same buffers. It reads a
   // film's means under the film's lock, as the merge reads them.
   std::vector<std::span<const float>> means;
-  for (const contract::film::HostFilm& film : films) {
-    film.Read([&](const contract::film::FilmView& view) {
+  for (const shared::film::HostFilm& film : films) {
+    film.Read([&](const shared::film::FilmView& view) {
       means.push_back(view.means);
     });
   }

@@ -54,9 +54,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/image_tile_counter.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
+#include "umbra/shared/pass/image_tile_counter.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -119,7 +119,7 @@ class FrameSchedule {
   // Has `device`, the `index`th, render the frame:
   // 1. It renders the products in order.
   // 2. It goes back to each product that got no pass for now, but is not over
-  //    (contract::pass::ImageTileCounter::IsOver). It renders the passes given
+  //    (shared::pass::ImageTileCounter::IsOver). It renders the passes given
   //    later, until every product is over.
   //
   // It stops early once the frame is halted, or once the device fails. A device
@@ -284,7 +284,7 @@ class FrameSchedule {
   std::atomic<bool> halted_{false};
   // Guards the slots, the devices committed and their entries. Halt stops the
   // products' counters and tells the events under it. So it comes before the
-  // locks of a counter's feed (include/umbra/contract/pass/pass_feed.h), and
+  // locks of a counter's feed (include/umbra/shared/pass/pass_feed.h), and
   // before those that ProductEvents::Halted takes: on a render node, the lock
   // of the frame's guidance (src/network/service/node_guidance.h).
   std::mutex mutex_;

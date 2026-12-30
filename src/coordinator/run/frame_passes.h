@@ -21,7 +21,7 @@
 //   answered when passes come back. If none do, the request is dropped with the
 //   frame, and the render node asks anew in the next one.
 // - A film waits in two cases. Another film of the product may be arriving,
-//   since one arrives at a time (include/umbra/contract/film/product_film.h).
+//   since one arrives at a time (include/umbra/shared/film/product_film.h).
 //   Or the write of the frame before still reads from the product film
 //   (frame_write.h).
 //
@@ -57,13 +57,13 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/pass/share_by_rate.h"
-#include "umbra/contract/pass/zone_feed.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/pass/share_by_rate.h"
+#include "umbra/shared/pass/zone_feed.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -91,7 +91,7 @@ class FramePasses {
               Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
               std::vector<std::unique_ptr<ProductFrameState>>& product_frames
                   UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              std::vector<contract::film::ProductFilm>& product_films
+              std::vector<shared::film::ProductFilm>& product_films
                   UMBRA_LIFETIME_CAPTURE_BY_THIS,
               const FilmRelease& previous UMBRA_LIFETIME_CAPTURE_BY_THIS,
               Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -200,7 +200,7 @@ class FramePasses {
 
   // Holds every zone request from now on, until Release: a guided frame's
   // passes go out only once the render nodes have the field to render with
-  // (include/umbra/contract/pass/learning.h).
+  // (include/umbra/shared/pass/learning.h).
   // The products' progress lines wait meanwhile, so that their times leave
   // out the learning phase.
   void Hold() { held_ = Held::kYes; }
@@ -253,7 +253,7 @@ class FramePasses {
   // left of its image tiles, on CPU devices and on GPUs alike. The zone holds
   // the passes of image tiles of ZoneWork, at least one image tile. Empty when
   // no pass is left.
-  [[nodiscard]] contract::pass::TakenZone TakeZone(
+  [[nodiscard]] shared::pass::TakenZone TakeZone(
       const Member& member, ProductFrameState& product_frame);
 
   // How much work, in passes of image tiles, the next zone of
@@ -273,9 +273,9 @@ class FramePasses {
   //
   // The second is the render node's share by rate of the passes of image
   // tiles left, among the render nodes that take part in the frame
-  // (include/umbra/contract/pass/share_by_rate.h). The devices of a render
+  // (include/umbra/shared/pass/share_by_rate.h). The devices of a render
   // node size their zones by the same share
-  // (include/umbra/contract/pass/zone_size.h). The share shrinks the zones
+  // (include/umbra/shared/pass/zone_size.h). The share shrinks the zones
   // towards the end of the product, where the time of an image tile is the
   // roughest guess: one of sky is fast, and one of foliage slow.
   //
@@ -298,14 +298,14 @@ class FramePasses {
   // it with a device that fits (Member::HasFitDevice). One that is still
   // committing, or whose devices all sit the frame out, takes no pass of it,
   // so it has no share.
-  [[nodiscard]] contract::pass::OtherTakers OtherTakersOf(
+  [[nodiscard]] shared::pass::OtherTakers OtherTakersOf(
       const Member& member, base::quantity::ProductIndex product,
       base::quantity::ImageTileCount image) const;
 
   // Sends `member` the zone `taken` of `product_frame`'s product, with the
   // render node's T. The rate of the first film counts from the first zone.
   void Hand(Member& member, ProductFrameState& product_frame,
-            const contract::pass::TakenZone& taken);
+            const shared::pass::TakenZone& taken);
 
   // Ends `product_frame`'s product, of which every pass is folded. Sends every
   // render node an empty zone of it, and answers the requests that wait. A
@@ -366,7 +366,7 @@ class FramePasses {
   base::quantity::FrameIndex frame_;
   Members* members_;
   std::vector<std::unique_ptr<ProductFrameState>>* product_frames_;
-  std::vector<contract::film::ProductFilm>* product_films_;
+  std::vector<shared::film::ProductFilm>* product_films_;
   const FilmRelease* previous_;
   Pace* pace_;
   // What asks the run to stop. Null when nothing does.

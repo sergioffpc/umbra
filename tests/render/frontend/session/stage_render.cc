@@ -56,18 +56,18 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/render_vars.h"
-#include "umbra/contract/stage_digest/stage_digest.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/render_vars.h"
+#include "umbra/shared/stage_digest/stage_digest.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD's work then
 // runs on one thread (see InitializeLibraries).
@@ -123,16 +123,16 @@ std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
 // device that asks. The passes run from 0 to the product's samples per pixel.
 // Until that count is known, the feed hands out none. No device asks before
 // the frame is committed.
-class AllPasses final : public contract::pass::PassFeed {
+class AllPasses final : public shared::pass::PassFeed {
  public:
   // Hands out passes 0 to `count`, `count` excluded.
   void SetCount(base::quantity::PassCount count) {
     count_.store(count.Value(), std::memory_order_release);
   }
 
-  [[nodiscard]] contract::pass::TakenZone TakeZone(
-      contract::product::Zone image, const contract::pass::ZoneLimit& /*limit*/,
-      contract::pass::FeedIdle& /*idle*/) override {
+  [[nodiscard]] shared::pass::TakenZone TakeZone(
+      shared::product::Zone image, const shared::pass::ZoneLimit& /*limit*/,
+      shared::pass::FeedIdle& /*idle*/) override {
     const std::uint32_t count = count_.load(std::memory_order_acquire);
     if (count == 0 || taken_.exchange(true)) {
       return {};
@@ -153,7 +153,7 @@ class AllPasses final : public contract::pass::PassFeed {
 
 // A schedule that never asks for a partial film. Each device hands its
 // film over once, as it leaves the product.
-class NoPartialFilms final : public contract::product::FilmSchedule {
+class NoPartialFilms final : public shared::product::FilmSchedule {
  public:
   void AfterBatch() override {}
   void AfterHandOver() override {}
@@ -165,16 +165,16 @@ class NoPartialFilms final : public contract::product::FilmSchedule {
 // of their var, with the passes they hold.
 struct ProductPlanes {
   // The pixels of each var, row by row, by the var's source.
-  std::map<contract::product::VarSource, std::vector<float>> planes;
+  std::map<shared::product::VarSource, std::vector<float>> planes;
   // The passes that the planes hold, in each zone.
-  contract::film::ZonePasses passes;
+  shared::film::ZonePasses passes;
 };
 
-class WholePasses final : public contract::pass::ProductPasses {
+class WholePasses final : public shared::pass::ProductPasses {
  public:
   // Gives each product of the syncing frame its feed. Makes the feed on
   // demand.
-  [[nodiscard]] contract::pass::PassFeed* UMBRA_NULLABLE
+  [[nodiscard]] shared::pass::PassFeed* UMBRA_NULLABLE
   FeedOf(base::quantity::ProductIndex product) override {
     const std::scoped_lock lock(mutex_);
     while (feeds_.size() <= product.Position()) {
@@ -183,26 +183,26 @@ class WholePasses final : public contract::pass::ProductPasses {
     return &feeds_.at(product.Position());
   }
 
-  [[nodiscard]] contract::product::FilmSchedule& Rendering(
+  [[nodiscard]] shared::product::FilmSchedule& Rendering(
       base::quantity::ProductIndex product,
-      contract::pass::PartialFilms& films) override {
+      shared::pass::PartialFilms& films) override {
     const std::scoped_lock lock(mutex_);
     films_[product.Position()] = &films;
     return schedule_;
   }
 
   void Finished(base::quantity::ProductIndex product) override {
-    contract::pass::PartialFilms* films = nullptr;
+    shared::pass::PartialFilms* films = nullptr;
     {
       const std::scoped_lock lock(mutex_);
       films = films_.at(product.Position());
     }
     ProductPlanes kept;
     static_cast<void>(
-        films->Take([&kept](const contract::film::FilmBuffers& film,
-                            const contract::film::ZonePasses& passes,
-                            const contract::film::FilmImageTiles& /*tiles*/) {
-          for (const contract::product::FilmVar& plane : film.vars) {
+        films->Take([&kept](const shared::film::FilmBuffers& film,
+                            const shared::film::ZonePasses& passes,
+                            const shared::film::FilmImageTiles& /*tiles*/) {
+          for (const shared::product::FilmVar& plane : film.vars) {
             kept.planes[plane.source].assign(plane.pixels.begin(),
                                              plane.pixels.end());
           }
@@ -224,14 +224,14 @@ class WholePasses final : public contract::pass::ProductPasses {
     rendered_.clear();
   }
 
-  [[nodiscard]] contract::pass::FrameGuidance* UMBRA_NULLABLE
+  [[nodiscard]] shared::pass::FrameGuidance* UMBRA_NULLABLE
   Guidance() override {
     const std::scoped_lock lock(mutex_);
     return guidance_;
   }
 
   // Gives each frame synced from now on `guidance`, or none.
-  void Guide(contract::pass::FrameGuidance* UMBRA_NULLABLE guidance) {
+  void Guide(shared::pass::FrameGuidance* UMBRA_NULLABLE guidance) {
     const std::scoped_lock lock(mutex_);
     guidance_ = guidance;
   }
@@ -260,13 +260,13 @@ class WholePasses final : public contract::pass::ProductPasses {
   // holds them, so that a feed never moves.
   std::deque<AllPasses> feeds_;
   // The partial films of each product, from Rendering to Finished.
-  std::map<std::size_t, contract::pass::PartialFilms*> films_;
+  std::map<std::size_t, shared::pass::PartialFilms*> films_;
   // The planes of each product of the frame rendered last.
   std::map<std::size_t, ProductPlanes> rendered_;
   // The schedule that every product gets.
   NoPartialFilms schedule_;
   // The guidance of each frame synced, or none.
-  contract::pass::FrameGuidance* UMBRA_NULLABLE guidance_ = nullptr;
+  shared::pass::FrameGuidance* UMBRA_NULLABLE guidance_ = nullptr;
 };
 
 StageRender::StageRender(std::filesystem::path directory,
@@ -297,7 +297,7 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 
 std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
     std::string_view usda, std::span<device::pipeline::Device* const> devices,
-    const std::optional<contract::product::Crop>& crop) {
+    const std::optional<shared::product::Crop>& crop) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
@@ -363,8 +363,8 @@ std::span<const float> StageRender::Pixels(std::string_view var,
     if (each.name != var) {
       continue;
     }
-    const std::optional<contract::product::VarSource> source =
-        contract::product::RenderVarOf(each.source).rendered;
+    const std::optional<shared::product::VarSource> source =
+        shared::product::RenderVarOf(each.source).rendered;
     if (!source.has_value()) {
       return {};
     }
@@ -380,8 +380,7 @@ Session& StageRender::session() {
   return *session_;
 }
 
-void StageRender::Guide(
-    contract::pass::FrameGuidance* UMBRA_NULLABLE guidance) {
+void StageRender::Guide(shared::pass::FrameGuidance* UMBRA_NULLABLE guidance) {
   passes_->Guide(guidance);
 }
 
@@ -391,12 +390,12 @@ const delegate::RenderSettings& StageRender::settings() const {
 
 const std::filesystem::path& StageRender::scene() const { return scene_; }
 
-std::expected<contract::stage_identity::StageIdentity, Error>
+std::expected<shared::stage_identity::StageIdentity, Error>
 StageRender::Identity() const {
   // Open sets the session before it returns the render.
   return session_->Layers().and_then(
-      [](const std::vector<contract::stage_identity::LayerSource>& layers) {
-        return contract::stage_digest::IdentityOf(layers);
+      [](const std::vector<shared::stage_identity::LayerSource>& layers) {
+        return shared::stage_digest::IdentityOf(layers);
       });
 }
 

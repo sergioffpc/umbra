@@ -29,14 +29,14 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/identity/identity.h"
-#include "umbra/contract/metric/device_kind.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::device::pipeline {
 namespace {
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
-using ::umbra::contract::metric::DeviceKind;
+using ::umbra::shared::metric::DeviceKind;
 
 // The error of a --devices value that names no device, or a device twice.
 // Its code, kInvalidArgument, makes it a usage error.
@@ -49,14 +49,14 @@ bool IsPick(std::string_view part) { return part == "none" || part == "all"; }
 
 // Whether `part`, a part of a --devices value, is a kind of device.
 bool IsKind(std::string_view part) {
-  return contract::metric::DeviceKindOfName(part).has_value();
+  return shared::metric::DeviceKindOfName(part).has_value();
 }
 
 // The kind of the device that `name` names: its first letters, before a number.
 // None when `name` is of no device.
 std::optional<DeviceKind> KindOfName(std::string_view name) {
   for (const DeviceKind kind : {DeviceKind::kCpu, DeviceKind::kGpu}) {
-    const std::string_view prefix = contract::metric::DeviceKindName(kind);
+    const std::string_view prefix = shared::metric::DeviceKindName(kind);
     if (!name.starts_with(prefix)) {
       continue;
     }
@@ -100,7 +100,7 @@ std::expected<DeviceChoice, Error> ParsePick(
         "or a name, as in --devices={0}0",
         first)));
   }
-  const auto kind = contract::metric::DeviceKindOfName(parts.back());
+  const auto kind = shared::metric::DeviceKindOfName(parts.back());
   if (parts.size() != 2 || !IsPick(first) || !kind.has_value()) {
     return std::unexpected(DeviceError(std::format(
         "--devices={}: write all or none with one kind, as in "
@@ -180,13 +180,13 @@ std::vector<RenderDevice> RenderDevices(const MachineDevices& machine) {
   for (const base::identity::NumaNode node : machine.cpus) {
     devices.push_back({
         .id = node,
-        .name = contract::metric::DeviceName(node),
+        .name = shared::metric::DeviceName(node),
     });
   }
   for (const base::identity::CudaOrdinal ordinal : machine.gpus) {
     devices.push_back({
         .id = ordinal,
-        .name = contract::metric::DeviceName(ordinal),
+        .name = shared::metric::DeviceName(ordinal),
     });
   }
   return devices;

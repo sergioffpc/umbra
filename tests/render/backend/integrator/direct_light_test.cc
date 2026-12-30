@@ -62,7 +62,6 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/uniform_number.h"
-#include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/density/density.h"
 #include "umbra/render/backend/density/sampled_density.h"
 #include "umbra/render/backend/density/spectral_density.h"
@@ -73,6 +72,7 @@
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/prim/light.h"
 
 namespace umbra::render::backend::integrator {
 namespace {
@@ -130,12 +130,12 @@ class LightAlone {
 // samples. The surface lies at the origin, faces along `normal`, and sends back
 // all of its light. The result is divided by the white light at the same
 // wavelength. So it approaches the sum of L F over the lights.
-double MeanLight(std::initializer_list<const contract::prim::Light*> lights,
+double MeanLight(std::initializer_list<const shared::prim::Light*> lights,
                  const base::math::Vectorf<base::math::World>& normal) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
   spectrum::InitializeSpectralTables(*tables);
   light::EmitterArrays arrays;
-  for (const contract::prim::Light* const light : lights) {
+  for (const shared::prim::Light* const light : lights) {
     light::AddEmitters(*light, arrays);
   }
   light::FinishEmitters(arrays, {});
@@ -174,7 +174,7 @@ constexpr base::math::Vectorf<base::math::World> kUp(0.0F, 0.0F, 1.0F);
 // B = 4π / (π 2²) = 1.
 TEST(DirectLightTest, MatchesTheFormFactorOfASphere) {
   const PlacedLight sphere(
-      contract::prim::Light::Sphere{.radius = Meters(0.5)},
+      shared::prim::Light::Sphere{.radius = Meters(0.5)},
       {ToWorld::Scaling(2.0, 2.0, 2.0) * InWorld::Translation(0.0, 0.0, 3.0)});
   constexpr double kFactor = 1.0 / 9.0;
   EXPECT_NEAR(MeanLight({&sphere.light}, kUp), kFactor,
@@ -185,7 +185,7 @@ TEST(DirectLightTest, MatchesTheFormFactorOfASphere) {
 // surface sees the whole sphere, it gets the light of before times the cosine
 // of the tilt. The case tilts the normal by 0.8 radians.
 TEST(DirectLightTest, FallsWithTheCosineToASphere) {
-  const PlacedLight sphere(contract::prim::Light::Sphere{.radius = Meters(1.0)},
+  const PlacedLight sphere(shared::prim::Light::Sphere{.radius = Meters(1.0)},
                            {ToWorld::Translation(0.0, 0.0, 3.0)});
   const base::math::Vectorf<base::math::World> tilted(0.0F, std::sin(0.8F),
                                                       std::cos(0.8F));
@@ -198,7 +198,7 @@ TEST(DirectLightTest, FallsWithTheCosineToASphere) {
 // a disk of radius 1.5, scaled by 2/3: R = 1 at d = 2, so F = 0.2. The
 // bound is B = π / (π 2²) = 1/4.
 TEST(DirectLightTest, MatchesTheFormFactorOfADisk) {
-  const PlacedLight disk(contract::prim::Light::Disk{.radius = Meters(1.5)},
+  const PlacedLight disk(shared::prim::Light::Disk{.radius = Meters(1.5)},
                          {
                              ToWorld::Scaling(2.0 / 3.0, 2.0 / 3.0, 5.0) *
                                  InWorld::Translation(0.0, 0.0, 2.0),
@@ -214,7 +214,7 @@ TEST(DirectLightTest, MatchesTheFormFactorOfADisk) {
 // B = 6 / (π 1²).
 TEST(DirectLightTest, MatchesTheFormFactorOfARect) {
   const PlacedLight rect(
-      contract::prim::Light::Rect{
+      shared::prim::Light::Rect{
           .width = Meters(2.0),
           .height = Meters(0.5),
           .texture = {},
@@ -232,8 +232,8 @@ TEST(DirectLightTest, MatchesTheFormFactorOfARect) {
 // least 0.75 away, so B = 1/0.75².
 TEST(DirectLightTest, MatchesTheFormFactorOfACylinder) {
   const PlacedLight cylinder(
-      contract::prim::Light::Cylinder{.length = Meters(1.0),
-                                      .radius = Meters(0.125)},
+      shared::prim::Light::Cylinder{.length = Meters(1.0),
+                                    .radius = Meters(0.125)},
       {ToWorld::Scaling(2.0, 2.0, 2.0) * InWorld::Translation(0.0, 0.0, 1.0)});
   // L = ℓ/R and H = d/R of one half.
   constexpr double kLength = 4.0;
@@ -262,7 +262,7 @@ TEST(DirectLightTest, MatchesTheFormFactorOfACylinder) {
 TEST(DirectLightTest, ReturnsTheLightOfAClosedBox) {
   const auto wall = [](double width, double height, const InWorld& turn) {
     return std::make_unique<PlacedLight>(
-        contract::prim::Light::Rect{
+        shared::prim::Light::Rect{
             .width = Meters(width),
             .height = Meters(height),
             .texture = {},

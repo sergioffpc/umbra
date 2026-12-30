@@ -20,7 +20,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -86,8 +86,8 @@ class Stencil {
 
   // The point of the limit surface over `points`, S = Σ wᵢ · Cᵢ, in the
   // points' space and units.
-  [[nodiscard]] contract::prim::Float3 Position(
-      std::span<const contract::prim::Float3> points) const {
+  [[nodiscard]] shared::prim::Float3 Position(
+      std::span<const shared::prim::Float3> points) const {
     return {
         .value =
             base::math::Pointf<base::math::Object>() + Weigh(position_, points),
@@ -101,7 +101,7 @@ class Stencil {
   // as where the surface shrinks to a line, there is no normal, and the
   // result is the zero vector. So the type is a vector, and not a normal.
   [[nodiscard]] base::math::Vectorf<base::math::Object> Normal(
-      std::span<const contract::prim::Float3> points) const {
+      std::span<const shared::prim::Float3> points) const {
     const base::math::Vectorf<base::math::Object> cross =
         Cross(Weigh(du_, points), Weigh(dv_, points));
     return cross == base::math::Vectorf<base::math::Object>()
@@ -135,7 +135,7 @@ class Stencil {
   // tangent. So do those of ∂S/∂v.
   [[nodiscard]] base::math::Vectorf<base::math::Object> Weigh(
       const std::vector<float>& weights,
-      std::span<const contract::prim::Float3> points) const {
+      std::span<const shared::prim::Float3> points) const {
     float x_sum = 0.0F;
     float y_sum = 0.0F;
     float z_sum = 0.0F;

@@ -69,14 +69,6 @@
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/hints.h"
-#include "umbra/contract/metric/peak_rss.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/run/cluster_map.h"
@@ -87,6 +79,14 @@
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/hints.h"
+#include "umbra/shared/metric/peak_rss.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/render_vars.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -98,20 +98,19 @@ LearningCameras CamerasToLearn(
     const std::vector<std::unique_ptr<ProductFrameState>>& product_frames) {
   std::vector<base::quantity::ProductIndex> products =
       CamerasOf(product_frames);
-  std::vector<contract::product::PixelWindow> windows;
+  std::vector<shared::product::PixelWindow> windows;
   windows.reserve(products.size());
   for (const base::quantity::ProductIndex index : products) {
-    const contract::product::RenderProduct& product =
+    const shared::product::RenderProduct& product =
         product_frames.at(index.Position())->product;
     windows.push_back(
-        contract::pass::LearningImage(contract::product::ImageOf(product))
-            .window);
+        shared::pass::LearningImage(shared::product::ImageOf(product)).window);
   }
   return {
       .products = std::move(products),
       .windows = std::move(windows),
-      .images = request.display != nullptr ? contract::pass::ImageUse::kDisplay
-                                           : contract::pass::ImageUse::kNone,
+      .images = request.display != nullptr ? shared::pass::ImageUse::kDisplay
+                                           : shared::pass::ImageUse::kNone,
   };
 }
 
@@ -159,7 +158,7 @@ void StopPhases(
 std::expected<RunFigures, Error> Run::Render() {
   WarnOfBlackGuidingVar(read_->products, read_->guiding);
   RunFigures figures;
-  for (const contract::film::ProductFilm& product_film : product_films_) {
+  for (const shared::film::ProductFilm& product_film : product_films_) {
     figures.film_bytes.push_back(product_film.reserved_bytes());
   }
   const auto rendered = RenderAndPart(figures);
@@ -567,7 +566,7 @@ std::expected<void, Error> Run::SettleReport(Force force) {
       node.figures = book_.Take(report.frame, node.number);
     }
   }
-  report.peak_rss_bytes = contract::metric::PeakRssBytes();
+  report.peak_rss_bytes = shared::metric::PeakRssBytes();
   report.system = pending.meter.Read();
   AddCheckpoints(checkpoints_.get(), report);
   report.hints = ReportHints(report);
@@ -611,22 +610,22 @@ void Run::LogClusterMap() const {
 }
 
 void Run::LogFindings() const {
-  std::vector<contract::metric::Hint> logged;
+  std::vector<shared::metric::Hint> logged;
   for (const FrameReport& report : reports_) {
     std::ranges::copy_if(report.hints, std::back_inserter(logged),
-                         [&logged](const contract::metric::Hint& hint) {
+                         [&logged](const shared::metric::Hint& hint) {
                            return !IsLogged(logged, hint);
                          });
   }
-  for (const contract::metric::Hint& hint : logged) {
-    UMBRA_LOG_INFO(kCluster, "{}", contract::metric::HintLine(hint));
+  for (const shared::metric::Hint& hint : logged) {
+    UMBRA_LOG_INFO(kCluster, "{}", shared::metric::HintLine(hint));
   }
 }
 
-bool Run::IsLogged(const std::vector<contract::metric::Hint>& logged,
-                   const contract::metric::Hint& hint) {
-  return std::ranges::any_of(logged, [&](const contract::metric::Hint& other) {
-    return contract::metric::IsSameFinding(hint, other);
+bool Run::IsLogged(const std::vector<shared::metric::Hint>& logged,
+                   const shared::metric::Hint& hint) {
+  return std::ranges::any_of(logged, [&](const shared::metric::Hint& other) {
+    return shared::metric::IsSameFinding(hint, other);
   });
 }
 
@@ -684,7 +683,7 @@ std::expected<Run::FrameRan, Error> Run::RunFrame(
       committed.has_value()
           ? std::chrono::steady_clock::now() -
                 std::max(*committed, learning.ended().value_or(*committed))
-          : contract::metric::PhaseTime::zero();
+          : shared::metric::PhaseTime::zero();
   pending.report.guiding = learning.report();
   pending.report.render_nodes = run.Result();
   return FrameRan{

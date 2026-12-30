@@ -31,8 +31,8 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -174,11 +174,11 @@ inline coordinator::directory::FoundRun DefaultRunOf(
 // A product of the settings named `name`, with the vars of the color, the
 // albedo, the normal and the depth, each named after its source. The vars
 // whose names `without` lists are left out.
-inline contract::product::PlannedProduct ProductOf(
+inline shared::product::PlannedProduct ProductOf(
     std::string_view path, std::string_view name,
     std::span<const std::string_view> without = {}) {
-  using contract::product::RenderVarSource;
-  contract::product::PlannedProduct product{
+  using shared::product::RenderVarSource;
+  shared::product::PlannedProduct product{
       .path = std::string(path), .name = std::string(name), .vars = {}};
   const std::array<std::pair<std::string_view, RenderVarSource>, 4> vars{{
       {"color", RenderVarSource::kColor},

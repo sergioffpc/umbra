@@ -26,14 +26,14 @@
 // 4. The TLAS. It is one more such tree, over all the places where the scene
 //    puts a mesh or a light: 1,204 instances. Every commit builds it anew.
 //
-// include/umbra/contract/metric/commit_figures.h says what each figure counts.
+// include/umbra/shared/metric/commit_figures.h says what each figure counts.
 
 #pragma once
 
 #include <string>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -41,7 +41,7 @@ namespace umbra::render::frontend::session {
 
 // The debug line of `commit`, one device's commit.
 [[nodiscard]] std::string DeviceCommitLine(
-    const contract::metric::DeviceCommitStatistics& commit);
+    const shared::metric::DeviceCommitStatistics& commit);
 
 }  // namespace umbra::render::frontend::session
 

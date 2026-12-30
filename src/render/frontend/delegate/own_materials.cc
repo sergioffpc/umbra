@@ -27,9 +27,9 @@
 #include "color_space.h"
 #include "scene_index.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/contract/prim/material_network.h"
-#include "umbra/contract/prim/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/material_network.h"
+#include "umbra/shared/prim/primvar.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -63,11 +63,11 @@ scene::MaterialNetwork FallbackMaterial() {
   });
   scene::MaterialNode surface = MaterialXNode("surface", "ND_surface");
   surface.connections.push_back(
-      {.input = "bsdf", .node = contract::prim::NodeIndex(0), .output = "out"});
+      {.input = "bsdf", .node = shared::prim::NodeIndex(0), .output = "out"});
   return {
       .path = std::string(kFallbackMaterial),
       .nodes = {std::move(bsdf), std::move(surface)},
-      .surface = {.node = contract::prim::NodeIndex(1), .name = "out"},
+      .surface = {.node = shared::prim::NodeIndex(1), .name = "out"},
   };
 }
 
@@ -84,18 +84,18 @@ scene::MaterialNetwork DisplayColorMaterial() {
   scene::MaterialNode color =
       MaterialXNode("color", "ND_convert_vector3_color3");
   color.connections.push_back(
-      {.input = "in", .node = contract::prim::NodeIndex(0), .output = "out"});
+      {.input = "in", .node = shared::prim::NodeIndex(0), .output = "out"});
   scene::MaterialNode surface =
       MaterialXNode("surface", "ND_UsdPreviewSurface_surfaceshader");
   surface.connections.push_back({
       .input = "diffuseColor",
-      .node = contract::prim::NodeIndex(1),
+      .node = shared::prim::NodeIndex(1),
       .output = "out",
   });
   return {
       .path = std::string(kDisplayColorMaterial),
       .nodes = {std::move(reader), std::move(color), std::move(surface)},
-      .surface = {.node = contract::prim::NodeIndex(2), .name = "out"},
+      .surface = {.node = shared::prim::NodeIndex(2), .name = "out"},
   };
 }
 
@@ -106,7 +106,7 @@ void ConvertDisplayColor(pxr::HdSceneDelegate& delegate,
   const auto display =
       std::ranges::find_if(primvars, [](const scene::Primvar& primvar) {
         return primvar.name == kDisplayColor &&
-               primvar.components == contract::prim::ComponentCount(3) &&
+               primvar.components == shared::prim::ComponentCount(3) &&
                std::holds_alternative<std::vector<float>>(primvar.values);
       });
   if (display == primvars.end()) {

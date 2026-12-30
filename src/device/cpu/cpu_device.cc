@@ -70,15 +70,6 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/memory_estimate.h"
@@ -86,6 +77,15 @@
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
 #include "zone_render.h"
 
 namespace umbra::device::cpu {
@@ -117,18 +117,18 @@ base::quantity::Bytes KeptListBytes(const internal::RenderState& render) {
        render.records) {
     entries += records->kept.capacity();
   }
-  return base::quantity::BytesOf<std::span<const contract::pass::LightSample>>(
+  return base::quantity::BytesOf<std::span<const shared::pass::LightSample>>(
       entries);
 }
 
 // Returns the bytes `render` holds besides what its commits gave it, by
 // kind: its film and the tables it samples with, its threads' paths with
 // what a learning render keeps of them, and its guiding field.
-contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
+shared::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   using base::quantity::BytesOf;
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   const internal::Film& film = render.film;
-  contract::metric::HeldByKind kinds;
+  shared::metric::HeldByKind kinds;
   kinds.at(kFilms) = BytesOf<std::byte>(film.sampler_cache.capacity()) +
                      BytesOf<render::backend::spectrum::SpectralTables>(
                          film.spectral_tables == nullptr ? 0 : 1) +
@@ -137,24 +137,24 @@ contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
       BytesOf<internal::PathBuffer>(render.paths.size()) +
       BytesOf<internal::BounceRecords>(render.records.size()) +
       KeptListBytes(render) +
-      BytesOf<contract::pass::LightSample>(render.learned.capacity());
+      BytesOf<shared::pass::LightSample>(render.learned.capacity());
   kinds.at(kGuiding) = FieldBytes(render.field);
   return kinds;
 }
 
 // Returns the bytes a device holds, by kind: what `render` holds, and what
 // Embree holds for it, `structures`. Embree holds the BVHs and the TLAS.
-contract::metric::HeldByKind CountDevice(const internal::RenderState& render,
-                                         base::quantity::Bytes structures) {
-  contract::metric::HeldByKind kinds = internal::CountHeld(render.held);
+shared::metric::HeldByKind CountDevice(const internal::RenderState& render,
+                                       base::quantity::Bytes structures) {
+  shared::metric::HeldByKind kinds = internal::CountHeld(render.held);
   kinds += CountWorking(render);
-  kinds.at(contract::metric::MemoryKind::kStructures) += structures;
+  kinds.at(shared::metric::MemoryKind::kStructures) += structures;
   return kinds;
 }
 
 // Sets the bytes held of `figures` to those that `render` and Embree's
 // `structures` hold.
-void CountInto(contract::metric::CommitFigures& figures,
+void CountInto(shared::metric::CommitFigures& figures,
                const internal::RenderState& render,
                base::quantity::Bytes structures) {
   figures.held_by_kind = CountDevice(render, structures);
@@ -167,7 +167,7 @@ void CountInto(contract::metric::CommitFigures& figures,
 // device held, to say what filled its memory
 // (include/umbra/device/pipeline/device.h, last_commit).
 void DropAfter(const Error& error, internal::RenderState& render,
-               contract::metric::CommitFigures& figures,
+               shared::metric::CommitFigures& figures,
                base::quantity::Bytes structures) {
   const bool out_of_memory = error.code() == ErrorCode::kResourceExhausted;
   if (out_of_memory) {
@@ -196,7 +196,7 @@ void DropAfter(const Error& error, internal::RenderState& render,
 struct CpuDevice::State {
   State(base::identity::NumaNode node,
         base::math::Vector2i<base::math::Raster> image_tile_size)
-      : name(contract::metric::DeviceName(node)),
+      : name(shared::metric::DeviceName(node)),
         arena(node, name, embree_memory),
         meter(node) {
     internal::MonitorEmbreeMemory(embree);
@@ -220,7 +220,7 @@ struct CpuDevice::State {
   // on the arena. It is never null: the constructor makes it.
   std::unique_ptr<internal::RenderState> render;
   // What its last commit did.
-  contract::metric::CommitFigures last_commit;
+  shared::metric::CommitFigures last_commit;
   // Reads the node's memory and slowdown, for the live progress.
   base::machine::NodeMeter meter;
 };
@@ -234,7 +234,7 @@ CpuDevice::~CpuDevice() = default;
 std::string_view CpuDevice::name() const { return state_->name; }
 
 std::expected<void, Error> CpuDevice::Commit(
-    const contract::prim::ChangeSet& changes) {
+    const shared::prim::ChangeSet& changes) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
   const RTCDevice UMBRA_NULLABLE embree = state.embree;
@@ -282,8 +282,8 @@ std::expected<void, Error> CpuDevice::Guide(
 }
 
 std::expected<pipeline::MemoryEstimate, Error> CpuDevice::EstimateMemory(
-    const contract::prim::ChangeSet& changes,
-    std::span<const contract::product::FrameParameters> products) {
+    const shared::prim::ChangeSet& changes,
+    std::span<const shared::product::FrameParameters> products) {
   auto estimate = pipeline::ListPrims(changes);
   if (!estimate.has_value()) {
     return estimate;
@@ -300,7 +300,7 @@ std::expected<pipeline::MemoryEstimate, Error> CpuDevice::EstimateMemory(
   return estimate;
 }
 
-contract::metric::CommitFigures CpuDevice::last_commit() const {
+shared::metric::CommitFigures CpuDevice::last_commit() const {
   return state_->last_commit;
 }
 
@@ -309,12 +309,12 @@ base::machine::LiveFigures CpuDevice::HardwareFigures() const {
 }
 
 std::expected<render::backend::camera::CameraModel, Error> CpuDevice::CameraOf(
-    const contract::product::FrameParameters& frame) const {
+    const shared::product::FrameParameters& frame) const {
   const State& state = *state_;
   const std::optional<render::backend::camera::CameraModel> camera =
       memory::FrameCameraModel(
           state.render->held.cameras, frame,
-          [](const internal::Copy<contract::prim::Camera>& held) {
+          [](const internal::Copy<shared::prim::Camera>& held) {
             return held.view;
           });
   if (!camera.has_value()) {
@@ -325,24 +325,24 @@ std::expected<render::backend::camera::CameraModel, Error> CpuDevice::CameraOf(
   return *camera;
 }
 
-std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
-    const contract::product::FrameParameters& frame,
-    const contract::film::PassBatch& passes, std::span<float> film) {
+std::expected<std::vector<shared::pass::LightSample>, Error> CpuDevice::Learn(
+    const shared::product::FrameParameters& frame,
+    const shared::film::PassBatch& passes, std::span<float> film) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
   const auto camera = CameraOf(frame);
   if (!camera.has_value()) {
     return std::unexpected(camera.error());
   }
-  const std::optional<contract::film::FilmLayout> layout =
-      contract::film::PlanFilm(frame);
+  const std::optional<shared::film::FilmLayout> layout =
+      shared::film::PlanFilm(frame);
   if (!layout.has_value()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
                                  std::format("{} cannot trace a small image of "
                                              "{} vars",
                                              state.name, frame.vars.size())));
   }
-  std::vector<contract::pass::LightSample> samples;
+  std::vector<shared::pass::LightSample> samples;
   // The arena traces, as it renders: on the node's threads, from the node's
   // memory.
   state.arena.Execute([&] {
@@ -359,22 +359,22 @@ std::expected<std::vector<contract::pass::LightSample>, Error> CpuDevice::Learn(
 }
 
 std::expected<void, Error> CpuDevice::Render(
-    const contract::product::FrameParameters& frame,
-    contract::pass::ImageTileCounter& passes, contract::film::HostFilm& film,
-    contract::pass::BatchLog& batches) {
+    const shared::product::FrameParameters& frame,
+    shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+    shared::pass::BatchLog& batches) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
   const auto camera = CameraOf(frame);
   if (!camera.has_value()) {
     return std::unexpected(camera.error());
   }
-  const std::optional<contract::film::FilmLayout> layout =
-      contract::film::PlanFilm(frame);
+  const std::optional<shared::film::FilmLayout> layout =
+      shared::film::PlanFilm(frame);
   if (!layout.has_value()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
               std::format("{} renders at most {} vars, not {}", state.name,
-                          contract::film::kMaxFilmPlanes, frame.vars.size())));
+                          shared::film::kMaxFilmPlanes, frame.vars.size())));
   }
   Status status;
   // The arena runs the render. So the film and the sampler's cache are first

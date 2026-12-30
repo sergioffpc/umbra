@@ -47,9 +47,9 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::devices {
 namespace {
@@ -380,8 +380,7 @@ base::bridge::json::Array DevicesObject(const Hardware& hardware) {
         {.name = "name", .value = device.name},
         {
             .name = "kind",
-            .value =
-                std::string(contract::metric::DeviceKindName(device.kind())),
+            .value = std::string(shared::metric::DeviceKindName(device.kind())),
         },
     });
   }

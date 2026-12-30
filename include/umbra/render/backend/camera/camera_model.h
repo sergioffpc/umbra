@@ -37,7 +37,7 @@
 //
 // Two adjustments. The film may have another shape than the image. So it is
 // first made to match, which is called conforming
-// (include/umbra/contract/product/image.h). The film may also lie off the
+// (include/umbra/shared/product/image.h). The film may also lie off the
 // lens's axis, by the aperture offset. That shifts the window without turning
 // the camera. For a film a_w wide, conformed, and an offset o_x to the right,
 // the window runs from
@@ -72,15 +72,15 @@
 //
 // This file stands apart from camera_rays.h, which is single-source
 // (include/umbra/base/core/single_source.h). This file reads the frame
-// parameters (include/umbra/contract/product/frame_parameters.h), which are
+// parameters (include/umbra/shared/product/frame_parameters.h), which are
 // host code only.
 
 #pragma once
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/camera.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/shared/prim/camera.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -89,8 +89,8 @@ namespace umbra::render::backend::camera {
 // The camera model of `camera` for the product that `frame` renders. The model
 // keeps the first kMaxCameraSamples motion samples, and drops any others.
 [[nodiscard]] CameraModel MakeCameraModel(
-    const contract::prim::Camera& camera,
-    const contract::product::FrameParameters& frame);
+    const shared::prim::Camera& camera,
+    const shared::product::FrameParameters& frame);
 
 }  // namespace umbra::render::backend::camera
 

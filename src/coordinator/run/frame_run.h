@@ -44,7 +44,6 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/product_film.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/image/display.h"
 #include "umbra/coordinator/run/cancel_confirmation.h"
@@ -53,6 +52,7 @@
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/film/product_film.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -135,7 +135,7 @@ using Settle = std::function<std::expected<void, base::core::Error>()>;
 // - `settle`: what the run does between two rounds;
 // - `learning`: the frame's learning phase (frame_learning.h).
 struct FrameShares {
-  std::vector<contract::film::ProductFilm>* product_films;
+  std::vector<shared::film::ProductFilm>* product_films;
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
@@ -244,7 +244,7 @@ class FrameRun {
   // it: every render node in the run has committed it, and none has a device
   // with room for it. The error names what filled each device's memory, and
   // the bytes of the frame's changes, each with its largest kinds
-  // (contract::metric::HeldText). No render node would then ask for passes. It
+  // (shared::metric::HeldText). No render node would then ask for passes. It
   // does not fail while a render node is joining, since that one may have room,
   // nor while the run stops.
   [[nodiscard]] std::expected<void, base::core::Error> CheckSomeDeviceFits()

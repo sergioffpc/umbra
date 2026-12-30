@@ -17,9 +17,9 @@ umbra_add_test(
   base::core
   base::diagnostic
   base::quantity
-  contract::metric
-  contract::product
   coordinator::directory
+  shared::metric
+  shared::product
   denoise)
 target_link_libraries(umbra_denoise_tests PRIVATE
                       umbra_base_diagnostic_test_support)

@@ -24,14 +24,14 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/crop.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/crop.h"
 
 namespace umbra::commands {
 namespace {
@@ -179,7 +179,7 @@ std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
 // The kind of device of the first of `checkpoints`, those of one run, that can
 // be read and says it. Every checkpoint of a run has the same kind. None when
 // no checkpoint gives it.
-std::optional<contract::metric::DeviceKind> KindOf(
+std::optional<shared::metric::DeviceKind> KindOf(
     const std::vector<std::filesystem::path>& checkpoints) {
   for (const std::filesystem::path& file : checkpoints) {
     const auto kind = coordinator::checkpoint::ReadCheckpointKind(file.string())
@@ -210,10 +210,9 @@ std::expected<base::bridge::json::Object, Error> CheckpointKinds(
     const auto kind = KindOf(run.checkpoints);
     kinds.push_back({
         .name = run.directory.filename().string(),
-        .value = kind.has_value()
-                     ? base::bridge::json::Value(
-                           std::string(contract::metric::DeviceKindName(*kind)))
-                     : base::bridge::json::Value(nullptr),
+        .value = kind.has_value() ? base::bridge::json::Value(std::string(
+                                        shared::metric::DeviceKindName(*kind)))
+                                  : base::bridge::json::Value(nullptr),
     });
   }
   return kinds;
@@ -245,7 +244,7 @@ base::bridge::json::Value DryRunLine(const RenderRequest& request,
       .name = "crop",
       .value = request.crop.has_value()
                    ? base::bridge::json::Value(
-                         contract::product::CropText(*request.crop))
+                         shared::product::CropText(*request.crop))
                    : base::bridge::json::Value(nullptr),
   });
   line.push_back({.name = "frames", .value = std::move(frames)});

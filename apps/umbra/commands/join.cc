@@ -77,7 +77,6 @@
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/network/discovery/cluster.h"
@@ -88,6 +87,7 @@
 #include "umbra/network/transport/tcp_transport.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/pass/product_passes.h"
 
 namespace umbra::commands {
 namespace {
@@ -249,7 +249,7 @@ std::expected<network::service::RunEnd, Error> ServeOneRun(
   return network::service::ServeRun(
       link, RenderNodeOf(node, origin),
       [devices](const network::protocol::RunMessage& run,
-                contract::pass::ProductPasses& passes) {
+                shared::pass::ProductPasses& passes) {
         return OpenNodeStage(run, passes, devices);
       },
       network::protocol::SteadyClock(), std::move(leave));

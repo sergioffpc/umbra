@@ -43,11 +43,11 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/peak_rss.h"
-#include "umbra/contract/prim/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/peak_rss.h"
+#include "umbra/shared/prim/change_set.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -101,7 +101,7 @@ TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   (*frame)->StartCommit(nullptr);
-  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+  (*frame)->Adopt({}, {}, std::make_shared<const shared::prim::ChangeSet>());
 
   ASSERT_TRUE((*frame)->Commit(cpu0).has_value());
   EXPECT_TRUE(host_copies.has_value());
@@ -123,19 +123,18 @@ TEST(FramesInProgressTest, ADeviceThatSitsOutCountsAsCommittedAndSatOut) {
   const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   (*frame)->StartCommit(nullptr);
-  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+  (*frame)->Adopt({}, {}, std::make_shared<const shared::prim::ChangeSet>());
 
   (*frame)->SitsOut(cpu1);
   EXPECT_TRUE(host_copies.has_value());
   ASSERT_TRUE((*frame)->Commit(cpu0).has_value());
   EXPECT_FALSE(host_copies.has_value());
 
-  const contract::metric::CommitStatistics statistics =
+  const shared::metric::CommitStatistics statistics =
       (*frame)->ReadCommitStatistics();
   ASSERT_EQ(statistics.by_device.size(), 2U);
-  EXPECT_EQ(statistics.by_device.at(0).fit, contract::metric::CommitFit::kFits);
-  EXPECT_EQ(statistics.by_device.at(1).fit,
-            contract::metric::CommitFit::kSatOut);
+  EXPECT_EQ(statistics.by_device.at(0).fit, shared::metric::CommitFit::kFits);
+  EXPECT_EQ(statistics.by_device.at(1).fit, shared::metric::CommitFit::kSatOut);
 }
 
 // A device that runs out of memory at a commit warns of what filled it: the
@@ -150,7 +149,7 @@ TEST(FramesInProgressTest, ADeviceOutOfMemoryWarnsOfWhatFilledIt) {
   const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   (*frame)->StartCommit(nullptr);
-  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+  (*frame)->Adopt({}, {}, std::make_shared<const shared::prim::ChangeSet>());
 
   const auto committed = (*frame)->Commit(*gpu0);
 
@@ -159,11 +158,10 @@ TEST(FramesInProgressTest, ADeviceOutOfMemoryWarnsOfWhatFilledIt) {
             "gpu0 ran out of memory: cudaMalloc failed; it held 13.5 MiB of "
             "its 16 MiB: textures 9 MiB, structures 3 MiB, points 1 MiB; it "
             "sits out the rest of the run\n");
-  const contract::metric::CommitStatistics statistics =
+  const shared::metric::CommitStatistics statistics =
       (*frame)->ReadCommitStatistics();
   ASSERT_EQ(statistics.by_device.size(), 1U);
-  EXPECT_EQ(statistics.by_device.at(0).fit,
-            contract::metric::CommitFit::kSatOut);
+  EXPECT_EQ(statistics.by_device.at(0).fit, shared::metric::CommitFit::kSatOut);
   EXPECT_EQ(statistics.by_device.at(0).figures.held_bytes,
             gpu0->last_commit().held_bytes);
 }
@@ -184,13 +182,13 @@ TEST(FramesInProgressTest, ReadsTheRssWhileTheHostCopiesAreHeld) {
   const auto frame = frames.Begin(base::quantity::TimeCode(1.0));
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   (*frame)->StartCommit(nullptr);
-  (*frame)->Adopt({}, {}, std::make_shared<const contract::prim::ChangeSet>());
+  (*frame)->Adopt({}, {}, std::make_shared<const shared::prim::ChangeSet>());
 
   ASSERT_TRUE((*frame)->Commit(cpu0).has_value());
   ASSERT_FALSE(host_copies.has_value());
   const base::quantity::Bytes committed =
       (*frame)->ReadCommitStatistics().rss_bytes;
-  EXPECT_GE(committed, contract::metric::RssBytes() +
+  EXPECT_GE(committed, shared::metric::RssBytes() +
                            base::quantity::Bytes(kHostCopyBytes / 2));
 }
 

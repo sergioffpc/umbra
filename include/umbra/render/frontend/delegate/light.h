@@ -183,12 +183,12 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/ies/ies_tilt.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -351,7 +351,7 @@ class LightPrim final : public pxr::HdLight {
   // Whether the light is converted, with an instance or more, once placed.
   [[nodiscard]] bool IsPlaced() const {
     return state_ == LightState::kConverted &&
-           instance_count_ > contract::prim::InstanceCount();
+           instance_count_ > shared::prim::InstanceCount();
   }
   // Whether the light is a PortalLight, once synced, visible or not.
   [[nodiscard]] bool IsPortal() const { return role_ == Role::kPortal; }
@@ -365,7 +365,7 @@ class LightPrim final : public pxr::HdLight {
   void ReadAgain(const scene::Shutter& shutter,
                  const pxr::TfTokenVector& render_tags);
   // Gives a dome's host copy the ids of its portals.
-  void AssignPortals(std::span<const contract::prim::LightId> ids);
+  void AssignPortals(std::span<const shared::prim::LightId> ids);
   // Frees the host copy, once committed.
   void FreeHostCopy();
 
@@ -418,7 +418,7 @@ class LightPrim final : public pxr::HdLight {
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
   // The count of instances placed at the last sync. The host copy no longer
   // holds them once committed.
-  contract::prim::InstanceCount instance_count_;
+  shared::prim::InstanceCount instance_count_;
   // See Changed.
   Changed changed_ = Changed::kNo;
   // See Role.

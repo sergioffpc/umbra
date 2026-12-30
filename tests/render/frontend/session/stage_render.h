@@ -18,11 +18,11 @@
 //
 // StageRender also stands in for the coordinator node. That one hands out
 // sample passes, one sample of every pixel each, and folds the partial films
-// that come back (include/umbra/contract/pass/product_passes.h). StageRender
+// that come back (include/umbra/shared/pass/product_passes.h). StageRender
 // hands out every pass of each product at once. So the last partial film of a
 // product holds every pass, and is the whole image. The test reads it by render
 // var, one quantity per pixel such as the color
-// (include/umbra/contract/product/render_vars.h). StageRender writes no product
+// (include/umbra/shared/product/render_vars.h). StageRender writes no product
 // file. It removes the scratch directory that holds the stage when it is
 // destroyed.
 //
@@ -47,14 +47,14 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -92,12 +92,12 @@ class StageRender {
   Open(std::string_view usda,
        std::span<device::pipeline::Device* const> devices);
   // Opens a session as Open does, on `devices`, for a run with `crop`
-  // (include/umbra/contract/product/crop.h).
+  // (include/umbra/shared/product/crop.h).
   [[nodiscard]] static std::expected<std::unique_ptr<StageRender>,
                                      base::core::Error>
   Open(std::string_view usda,
        std::span<device::pipeline::Device* const> devices,
-       const std::optional<contract::product::Crop>& crop);
+       const std::optional<shared::product::Crop>& crop);
 
   // Initializes the libraries a render needs, once per process, as Open
   // does. A CPU device made before this holds no Embree device, and fails
@@ -131,18 +131,18 @@ class StageRender {
 
   // Has each frame synced from now on take its learning phase from
   // `guidance`, which outlives the frames' render, or from none when null
-  // (contract::pass::ProductPasses::Guidance). None by default.
-  void Guide(contract::pass::FrameGuidance* UMBRA_NULLABLE guidance);
+  // (shared::pass::ProductPasses::Guidance). None by default.
+  void Guide(shared::pass::FrameGuidance* UMBRA_NULLABLE guidance);
 
   // The .usda file that holds the stage's root layer.
   [[nodiscard]] const std::filesystem::path& scene() const UMBRA_LIFETIMEBOUND;
 
   // Returns the identity of the session's stage, as a render node computes
-  // it to join a coordinator node's run. contract::stage_digest::IdentityOf
+  // it to join a coordinator node's run. shared::stage_digest::IdentityOf
   // digests the session's layers
-  // (include/umbra/contract/stage_digest/stage_digest.h). Fails as
-  // Session::Layers and contract::stage_digest::IdentityOf fail.
-  [[nodiscard]] std::expected<contract::stage_identity::StageIdentity,
+  // (include/umbra/shared/stage_digest/stage_digest.h). Fails as
+  // Session::Layers and shared::stage_digest::IdentityOf fail.
+  [[nodiscard]] std::expected<shared::stage_identity::StageIdentity,
                               base::core::Error>
   Identity() const;
 

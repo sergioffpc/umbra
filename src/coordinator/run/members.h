@@ -93,7 +93,6 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/network/protocol/learning_messages.h"  // IWYU pragma: keep, for Send.
@@ -103,6 +102,7 @@
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -237,7 +237,7 @@ class Members {
   // those that connected before included. A render node is accepted when its
   // stage identity equals `identity`. Call Begin once, before the first Next.
   void Begin(network::protocol::RunMessage run,
-             contract::stage_identity::StageIdentity identity) {
+             shared::stage_identity::StageIdentity identity) {
     UMBRA_ASSERT(begun_ == Begun::kNo,
                  "the coordinator node knows its run once, as it starts it");
     run_ = std::move(run);
@@ -433,7 +433,7 @@ class Members {
   // Without the run, a render node would be sent an empty run.
   Begun begun_ = Begun::kNo;
   network::protocol::RunMessage run_;
-  contract::stage_identity::StageIdentity identity_;
+  shared::stage_identity::StageIdentity identity_;
   const network::protocol::Clock* clock_;
   // Every render node admitted, in the order in which they connected. Those
   // refused, turned away or lost before they joined are taken out. Those gone

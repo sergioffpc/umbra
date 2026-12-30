@@ -41,17 +41,17 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::network::service {
 namespace {
@@ -125,9 +125,9 @@ class LoggedStage final : public NodeStage {
         finish_(finish),
         sits_out_(sits_out) {}
 
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::stage_identity::StageIdentity{};
+    return shared::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -138,7 +138,7 @@ class LoggedStage final : public NodeStage {
     log_->Add(std::format("sync {}", synced_));
     // The figures name the frame they are of. A sync of frame N counts
     // 100 + N prims.
-    figures_[synced_].sync.prims = contract::metric::PrimCount(100 + synced_);
+    figures_[synced_].sync.prims = shared::metric::PrimCount(100 + synced_);
     figures_[synced_].sync.host_copy_bytes = base::quantity::Bytes(3000);
     return products_;
   }
@@ -149,21 +149,21 @@ class LoggedStage final : public NodeStage {
     rendering_ = synced_;
     // A commit of frame N takes N + 0.5 s. cpu0 holds 1000 bytes, and gpu0
     // 2000. The process's RSS is 10000 bytes at frame 0, 3500 after.
-    contract::metric::FrameStatistics& frame = figures_[synced_];
-    frame.commit.time = contract::metric::PhaseTime(synced_ + 0.5);
+    shared::metric::FrameStatistics& frame = figures_[synced_];
+    frame.commit.time = shared::metric::PhaseTime(synced_ + 0.5);
     frame.commit.rss_bytes = base::quantity::Bytes(synced_ == 0 ? 10000 : 3500);
-    contract::metric::CommitFigures held;
+    shared::metric::CommitFigures held;
     held.held_bytes = base::quantity::Bytes(1000);
-    contract::metric::CommitFigures held_on_gpu;
+    shared::metric::CommitFigures held_on_gpu;
     held_on_gpu.held_bytes = base::quantity::Bytes(2000);
     frame.commit.by_device = {
         {.name = "cpu0",
          .figures = held,
-         .fit = contract::metric::CommitFit::kFits},
+         .fit = shared::metric::CommitFit::kFits},
         {.name = "gpu0",
          .figures = held_on_gpu,
-         .fit = sits_out_ == synced_ ? contract::metric::CommitFit::kSatOut
-                                     : contract::metric::CommitFit::kFits},
+         .fit = sits_out_ == synced_ ? shared::metric::CommitFit::kSatOut
+                                     : shared::metric::CommitFit::kFits},
     };
     return std::vector<protocol::DeviceCommit>{
         {.fit = protocol::DeviceFit::kFits,
@@ -183,33 +183,33 @@ class LoggedStage final : public NodeStage {
     log_->Add(std::format("finish {}", rendering_));
     // cpu0 renders 10 + N passes of frame N's product in 2 s. It waits
     // 0.25 s of those 2 s.
-    contract::metric::ProductStatistics& product =
+    shared::metric::ProductStatistics& product =
         figures_[rendering_].products.emplace_back();
     product.render.devices = {
         {.name = "cpu0",
          .passes = base::quantity::PassCount(10 + rendering_),
          .batches = base::quantity::BatchCount(7),
-         .batch_time = contract::metric::PhaseTime(0.25),
-         .time = contract::metric::PhaseTime(2.0),
-         .waiting = contract::metric::PhaseTime(0.25),
+         .batch_time = shared::metric::PhaseTime(0.25),
+         .time = shared::metric::PhaseTime(2.0),
+         .waiting = shared::metric::PhaseTime(0.25),
          .dropped_samples = base::quantity::SampleTotal(0),
          .rays = {}}};
     finished_ = rendering_;
     return {};
   }
 
-  contract::metric::FrameStatistics FrameFigures() const override {
+  shared::metric::FrameStatistics FrameFigures() const override {
     return figures_.at(finished_);
   }
 
-  contract::metric::LoadStatistics LoadFigures() const override {
-    contract::metric::LoadStatistics load;
-    load.prims = contract::metric::PrimCount(42);
+  shared::metric::LoadStatistics LoadFigures() const override {
+    shared::metric::LoadStatistics load;
+    load.prims = shared::metric::PrimCount(42);
     return load;
   }
 
-  std::optional<contract::metric::PhaseTime> CompilePrograms() override {
-    return contract::metric::PhaseTime(8.125);
+  std::optional<shared::metric::PhaseTime> CompilePrograms() override {
+    return shared::metric::PhaseTime(8.125);
   }
 
  private:
@@ -223,7 +223,7 @@ class LoggedStage final : public NodeStage {
   std::uint32_t rendering_ = 0;
   // The figures of each frame, by its number, and the frame finished
   // last.
-  std::map<std::uint32_t, contract::metric::FrameStatistics> figures_;
+  std::map<std::uint32_t, shared::metric::FrameStatistics> figures_;
   std::uint32_t finished_ = 0;
 };
 
@@ -244,15 +244,15 @@ class LoggedRenderNode {
           }
           const RenderNode node{
               .devices = {{.name = "cpu0",
-                           .kind = contract::metric::DeviceKind::kCpu,
+                           .kind = shared::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()},
                           {.name = "cpu1",
-                           .kind = contract::metric::DeviceKind::kCpu,
+                           .kind = shared::metric::DeviceKind::kCpu,
                            .memory_bytes = base::quantity::Bytes()}},
           };
           end_ = ServeRun(
               *link, node,
-              [&](const protocol::RunMessage&, contract::pass::ProductPasses&)
+              [&](const protocol::RunMessage&, shared::pass::ProductPasses&)
                   -> std::expected<std::unique_ptr<NodeStage>,
                                    base::core::Error> {
                 return std::make_unique<LoggedStage>(log, products, finish,
@@ -441,22 +441,21 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_EQ(first->frame.Value(), 0U);
   ASSERT_TRUE(first->load.has_value());
   EXPECT_EQ(first->load->prims.Value(), 42U);
-  EXPECT_EQ(first->compile, contract::metric::PhaseTime(8.125));
+  EXPECT_EQ(first->compile, shared::metric::PhaseTime(8.125));
   EXPECT_EQ(first->sync.prims.Value(), 100U);
-  EXPECT_EQ(first->commit, contract::metric::PhaseTime(0.5));
+  EXPECT_EQ(first->commit, shared::metric::PhaseTime(0.5));
   ASSERT_EQ(first->devices.size(), 2U);
   const protocol::DeviceFigures& cpu0 = first->devices.at(0);
   EXPECT_EQ(cpu0.name, "cpu0");
-  EXPECT_EQ(cpu0.fit, contract::metric::CommitFit::kFits);
+  EXPECT_EQ(cpu0.fit, shared::metric::CommitFit::kFits);
   EXPECT_EQ(cpu0.commit.held_bytes, base::quantity::Bytes(1000));
   ASSERT_EQ(cpu0.products.size(), 1U);
   EXPECT_EQ(cpu0.products.front().passes.Value(), 10U);
   EXPECT_EQ(cpu0.products.front().batches.Value(), 7U);
-  EXPECT_EQ(cpu0.products.front().batch_time,
-            contract::metric::PhaseTime(0.25));
-  EXPECT_EQ(cpu0.products.front().time, contract::metric::PhaseTime(2.0));
+  EXPECT_EQ(cpu0.products.front().batch_time, shared::metric::PhaseTime(0.25));
+  EXPECT_EQ(cpu0.products.front().time, shared::metric::PhaseTime(2.0));
   // cpu0 waits for passes, and waits from the frame's finish to its end.
-  EXPECT_GE(cpu0.waiting, contract::metric::PhaseTime(0.25));
+  EXPECT_GE(cpu0.waiting, shared::metric::PhaseTime(0.25));
   // gpu0 renders nothing of frame 0.
   ASSERT_EQ(first->devices.at(1).products.size(), 1U);
   EXPECT_EQ(first->devices.at(1).products.front().passes.Value(), 0U);
@@ -476,14 +475,14 @@ TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
   EXPECT_FALSE(last->load.has_value());
   EXPECT_FALSE(last->compile.has_value());
   EXPECT_EQ(last->sync.prims.Value(), 101U);
-  EXPECT_EQ(last->commit, contract::metric::PhaseTime(1.5));
+  EXPECT_EQ(last->commit, shared::metric::PhaseTime(1.5));
   // An RSS below what the figures count leaves nothing uncounted.
   EXPECT_EQ(last->rss_bytes, base::quantity::Bytes(3500));
   EXPECT_EQ(last->uncounted_bytes, base::quantity::Bytes());
   // gpu0 sits frame 1 out, so it has no render and no wait.
-  EXPECT_EQ(last->devices.at(1).fit, contract::metric::CommitFit::kSatOut);
+  EXPECT_EQ(last->devices.at(1).fit, shared::metric::CommitFit::kSatOut);
   EXPECT_TRUE(last->devices.at(1).products.empty());
-  EXPECT_EQ(last->devices.at(1).waiting, contract::metric::PhaseTime(0.0));
+  EXPECT_EQ(last->devices.at(1).waiting, shared::metric::PhaseTime(0.0));
   connection.Close();
   EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
 }

@@ -38,13 +38,13 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
@@ -65,9 +65,9 @@ constexpr std::array<std::string_view, 4> kChannelNames = {
 
 // `passes` as one line per zone: its first image tile and its end, then its
 // count of passes: "0 510: 48".
-std::string ZonePassesText(const contract::film::ZonePasses& passes) {
+std::string ZonePassesText(const shared::film::ZonePasses& passes) {
   std::string text;
-  for (const contract::film::ZoneCount& held : passes.zones()) {
+  for (const shared::film::ZoneCount& held : passes.zones()) {
     text += std::format("{}{} {}: {}", text.empty() ? "" : "\n",
                         held.zone.first, held.zone.end, held.passes);
   }
@@ -105,7 +105,7 @@ std::string MatrixText(const std::array<double, 16>& rows) {
 // and its identifier.
 std::string LayersText(const CheckpointIdentity& identity) {
   std::string text;
-  for (const contract::stage_identity::LayerDigest& layer : identity.layers) {
+  for (const shared::stage_identity::LayerDigest& layer : identity.layers) {
     text += std::format("{}  {}\n", layer.sha1, layer.identifier);
   }
   return text;
@@ -172,7 +172,7 @@ struct PartVar {
   // what its values are, and the values, viewed in the product.
   std::string_view var;
   std::uint32_t channels;
-  contract::product::FilmValue value;
+  shared::product::FilmValue value;
   std::span<const float> pixels;
   // "<product>/<var>".
   std::string name;
@@ -203,7 +203,7 @@ std::vector<base::bridge::oiio::ExrAttribute> IdentityAttributes(
   if (identity.kind.has_value()) {
     attributes.push_back({
         .name = "umbra:deviceKind",
-        .value = contract::metric::DeviceKindName(*identity.kind),
+        .value = shared::metric::DeviceKindName(*identity.kind),
     });
   }
   return attributes;
@@ -227,7 +227,7 @@ std::vector<base::bridge::oiio::ExrAttribute> AttributesOf(
     attributes.push_back({.name = "umbra:file", .value = product.file});
   }
   attributes.push_back({.name = "umbra:var", .value = part.var});
-  if (part.value == contract::product::FilmValue::kXyz) {
+  if (part.value == shared::product::FilmValue::kXyz) {
     attributes.push_back({.name = "umbra:value", .value = kXyzValue});
   }
   attributes.push_back({.name = "umbra:resolution", .value = part.resolution});
@@ -262,7 +262,7 @@ std::vector<PartVar> PartVarsOf(
     const CheckpointProduct& product = frame.products.at(index);
     const auto add = [&](std::string_view var,
                          base::quantity::ChannelCount channels,
-                         contract::product::FilmValue value,
+                         shared::product::FilmValue value,
                          std::span<const float> pixels) {
       vars.push_back({
           .frame = &frame,
@@ -280,7 +280,7 @@ std::vector<PartVar> PartVarsOf(
       });
     };
     add(kSamplesVar, base::quantity::ChannelCount(1),
-        contract::product::FilmValue::kAsShown, product.samples);
+        shared::product::FilmValue::kAsShown, product.samples);
     for (const CheckpointVar& var : product.vars) {
       add(var.name, var.channels, var.value, var.means);
     }
@@ -304,12 +304,12 @@ base::bridge::oiio::ExrLayer LayerOf(const PartVar& part UMBRA_LIFETIMEBOUND) {
 }  // namespace
 
 base::quantity::PassCount LeastPassesOf(const CheckpointProduct& product) {
-  const contract::product::PixelWindow window{
+  const shared::product::PixelWindow window{
       .first = base::math::Point2i<base::math::Raster>(0, 0),
       .end = base::math::Point2i<base::math::Raster>(product.data_size.at(0),
                                                      product.data_size.at(1)),
   };
-  return product.passes.In(contract::product::WholeImageOf(window));
+  return product.passes.In(shared::product::WholeImageOf(window));
 }
 
 std::string CanonicalScenePath(std::string_view path) {

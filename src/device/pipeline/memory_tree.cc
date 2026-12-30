@@ -50,11 +50,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/byte_range.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/prim/instance.h"
-#include "umbra/contract/prim/prim_id.h"
 #include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/prim_id.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -112,8 +112,8 @@ MemoryNode NodeOf(NodeKind kind, std::string_view path) {
 // Whether `lhs` comes before `rhs` among the children of a node: by
 // maximum, then by minimum, the largest first, then by path.
 bool IsLarger(const MemoryNode& lhs, const MemoryNode& rhs) {
-  const contract::metric::ByteRange left = lhs.bytes.total();
-  const contract::metric::ByteRange right = rhs.bytes.total();
+  const shared::metric::ByteRange left = lhs.bytes.total();
+  const shared::metric::ByteRange right = rhs.bytes.total();
   if (left.maximum != right.maximum) {
     return left.maximum > right.maximum;
   }
@@ -216,10 +216,10 @@ enum class Pass : std::uint8_t {
 
 // The pass of `prim`.
 Pass PassOf(const PrimEstimate& prim) {
-  if (std::holds_alternative<contract::prim::MaterialId>(prim.prim)) {
+  if (std::holds_alternative<shared::prim::MaterialId>(prim.prim)) {
     return Pass::kMaterials;
   }
-  if (std::holds_alternative<contract::prim::TextureId>(prim.prim)) {
+  if (std::holds_alternative<shared::prim::TextureId>(prim.prim)) {
     return Pass::kTextures;
   }
   return Pass::kOwn;
@@ -393,7 +393,7 @@ void Describe(const PrimEstimate& prim, Placement placement,
   node.triangles = prim.triangles;
   const auto users = prim.users.size();
   if (PassOf(prim) != Pass::kOwn && users > 1) {
-    node.users = contract::metric::PrimCount(users);
+    node.users = shared::metric::PrimCount(users);
   }
   if (prim.instances.Value() > 1) {
     node.instances = prim.instances;
@@ -457,8 +457,8 @@ void Places::Add(std::string_view path) {
   }
 }
 
-contract::metric::RangeByKind MemoryTree::ByKind() const {
-  contract::metric::RangeByKind kinds = root().bytes;
+shared::metric::RangeByKind MemoryTree::ByKind() const {
+  shared::metric::RangeByKind kinds = root().bytes;
   kinds += not_of_a_prim.bytes;
   return kinds;
 }

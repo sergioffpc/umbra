@@ -37,7 +37,7 @@
 //   a luminance Y of 1.
 // - E is the exposure, in stops. Each stop doubles the light.
 // - τ is the tilt factor, for a lamp whose light depends on how it is mounted
-//   (include/umbra/contract/prim/light.h).
+//   (include/umbra/shared/prim/light.h).
 // - m is the mean of the IES profile, a measured table of how bright a lamp is
 //   in each direction, in candelas. It is 1 for a normalized profile, or
 //   without a profile.
@@ -155,13 +155,13 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/light.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/spectrum/blackbody.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/uplift.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/prim/light.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -318,7 +318,7 @@ struct EmitterArrays {
 
 // Adds to `arrays` one emitter for each instance of `light`, in their order.
 // Adds none for a portal, which emits nothing. Host code.
-void AddEmitters(const contract::prim::Light& light, EmitterArrays& arrays);
+void AddEmitters(const shared::prim::Light& light, EmitterArrays& arrays);
 
 // Appends the emitters of `from` to those of `into`, as if AddEmitters had
 // added the lights of `from` after those of `into`. A device that keeps

@@ -81,16 +81,16 @@
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/denoise/denoise_plan.h"
 #include "umbra/denoise/denoiser.h"
+#include "umbra/shared/metric/device_kind.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::denoise {
 
 // The attribute of a frame's file that names the kind of device that denoised
-// it: "cpu" or "gpu" (contract::metric::DeviceKindName).
+// it: "cpu" or "gpu" (shared::metric::DeviceKindName).
 inline constexpr std::string_view kDenoiseDeviceAttribute =
     "umbra:denoiseDevice";
 
@@ -124,7 +124,7 @@ struct FrameResult {
   // What happened to it.
   FrameOutcome outcome = FrameOutcome::kDenoised;
   // The kind of device that denoised it.
-  contract::metric::DeviceKind device = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind device = shared::metric::DeviceKind::kCpu;
   // The time of its read, its denoise and its write.
   std::chrono::duration<double> time{};
 };
@@ -151,7 +151,7 @@ struct DenoiseSummary {
 // The denoisers of a denoise, all on one kind of device.
 struct Denoisers {
   // The kind of their device, which each frame's file records.
-  contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu;
+  shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu;
   // One function for each denoiser, at least one. Each denoises one frame at
   // a time, on a thread of its own when there are several.
   std::span<const DenoiseFunction> functions;

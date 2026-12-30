@@ -11,7 +11,7 @@
 //
 // The same three numbers may say how much light a lamp gives, or what share of
 // the light a surface sends back. The color does not say which. The field that
-// holds it does. include/umbra/contract/prim/render_data.h gives the units and
+// holds it does. include/umbra/shared/prim/render_data.h gives the units and
 // conventions of render data.
 
 #pragma once
@@ -38,7 +38,7 @@ struct Color {
   std::array<float, 3> rgb{};
 };
 
-// The members of a color, in order (see include/umbra/contract/prim/members.h).
+// The members of a color, in order (see include/umbra/shared/prim/members.h).
 [[nodiscard]] inline auto Members(const Color& color) {
   const auto& [rgb] = color;
   return std::tie(rgb);
@@ -55,7 +55,7 @@ struct ColorAlpha {
 };
 
 // The members of a color with an alpha, in order (see
-// include/umbra/contract/prim/members.h).
+// include/umbra/shared/prim/members.h).
 [[nodiscard]] inline auto Members(const ColorAlpha& color) {
   const auto& [rgb, alpha] = color;
   return std::tie(rgb, alpha);

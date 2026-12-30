@@ -37,19 +37,19 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/coordinator/image/product_file.h"
 #include "umbra/coordinator/run/coordinator_node.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::base::core::Error;
-using ::umbra::contract::product::RenderProduct;
+using ::umbra::shared::product::RenderProduct;
 
 // The headers of the checkpoints of a run, by the index of their frame.
 using HeadersByFrame =

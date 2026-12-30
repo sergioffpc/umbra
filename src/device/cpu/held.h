@@ -28,11 +28,11 @@
 #include "umbra/base/bridge/embree/owners.h"
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/accel_update.h"
 #include "umbra/device/memory/id_table.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -61,7 +61,7 @@ struct PrototypeRecord {
 // keeps in place.
 struct LightRecord {
   // The device's own copy of the light.
-  Copy<contract::prim::Light> copy;
+  Copy<shared::prim::Light> copy;
   // The light's shape in light space, in meters. It is none for a light that no
   // ray meets: a point, a distant light, a dome or a portal.
   std::optional<render::backend::light::LightShape> shape;
@@ -72,16 +72,14 @@ struct LightRecord {
 // Everything a CPU device holds of the commits, each kind by its dense id.
 struct Held {
   // Every prototype, with its BVH.
-  memory::IdTable<PrototypeRecord, contract::prim::PrototypeId> prototypes;
+  memory::IdTable<PrototypeRecord, shared::prim::PrototypeId> prototypes;
   // Every light, with the BVH of its shape when it has one.
-  memory::IdTable<LightRecord, contract::prim::LightId> lights;
+  memory::IdTable<LightRecord, shared::prim::LightId> lights;
   // Every camera, from which a render makes its camera model.
-  memory::IdTable<Copy<contract::prim::Camera>, contract::prim::CameraId>
-      cameras;
+  memory::IdTable<Copy<shared::prim::Camera>, shared::prim::CameraId> cameras;
   // Every material network, as the change set gives it. The render reads
   // the networks' base colors, below.
-  memory::IdTable<Copy<contract::prim::MaterialNetwork>,
-                  contract::prim::MaterialId>
+  memory::IdTable<Copy<shared::prim::MaterialNetwork>, shared::prim::MaterialId>
       materials;
   // The base color of each material, by material id, resolved at every
   // commit (include/umbra/render/backend/material/base_color.h). An id that no
@@ -91,7 +89,7 @@ struct Held {
   // of a light that a camera ray meets. An id that no light holds has black.
   std::vector<base::colorimetry::Color> light_colors;
   // Every texture, by file and color space. The render reads none.
-  memory::IdTable<Copy<contract::prim::Texture>, contract::prim::TextureId>
+  memory::IdTable<Copy<shared::prim::Texture>, shared::prim::TextureId>
       textures;
   // The TLAS: the tree over every instance of every prototype and of every
   // light with a shape. Every commit builds it anew. It is null before the

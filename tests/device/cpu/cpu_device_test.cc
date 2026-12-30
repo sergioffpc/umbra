@@ -59,20 +59,20 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/film_schedule.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/film_schedule.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -83,17 +83,17 @@ namespace {
 class LeaningTriangle {
  public:
   LeaningTriangle() {
-    prototypes_.front().id = contract::prim::PrototypeId{0};
+    prototypes_.front().id = shared::prim::PrototypeId{0};
     prototypes_.front().path = "/World/triangle";
     prototypes_.front().points = samples_;
     prototypes_.front().triangles = triangles_;
     prototypes_.front().source_faces = source_faces_;
     prototypes_.front().face_vertex_counts = face_vertex_counts_;
-    prototypes_.front().sidedness = contract::prim::Sidedness::kDoubleSided;
+    prototypes_.front().sidedness = shared::prim::Sidedness::kDoubleSided;
     prototypes_.front().instances = instances_;
     changes_.ids.prototypes =
-        contract::prim::IdCount<contract::prim::PrototypeId>(1);
-    changes_.ids.cameras = contract::prim::IdCount<contract::prim::CameraId>(1);
+        shared::prim::IdCount<shared::prim::PrototypeId>(1);
+    changes_.ids.cameras = shared::prim::IdCount<shared::prim::CameraId>(1);
     changes_.prototypes.added = prototypes_;
     changes_.cameras.added = cameras_;
   }
@@ -105,33 +105,33 @@ class LeaningTriangle {
 
   // The change set that adds the triangle and its camera, camera 0, to a
   // device that holds nothing.
-  [[nodiscard]] const contract::prim::ChangeSet& changes() const {
+  [[nodiscard]] const shared::prim::ChangeSet& changes() const {
     return changes_;
   }
 
  private:
-  std::array<contract::prim::Float3, 3> points_ = {
-      contract::prim::Float3{.value = {-1.0F, -1.0F, 0.5F}, .padding = 0.0F},
-      contract::prim::Float3{.value = {1.5F, -0.5F, 0.0F}, .padding = 0.0F},
-      contract::prim::Float3{.value = {0.0F, 1.0F, -1.0F}, .padding = 0.0F},
+  std::array<shared::prim::Float3, 3> points_ = {
+      shared::prim::Float3{.value = {-1.0F, -1.0F, 0.5F}, .padding = 0.0F},
+      shared::prim::Float3{.value = {1.5F, -0.5F, 0.0F}, .padding = 0.0F},
+      shared::prim::Float3{.value = {0.0F, 1.0F, -1.0F}, .padding = 0.0F},
   };
-  std::array<std::span<const contract::prim::Float3>, 1> samples_ = {points_};
-  std::array<contract::prim::Triangle, 1> triangles_ = {
-      contract::prim::Triangle{0, 1, 2}};
+  std::array<std::span<const shared::prim::Float3>, 1> samples_ = {points_};
+  std::array<shared::prim::Triangle, 1> triangles_ = {
+      shared::prim::Triangle{0, 1, 2}};
   std::array<std::uint32_t, 1> source_faces_{};
   std::array<std::uint32_t, 1> face_vertex_counts_{3};
   std::array<base::math::Transformd<base::math::Object, base::math::World>, 1>
       to_world_{};
-  std::array<contract::prim::Instance, 1> instances_ = {
-      contract::prim::Instance{.to_world = to_world_, .primvars = {}}};
-  std::array<contract::prim::Prototype, 1> prototypes_{};
+  std::array<shared::prim::Instance, 1> instances_ = {
+      shared::prim::Instance{.to_world = to_world_, .primvars = {}}};
+  std::array<shared::prim::Prototype, 1> prototypes_{};
   std::array<base::math::Transformd<base::math::Camera, base::math::World>, 1>
       camera_to_world_ = {base::math::Transformd<
           base::math::Camera, base::math::World>::Translation(0.0, 0.0, 3.0)};
-  std::array<contract::prim::Camera, 1> cameras_ = {contract::prim::Camera{
-      .id = contract::prim::CameraId{0},
+  std::array<shared::prim::Camera, 1> cameras_ = {shared::prim::Camera{
+      .id = shared::prim::CameraId{0},
       .path = "/World/camera",
-      .projection = contract::prim::Projection::kPerspective,
+      .projection = shared::prim::Projection::kPerspective,
       .camera_to_world = camera_to_world_,
       .focal_length = base::quantity::Meters<double>(0.035),
       .aperture = {base::quantity::Meters<double>(0.036),
@@ -143,7 +143,7 @@ class LeaningTriangle {
       .focus_distance = base::quantity::Meters<double>(3.0),
       .exposure_scale = 1.0F,
   }};
-  contract::prim::ChangeSet changes_;
+  shared::prim::ChangeSet changes_;
 };
 
 // The depth of each pixel of a product, in meters, and its samples.
@@ -162,34 +162,33 @@ constexpr std::uint32_t kSamples = 10;
 // camera 0 through `samples` samples per pixel. The data window is 67 × 45
 // pixels, and starts above and left of the image.
 DepthFilm RenderDepthOn(CpuDevice& device, std::uint32_t samples = kSamples) {
-  const contract::product::PixelWindow window{.first = {-5, -3},
-                                              .end = {62, 42}};
+  const shared::product::PixelWindow window{.first = {-5, -3}, .end = {62, 42}};
   const auto pixels = static_cast<std::size_t>(window.width()) *
                       static_cast<std::size_t>(window.height());
   DepthFilm film{.depth = std::vector<float>(pixels),
                  .counts = std::vector<float>(pixels)};
   const std::array vars = {
-      contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
-                                 .pixels = film.depth,
-                                 .channels = base::quantity::ChannelCount(1)}};
-  const contract::product::FrameParameters frame{
+      shared::product::FilmVar{.source = shared::product::VarSource::kDepth,
+                               .pixels = film.depth,
+                               .channels = base::quantity::ChannelCount(1)}};
+  const shared::product::FrameParameters frame{
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = {.resolution = {60, 40}, .window = window},
       .samples_per_pixel = base::quantity::SampleCount(samples),
       .vars = vars,
   };
-  contract::pass::ImageTileCounter passes(frame.samples_per_pixel);
-  std::array<contract::film::HostFilm, 1> films;
-  contract::pass::BatchLog unrecorded;
+  shared::pass::ImageTileCounter passes(frame.samples_per_pixel);
+  std::array<shared::film::HostFilm, 1> films;
+  shared::pass::BatchLog unrecorded;
   const auto rendered = device.Render(frame, passes, films.front(), unrecorded);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
   // The film holds every pass of each of the device's image tiles, as each
   // pixel's count says.
-  EXPECT_GT(contract::film::TakeFilms(films,
-                                      contract::film::PlanFilm(frame).value_or(
-                                          contract::film::FilmLayout()),
-                                      {.counts = film.counts, .vars = vars}),
+  EXPECT_GT(shared::film::TakeFilms(films,
+                                    shared::film::PlanFilm(frame).value_or(
+                                        shared::film::FilmLayout()),
+                                    {.counts = film.counts, .vars = vars}),
             base::quantity::ImageTilePassTotal());
   EXPECT_THAT(film.counts,
               testing::Each(testing::Eq(static_cast<float>(samples))));
@@ -199,14 +198,13 @@ DepthFilm RenderDepthOn(CpuDevice& device, std::uint32_t samples = kSamples) {
 // A feed of one zone: the whole image, through `passes`. Its next zone
 // makes the device wait, as a render node does while it asks for passes,
 // until Release. Then it has none.
-class OneZoneThenWait final : public contract::pass::PassFeed {
+class OneZoneThenWait final : public shared::pass::PassFeed {
  public:
-  explicit OneZoneThenWait(contract::film::PassBatch passes)
-      : passes_(passes) {}
+  explicit OneZoneThenWait(shared::film::PassBatch passes) : passes_(passes) {}
 
-  contract::pass::TakenZone TakeZone(contract::product::Zone image,
-                                     const contract::pass::ZoneLimit& /*limit*/,
-                                     contract::pass::FeedIdle& idle) override {
+  shared::pass::TakenZone TakeZone(shared::product::Zone image,
+                                   const shared::pass::ZoneLimit& /*limit*/,
+                                   shared::pass::FeedIdle& idle) override {
     std::unique_lock lock(mutex_);
     if (state_ == State::kGiving) {
       state_ = State::kGiven;
@@ -238,7 +236,7 @@ class OneZoneThenWait final : public contract::pass::PassFeed {
 
  private:
   enum class State : std::uint8_t { kGiving, kGiven, kWaiting, kReleased };
-  contract::film::PassBatch passes_;
+  shared::film::PassBatch passes_;
   std::mutex mutex_;
   std::condition_variable changed_;
   State state_ = State::kGiving;
@@ -247,14 +245,13 @@ class OneZoneThenWait final : public contract::pass::PassFeed {
 // A feed of one zone: the whole image, through `passes`. It stops once the
 // device has rendered its first step of an image tile, as a render node's feed
 // does when the run suspends.
-class StopsAfterAStep final : public contract::pass::PassFeed {
+class StopsAfterAStep final : public shared::pass::PassFeed {
  public:
-  explicit StopsAfterAStep(contract::film::PassBatch passes)
-      : passes_(passes) {}
+  explicit StopsAfterAStep(shared::film::PassBatch passes) : passes_(passes) {}
 
-  contract::pass::TakenZone TakeZone(
-      contract::product::Zone image, const contract::pass::ZoneLimit& /*limit*/,
-      contract::pass::FeedIdle& /*idle*/) override {
+  shared::pass::TakenZone TakeZone(shared::product::Zone image,
+                                   const shared::pass::ZoneLimit& /*limit*/,
+                                   shared::pass::FeedIdle& /*idle*/) override {
     const std::scoped_lock lock(mutex_);
     if (given_ == Given::kYes || IsStopping()) {
       return {};
@@ -263,7 +260,7 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
     return {.zone = image, .passes = passes_};
   }
 
-  void Rendered(const contract::pass::TakenZone& /*taken*/) override {
+  void Rendered(const shared::pass::TakenZone& /*taken*/) override {
     stopping_.store(true, std::memory_order_relaxed);
   }
 
@@ -273,7 +270,7 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
 
  private:
   enum class Given : std::uint8_t { kNo, kYes };
-  contract::film::PassBatch passes_;
+  shared::film::PassBatch passes_;
   std::mutex mutex_;
   Given given_ = Given::kNo;
   std::atomic<bool> stopping_{false};
@@ -281,7 +278,7 @@ class StopsAfterAStep final : public contract::pass::PassFeed {
 
 // A film schedule that never asks for a copy: films go only as the device
 // hands them over.
-class HandOversOnly final : public contract::product::FilmSchedule {
+class HandOversOnly final : public shared::product::FilmSchedule {
  public:
   void AfterBatch() override {}
   void AfterHandOver() override {}
@@ -289,11 +286,10 @@ class HandOversOnly final : public contract::product::FilmSchedule {
 
 // The passes of image tiles that `film` holds.
 base::quantity::ImageTilePassTotal PassesIn(
-    const contract::film::HostFilm& film) {
+    const shared::film::HostFilm& film) {
   base::quantity::ImageTilePassTotal passes;
-  film.Read([&passes](const contract::film::FilmView& view) {
-    passes = view.passes;
-  });
+  film.Read(
+      [&passes](const shared::film::FilmView& view) { passes = view.passes; });
   return passes;
 }
 
@@ -325,7 +321,7 @@ TEST(CpuDeviceRenderTest, IsTheSameImageWhateverTheImageTileSize) {
                 return std::isfinite(depth);
               })));
   for (const std::int32_t image_tile_size :
-       {1, 7, contract::product::kImageTileSize.x()}) {
+       {1, 7, shared::product::kImageTileSize.x()}) {
     SCOPED_TRACE(image_tile_size);
     const DepthFilm rendered = RenderDepth(image_tile_size);
     EXPECT_THAT(rendered.counts,
@@ -362,19 +358,19 @@ TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
   const LeaningTriangle scene;
   CpuDevice device(base::identity::NumaNode{0},
-                   contract::product::kImageTileSize);
+                   shared::product::kImageTileSize);
   ASSERT_TRUE(device.Commit(scene.changes()).has_value());
   constexpr std::uint32_t kPasses = 48;
-  const contract::product::PixelWindow window{.first = {0, 0}, .end = {32, 32}};
+  const shared::product::PixelWindow window{.first = {0, 0}, .end = {32, 32}};
   std::vector<float> depth(static_cast<std::size_t>(32 * 32));
   const std::array vars = {
-      contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
-                                 .pixels = depth,
-                                 .channels = base::quantity::ChannelCount(1)}};
+      shared::product::FilmVar{.source = shared::product::VarSource::kDepth,
+                               .pixels = depth,
+                               .channels = base::quantity::ChannelCount(1)}};
   HandOversOnly schedule;
-  const contract::product::FrameParameters frame{
+  const shared::product::FrameParameters frame{
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = {.resolution = {32, 32}, .window = window},
       .samples_per_pixel = base::quantity::SampleCount(kPasses),
       .vars = vars,
@@ -382,15 +378,15 @@ TEST(CpuDeviceRenderTest, HandsOverEveryPassRenderedWhileItWaitsForABlock) {
   };
   OneZoneThenWait feed({.first = base::quantity::PassIndex(0),
                         .end = base::quantity::PassIndex(kPasses)});
-  contract::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
-  contract::film::HostFilm host;
-  contract::pass::BatchLog unrecorded;
+  shared::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
+  shared::film::HostFilm host;
+  shared::pass::BatchLog unrecorded;
   std::expected<void, base::core::Error> rendered;
   std::thread render(
       [&] { rendered = device.Render(frame, passes, host, unrecorded); });
 
   const base::quantity::ImageTilePassTotal every(
-      std::uint64_t{kPasses} * contract::product::ImageTilesIn(window).Value());
+      std::uint64_t{kPasses} * shared::product::ImageTilesIn(window).Value());
   const bool waits = feed.AwaitWaiting();
   // The threads that still render finish their image tiles meanwhile.
   const auto deadline =
@@ -418,36 +414,36 @@ TEST(CpuDeviceRenderTest,
   ASSERT_TRUE(embree.has_value()) << embree.error().message();
   const LeaningTriangle scene;
   CpuDevice device(base::identity::NumaNode{0},
-                   contract::product::kImageTileSize);
+                   shared::product::kImageTileSize);
   ASSERT_TRUE(device.Commit(scene.changes()).has_value());
   constexpr std::uint32_t kPasses = 4096;
-  const contract::product::PixelWindow window{.first = {0, 0}, .end = {32, 32}};
+  const shared::product::PixelWindow window{.first = {0, 0}, .end = {32, 32}};
   std::vector<float> depth(static_cast<std::size_t>(32 * 32));
   std::vector<float> counts(depth.size());
   const std::array vars = {
-      contract::product::FilmVar{.source = contract::product::VarSource::kDepth,
-                                 .pixels = depth,
-                                 .channels = base::quantity::ChannelCount(1)}};
-  const contract::product::FrameParameters frame{
+      shared::product::FilmVar{.source = shared::product::VarSource::kDepth,
+                               .pixels = depth,
+                               .channels = base::quantity::ChannelCount(1)}};
+  const shared::product::FrameParameters frame{
       .shutter = {},
-      .camera = contract::prim::CameraId{0},
+      .camera = shared::prim::CameraId{0},
       .image = {.resolution = {32, 32}, .window = window},
       .samples_per_pixel = base::quantity::SampleCount(kPasses),
       .vars = vars,
   };
   StopsAfterAStep feed({.first = base::quantity::PassIndex(0),
                         .end = base::quantity::PassIndex(kPasses)});
-  contract::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
-  std::array<contract::film::HostFilm, 1> host;
-  contract::pass::BatchLog unrecorded;
+  shared::pass::ImageTileCounter passes(frame.samples_per_pixel, feed);
+  std::array<shared::film::HostFilm, 1> host;
+  shared::pass::BatchLog unrecorded;
 
   const auto rendered = device.Render(frame, passes, host.front(), unrecorded);
 
   ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
-  const auto layout = contract::film::PlanFilm(frame);
+  const auto layout = shared::film::PlanFilm(frame);
   ASSERT_TRUE(layout.has_value());
-  const base::quantity::ImageTilePassTotal held = contract::film::TakeFilms(
-      host, *layout, {.counts = counts, .vars = vars});
+  const base::quantity::ImageTilePassTotal held =
+      shared::film::TakeFilms(host, *layout, {.counts = counts, .vars = vars});
   EXPECT_GT(held, base::quantity::ImageTilePassTotal());
   // Each of the 4 image tiles stops within a step of each thread's.
   EXPECT_LT(held, base::quantity::ImageTilePassTotal(4 * kPasses / 2));
@@ -467,18 +463,18 @@ TEST(CpuDeviceMemoryTest, CountsEveryByteHeldUnderAKind) {
   CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(scene.changes()).has_value());
   RenderDepthOn(device);
-  contract::prim::ChangeSet unchanged;
+  shared::prim::ChangeSet unchanged;
   unchanged.ids = scene.changes().ids;
   ASSERT_TRUE(device.Commit(unchanged).has_value());
 
-  const contract::metric::CommitFigures figures = device.last_commit();
+  const shared::metric::CommitFigures figures = device.last_commit();
   EXPECT_GT(figures.held_bytes, base::quantity::Bytes());
   EXPECT_EQ(figures.held_by_kind.total(), figures.held_bytes);
-  using enum contract::metric::MemoryKind;
-  for (const contract::metric::MemoryKind kind :
+  using enum shared::metric::MemoryKind;
+  for (const shared::metric::MemoryKind kind :
        {kPoints, kIndices, kStructures, kFilms, kPaths}) {
     EXPECT_GT(figures.held_by_kind.at(kind), base::quantity::Bytes())
-        << contract::metric::kMemoryKindNames.at(std::to_underlying(kind));
+        << shared::metric::kMemoryKindNames.at(std::to_underlying(kind));
   }
   EXPECT_EQ(figures.held_by_kind.at(kTextures), base::quantity::Bytes());
 }
@@ -509,15 +505,15 @@ TEST(CpuDeviceMemoryTest,
   CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(scene.changes()).has_value());
   RenderDepthOn(device);
-  contract::prim::ChangeSet unchanged;
+  shared::prim::ChangeSet unchanged;
   unchanged.ids = scene.changes().ids;
   ASSERT_TRUE(device.Commit(unchanged).has_value());
-  using enum contract::metric::MemoryKind;
+  using enum shared::metric::MemoryKind;
   const base::quantity::Bytes unguided =
       device.last_commit().held_by_kind.at(kFilms);
 
   ASSERT_TRUE(device.Guide(&*arrays).has_value());
-  const contract::metric::CommitFigures guided = device.last_commit();
+  const shared::metric::CommitFigures guided = device.last_commit();
   ASSERT_TRUE(device.Commit(unchanged).has_value());
 
   const render::backend::guiding::GuidingField view = arrays->View();
@@ -567,8 +563,8 @@ TEST(CpuDeviceMemoryTest, CountsWhatItHeldWhenItRanOutOfMemory) {
   ASSERT_FALSE(committed.has_value());
   EXPECT_EQ(committed.error().code(), base::core::ErrorCode::kResourceExhausted)
       << committed.error().message();
-  const contract::metric::CommitFigures figures = device.last_commit();
-  using enum contract::metric::MemoryKind;
+  const shared::metric::CommitFigures figures = device.last_commit();
+  using enum shared::metric::MemoryKind;
   EXPECT_GT(figures.held_by_kind.at(kPoints), base::quantity::Bytes());
   EXPECT_GT(figures.held_by_kind.at(kIndices), base::quantity::Bytes());
   EXPECT_EQ(figures.held_by_kind.total(), figures.held_bytes);

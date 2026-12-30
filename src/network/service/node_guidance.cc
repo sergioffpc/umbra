@@ -19,17 +19,17 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/pass/learning.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/pass/learning.h"
 
 namespace umbra::network::service {
 namespace {
 
-using Kind = contract::pass::GuidanceStep::Kind;
+using Kind = shared::pass::GuidanceStep::Kind;
 
 }  // namespace
 
@@ -77,8 +77,7 @@ void NodeGuidance::Field(protocol::FieldMessage field) {
   });
 }
 
-contract::pass::GuidanceStep NodeGuidance::Await(
-    contract::pass::StepCount done) {
+shared::pass::GuidanceStep NodeGuidance::Await(shared::pass::StepCount done) {
   const std::scoped_lock lock(mutex_);
   const std::size_t next = done.Value() + 1;
   while (steps_.size() < next &&
@@ -88,16 +87,16 @@ contract::pass::GuidanceStep NodeGuidance::Await(
   return StepAt(std::min(next, steps_.size()));
 }
 
-void NodeGuidance::Send(contract::pass::RoundIndex round,
-                        std::vector<contract::pass::LightSample> samples,
+void NodeGuidance::Send(shared::pass::RoundIndex round,
+                        std::vector<shared::pass::LightSample> samples,
                         base::quantity::PassCount traced) {
   // Samples that found no light still make one chunk, with no sample: each
   // chunk tells the coordinator node that the round moves. Every chunk says
   // that more follow, whatever its place among these samples: the round's
   // last chunk is the one that Traced sends.
-  for (const protocol::ChunkSpan<contract::pass::LightSample>& part :
+  for (const protocol::ChunkSpan<shared::pass::LightSample>& part :
        protocol::CutIntoChunks<protocol::kSamplesPerChunk>(
-           std::span<const contract::pass::LightSample>(samples))) {
+           std::span<const shared::pass::LightSample>(samples))) {
     outbox_->Post([chunk = protocol::SampleChunk{
                        .frame = frame_,
                        .round = round,
@@ -110,7 +109,7 @@ void NodeGuidance::Send(contract::pass::RoundIndex round,
   }
 }
 
-void NodeGuidance::Show(contract::pass::RoundIndex round,
+void NodeGuidance::Show(shared::pass::RoundIndex round,
                         base::quantity::ProductIndex product,
                         std::vector<float> pixels) {
   for (protocol::SmallImageChunk& chunk : protocol::ChunksOf({
@@ -126,7 +125,7 @@ void NodeGuidance::Show(contract::pass::RoundIndex round,
   }
 }
 
-void NodeGuidance::Traced(contract::pass::RoundIndex round,
+void NodeGuidance::Traced(shared::pass::RoundIndex round,
                           base::quantity::PassCount passes) {
   UMBRA_LOG_DEBUG(kCluster, "frame {}: round {} traced, {} passes", frame_,
                   round, passes);
@@ -160,11 +159,11 @@ void NodeGuidance::Add(Step step) {
   added_.notify_all();
 }
 
-contract::pass::GuidanceStep NodeGuidance::StepAt(std::size_t number) const {
+shared::pass::GuidanceStep NodeGuidance::StepAt(std::size_t number) const {
   const Step& step = steps_.at(number - 1);
   return {
       .kind = step.kind,
-      .number = contract::pass::StepCount(static_cast<std::uint32_t>(number)),
+      .number = shared::pass::StepCount(static_cast<std::uint32_t>(number)),
       .round = step.round,
       .products = step.products,
       .field = step.field.has_value()

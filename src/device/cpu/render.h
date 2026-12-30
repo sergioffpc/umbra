@@ -7,17 +7,17 @@
 // sample is one path of light (src/render/backend/integrator/README.md). One
 // sample of every pixel is a sample pass. The devices of a render share the
 // work of a product in zones: runs of the image's image tiles, with the passes
-// left of each of them (include/umbra/contract/pass/zone_feed.h). The
+// left of each of them (include/umbra/shared/pass/zone_feed.h). The
 // device takes the mean of each image tile's samples into its device film,
 // which holds the mean of all the samples that it has rendered
 // (include/umbra/render/backend/pixel/accumulation.h). The device hands its
 // film to the host, which joins the films of all the devices
-// (include/umbra/contract/film/host_film.h).
+// (include/umbra/shared/film/host_film.h).
 //
 // Image tiles. The device cuts the pixels that it renders, the data window,
 // into small squares of kImageTileSize pixels, the image tiles. It numbers them
 // along the path that the frame parameters choose
-// (include/umbra/contract/product/image_tiles.h). A zone is a run of
+// (include/umbra/shared/product/image_tiles.h). A zone is a run of
 // consecutive numbers. Each thread of the device takes the next image tile of
 // the zones the device holds, and renders it through all the passes of its
 // zone. Then it takes the next one (src/device/cpu/zone_render.h). Along a
@@ -90,20 +90,20 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/image_tile_counter.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/pass/zone_size.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/zone_size.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -120,7 +120,7 @@ struct Film {
   std::unique_ptr<render::backend::spectrum::SpectralTables> UMBRA_NULLABLE
       spectral_tables;
   // The device film: one plane after another, of float32, as
-  // contract::film::FilmLayout says. It is as large as the largest product
+  // shared::film::FilmLayout says. It is as large as the largest product
   // rendered so far, and never shrinks.
   std::vector<float> planes;
 };
@@ -133,20 +133,20 @@ struct BatchInputs {
   render::backend::camera::CameraModel camera;
   // Where each var's plane lies in the device film, and the var's channels.
   // Fixed while the product renders.
-  contract::film::FilmLayout layout;
+  shared::film::FilmLayout layout;
   // The product's data window, which the device film covers.
-  contract::product::PixelWindow window;
+  shared::product::PixelWindow window;
   // The image tiles of the window, by their numbers in the product's image
   // tile order. Fixed while the product renders.
-  std::vector<contract::product::PixelWindow> image_tiles;
+  std::vector<shared::product::PixelWindow> image_tiles;
   // The frame's number in the run. The frame's samples are drawn by it.
   // Fixed while the product renders.
   base::quantity::FrameIndex frame;
   // The passes of a learning render. Each pixel draws one sample per pass.
-  contract::film::PassBatch passes{};
+  shared::film::PassBatch passes{};
   // How many passes the device film holds before them, and how many they
   // are.
-  contract::film::PassCounts counts;
+  shared::film::PassCounts counts;
   // The view of the frame's guiding field, which RenderState::field holds, or
   // none when the device has no field. Fixed while the product renders.
   std::optional<render::backend::guiding::GuidingField> field;
@@ -184,15 +184,15 @@ struct RenderState {
   // the first learning render starts, and again only for a larger one. Each
   // thread fills places of it that no other thread writes
   // (src/device/cpu/learning.h).
-  std::vector<contract::pass::LightSample> learned;
+  std::vector<shared::pass::LightSample> learned;
   // The size of the device's zones (src/device/cpu/zone_render.h). Its time
   // lasts the run. MakeRenderState sets its first zone and its image tiles.
-  contract::pass::ZoneSize zone_size{base::quantity::ImageTileCount(1),
-                                     base::quantity::PixelCount(1)};
+  shared::pass::ZoneSize zone_size{base::quantity::ImageTileCount(1),
+                                   base::quantity::PixelCount(1)};
   // The size of the device's image tiles, in pixels across and down. At least 1
   // each way.
   base::math::Vector2i<base::math::Raster> image_tile_size =
-      contract::product::kImageTileSize;
+      shared::product::kImageTileSize;
 };
 
 // A device's render state that holds nothing yet, made on the arena of the
@@ -217,16 +217,16 @@ struct RenderState {
 // level.
 void StartProduct(RenderState& state,
                   const render::backend::camera::CameraModel& camera,
-                  const contract::film::FilmLayout& layout,
-                  const contract::product::FrameParameters& frame,
+                  const shared::film::FilmLayout& layout,
+                  const shared::product::FrameParameters& frame,
                   std::string_view name);
 
 // Where a device takes its zones from, and records them.
 struct BatchSource {
   // The counter every device of the product takes zones from.
-  contract::pass::ImageTileCounter* counter;
+  shared::pass::ImageTileCounter* counter;
   // The device's own log of what it renders.
-  contract::pass::BatchLog* log;
+  shared::pass::BatchLog* log;
 };
 
 // The path buffer of the calling thread, among those of `state`. The thread is
@@ -241,11 +241,11 @@ struct BatchSource {
 
 // The rays that the threads of `state` traced since the last call, by kind.
 // Each thread's counts start again from 0. Runs when no thread renders.
-[[nodiscard]] contract::pass::RayCounts TakeRays(const RenderState& state);
+[[nodiscard]] shared::pass::RayCounts TakeRays(const RenderState& state);
 
 // Renders the passes `passes` of the image that `frame` describes into the
 // device film, over the whole image, and returns a light
-// sample of each of the first contract::pass::kMostSampledBounces bounces of
+// sample of each of the first shared::pass::kMostSampledBounces bounces of
 // each path (src/device/cpu/learning.h). It runs on the device's arena, after
 // StartProduct has readied `state` for `frame`. Before the render, it makes
 // the bounce records of each thread at the first call, and the state's array
@@ -256,8 +256,8 @@ struct BatchSource {
 // tile. So the render allocates nothing. It returns a copy of the samples
 // that the render kept: what each thread put in its places, one thread after
 // another.
-[[nodiscard]] std::vector<contract::pass::LightSample> TraceToLearn(
-    RenderState& state, const contract::film::PassBatch& passes,
+[[nodiscard]] std::vector<shared::pass::LightSample> TraceToLearn(
+    RenderState& state, const shared::film::PassBatch& passes,
     std::string_view name);
 
 }  // namespace umbra::device::cpu::internal

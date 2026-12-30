@@ -16,7 +16,7 @@
 // not wait there:
 //
 // - A device of a render node asks for more passes between two batches, on its
-//   own thread (include/umbra/contract/film/host_film.h). If that thread waited
+//   own thread (include/umbra/shared/film/host_film.h). If that thread waited
 //   for the network, the device would render nothing.
 // - The coordinator node's thread answers every render node. If it waited for
 //   one of them, it would answer no other.
@@ -44,7 +44,7 @@
 // - Small ones: requests for passes, heartbeats, commits, and requests to send
 //   a film.
 // - Partial films, the pixels that its devices rendered. A film holds the
-//   image tiles of its zones (include/umbra/contract/film/zone_pixels.h). At
+//   image tiles of its zones (include/umbra/shared/film/zone_pixels.h). At
 //   48 bytes per pixel, a film of a quarter of a 4K image has 100 MB. A
 //   network of 1 Gbit/s carries it in 0.8 s.
 //

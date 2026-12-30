@@ -19,13 +19,13 @@
 //    sends each message when the test says so.
 //
 // The words the tests use. A pass is one sample of every pixel of a product
-// (include/umbra/contract/pass/image_tile_counter.h). The coordinator node
+// (include/umbra/shared/pass/image_tile_counter.h). The coordinator node
 // hands a render node a zone, image tiles with the passes left of them
-// (include/umbra/contract/pass/zone_feed.h). The render node sends the passes
+// (include/umbra/shared/pass/zone_feed.h). The render node sends the passes
 // back in a partial film, the mean of their samples
-// (include/umbra/contract/pass/product_passes.h). The coordinator node folds
+// (include/umbra/shared/pass/product_passes.h). The coordinator node folds
 // each partial film into its product film, the mean of every pass folded so far
-// (include/umbra/contract/film/product_film.h).
+// (include/umbra/shared/film/product_film.h).
 //
 // Two clocks. The coordinator node's rules, such as how long a silence it
 // accepts, go by the clock that the test moves. The messages still go from one
@@ -68,15 +68,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/zone_passes.h"
-#include "umbra/contract/film/zone_pixels.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/frame_parameters.h"
-#include "umbra/contract/product/image_tiles.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/network/protocol/chunks.h"
 #include "umbra/network/protocol/film_sender.h"
@@ -87,6 +78,15 @@
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -157,7 +157,7 @@ inline constexpr std::size_t kPixels = 2 * 2;
 inline constexpr std::size_t kFloats = kPixels * 4;
 // The image tiles of every zone of the stage's product: its whole image, the
 // one image tile that its 2 × 2 pixels fit in.
-inline constexpr contract::product::Zone kZone{
+inline constexpr shared::product::Zone kZone{
     .first = base::quantity::ImageTileIndex(0),
     .end = base::quantity::ImageTileIndex(1),
 };
@@ -218,8 +218,7 @@ using network::protocol::ManualClock;
 using Passes = std::pair<std::uint32_t, std::uint32_t>;
 
 // The batch of the passes from `first` up to, and not including, `end`.
-inline contract::film::PassBatch BatchOf(std::uint32_t first,
-                                         std::uint32_t end) {
+inline shared::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::PassIndex(first),
       .end = base::quantity::PassIndex(end),
@@ -237,7 +236,7 @@ inline network::protocol::ProductFrame ProductFrameOf(
 
 // The name of the render node's device number `index`, a CPU device.
 inline std::string CpuName(std::uint32_t index) {
-  return contract::metric::DeviceName(
+  return shared::metric::DeviceName(
       base::identity::NumaNode{static_cast<std::int32_t>(index)});
 }
 
@@ -380,7 +379,7 @@ class FakeRenderNode {
   // Asks for passes of frame `frame`, and returns the zone that answers.
   Passes Ask(std::uint32_t frame) {
     AskOnly(frame);
-    const contract::film::PassBatch taken = NextZone();
+    const shared::film::PassBatch taken = NextZone();
     return {taken.first.Value(), taken.end.Value()};
   }
 
@@ -419,12 +418,12 @@ class FakeRenderNode {
 
   // Returns the next zone the render node receives. An empty zone says
   // that the product has no pass left.
-  contract::film::PassBatch NextZone() {
+  shared::film::PassBatch NextZone() {
     const Message taken = Next();
     EXPECT_EQ(taken.kind, MessageKind::kZone);
     const auto read = network::protocol::ReadHandedZone(taken.payload);
     EXPECT_TRUE(read.has_value());
-    return read.has_value() ? read->passes : contract::film::PassBatch{};
+    return read.has_value() ? read->passes : shared::film::PassBatch{};
   }
 
   // Returns the next zone the render node receives, with its product
@@ -455,7 +454,7 @@ class FakeRenderNode {
   }
 
   // Does what SendFilm does, for a partial film that holds `passes`.
-  void SendFilm(std::uint32_t frame, contract::film::PassBatch passes) {
+  void SendFilm(std::uint32_t frame, shared::film::PassBatch passes) {
     SendFilmOf(frame, passes.size());
   }
 
@@ -470,14 +469,14 @@ class FakeRenderNode {
   // node's zone. Sends it once the coordinator node grants it.
   void SendFilmOf(std::uint32_t frame, base::quantity::PassCount passes,
                   std::uint32_t index = 0) {
-    SendZonesFilm(frame, contract::film::ZonePasses(zone_, passes),
+    SendZonesFilm(frame, shared::film::ZonePasses(zone_, passes),
                   static_cast<float>(passes.Value()), index);
   }
 
   // Does what SendFilmOf does, for a partial film that holds `passes`, in
   // any zones. Each pixel counts `count` samples.
   void SendZonesFilm(std::uint32_t frame,
-                     const contract::film::ZonePasses& passes, float count,
+                     const shared::film::ZonePasses& passes, float count,
                      std::uint32_t index = 0) {
     AnnounceFilm(frame, index);
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
@@ -489,13 +488,13 @@ class FakeRenderNode {
   // film holds `passes`, and each pixel counts `count` samples. With
   // `after_header`, calls it between the header and the chunks.
   void SendGrantedFilm(std::uint32_t frame,
-                       const contract::film::ZonePasses& passes, float count,
+                       const shared::film::ZonePasses& passes, float count,
                        std::uint32_t index = 0,
                        const std::function<void()>& after_header = {}) {
     std::vector<float> counts(pixels(), count);
     std::vector<float> means(pixels() * 4, 0.5F);
-    const std::array planes = {contract::product::FilmVar{
-        .source = contract::product::VarSource::kColor,
+    const std::array planes = {shared::product::FilmVar{
+        .source = shared::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
@@ -526,8 +525,8 @@ class FakeRenderNode {
   // coordinator node has granted the partial film, sends the header, calls
   // `pause` again, and sends the chunks.
   void SendZonesFilmSlowly(std::uint32_t frame,
-                           const contract::film::ZonePasses& passes,
-                           float count, const std::function<void()>& pause) {
+                           const shared::film::ZonePasses& passes, float count,
+                           const std::function<void()>& pause) {
     AnnounceFilm(frame);
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
     pause();
@@ -558,7 +557,7 @@ class FakeRenderNode {
   }
 
   // Does what SendFilmCosting does, for a partial film that holds `passes`.
-  void SendFilmCosting(std::uint32_t frame, contract::film::PassBatch passes,
+  void SendFilmCosting(std::uint32_t frame, shared::film::PassBatch passes,
                        ManualClock& clock, std::chrono::milliseconds cost) {
     const network::protocol::ProductFrame product = ProductFrameOf(frame);
     EXPECT_TRUE(
@@ -575,14 +574,14 @@ class FakeRenderNode {
     std::vector<float> counts(pixels(),
                               static_cast<float>(passes.size().Value()));
     std::vector<float> means(pixels() * 4, 0.5F);
-    const std::array planes = {contract::product::FilmVar{
-        .source = contract::product::VarSource::kColor,
+    const std::array planes = {shared::product::FilmVar{
+        .source = shared::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
     EXPECT_TRUE(network::protocol::SendFilm(
                     *control(), product,
-                    contract::film::ZonePasses(zone_, passes.size()), tiles_,
+                    shared::film::ZonePasses(zone_, passes.size()), tiles_,
                     {.counts = counts, .vars = planes})
                     .has_value());
   }
@@ -601,14 +600,14 @@ class FakeRenderNode {
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
     std::vector<float> counts(pixels(), static_cast<float>(passes.Value()));
     std::vector<float> means(pixels() * 4, 0.5F);
-    const std::array planes = {contract::product::FilmVar{
-        .source = contract::product::VarSource::kColor,
+    const std::array planes = {shared::product::FilmVar{
+        .source = shared::product::VarSource::kColor,
         .pixels = means,
         .channels = base::quantity::ChannelCount(4),
     }};
-    network::protocol::FilmSender film(
-        product, contract::film::ZonePasses(zone_, passes), tiles_, counts,
-        planes);
+    network::protocol::FilmSender film(product,
+                                       shared::film::ZonePasses(zone_, passes),
+                                       tiles_, counts, planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 
@@ -660,12 +659,12 @@ class FakeRenderNode {
   // Sends `samples` of round `round` of frame `frame` in one chunk, which
   // says that more of the round's samples follow.
   void SendSomeSamples(std::uint32_t frame, std::uint32_t round,
-                       std::span<const contract::pass::LightSample> samples) {
+                       std::span<const shared::pass::LightSample> samples) {
     EXPECT_TRUE(
         network::protocol::Send(*control(),
                                 network::protocol::SampleChunk{
                                     .frame = base::quantity::FrameIndex(frame),
-                                    .round = contract::pass::RoundIndex(round),
+                                    .round = shared::pass::RoundIndex(round),
                                     .traced = base::quantity::PassCount(1),
                                     .part = network::protocol::ChunkPart::kMore,
                                     .samples = {samples.begin(), samples.end()},
@@ -676,7 +675,7 @@ class FakeRenderNode {
   // Sends `samples` of round `round` of frame `frame`, in chunks, the last
   // one saying that the round is traced.
   void SendSamples(std::uint32_t frame, std::uint32_t round,
-                   std::span<const contract::pass::LightSample> samples) {
+                   std::span<const shared::pass::LightSample> samples) {
     constexpr std::size_t kPerChunk = network::protocol::kSampleChunkBytes /
                                       network::protocol::kLightSampleBytes;
     for (std::size_t first = 0; first == 0 || first < samples.size();
@@ -687,7 +686,7 @@ class FakeRenderNode {
                       *control(),
                       network::protocol::SampleChunk{
                           .frame = base::quantity::FrameIndex(frame),
-                          .round = contract::pass::RoundIndex(round),
+                          .round = shared::pass::RoundIndex(round),
                           .traced = base::quantity::PassCount(4),
                           .part = first + part.size() == samples.size()
                                       ? network::protocol::ChunkPart::kLast
@@ -778,7 +777,7 @@ class FakeRenderNode {
                     *control(),
                     network::protocol::PassesLost{
                         .product = ProductFrameOf(frame, 0),
-                        .passes = contract::film::ZonePasses(zone_, passes),
+                        .passes = shared::film::ZonePasses(zone_, passes),
                         .finished = base::quantity::ImageTilePassTotal(
                             std::uint64_t{finished} * zone_.size().Value()),
                     })
@@ -824,8 +823,8 @@ class FakeRenderNode {
       figures.devices.push_back({
           .name = CpuName(index),
           .fit = index + sitting_out_ < devices_
-                     ? contract::metric::CommitFit::kFits
-                     : contract::metric::CommitFit::kSatOut,
+                     ? shared::metric::CommitFit::kFits
+                     : shared::metric::CommitFit::kSatOut,
           .commit = {},
           .products = {},
           .waiting = {},
@@ -904,10 +903,10 @@ class FakeRenderNode {
   network::protocol::FrameGuiding guiding_ =
       network::protocol::FrameGuiding::kUnguided;
   // The stage identity the render node joins with.
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
       identity_;
   // The kind of its devices: the run's.
-  contract::metric::DeviceKind kind_;
+  shared::metric::DeviceKind kind_;
   // The number of devices the render node reports.
   std::uint32_t devices_;
   // How many of the last devices sit out every frame.
@@ -920,14 +919,14 @@ class FakeRenderNode {
   std::uint32_t frame_ = 0;
   // The image tiles of the last zone that the render node read, or kZone
   // before any. Its films and losses name their passes in it.
-  contract::product::Zone zone_ = kZone;
+  shared::product::Zone zone_ = kZone;
   // The image tiles of a product of `resolution`, whose data window is its
   // whole image, in the default image tile order.
-  static contract::film::FilmImageTiles ImageTilesOf(Resolution resolution) {
+  static shared::film::FilmImageTiles ImageTilesOf(Resolution resolution) {
     return {{.first = {0, 0},
              .end = {static_cast<std::int32_t>(resolution.width),
                      static_cast<std::int32_t>(resolution.height)}},
-            contract::product::ImageTileOrder::kHilbert};
+            shared::product::ImageTileOrder::kHilbert};
   }
 
   // The pixels of the stage's product.
@@ -936,13 +935,13 @@ class FakeRenderNode {
   }
 
   // The image tiles of the stage's product (SetResolution).
-  contract::film::FilmImageTiles tiles_ = ImageTilesOf(Resolution{});
+  shared::film::FilmImageTiles tiles_ = ImageTilesOf(Resolution{});
 };
 
 // The passes of `folded`, which holds one zone. Fails the test when it holds
 // another number of zones.
 inline base::quantity::PassCount OneZone(
-    const contract::film::ZonePasses& folded) {
+    const shared::film::ZonePasses& folded) {
   if (folded.zones().size() != 1) {
     ADD_FAILURE() << folded.zones().size() << " zones, not one";
     return {};
@@ -1009,7 +1008,7 @@ class CoordinatorNodeRun {
   }
   // The stage identity that a render node computes for the run's stage. The
   // render nodes the test plays join with it.
-  [[nodiscard]] const std::expected<contract::stage_identity::StageIdentity,
+  [[nodiscard]] const std::expected<shared::stage_identity::StageIdentity,
                                     base::core::Error>&
   identity() const {
     return identity_;
@@ -1024,7 +1023,7 @@ class CoordinatorNodeRun {
     return request_.directory;
   }
   // The kind of the devices of the run, and of its render nodes.
-  [[nodiscard]] contract::metric::DeviceKind kind() const {
+  [[nodiscard]] shared::metric::DeviceKind kind() const {
     return request_.kind;
   }
 
@@ -1051,7 +1050,7 @@ class CoordinatorNodeRun {
     // A run on CPU devices: the coordinator node hands out zones sized by
     // each render node's rate, each with all the passes left of its image
     // tiles.
-    request_.kind = contract::metric::DeviceKind::kCpu;
+    request_.kind = shared::metric::DeviceKind::kCpu;
     for (std::size_t frame = 0; frame < frames; ++frame) {
       request_.time_codes.at(frame) =
           base::quantity::TimeCode(static_cast<double>(frame + 1));
@@ -1067,7 +1066,7 @@ class CoordinatorNodeRun {
   // The stage the run renders.
   std::shared_ptr<StageRender> stage_;
   // See identity(). It holds an error until the run starts.
-  std::expected<contract::stage_identity::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
       identity_ = std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no run"));
   // See network().
@@ -1097,7 +1096,7 @@ inline FakeRenderNode::FakeRenderNode(CoordinatorNodeRun& run,
 // kind `kind`. Returns none, and fails the test, when the stage does not open.
 inline std::unique_ptr<CoordinatorNodeRun> RowRun(
     std::uint32_t samples, std::uint32_t image_tiles,
-    contract::metric::DeviceKind kind = contract::metric::DeviceKind::kCpu,
+    shared::metric::DeviceKind kind = shared::metric::DeviceKind::kCpu,
     std::size_t frames = 1, std::uint32_t products = 1) {
   const Resolution row{.width = image_tiles * 16, .height = 16};
   auto stage = StageRender::Open(StageOf(samples, products, row));
@@ -1174,10 +1173,10 @@ inline Passes PassesOf(const network::protocol::HandedZone& taken) {
 
 // The passes [first, end) of the image tiles [first_tile, end_tile): end −
 // first passes of each.
-inline contract::film::ZonePasses TilePasses(std::uint32_t first_tile,
-                                             std::uint32_t end_tile,
-                                             std::uint32_t first,
-                                             std::uint32_t end) {
+inline shared::film::ZonePasses TilePasses(std::uint32_t first_tile,
+                                           std::uint32_t end_tile,
+                                           std::uint32_t first,
+                                           std::uint32_t end) {
   return {{.first = base::quantity::ImageTileIndex(first_tile),
            .end = base::quantity::ImageTileIndex(end_tile)},
           BatchOf(first, end).size()};

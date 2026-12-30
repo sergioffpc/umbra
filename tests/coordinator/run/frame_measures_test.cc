@@ -32,11 +32,11 @@
 #include "stage_render.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -111,9 +111,8 @@ TEST_F(FrameMeasuresTest, ASlowedDownDeviceCountsTheTimeSinceTheBeatBefore) {
       figures->frames.front().render_nodes.front().measures;
   ASSERT_EQ(measures.slowdowns.size(), 1U);
   EXPECT_EQ(measures.slowdowns.front().device, "cpu0");
-  EXPECT_EQ(measures.slowdowns.front().thermal,
-            contract::metric::PhaseTime(3.0));
-  EXPECT_EQ(measures.slowdowns.front().power, contract::metric::PhaseTime(4.0));
+  EXPECT_EQ(measures.slowdowns.front().thermal, shared::metric::PhaseTime(3.0));
+  EXPECT_EQ(measures.slowdowns.front().power, shared::metric::PhaseTime(4.0));
 }
 
 // A device whose heartbeats cannot say whether it is slowed down has no

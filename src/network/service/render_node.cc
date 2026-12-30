@@ -55,7 +55,7 @@
 //       back to step 2b.
 // 3. Meanwhile, on the calling thread, hand each zone received to its product
 //    frame's feed. Then wake the devices that wait in the other feeds, so that
-//    they can go on to this one (contract::pass::FeedBoard).
+//    they can go on to this one (shared::pass::FeedBoard).
 //    a. An empty zone ends its own feed alone: the coordinator node holds
 //       every pass of that product.
 //    b. The announcement of the next frame ends every feed of the frame before,
@@ -74,7 +74,7 @@
 //       (kFilmReady), once per film.
 //    c. The calling thread receives the grant (kFilmSend).
 //    d. The films' thread merges what the devices have handed over by then
-//       (contract::pass::PartialFilms), and T starts again. It sends the film
+//       (shared::pass::PartialFilms), and T starts again. It sends the film
 //       from the merged planes where they lie, through the Outbox. The devices
 //       render on.
 //    e. If a device handed its film over while this one went, and T has passed
@@ -132,15 +132,15 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/network.h"  // IWYU pragma: keep, for the formatter.
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/stage_identity/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -170,7 +170,7 @@ EarlyLeave AskedToStop() {
 // gives the leave of the render node, whose reason names both kinds.
 std::expected<void, EarlyLeave> CheckKind(const protocol::RunMessage& run,
                                           const RenderNode& node) {
-  const contract::metric::DeviceKind kind = node.kind();
+  const shared::metric::DeviceKind kind = node.kind();
   if (run.kind == kind) {
     return {};
   }
@@ -178,8 +178,8 @@ std::expected<void, EarlyLeave> CheckKind(const protocol::RunMessage& run,
       .cause = protocol::LeaveCause::kOtherKind,
       .reason = std::format("the run renders on {} devices, and this render "
                             "node has {} devices",
-                            contract::metric::DeviceKindLabel(run.kind),
-                            contract::metric::DeviceKindLabel(kind)),
+                            shared::metric::DeviceKindLabel(run.kind),
+                            shared::metric::DeviceKindLabel(kind)),
   });
 }
 
@@ -320,11 +320,11 @@ struct OpenedStage {
   // The stage the caller opened, which renders the run's frames.
   std::unique_ptr<NodeStage> stage;
   // The digest of each layer the stage used, which kReady carries.
-  contract::stage_identity::StageIdentity identity;
+  shared::stage_identity::StageIdentity identity;
   // How long the stage took to open, by the run's clock.
   std::chrono::nanoseconds load_time{};
   // How long its devices took to compile their programs, when one did.
-  std::optional<contract::metric::PhaseTime> compile_time;
+  std::optional<shared::metric::PhaseTime> compile_time;
 };
 
 // Opens the stage of `run` with `open`, its products' passes taken from
@@ -381,7 +381,7 @@ std::expected<void, EarlyLeave> CompilePrograms(OpenedStage& opened,
     UMBRA_EXCLUDES(sources.ready) {
   std::vector<std::string> gpus;
   for (const protocol::NodeDevice& device : sources.node->devices) {
-    if (device.kind == contract::metric::DeviceKind::kGpu) {
+    if (device.kind == shared::metric::DeviceKind::kGpu) {
       gpus.push_back(device.name);
     }
   }
@@ -413,7 +413,7 @@ void PostReady(Outbox& outbox, OpenedStage& opened, BeatSources& sources)
            .identity = std::move(opened.identity),
            .load_time = opened.load_time,
            .compile_time = opened.compile_time.transform(
-               [](contract::metric::PhaseTime time) {
+               [](shared::metric::PhaseTime time) {
                  return std::chrono::duration_cast<std::chrono::nanoseconds>(
                      time);
                }),

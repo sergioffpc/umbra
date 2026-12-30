@@ -43,13 +43,13 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/change_set.h"
 #include "umbra/render/frontend/delegate/light.h"
 #include "umbra/render/frontend/delegate/mesh.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -189,7 +189,7 @@ class MeshPrim final : public pxr::HdMesh {
   // What the host copy holds since it was last committed. scene::kWholeMesh
   // when a sync converted all of it. The members of its updates otherwise.
   // kNone when the mesh did not sync since.
-  [[nodiscard]] contract::prim::ChangeFlags changes() const { return changes_; }
+  [[nodiscard]] shared::prim::ChangeFlags changes() const { return changes_; }
   // The host copy, once converted. The commit gives its materials.
   [[nodiscard]] scene::Mesh& mesh() UMBRA_LIFETIMEBOUND { return mesh_; }
   // The mesh's GeomSubsets bound to a material, once converted.
@@ -206,7 +206,7 @@ class MeshPrim final : public pxr::HdMesh {
   }
   // The count of instances at the last placement. The host copy no longer
   // holds them once committed.
-  [[nodiscard]] contract::prim::InstanceCount instance_count() const {
+  [[nodiscard]] shared::prim::InstanceCount instance_count() const {
     return instance_count_;
   }
   // Frees the host copy, once committed.
@@ -250,17 +250,17 @@ class MeshPrim final : public pxr::HdMesh {
   void Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
   // The members of the host copy that `bits` dirty. kPoints brings kPrimvars
   // with it when the normals are computed.
-  [[nodiscard]] contract::prim::ChangeFlags DirtiedOf(
+  [[nodiscard]] shared::prim::ChangeFlags DirtiedOf(
       pxr::HdDirtyBits bits) const;
   // Converts the geometry again, with `dirtied` dirty, and returns what
   // changed. Empty when the mesh no longer converts.
-  std::optional<contract::prim::ChangeFlags> ReconvertGeometry(
-      pxr::HdSceneDelegate& delegate, contract::prim::ChangeFlags dirtied);
+  std::optional<shared::prim::ChangeFlags> ReconvertGeometry(
+      pxr::HdSceneDelegate& delegate, shared::prim::ChangeFlags dirtied);
   // Converts what `bits` mark dirty, except the placement, and returns the
   // update's flags. When only the points changed, and keep their count, it
   // converts the points alone. Otherwise it converts all the geometry.
   // Empty when the mesh turns out invalid.
-  std::optional<contract::prim::ChangeFlags> UpdateGeometry(
+  std::optional<shared::prim::ChangeFlags> UpdateGeometry(
       pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
   // What converting the points alone gave.
   enum class PointsConversion : std::uint8_t {
@@ -321,11 +321,11 @@ class MeshPrim final : public pxr::HdMesh {
   DisplayColor display_color_ = DisplayColor::kAbsent;
   // The count of the host copy's points at the last conversion, refined
   // points when subdivided. A change of count needs a whole conversion.
-  contract::prim::PointCount point_count_;
+  shared::prim::PointCount point_count_;
   // See instance_count().
-  contract::prim::InstanceCount instance_count_;
+  shared::prim::InstanceCount instance_count_;
   // See changes().
-  contract::prim::ChangeFlags changes_ = contract::prim::ChangeFlags::kNone;
+  shared::prim::ChangeFlags changes_ = shared::prim::ChangeFlags::kNone;
   // The subdivisionScheme the mesh asks for, once synced. Empty for none.
   std::string subdivision_scheme_;
   // See invalid_reason().

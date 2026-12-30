@@ -3,7 +3,7 @@
 //
 // How the OpenImageIO bridge writes and reads OpenEXR files.
 // include/umbra/base/bridge/oiio/oiio.h says what a layer, a window and a part
-// are, and include/umbra/contract/product/render_vars.h a render product.
+// are, and include/umbra/shared/product/render_vars.h a render product.
 //
 // OpenImageIO takes the description of an image, its spec, and its pixels
 // interleaved: all the channels of the first pixel, then those of the second.

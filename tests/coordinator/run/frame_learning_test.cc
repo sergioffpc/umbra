@@ -59,9 +59,6 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/uniform_number.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/learning.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
@@ -70,19 +67,22 @@
 #include "umbra/network/transport/message.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::base::diagnostic::testing::ProgressCapture;
 using ::umbra::base::diagnostic::testing::ProgressEvent;
-using ::umbra::contract::pass::LightSample;
 using ::umbra::coordinator::run::scripted::CoordinatorNodeRun;
 using ::umbra::coordinator::run::scripted::FakeRenderNode;
 using ::umbra::network::protocol::FieldUse;
 using ::umbra::network::protocol::FrameGuiding;
 using ::umbra::network::transport::MessageKind;
 using ::umbra::render::frontend::session::StageRender;
+using ::umbra::shared::pass::LightSample;
 
 // The samples of each round that the own render node sends: the most that a
 // round's passes make. The stage's image of 2 × 2 pixels has a small image of
@@ -133,7 +133,7 @@ scripted::Configure Learning(
     request.own = OwnRenderNode::kForked;
     request.control = control;
     // A run on GPUs learns nothing.
-    request.kind = contract::metric::DeviceKind::kCpu;
+    request.kind = shared::metric::DeviceKind::kCpu;
   };
 }
 
@@ -167,19 +167,19 @@ void RenderEveryPass(FakeRenderNode& node, std::uint32_t samples) {
 // gets a field to learn with.
 std::optional<network::protocol::FieldMessage> LearnEveryRound(
     FakeRenderNode& own, const std::vector<LightSample>& samples) {
-  for (std::uint32_t round = 0; round < contract::pass::kLearningRounds.Value();
+  for (std::uint32_t round = 0; round < shared::pass::kLearningRounds.Value();
        ++round) {
     const auto learn = own.AwaitLearn();
     EXPECT_TRUE(learn.has_value());
     if (!learn.has_value()) {
       return std::nullopt;
     }
-    EXPECT_EQ(learn->round, contract::pass::RoundIndex(round));
+    EXPECT_EQ(learn->round, shared::pass::RoundIndex(round));
     EXPECT_EQ(learn->products, std::vector{base::quantity::ProductIndex(0)});
     // The run has no display, so the round sends no small image.
-    EXPECT_EQ(learn->images, contract::pass::ImageUse::kNone);
+    EXPECT_EQ(learn->images, shared::pass::ImageUse::kNone);
     own.SendSamples(0, round, samples);
-    if (round + 1 == contract::pass::kLearningRounds.Value()) {
+    if (round + 1 == shared::pass::kLearningRounds.Value()) {
       break;
     }
     const auto learning = own.AwaitField();
@@ -235,7 +235,7 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   const auto others = other.AwaitField();
   ASSERT_TRUE(others.has_value());
   EXPECT_EQ(others->bytes, field->bytes);
-  const contract::film::PassBatch taken = other.NextZone();
+  const shared::film::PassBatch taken = other.NextZone();
   ASSERT_FALSE(taken.IsEmpty());
   other.SendFilm(0, taken);
   RenderEveryPass(other, 2 - taken.size().Value());
@@ -260,7 +260,7 @@ TEST_F(FrameLearningTest, EveryRenderNodeGetsTheFieldBeforeAnyPass) {
   EXPECT_EQ(guiding.field_bytes.Value(), field->bytes.size());
   EXPECT_EQ(guiding.sent_to.Value(), 2U);
   EXPECT_LE(guiding.trace + guiding.train + guiding.send, guiding.learning);
-  EXPECT_GT(guiding.learning, contract::metric::PhaseTime::zero());
+  EXPECT_GT(guiding.learning, shared::metric::PhaseTime::zero());
   EXPECT_LE(figures->frames.front().render + guiding.learning,
             figures->frames.front().time);
   const std::vector<ProgressEvent> events = LearningEvents(shown);
@@ -443,11 +443,11 @@ TEST_F(FrameLearningTest,
   own.SendSamples(0, 0, FloorSamples(1.0F));
   const auto learning = own.AwaitField();
   ASSERT_TRUE(learning.has_value() && learning->use == FieldUse::kLearning);
-  for (std::uint32_t round = 1; round < contract::pass::kLearningRounds.Value();
+  for (std::uint32_t round = 1; round < shared::pass::kLearningRounds.Value();
        ++round) {
     ASSERT_TRUE(own.AwaitLearn().has_value());
     own.SendSamples(0, round, FloorSamples(0.0F));
-    if (round + 1 < contract::pass::kLearningRounds.Value()) {
+    if (round + 1 < shared::pass::kLearningRounds.Value()) {
       ASSERT_TRUE(own.AwaitField().has_value());
     }
   }
@@ -606,7 +606,7 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
                          [](RunRequest& request) {
                            request.own = OwnRenderNode::kForked;
                            request.to_pass = base::quantity::PassCount(2);
-                           request.kind = contract::metric::DeviceKind::kCpu;
+                           request.kind = shared::metric::DeviceKind::kCpu;
                          });
   FakeRenderNode own(run, 1);
   own.BeOwn();
@@ -629,8 +629,8 @@ TEST_F(FrameLearningTest, ToPassCountsThePassesOfTheImageAlone) {
 // node learns the field. It fails before any render node renders, and the
 // error names the settings and the two ways out.
 TEST_F(FrameLearningTest, AGuidedRunWithNoRenderNodeOfItsOwnFails) {
-  for (const auto kind : {contract::metric::DeviceKind::kCpu,
-                          contract::metric::DeviceKind::kGpu}) {
+  for (const auto kind :
+       {shared::metric::DeviceKind::kCpu, shared::metric::DeviceKind::kGpu}) {
     CoordinatorNodeRun run(scripted::GuidedStageOf(2), 1, Cluster::kYes,
                            [kind](RunRequest& request) {
                              request.own = OwnRenderNode::kNone;
@@ -640,7 +640,7 @@ TEST_F(FrameLearningTest, AGuidedRunWithNoRenderNodeOfItsOwnFails) {
     ASSERT_FALSE(figures.has_value());
     EXPECT_EQ(figures.error().code(), base::core::ErrorCode::kInvalidArgument);
     const std::string_view name =
-        kind == contract::metric::DeviceKind::kCpu ? "cpu" : "gpu";
+        kind == shared::metric::DeviceKind::kCpu ? "cpu" : "gpu";
     EXPECT_EQ(figures.error().message(),
               std::format("/Render/final: path guiding learns on the "
                           "coordinator node's own render node, and "
@@ -658,7 +658,7 @@ TEST_F(FrameLearningTest, AGuidedRunWithNoRenderNodeOfItsOwnFails) {
 TEST_F(FrameLearningTest, AnUnguidedRunWithNoRenderNodeOfItsOwnRenders) {
   CoordinatorNodeRun run(2, 1, Cluster::kYes, [](RunRequest& request) {
     request.own = OwnRenderNode::kNone;
-    request.kind = contract::metric::DeviceKind::kCpu;
+    request.kind = shared::metric::DeviceKind::kCpu;
   });
   FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
@@ -676,11 +676,11 @@ TEST_F(FrameLearningTest, AnUnguidedRunWithNoRenderNodeOfItsOwnRenders) {
 // GPUs. A run without one can render only frames that do not ask for
 // guiding: one guided frame among them fails the check.
 TEST(FrameGuidingTest, OnlyARunWithItsOwnRenderNodeLearnsAGuidedFrame) {
-  using contract::product::PathGuiding;
+  using shared::product::PathGuiding;
   const std::array unguided = {PathGuiding::kOff, PathGuiding::kOff};
   const std::array some = {PathGuiding::kOff, PathGuiding::kOn};
-  for (const auto kind : {contract::metric::DeviceKind::kCpu,
-                          contract::metric::DeviceKind::kGpu}) {
+  for (const auto kind :
+       {shared::metric::DeviceKind::kCpu, shared::metric::DeviceKind::kGpu}) {
     RunRequest request;
     request.own = OwnRenderNode::kForked;
     request.kind = kind;
@@ -698,10 +698,10 @@ TEST(FrameGuidingTest, OnlyARunWithItsOwnRenderNodeLearnsAGuidedFrame) {
 }
 
 // A product with one var of `source`.
-contract::product::RenderProduct ProductWith(
-    contract::product::RenderVarSource source) {
-  contract::product::RenderProduct product;
-  contract::product::RenderVar var;
+shared::product::RenderProduct ProductWith(
+    shared::product::RenderVarSource source) {
+  shared::product::RenderProduct product;
+  shared::product::RenderVar var;
   var.name = "var";
   var.source = source;
   product.vars.push_back(var);
@@ -710,8 +710,8 @@ contract::product::RenderProduct ProductWith(
 
 // The products of `frames` frames, each with one product of one var of
 // `source`.
-std::vector<std::vector<contract::product::RenderProduct>> FramesWith(
-    contract::product::RenderVarSource source, std::size_t frames) {
+std::vector<std::vector<shared::product::RenderProduct>> FramesWith(
+    shared::product::RenderVarSource source, std::size_t frames) {
   return {frames, {ProductWith(source)}};
 }
 
@@ -719,9 +719,9 @@ std::vector<std::vector<contract::product::RenderProduct>> FramesWith(
 // warns once that their guiding var is black. A run whose unguided frames
 // have no guiding var, or whose frames with one are guided, does not warn.
 TEST(FrameGuidingTest, AGuidingVarOfAnUnguidedFrameWarnsOnce) {
-  using contract::product::PathGuiding;
-  using contract::product::RenderVarSource;
-  const std::vector<std::vector<contract::product::RenderProduct>> shown = {
+  using shared::product::PathGuiding;
+  using shared::product::RenderVarSource;
+  const std::vector<std::vector<shared::product::RenderProduct>> shown = {
       {ProductWith(RenderVarSource::kGuiding)},
       {ProductWith(RenderVarSource::kColor),
        ProductWith(RenderVarSource::kGuiding)},

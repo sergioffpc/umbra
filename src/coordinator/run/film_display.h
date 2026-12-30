@@ -7,7 +7,7 @@
 //
 // The problem. The image so far is in the product film, but the viewer cannot
 // read it there. Each fold writes the image tiles of a partial film into the
-// film (include/umbra/contract/film/product_film.h). So the memory that the
+// film (include/umbra/shared/film/product_film.h). So the memory that the
 // viewer reads would change under it. And the film holds light as CIE XYZ,
 // while the display shows ACEScg, two ways to write a color in three numbers
 // (include/umbra/coordinator/image/film_color.h).
@@ -20,7 +20,7 @@
 //
 // The small image of a learning phase. A guided frame starts with a learning
 // phase, which traces a small image through each camera
-// (include/umbra/contract/pass/learning.h). Its color shows the whole frame
+// (include/umbra/shared/pass/learning.h). Its color shows the whole frame
 // before the first partial film comes. So a product frame of that camera
 // shows it, enlarged, in each pixel that holds no sample yet: the pixel of
 // the small image at the same place of the image, in the color vars. Each
@@ -47,11 +47,11 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/product/buffer_layout.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/display.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/product/buffer_layout.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -60,9 +60,9 @@ namespace umbra::coordinator::run {
 // The small image of a learning phase, as the display enlarges it (see the
 // file's description).
 struct SmallImage {
-  // Its resolution and its data window (contract::pass::LearningImage).
-  contract::product::Image image;
-  // contract::pass::kSmallImageChannels floats for each pixel of its data
+  // Its resolution and its data window (shared::pass::LearningImage).
+  shared::product::Image image;
+  // shared::pass::kSmallImageChannels floats for each pixel of its data
   // window, row by row: X, Y, Z and the alpha.
   std::vector<float> pixels;
 };
@@ -76,10 +76,10 @@ class FilmDisplay {
   // holds each slot that a device renders. All four arguments outlive the
   // FilmDisplay.
   FilmDisplay(image::Display& display UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              const contract::product::RenderProduct& product
+              const shared::product::RenderProduct& product
                   UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              std::span<const contract::product::BufferSlot> slots,
-              const contract::film::FilmLayout& layout);
+              std::span<const shared::product::BufferSlot> slots,
+              const shared::film::FilmLayout& layout);
   FilmDisplay(const FilmDisplay&) = delete;
   FilmDisplay& operator=(const FilmDisplay&) = delete;
   FilmDisplay(FilmDisplay&&) = delete;
@@ -106,13 +106,13 @@ class FilmDisplay {
   // The display, which outlives the FilmDisplay.
   image::Display* display_;
   // The product, which outlives the FilmDisplay.
-  const contract::product::RenderProduct* product_;
+  const shared::product::RenderProduct* product_;
   // Where a render var's plane lies in the film, and what it holds.
   struct Plane {
     // The plane's first float in the film.
     std::size_t offset = 0;
     // What the plane's values are, and so how they convert for display.
-    contract::product::FilmValue value = contract::product::FilmValue::kAsShown;
+    shared::product::FilmValue value = shared::product::FilmValue::kAsShown;
   };
   // Each render var's plane, in the product's order. None for a render var
   // that no device renders.
@@ -145,7 +145,7 @@ class FilmDisplay {
   // The small image, while some pixel shows it.
   std::optional<Shown> small_;
   // The render vars as the display sees them, over pixels_.
-  std::vector<contract::product::RenderedVar> vars_;
+  std::vector<shared::product::RenderedVar> vars_;
 };
 
 }  // namespace umbra::coordinator::run

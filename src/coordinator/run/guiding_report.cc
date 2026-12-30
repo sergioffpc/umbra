@@ -14,9 +14,9 @@
 
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/diagnostic/number_format.h"
-#include "umbra/contract/metric/report_json.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/coordinator/run/frame_report.h"
+#include "umbra/shared/metric/report_json.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -24,7 +24,7 @@ namespace {
 using ::umbra::base::bridge::json::Array;
 using ::umbra::base::bridge::json::Object;
 using ::umbra::base::bridge::json::Value;
-using ::umbra::contract::metric::SecondsOf;
+using ::umbra::shared::metric::SecondsOf;
 
 // Whether the frame of `guiding` had a learning phase that ran to its end.
 bool HasLearned(const GuidingReport& guiding) {
@@ -33,9 +33,9 @@ bool HasLearned(const GuidingReport& guiding) {
 }
 
 // The width and the height of each of `images`: [[960, 402]].
-Value SizesOf(const std::vector<contract::product::PixelWindow>& images) {
-  return contract::metric::ArrayOf(
-      images, [](const contract::product::PixelWindow& image) {
+Value SizesOf(const std::vector<shared::product::PixelWindow>& images) {
+  return shared::metric::ArrayOf(
+      images, [](const shared::product::PixelWindow& image) {
         return Value(Array{Value(image.width()), Value(image.height())});
       });
 }

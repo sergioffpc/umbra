@@ -18,7 +18,7 @@ The module is header-only and single-source
 devices, and nvcc into the GPU devices' kernels. The module depends on
 `film`, `product`, `colorimetry`, `math`, `quantity` and `core`. `film` owns
 the film layout and the running mean
-(`include/umbra/contract/film/film_layout.h`), because the host's merge, the
+(`include/umbra/shared/film/film_layout.h`), because the host's merge, the
 render node and the coordinator node read them too. This module holds what
 only a device renders with
 (`docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md`).

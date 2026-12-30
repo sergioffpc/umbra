@@ -27,16 +27,16 @@ umbra_add_test(
   base::identity
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
   device::cpu
   device::pipeline
   render::backend::guiding
   render::backend::material
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::film
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product)
 target_link_libraries(umbra_device_cpu_tests PRIVATE
                       umbra_device_pipeline_test_support
                       umbra_render_backend_guiding_test_support

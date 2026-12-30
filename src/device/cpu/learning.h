@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // How a CPU device keeps the light samples of a learning phase
-// (include/umbra/contract/pass/learning.h) as it traces the paths of a small
+// (include/umbra/shared/pass/learning.h) as it traces the paths of a small
 // image.
 //
 // Each path keeps a record of each of its first
-// contract::pass::kMostSampledBounces bounces, and its light samples come from
+// shared::pass::kMostSampledBounces bounces, and its light samples come from
 // the records once it has ended
 // (include/umbra/render/backend/integrator/light_samples.h explains how).
 //
@@ -56,8 +56,8 @@
 #include "paths.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/contract/pass/learning.h"
 #include "umbra/render/backend/integrator/light_samples.h"
+#include "umbra/shared/pass/learning.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -65,7 +65,7 @@ namespace umbra::device::cpu::internal {
 
 // A place in the output of a learning render: the position of a light sample
 // in the output's array, from 0.
-using SamplePlace = base::quantity::Index<contract::pass::Light>;
+using SamplePlace = base::quantity::Index<shared::pass::Light>;
 
 // What one thread of a learning render keeps. `bounces` and `recorded` are
 // the records of the paths of its wave. `free` and `kept` say where its
@@ -73,7 +73,7 @@ using SamplePlace = base::quantity::Index<contract::pass::Light>;
 struct BounceRecords {
   // The records of each path, by bounce.
   std::array<std::array<render::backend::integrator::BounceRecord,
-                        contract::pass::kMostSampledBounces>,
+                        shared::pass::kMostSampledBounces>,
              kPathsPerWave>
       bounces{};
   // How many records each path holds.
@@ -82,13 +82,13 @@ struct BounceRecords {
   // thread's next sample goes to the first of them. Before the thread traces
   // the image tiles that oneTBB hands it, the device sets it to all the
   // places of those image tiles.
-  std::span<contract::pass::LightSample> free;
+  std::span<shared::pass::LightSample> free;
   // The places that the thread has filled in the render: one entry for each
   // time that oneTBB handed it image tiles, in the order in which it traced
   // them. The device empties the list before the render, and gives it room
   // for one entry per image tile, the most that a thread may add. So a thread
   // adds to it without allocating.
-  std::vector<std::span<const contract::pass::LightSample>> kept;
+  std::vector<std::span<const shared::pass::LightSample>> kept;
 };
 
 // Where the threads of a learning render put their samples: an array that
@@ -97,7 +97,7 @@ struct BounceRecords {
 struct LearningOutput {
   // The samples. The places of an image tile follow those of the image tile
   // numbered before it.
-  std::span<contract::pass::LightSample> samples;
+  std::span<shared::pass::LightSample> samples;
   // The first place of each image tile in `samples`, by the image tile's
   // number, and after them the place after the last image tile's. An image
   // tile has a place for every sample that its paths may keep

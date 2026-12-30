@@ -55,7 +55,7 @@
 // For example, R = 1920, f = 0.035 m and A = 0.036 m give about 1867 pixels per
 // radian. An edge of 1 cm at 2 m is then about 9.3 pixels long. The camera is
 // explained in include/umbra/render/backend/camera/camera_rays.h, and how the
-// aperture is fitted to the image in include/umbra/contract/product/image.h.
+// aperture is fitted to the image in include/umbra/shared/product/image.h.
 //
 // An orthographic camera shows everything in one size, however far away. There
 // the distance plays no part: p = (R / A) · ℓ, and R / A is the pixels per
@@ -125,9 +125,9 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -165,8 +165,7 @@ inline constexpr SegmentCount kMaxEdgeRate(1024);
 // distance.
 struct ImageScale {
   // Whether the length is divided by its distance from the eye.
-  contract::prim::Projection projection =
-      contract::prim::Projection::kPerspective;
+  shared::prim::Projection projection = shared::prim::Projection::kPerspective;
   // The pixels that one unit of the measure spans. A perspective camera
   // measures ℓ / d, a number, and gives the pixels per radian of its view
   // (R · f / A above). An orthographic camera measures ℓ in meters, and
@@ -223,7 +222,7 @@ struct Viewpoint {
 // identity and the eye at the origin. With no instance, it is the identity and
 // the first eye.
 [[nodiscard]] Viewpoint LargestViewpoint(
-    const ImageScale& scale, std::span<const contract::prim::Float3> points,
+    const ImageScale& scale, std::span<const shared::prim::Float3> points,
     std::span<const std::span<
         const base::math::Transformd<base::math::Object, base::math::World>>>
         instances,
@@ -257,8 +256,8 @@ struct DicingView {
 // the one with the most pixels per meter of aperture sets the scale, so that
 // none of them shows facets.
 [[nodiscard]] DicingView DicingViewOf(
-    const scene::Camera& camera,
-    std::span<const contract::product::Image> images, Pixels<double> rate);
+    const scene::Camera& camera, std::span<const shared::product::Image> images,
+    Pixels<double> rate);
 
 }  // namespace umbra::render::frontend::subdivision
 

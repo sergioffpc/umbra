@@ -39,7 +39,7 @@
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
+#include "umbra/shared/metric/commit_figures.h"
 
 namespace umbra::device::gpu::backend {
 
@@ -87,7 +87,7 @@ Result<void> BuildUncounted(const Gpu& gpu,
   const bool updates = options.operation == OPTIX_BUILD_OPERATION_UPDATE;
   auto temp = DeviceBuffer::Allocate(
       updates ? sizes->temp_update : sizes->temp,
-      AccountOf(contract::metric::MemoryKind::kStructures));
+      AccountOf(shared::metric::MemoryKind::kStructures));
   if (!temp.has_value()) {
     return std::unexpected(temp.error());
   }
@@ -108,7 +108,7 @@ Result<void> BuildUncounted(const Gpu& gpu,
   // A build anew goes into memory of its own, which replaces the old one
   // only once the build succeeds.
   auto output = DeviceBuffer::Allocate(
-      sizes->output, AccountOf(contract::metric::MemoryKind::kStructures));
+      sizes->output, AccountOf(shared::metric::MemoryKind::kStructures));
   if (!output.has_value()) {
     return std::unexpected(output.error());
   }
@@ -189,7 +189,7 @@ Result<base::math::Boxf<base::math::World>> BuildBoxed(
     std::span<const OptixBuildInput> inputs, AccelStructure& ias) {
   auto box = DeviceBuffer::Allocate(
       base::quantity::BytesOf<OptixAabb>(1),
-      AccountOf(contract::metric::MemoryKind::kStructures));
+      AccountOf(shared::metric::MemoryKind::kStructures));
   if (!box.has_value()) {
     return std::unexpected(box.error());
   }

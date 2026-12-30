@@ -16,7 +16,7 @@
 // One frame shows everything. Its time comes first, split by phase, with the
 // share of each. Then come the products, the images that it wrote. Then come
 // the render nodes, the machines that rendered it, each with its devices. The
-// hints, umbra's advice, end it (include/umbra/contract/metric/hints.h):
+// hints, umbra's advice, end it (include/umbra/shared/metric/hints.h):
 //
 //   Run: cornell_box.usda, /Render/final, umbra 0.5.0 (a1b2c3d4e5f6, Release)
 //   Frame default: 8.60 s

@@ -19,7 +19,7 @@
 // of the coordinator node.
 //
 // What the test compares. Both sides convert what they read through one
-// function (include/umbra/contract/product/settings_products.h). So the test
+// function (include/umbra/shared/product/settings_products.h). So the test
 // does not check the rules again. It compares each product field by field: its
 // file, its framing, its data window, its samples per pixel and its vars. The
 // coordinator node's file is the render node's, resolved against the directory
@@ -39,12 +39,12 @@
 #include "umbra/base/bridge/usd/render_settings.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/crop.h"
-#include "umbra/contract/product/outputs.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/outputs.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -173,7 +173,7 @@ void ExpectSame(const delegate::RenderProduct& committed,
                 const delegate::RenderProduct& converted,
                 const std::filesystem::path& directory) {
   EXPECT_EQ(committed.path, converted.path);
-  EXPECT_EQ(contract::product::InDirectory(directory.string(), committed.file),
+  EXPECT_EQ(shared::product::InDirectory(directory.string(), committed.file),
             converted.file);
   EXPECT_EQ(committed.resolution, converted.resolution);
   EXPECT_EQ(committed.pixel_aspect_ratio, converted.pixel_aspect_ratio);
@@ -202,7 +202,7 @@ void ExpectSame(const delegate::RenderProduct& committed,
 // node converts.
 void ExpectConvertedAlike(
     std::string_view usda,
-    const std::optional<contract::product::Crop>& crop = std::nullopt) {
+    const std::optional<shared::product::Crop>& crop = std::nullopt) {
   auto render = StageRender::Open(usda, {}, crop);
   ASSERT_TRUE(render.has_value()) << render.error().message();
   const auto stage = base::bridge::usd::OpenStage((*render)->scene().string());
@@ -217,7 +217,7 @@ void ExpectConvertedAlike(
     const auto read = base::bridge::usd::ReadRenderSettings(
         **stage, "/Render/settings", time_code,
         {
-            .samples = umbra::contract::product::kSamplesPerPixelName,
+            .samples = umbra::shared::product::kSamplesPerPixelName,
             .guiding = {},
             .image_tile_order = {},
         });
@@ -252,8 +252,8 @@ TEST(RenderSettingsReaderTest, ConvertsWhatTheDelegateCommitsAtEachTimeCode) {
 // time.
 TEST(RenderSettingsReaderTest,
      CropsWhatTheDelegateCommitsAsTheCoordinatorDoes) {
-  ExpectConvertedAlike(
-      kStage, contract::product::Crop{.size = {2, 2}, .offset = {6, 0}});
+  ExpectConvertedAlike(kStage,
+                       shared::product::Crop{.size = {2, 2}, .offset = {6, 0}});
 }
 
 // The coordinator node converts the implicit product as the render delegate

@@ -15,9 +15,9 @@ umbra_add_module(
   base::machine
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::stage_identity
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_identity)

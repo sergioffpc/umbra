@@ -35,9 +35,9 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
 #include "umbra/coordinator/image/frame_rate.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::image {
 namespace {
@@ -48,18 +48,18 @@ constexpr std::string_view kPassesAttribute = "umbra:passes";
 }  // namespace
 
 std::expected<base::bridge::oiio::ExrWritten, base::core::Error> WriteProduct(
-    const contract::product::RenderedProduct& rendered,
+    const shared::product::RenderedProduct& rendered,
     std::optional<base::quantity::TimeCode> time_code,
     base::quantity::TimeCodesPerSecond time_codes_per_second) {
   using base::bridge::oiio::ChannelFormat;
-  const contract::product::RenderProduct& product = *rendered.product;
+  const shared::product::RenderProduct& product = *rendered.product;
   std::vector<base::bridge::oiio::ExrLayer> layers;
   layers.reserve(rendered.vars.size());
-  for (const contract::product::RenderedVar& var : rendered.vars) {
+  for (const shared::product::RenderedVar& var : rendered.vars) {
     layers.push_back({
         .name = var.var->name,
         .channels = ChannelNames(var.var->source, var.var->channels),
-        .format = var.var->type == contract::product::ChannelType::kHalf
+        .format = var.var->type == shared::product::ChannelType::kHalf
                       ? ChannelFormat::kHalf
                       : ChannelFormat::kFloat,
         .pixels = var.pixels,

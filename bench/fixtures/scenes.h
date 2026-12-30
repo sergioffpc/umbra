@@ -49,7 +49,7 @@
 // work.
 //
 // A scene reaches a device as a change set, the list of what is new
-// (include/umbra/contract/prim/change_set.h). Here it adds one prototype, one
+// (include/umbra/shared/prim/change_set.h). Here it adds one prototype, one
 // light and one camera to a device that holds nothing. A prototype is a mesh
 // that the device holds once, and an instance is one placement of it
 // (include/umbra/render/frontend/delegate/instancer.h).
@@ -64,8 +64,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -90,14 +90,14 @@ class Scene {
   // adds prototype 0 with its instances, light 0 and camera 0, and no
   // material or texture. It is valid while the scene lives. A device reads
   // it only during its commit.
-  [[nodiscard]] const contract::prim::ChangeSet& changes() const {
+  [[nodiscard]] const shared::prim::ChangeSet& changes() const {
     return changes_;
   }
 
   // The prototype's points, in meters in its object space. A case copies
   // this array to move the points and commit them again as a kPoints
   // update.
-  [[nodiscard]] std::span<const contract::prim::Float3> points() const {
+  [[nodiscard]] std::span<const shared::prim::Float3> points() const {
     return points_;
   }
 
@@ -125,18 +125,18 @@ class Scene {
   // seen from both sides. Each of `placements`, an object-to-world transform,
   // places the mesh once.
   Scene(
-      std::vector<contract::prim::Float3> points,
-      std::vector<contract::prim::Triangle> triangles,
-      contract::prim::Sidedness sidedness,
+      std::vector<shared::prim::Float3> points,
+      std::vector<shared::prim::Triangle> triangles,
+      shared::prim::Sidedness sidedness,
       std::vector<base::math::Transformd<base::math::Object, base::math::World>>
           placements);
 
   // The prototype's points, one motion sample.
-  std::vector<contract::prim::Float3> points_;
+  std::vector<shared::prim::Float3> points_;
   // The one motion sample of the points: a view of points_.
-  std::array<std::span<const contract::prim::Float3>, 1> point_samples_;
+  std::array<std::span<const shared::prim::Float3>, 1> point_samples_;
   // The triangles, as indices into points_.
-  std::vector<contract::prim::Triangle> triangles_;
+  std::vector<shared::prim::Triangle> triangles_;
   // The source face of each triangle: i for triangle i. Each triangle is a
   // source face of its own.
   std::vector<std::uint32_t> source_faces_;
@@ -146,25 +146,25 @@ class Scene {
   std::vector<base::math::Transformd<base::math::Object, base::math::World>>
       placements_;
   // The instances, one per placement. Each views its transform.
-  std::vector<contract::prim::Instance> instances_;
+  std::vector<shared::prim::Instance> instances_;
   // The scene's one prototype, prototype 0.
-  std::array<contract::prim::Prototype, 1> prototypes_;
+  std::array<shared::prim::Prototype, 1> prototypes_;
   // The light's one transform.
   std::array<base::math::Transformd<base::math::Light, base::math::World>, 1>
       light_to_world_;
   // The light's one instance, a view of its transform.
-  std::array<contract::prim::LightInstance, 1> light_instances_;
+  std::array<shared::prim::LightInstance, 1> light_instances_;
   // The tilt factor of the light's instance.
   std::array<float, 1> light_tilt_factors_{1.0F};
   // The scene's one light, light 0.
-  std::array<contract::prim::Light, 1> lights_;
+  std::array<shared::prim::Light, 1> lights_;
   // The camera's one transform.
   std::array<base::math::Transformd<base::math::Camera, base::math::World>, 1>
       camera_to_world_;
   // The scene's one camera, camera 0.
-  std::array<contract::prim::Camera, 1> cameras_;
+  std::array<shared::prim::Camera, 1> cameras_;
   // The change set, which views the members above.
-  contract::prim::ChangeSet changes_;
+  shared::prim::ChangeSet changes_;
 };
 
 // A 4 × 4 m square of two triangles at z = 0, facing the camera. It fills

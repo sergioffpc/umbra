@@ -63,13 +63,13 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/prim/prototype.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/material/base_color.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/prim/prototype.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -151,8 +151,8 @@ Facing FacingOf(RTCScene top, const RTCRayHit& ray_hit, const Ray& ray)
 // `placement` places. It is the prototype's first material when the
 // prototype gives none per triangle. It is none when the prototype has no
 // material, or when the index is out of range.
-std::optional<contract::prim::MaterialId> MaterialOf(const Placement& placement,
-                                                     std::uint32_t primitive)
+std::optional<shared::prim::MaterialId> MaterialOf(const Placement& placement,
+                                                   std::uint32_t primitive)
     [[clang::nonblocking]] {
   const std::span<const std::uint32_t> per_triangle =
       placement.triangle_materials;
@@ -180,7 +180,7 @@ Hit HitAt(RTCScene top, std::span<const Placement> placements,
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();
   const bool prototype =
-      std::holds_alternative<contract::prim::PrototypeId>(placement.prim);
+      std::holds_alternative<shared::prim::PrototypeId>(placement.prim);
   // Embree's normal is in the object's space for a prototype, and in the
   // light's for a light.
   const Facing facing = prototype
@@ -192,7 +192,7 @@ Hit HitAt(RTCScene top, std::span<const Placement> placements,
       .side = facing.side,
       // A light's user geometry has one primitive.
       .primitive =
-          contract::prim::TriangleIndex(prototype ? ray_hit.hit.primID : 0U),
+          shared::prim::TriangleIndex(prototype ? ray_hit.hit.primID : 0U),
       .parameter = base::bridge::embree::HitParameterOf(ray_hit.ray),
       .normal = facing.normal,
       .material =
@@ -278,7 +278,7 @@ const Placement& PlacementOf(const Held& held, const Hit& hit)
 
 base::colorimetry::Color BaseColorOf(const Held& held, const Hit& hit)
     [[clang::nonblocking]] {
-  if (const auto* const light = std::get_if<contract::prim::LightId>(&hit.prim);
+  if (const auto* const light = std::get_if<shared::prim::LightId>(&hit.prim);
       light != nullptr) {
     const auto number = std::to_underlying(*light);
     return number < held.light_colors.size()

@@ -21,14 +21,14 @@ umbra_add_test(
   base::identity
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::stage_identity
   network::protocol
   network::service
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_identity)
 target_link_libraries(umbra_network_service_tests PRIVATE
                       umbra_network_protocol_test_support
                       umbra_network_transport_test_support)

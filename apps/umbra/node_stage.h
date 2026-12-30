@@ -25,7 +25,7 @@
 // What crosses. A pass is one sample of every pixel. The session takes the
 // passes of each image from the coordinator node, through the service's
 // ProductPasses, and gives back what the devices rendered the same way
-// (include/umbra/contract/pass/product_passes.h). It writes no file: the
+// (include/umbra/shared/pass/product_passes.h). It writes no file: the
 // coordinator node adds up the results and writes the images.
 //
 // One frame ahead. The host reads a frame while the devices still render the
@@ -40,10 +40,10 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/pass/product_passes.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
+#include "umbra/shared/pass/product_passes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -63,7 +63,7 @@ namespace umbra {
 [[nodiscard]] std::expected<std::unique_ptr<network::service::NodeStage>,
                             base::core::Error>
 OpenNodeStage(const network::protocol::RunMessage& run,
-              contract::pass::ProductPasses& passes,
+              shared::pass::ProductPasses& passes,
               std::span<device::pipeline::Device* const> devices);
 
 }  // namespace umbra

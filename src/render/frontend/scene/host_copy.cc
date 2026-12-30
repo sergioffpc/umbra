@@ -13,7 +13,7 @@
 //    capacity: what the array holds, not what its allocation reserves. The
 //    bytes of a string are its characters.
 // 3. Each count goes to the kind that HostCopyStatistics names it under
-//    (include/umbra/contract/metric/frame_statistics.h). A mesh's points go to
+//    (include/umbra/shared/metric/frame_statistics.h). A mesh's points go to
 //    `points`, and its triangles to `indices`.
 // 4. A light, a camera and a material's nodes also count their own structs. A
 //    mesh and a placement count only their numeric arrays.
@@ -28,7 +28,7 @@
 #include <vector>
 
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::scene {
 namespace {
@@ -95,7 +95,7 @@ Bytes HeapBytesOf(const ParameterValue& value) {
 // values of their primvars.
 template <typename Space>
 void AddPlacementBytes(std::span<const Placement<Space>> placements,
-                       contract::metric::HostCopyStatistics& bytes) {
+                       shared::metric::HostCopyStatistics& bytes) {
   for (const Placement<Space>& placement : placements) {
     bytes.instances += BytesOf(placement.to_world);
     for (const Primvar& primvar : placement.primvars) {
@@ -112,12 +112,12 @@ std::size_t Primvar::Count() const {
       std::visit([](const auto& numbers) { return numbers.size(); }, values);
   // A primvar converted with no components holds no values. This guards
   // the division by zero.
-  return components == contract::prim::ComponentCount()
+  return components == shared::prim::ComponentCount()
              ? 0
              : numbers / components.Value();
 }
 
-void AddBytes(const Mesh& mesh, contract::metric::HostCopyStatistics& bytes) {
+void AddBytes(const Mesh& mesh, shared::metric::HostCopyStatistics& bytes) {
   for (const HostBuffer<Float3>& points : mesh.points) {
     bytes.points += BytesOf(points);
   }
@@ -133,16 +133,16 @@ void AddBytes(const Mesh& mesh, contract::metric::HostCopyStatistics& bytes) {
 }
 
 void AddBytes(std::span<const Instance> instances,
-              contract::metric::HostCopyStatistics& bytes) {
+              shared::metric::HostCopyStatistics& bytes) {
   AddPlacementBytes(instances, bytes);
 }
 
 void AddBytes(std::span<const LightInstance> instances,
-              contract::metric::HostCopyStatistics& bytes) {
+              shared::metric::HostCopyStatistics& bytes) {
   AddPlacementBytes(instances, bytes);
 }
 
-void AddBytes(const Light& light, contract::metric::HostCopyStatistics& bytes) {
+void AddBytes(const Light& light, shared::metric::HostCopyStatistics& bytes) {
   Bytes held = base::quantity::BytesOf<Light>(1) + TextBytes(light.path) +
                BytesOf(light.tilt_factors);
   if (const auto* const rect = std::get_if<Light::Rect>(&light.shape);
@@ -166,14 +166,13 @@ void AddBytes(const Light& light, contract::metric::HostCopyStatistics& bytes) {
   AddBytes(light.instances, bytes);
 }
 
-void AddBytes(const Camera& camera,
-              contract::metric::HostCopyStatistics& bytes) {
+void AddBytes(const Camera& camera, shared::metric::HostCopyStatistics& bytes) {
   bytes.cameras += base::quantity::BytesOf<Camera>(1) + TextBytes(camera.path) +
                    BytesOf(camera.camera_to_world);
 }
 
 void AddBytes(const MaterialNetwork& network,
-              contract::metric::HostCopyStatistics& bytes) {
+              shared::metric::HostCopyStatistics& bytes) {
   Bytes held = TextBytes(network.path) + BytesOf(network.nodes) +
                TextBytes(network.surface.name);
   for (const MaterialNode& node : network.nodes) {

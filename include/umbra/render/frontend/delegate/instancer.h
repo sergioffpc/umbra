@@ -160,7 +160,7 @@ class InstancerPrim final : public pxr::HdInstancer {
   // transform is I alone when the placement primvars are too short for
   // `index`.
   [[nodiscard]] FlatInstance<base::math::World> Instance(
-      contract::prim::InstanceIndex index) const;
+      shared::prim::InstanceIndex index) const;
   // The instances of `prototype` at this level alone, in its parent's space,
   // by Hydra's instance indices. None when the instancer is invisible.
   [[nodiscard]] std::vector<FlatInstance<base::math::World>> OwnInstances(
@@ -168,7 +168,7 @@ class InstancerPrim final : public pxr::HdInstancer {
   // The instancer that places it, or none at the top level.
   [[nodiscard]] const InstancerPrim* UMBRA_NULLABLE Parent() const;
   // The number of instances it places, of all its prototypes.
-  [[nodiscard]] contract::prim::InstanceCount CountInstances() const;
+  [[nodiscard]] shared::prim::InstanceCount CountInstances() const;
   // Samples its transform and those of its instances over the shutter.
   void SampleMotion(pxr::HdSceneDelegate& delegate);
 

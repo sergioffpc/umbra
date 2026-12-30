@@ -10,8 +10,8 @@
 #pragma once
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/metric/commit_figures.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/metric/commit_figures.h"
 #include "wire.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -28,10 +28,10 @@ void PutFigures(WireWriter& out, const RenderNodeFigures& figures);
 // Writes the bytes of each MemoryKind of `held` into `out`, in the kinds'
 // order. Their number is fixed, so no count goes before them. A device's
 // commit carries them, in the figures and in kCommitted.
-void PutKinds(WireWriter& out, const contract::metric::HeldByKind& held);
+void PutKinds(WireWriter& out, const shared::metric::HeldByKind& held);
 
 // The bytes by kind PutKinds wrote.
-[[nodiscard]] contract::metric::HeldByKind GetKinds(WireReader& wire);
+[[nodiscard]] shared::metric::HeldByKind GetKinds(WireReader& wire);
 
 }  // namespace umbra::network::protocol::internal
 

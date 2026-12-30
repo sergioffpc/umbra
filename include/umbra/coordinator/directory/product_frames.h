@@ -26,7 +26,7 @@
 //
 // Finding the frames. The productName of a product holds a frame token, such as
 // `$F4` in `beauty.$F4.exr`. A render puts the frame's number in its place
-// (ExpandFrame in include/umbra/contract/product/outputs.h). Here the token
+// (ExpandFrame in include/umbra/shared/product/outputs.h). Here the token
 // stands for any number, so the name is a pattern, and every file that fits it
 // is a frame.
 //
@@ -79,8 +79,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -94,7 +94,7 @@ struct FramedProduct {
   std::string name;
   // The product's productName, with its tokens unexpanded, and without a
   // directory that it enters and leaves again. The render names its files in
-  // the same way (InDirectory in include/umbra/contract/product/outputs.h).
+  // the same way (InDirectory in include/umbra/shared/product/outputs.h).
   std::string pattern;
   // The scene's file, when umbra names the product's files after it: the
   // implicit product. None for a product of the settings.
@@ -105,18 +105,18 @@ struct FramedProduct {
 // without a directory that it enters and leaves again. None when the
 // productName has no frame token: its run has one image of it.
 [[nodiscard]] std::optional<FramedProduct> FramedProductOf(
-    const contract::product::PlannedProduct& product);
+    const shared::product::PlannedProduct& product);
 
 // `product` as its frames to denoise are searched for, with a frame token or
 // without one. Its pattern is its productName without a directory that it
 // enters and leaves again.
 [[nodiscard]] FramedProduct SearchedProductOf(
-    const contract::product::PlannedProduct& product);
+    const shared::product::PlannedProduct& product);
 
 // The implicit product of settings without a product, for a run of the scene's
 // file `scene`. Its pattern is `<scene-stem>.$FF.exr`: a render writes the
 // frame's number with its fraction
-// (ImplicitProductFile in include/umbra/contract/product/outputs.h), which
+// (ImplicitProductFile in include/umbra/shared/product/outputs.h), which
 // $FF matches.
 [[nodiscard]] FramedProduct ImplicitFramedProduct(std::string_view scene);
 

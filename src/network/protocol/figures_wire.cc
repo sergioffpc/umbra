@@ -5,7 +5,7 @@
 // (src/network/protocol/figures_wire.h). The figures go struct by struct, and
 // member by member, in the order in which the structs declare them
 // (include/umbra/network/protocol/render_node_figures.h,
-// include/umbra/contract/metric/frame_statistics.h). Each function that writes
+// include/umbra/shared/metric/frame_statistics.h). Each function that writes
 // a struct has one beside it that reads the same members in the same order. A
 // member added to one is added to the other.
 //
@@ -26,10 +26,10 @@
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/ray_counts.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/ray_counts.h"
 #include "wire.h"
 
 namespace umbra::network::protocol::internal {
@@ -40,7 +40,7 @@ namespace {
 // its waiting.
 constexpr std::uint64_t kDeviceFiguresBytes =
     std::uint64_t{8} + 1 +
-    ((std::uint64_t{9} + contract::metric::kMemoryKinds) * 8) + 8 + 8;
+    ((std::uint64_t{9} + shared::metric::kMemoryKinds) * 8) + 8 + 8;
 // The bytes of a device's render of a product: its passes, its batches,
 // three times, its samples dropped and its rays of three kinds.
 constexpr std::uint64_t kProductFiguresBytes = std::uint64_t{9} * 8;
@@ -72,7 +72,7 @@ base::machine::IoFigures GetIo(WireReader& wire) {
 }
 
 // The load of the stage.
-void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
+void PutLoad(WireWriter& out, const shared::metric::LoadStatistics& load) {
   PutDuration(out, load.time);
   out.Put(load.layers);
   out.Put(load.prims);
@@ -82,25 +82,25 @@ void PutLoad(WireWriter& out, const contract::metric::LoadStatistics& load) {
 }
 
 // The load PutLoad wrote.
-contract::metric::LoadStatistics GetLoad(WireReader& wire) {
-  contract::metric::LoadStatistics load;
+shared::metric::LoadStatistics GetLoad(WireReader& wire) {
+  shared::metric::LoadStatistics load;
   load.time = GetSeconds(wire);
-  load.layers = wire.Get<contract::metric::LayerCount>();
-  load.prims = wire.Get<contract::metric::PrimCount>();
+  load.layers = wire.Get<shared::metric::LayerCount>();
+  load.prims = wire.Get<shared::metric::PrimCount>();
   load.layer_bytes = GetBytes(wire);
-  load.fileless_layers = wire.Get<contract::metric::LayerCount>();
+  load.fileless_layers = wire.Get<shared::metric::LayerCount>();
   load.io = GetIo(wire);
   return load;
 }
 
 // The sync of a frame. Its prim types go in the order of PrimType, and their
 // number is fixed, so no count goes before them.
-void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
+void PutSync(WireWriter& out, const shared::metric::SyncStatistics& sync) {
   PutDuration(out, sync.time);
   out.Put(sync.prims);
   out.Put(sync.triangles);
   PutBytes(out, sync.host_copy_bytes);
-  const contract::metric::HostCopyStatistics& copies = sync.host_copies;
+  const shared::metric::HostCopyStatistics& copies = sync.host_copies;
   for (const base::quantity::Bytes bytes : {
            copies.points,
            copies.indices,
@@ -112,11 +112,11 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
        }) {
     PutBytes(out, bytes);
   }
-  for (const contract::metric::PrimSyncStatistics& type : sync.prim_types) {
+  for (const shared::metric::PrimSyncStatistics& type : sync.prim_types) {
     out.Put(type.prims);
     PutDuration(out, type.work);
   }
-  const contract::metric::DicingStatistics& dicing = sync.dicing;
+  const shared::metric::DicingStatistics& dicing = sync.dicing;
   out.Put(dicing.meshes);
   PutDuration(out, dicing.work);
   PutDuration(out, dicing.wall);
@@ -126,13 +126,13 @@ void PutSync(WireWriter& out, const contract::metric::SyncStatistics& sync) {
 }
 
 // The sync PutSync wrote.
-contract::metric::SyncStatistics GetSync(WireReader& wire) {
-  contract::metric::SyncStatistics sync;
+shared::metric::SyncStatistics GetSync(WireReader& wire) {
+  shared::metric::SyncStatistics sync;
   sync.time = GetSeconds(wire);
-  sync.prims = wire.Get<contract::metric::PrimCount>();
-  sync.triangles = wire.Get<contract::metric::TriangleCount>();
+  sync.prims = wire.Get<shared::metric::PrimCount>();
+  sync.triangles = wire.Get<shared::metric::TriangleCount>();
   sync.host_copy_bytes = GetBytes(wire);
-  contract::metric::HostCopyStatistics& copies = sync.host_copies;
+  shared::metric::HostCopyStatistics& copies = sync.host_copies;
   for (base::quantity::Bytes* const bytes : {
            &copies.points,
            &copies.indices,
@@ -144,23 +144,23 @@ contract::metric::SyncStatistics GetSync(WireReader& wire) {
        }) {
     *bytes = GetBytes(wire);
   }
-  for (contract::metric::PrimSyncStatistics& type : sync.prim_types) {
-    type.prims = wire.Get<contract::metric::PrimCount>();
+  for (shared::metric::PrimSyncStatistics& type : sync.prim_types) {
+    type.prims = wire.Get<shared::metric::PrimCount>();
     type.work = GetSeconds(wire);
   }
-  contract::metric::DicingStatistics& dicing = sync.dicing;
-  dicing.meshes = wire.Get<contract::metric::DicedMeshCount>();
+  shared::metric::DicingStatistics& dicing = sync.dicing;
+  dicing.meshes = wire.Get<shared::metric::DicedMeshCount>();
   dicing.work = GetSeconds(wire);
   dicing.wall = GetSeconds(wire);
   dicing.cpu = GetSeconds(wire);
-  dicing.cage_triangles = wire.Get<contract::metric::TriangleCount>();
-  dicing.triangles = wire.Get<contract::metric::TriangleCount>();
+  dicing.cage_triangles = wire.Get<shared::metric::TriangleCount>();
+  dicing.triangles = wire.Get<shared::metric::TriangleCount>();
   return sync;
 }
 
 // One device's commit of a frame, the bytes held by kind as PutKinds writes
 // them.
-void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
+void PutCommit(WireWriter& out, const shared::metric::CommitFigures& commit) {
   PutBytes(out, commit.held_bytes);
   PutKinds(out, commit.held_by_kind);
   PutBytes(out, commit.copied_bytes);
@@ -174,17 +174,17 @@ void PutCommit(WireWriter& out, const contract::metric::CommitFigures& commit) {
 }
 
 // The commit PutCommit wrote.
-contract::metric::CommitFigures GetCommit(WireReader& wire) {
-  contract::metric::CommitFigures commit;
+shared::metric::CommitFigures GetCommit(WireReader& wire) {
+  shared::metric::CommitFigures commit;
   commit.held_bytes = GetBytes(wire);
   commit.held_by_kind = GetKinds(wire);
   commit.copied_bytes = GetBytes(wire);
   commit.copy_time = GetSeconds(wire);
-  commit.structures_kept = wire.Get<contract::metric::StructureCount>();
-  commit.structures_refit = wire.Get<contract::metric::StructureCount>();
-  commit.structures_rebuilt = wire.Get<contract::metric::StructureCount>();
+  commit.structures_kept = wire.Get<shared::metric::StructureCount>();
+  commit.structures_refit = wire.Get<shared::metric::StructureCount>();
+  commit.structures_rebuilt = wire.Get<shared::metric::StructureCount>();
   commit.structures_time = GetSeconds(wire);
-  commit.tlas_instances = wire.Get<contract::metric::TlasInstanceCount>();
+  commit.tlas_instances = wire.Get<shared::metric::TlasInstanceCount>();
   commit.tlas_time = GetSeconds(wire);
   return commit;
 }
@@ -270,7 +270,7 @@ void PutDevice(WireWriter& out, const DeviceFigures& device) {
 DeviceFigures GetDevice(WireReader& wire) {
   DeviceFigures device;
   device.name = wire.GetString();
-  device.fit = wire.GetEnum(contract::metric::CommitFit::kSatOut);
+  device.fit = wire.GetEnum(shared::metric::CommitFit::kSatOut);
   device.commit = GetCommit(wire);
   const std::uint64_t products = wire.GetCount(kProductFiguresBytes);
   for (std::uint64_t product = 0; product < products && !wire.HasFailed();
@@ -282,9 +282,9 @@ DeviceFigures GetDevice(WireReader& wire) {
     rendered.time = GetSeconds(wire);
     rendered.waiting = GetSeconds(wire);
     rendered.dropped_samples = wire.Get<base::quantity::SampleTotal>();
-    rendered.rays.camera = wire.Get<contract::pass::RayCount>();
-    rendered.rays.bounce = wire.Get<contract::pass::RayCount>();
-    rendered.rays.shadow = wire.Get<contract::pass::RayCount>();
+    rendered.rays.camera = wire.Get<shared::pass::RayCount>();
+    rendered.rays.bounce = wire.Get<shared::pass::RayCount>();
+    rendered.rays.shadow = wire.Get<shared::pass::RayCount>();
   }
   device.waiting = GetSeconds(wire);
   return device;
@@ -345,14 +345,14 @@ RenderNodeFigures GetFigures(WireReader& wire) {
   return figures;
 }
 
-void PutKinds(WireWriter& out, const contract::metric::HeldByKind& held) {
+void PutKinds(WireWriter& out, const shared::metric::HeldByKind& held) {
   for (const base::quantity::Bytes kind : held.bytes) {
     PutBytes(out, kind);
   }
 }
 
-contract::metric::HeldByKind GetKinds(WireReader& wire) {
-  contract::metric::HeldByKind held;
+shared::metric::HeldByKind GetKinds(WireReader& wire) {
+  shared::metric::HeldByKind held;
   for (base::quantity::Bytes& kind : held.bytes) {
     kind = GetBytes(wire);
   }
