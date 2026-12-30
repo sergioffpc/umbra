@@ -103,6 +103,19 @@ base::quantity::Bytes FieldBytes(
       view.neighbours.size_bytes() + view.lobes.size_bytes());
 }
 
+// Returns the bytes of the lists in which the threads of `render` note the
+// places of light samples that they fill in a learning render
+// (internal::BounceRecords::kept).
+base::quantity::Bytes KeptListBytes(const internal::RenderState& render) {
+  std::size_t entries = 0;
+  for (const std::unique_ptr<internal::BounceRecords>& records :
+       render.records) {
+    entries += records->kept.capacity();
+  }
+  return base::quantity::BytesOf<std::span<const contract::pass::LightSample>>(
+      entries);
+}
+
 // Returns the bytes `render` holds besides what its commits gave it, by
 // kind: its film and the tables it samples with, its threads' paths with
 // what a learning render keeps of them, and its guiding field.
@@ -118,6 +131,7 @@ contract::metric::HeldByKind CountWorking(const internal::RenderState& render) {
   kinds.at(kPaths) =
       BytesOf<internal::PathBuffer>(render.paths.size()) +
       BytesOf<internal::BounceRecords>(render.records.size()) +
+      KeptListBytes(render) +
       BytesOf<contract::pass::LightSample>(render.learned.capacity());
   kinds.at(kGuiding) = FieldBytes(render.field);
   return kinds;
