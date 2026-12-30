@@ -54,6 +54,16 @@
 // A frame that is missing between two run directories, such as `1-24/` and
 // `49-72/`, is not found here. The encoder finds that out, once it reads the
 // frames.
+//
+// The frames to denoise. `umbra denoise` takes each frame on its own
+// (include/umbra/denoise/denoise.h), so it needs fewer of these rules:
+//
+// - Every product is searched for, with or without a frame token. A product
+//   without one has one image in each run directory, under the same name.
+// - The run of the default time counts too: its one frame is a still.
+// - A frame that a run directory's name gives and that is not there is
+//   counted, and not refused. So is a product without any frame.
+// - A frame that two run directories hold is refused, as for a movie.
 
 #pragma once
 
@@ -68,6 +78,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
@@ -75,7 +86,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::directory {
 
-// A product whose frames are searched for: one with a frame token.
+// A product whose frames are searched for. For a movie, it is one with a frame
+// token.
 struct FramedProduct {
   // The product as messages name it: its prim's path, or "the implicit
   // product".
@@ -93,6 +105,12 @@ struct FramedProduct {
 // without a directory that it enters and leaves again. None when the
 // productName has no frame token: its run has one image of it.
 [[nodiscard]] std::optional<FramedProduct> FramedProductOf(
+    const contract::product::PlannedProduct& product);
+
+// `product` as its frames to denoise are searched for, with a frame token or
+// without one. Its pattern is its productName without a directory that it
+// enters and leaves again.
+[[nodiscard]] FramedProduct SearchedProductOf(
     const contract::product::PlannedProduct& product);
 
 // The implicit product of settings without a product, for a run of the scene's
@@ -148,6 +166,36 @@ struct ProductFrames {
 [[nodiscard]] std::expected<ProductFrames, base::core::Error> FindProductFrames(
     const FramedProduct& product, const std::filesystem::path& settings,
     std::span<const FoundRun> runs);
+
+// A frame to denoise, found in a run directory.
+struct FrameToDenoise {
+  // Its path.
+  std::filesystem::path file;
+  // The directory of the run that holds it, where its checkpoint is when the
+  // frame is not finished.
+  std::filesystem::path run;
+};
+
+// The frames of a product to denoise, found in the run directories.
+struct FramesToDenoise {
+  // The frames that are there, in the order of their paths as text below the
+  // directory that holds them.
+  std::vector<FrameToDenoise> frames;
+  // The frames that the names of the run directories give and that are not
+  // there, by their time codes. None is the frame of the default time.
+  std::vector<std::optional<base::quantity::TimeCode>> missing;
+};
+
+// Finds the frames of `product` to denoise in `runs`, the runs of the
+// settings' directory `settings`, the run of the default time among them.
+// `runs` may be empty. Fails with kInvalidArgument when two run directories
+// hold one frame, naming the frames and the directories, or when the name of a
+// run directory gives more frames than one run renders. Fails with
+// kUnavailable when a directory cannot be read.
+[[nodiscard]] std::expected<FramesToDenoise, base::core::Error>
+FindFramesToDenoise(const FramedProduct& product,
+                    const std::filesystem::path& settings,
+                    std::span<const FoundRun> runs);
 
 }  // namespace umbra::coordinator::directory
 

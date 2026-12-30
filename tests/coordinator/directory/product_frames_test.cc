@@ -17,7 +17,10 @@
 //   checkpoint of a frame outside the run's name counts for none;
 // - a product without a frame is refused, and so are a frame that two run
 //   directories hold, and a run directory that lacks a frame that its name
-//   gives. Each error names what the user has to look at.
+//   gives. Each error names what the user has to look at;
+// - the frames to denoise are found with or without a frame token, in the
+//   run of the default time too. A frame that a run lacks is counted by its
+//   time code, and a frame that two run directories hold is refused.
 
 #include "umbra/coordinator/directory/product_frames.h"
 
@@ -479,6 +482,93 @@ TEST(ProductFramesTest, AFrameCountsOnlyInTheRunThatRendersIt) {
                   .starts_with("encode: the run in '" +
                                (scratch.path() / "1-2").string() +
                                "' lacks frame 2 of /Render/beauty"))
+      << found.error().message();
+}
+
+// The paths of the frames to denoise `found` below `settings`.
+std::vector<std::string> BelowToDenoise(const std::filesystem::path& settings,
+                                        const FramesToDenoise& found) {
+  std::vector<std::string> below;
+  for (const FrameToDenoise& frame : found.frames) {
+    below.push_back(frame.file.lexically_relative(settings).generic_string());
+  }
+  return below;
+}
+
+// A denoise counts the frames that a run lacks, by their time codes, and is
+// no error: 1-3 lacks frame 2, and 4-5 holds no frame at all. Each frame found
+// knows the run that holds it.
+TEST(ProductFramesTest, ADenoiseCountsTheFramesThatARunLacks) {
+  const checkpoint::ScratchDirectory scratch;
+  const std::vector<FoundRun> runs = {RunOf(scratch.path(), 1.0, 3.0),
+                                      RunOf(scratch.path(), 4.0, 5.0)};
+  Touch(scratch.path() / "1-3/beauty.0001.exr");
+  Touch(scratch.path() / "1-3/beauty.0003.exr");
+
+  const auto found =
+      FindFramesToDenoise(ProductOf("beauty.$F4.exr"), scratch.path(), runs);
+
+  ASSERT_TRUE(found.has_value()) << found.error().message();
+  EXPECT_EQ(
+      BelowToDenoise(scratch.path(), *found),
+      (std::vector<std::string>{"1-3/beauty.0001.exr", "1-3/beauty.0003.exr"}));
+  EXPECT_EQ(found->frames.front().run, scratch.path() / "1-3");
+  EXPECT_EQ(found->missing, (std::vector<std::optional<TimeCode>>{
+                                TimeCode(2.0), TimeCode(4.0), TimeCode(5.0)}));
+}
+
+// A product without a frame token, searched for as SearchedProductOf gives
+// it, has one frame in each run of one frame, and in the run of the default
+// time. The implicit product's still there is "<scene>.exr".
+TEST(ProductFramesTest, ADenoiseFindsStillsInEveryRun) {
+  const checkpoint::ScratchDirectory scratch;
+  const std::vector<FoundRun> runs = {{.frames = std::nullopt,
+                                       .directory = scratch.path() / "default",
+                                       .checkpoints = {}},
+                                      RunOf(scratch.path(), 1.0, 1.0)};
+  Touch(scratch.path() / "default/still.exr");
+  Touch(scratch.path() / "1-1/still.exr");
+  Touch(scratch.path() / "default/shot010.exr");
+  const FramedProduct still = SearchedProductOf({
+      .path = "/Render/still",
+      .name = "./still.exr",
+      .vars = {},
+  });
+
+  const auto stills = FindFramesToDenoise(still, scratch.path(), runs);
+  const auto implicit = FindFramesToDenoise(
+      ImplicitFramedProduct("scenes/shot010.usda"), scratch.path(), runs);
+
+  EXPECT_EQ(still.pattern, "still.exr");
+  ASSERT_TRUE(stills.has_value()) << stills.error().message();
+  EXPECT_EQ(BelowToDenoise(scratch.path(), *stills),
+            (std::vector<std::string>{"1-1/still.exr", "default/still.exr"}));
+  EXPECT_TRUE(stills->missing.empty());
+  ASSERT_TRUE(implicit.has_value()) << implicit.error().message();
+  EXPECT_EQ(BelowToDenoise(scratch.path(), *implicit),
+            (std::vector<std::string>{"default/shot010.exr"}));
+  EXPECT_EQ(implicit->missing,
+            (std::vector<std::optional<TimeCode>>{TimeCode(1.0)}));
+}
+
+// A denoise refuses a frame that two run directories hold, as a movie does,
+// in its own words.
+TEST(ProductFramesTest, ADenoiseRefusesAFrameThatTwoRunsHold) {
+  const checkpoint::ScratchDirectory scratch;
+  const std::vector<FoundRun> runs = {RunOf(scratch.path(), 1.0, 2.0),
+                                      RunOf(scratch.path(), 2.0, 3.0)};
+  Touch(scratch.path() / "1-2/beauty.0002.exr");
+  Touch(scratch.path() / "2-3/beauty.0002.exr");
+
+  const auto found =
+      FindFramesToDenoise(ProductOf("beauty.$F4.exr"), scratch.path(), runs);
+
+  ASSERT_FALSE(found.has_value());
+  EXPECT_EQ(found.error().code(), ErrorCode::kInvalidArgument);
+  EXPECT_TRUE(std::string(found.error().message())
+                  .starts_with("denoise: /Render/beauty has frames in two run "
+                               "directories, so the denoise would take one of "
+                               "them at random: 'beauty.0002.exr'"))
       << found.error().message();
 }
 

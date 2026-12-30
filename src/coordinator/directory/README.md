@@ -25,7 +25,7 @@ user's files, so the user decides.
 
 The module also owns the frames of a run, the time codes that `--frames` and
 `--step` give, since they name the run directory. And it finds the frames of a
-product in the run directories, for `umbra encode`.
+product in the run directories, for `umbra encode` and `umbra denoise`.
 
 `include/umbra/coordinator/directory/run_directory.h` explains all of it: the
 parts of the path, the files, what the absence of a checkpoint does not tell,
@@ -36,7 +36,8 @@ The module names the checkpoint of each frame, `checkpoint.<frame>`. The module
 (`include/umbra/coordinator/checkpoint/checkpoint_file.h`). This module depends
 on `core` and `quantity`, and on `product` for the render products it checks.
 It does not depend on `checkpoint`. `apps/umbra` calls it from `umbra render`,
-`umbra encode` and `umbra stats`.
+`umbra encode` and `umbra stats`, and the module `denoise` from `umbra
+denoise`.
 
 Public headers (`include/umbra/coordinator/directory/`):
 
@@ -69,12 +70,16 @@ Public headers (`include/umbra/coordinator/directory/`):
     `FramesOf` takes the range of `--frames`, else the stage's own, else the
     default time alone.
 - `product_frames.h` owns how the frames of a product are found in the run
-  directories, for `umbra encode`.
+  directories, for `umbra encode` and `umbra denoise`.
   - `FrameFilesOf` splits a productName into the directory that all its frames
     share, and the pattern of their paths below it.
   - `FindProductFrames` finds the frames in every run. It refuses a product
     without a frame, a frame that two runs hold, and a run that lacks a frame
     that its name gives. It counts the frames that are not finished: those
     whose run holds their checkpoint.
+  - `FindFramesToDenoise` finds the frames to denoise, of any product, the run
+    of the default time included. It counts the frames that a run lacks, and
+    refuses a frame that two runs hold. `SearchedProductOf` gives a product
+    with or without a frame token.
 
 The tests are in `tests/coordinator/directory/`.

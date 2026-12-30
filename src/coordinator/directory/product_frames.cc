@@ -15,11 +15,16 @@
 //       also matches a fraction after them.
 //    c. When the pattern has a `/` of its own, the token stands in the name of
 //       a directory. The directories below are then listed too.
+//    The run of the default time also holds the file of the default time,
+//    which is the implicit product's "<scene>.exr".
 // 3. Gather the frames of all the runs by their path below the directory. The
-//    same path from two runs is a frame that both hold, which is refused.
+//    same path from two runs is a frame that both hold, which is refused. A
+//    productName without a token gives the same path in every run, and each is
+//    a frame of its own run, so its frames are gathered by their whole path.
 // 4. Work out the frames that each run directory's name gives, and the name
 //    of the product's file at each. A name that is not among the frames
-//    gathered from that run is a frame that the run lacks, which is refused.
+//    gathered from that run is a frame that the run lacks. A movie refuses
+//    it. A denoise counts it, by its time code.
 
 #include "umbra/coordinator/directory/product_frames.h"
 
@@ -31,6 +36,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -171,11 +177,27 @@ bool IsFrameName(const std::vector<Piece>& pieces, std::string_view text) {
   return position == text.size();
 }
 
+// What a search for a product's frames is for, and so what it refuses.
+enum class Search : std::uint8_t {
+  // A movie of `umbra encode`, which needs every frame: FindProductFrames.
+  kMovie,
+  // `umbra denoise`, which counts the frames that are not there:
+  // FindFramesToDenoise.
+  kDenoise,
+};
+
+// The command that a search serves, as its messages begin.
+std::string_view CommandOf(Search search) {
+  return search == Search::kMovie ? "encode" : "denoise";
+}
+
 // The paths of the files below `frames.directory` that `frames.pattern`
 // matches. `pieces` are the pattern's pieces. Returns none when the directory
-// does not exist. Fails with kUnavailable when the directory cannot be read.
+// does not exist. Fails with kUnavailable when the directory cannot be read,
+// with a message that begins with `command`.
 std::expected<std::vector<std::string>, Error> FindFrames(
-    const FrameFiles& frames, const std::vector<Piece>& pieces) {
+    const FrameFiles& frames, const std::vector<Piece>& pieces,
+    std::string_view command) {
   std::vector<std::string> found;
   std::error_code error;
   if (!std::filesystem::is_directory(frames.directory, error)) {
@@ -206,16 +228,24 @@ std::expected<std::vector<std::string>, Error> FindFrames(
   if (error != std::error_code()) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
-              std::format("encode: cannot read '{}': {}",
+              std::format("{}: cannot read '{}': {}", command,
                           frames.directory.string(), error.message())));
   }
   return found;
 }
 
 // The usage error for the frames `twice` of `product`, found in two run
-// directories.
+// directories by `search`.
 Error FoundTwice(std::string_view product,
-                 std::span<const FrameHeldTwice> twice) {
+                 std::span<const FrameHeldTwice> twice, Search search) {
+  if (search == Search::kDenoise) {
+    return {ErrorCode::kInvalidArgument,
+            std::format("denoise: {} has frames in two run directories, so "
+                        "the denoise would take one of them at random: {}. "
+                        "Delete the run directory whose frames do not belong "
+                        "to the scene",
+                        product, HeldTwiceList(twice))};
+  }
   return {ErrorCode::kInvalidArgument,
           std::format("encode: {} has frames in two run directories, so the "
                       "movie would take one of them at random: {}. Delete the "
@@ -223,53 +253,58 @@ Error FoundTwice(std::string_view product,
                       product, HeldTwiceList(twice))};
 }
 
+// Whether `product`'s productName has a frame token. One without a token has
+// the same file name in every run directory, and each is a frame of its own.
+bool HasFrameToken(const FramedProduct& product) {
+  return product.pattern.contains("$F");
+}
+
+// A frame as Gathered keeps it.
+struct GatheredFrame {
+  // The directory that holds it: that of the product's frames in its run.
+  std::filesystem::path directory;
+  // Its path.
+  std::filesystem::path file;
+  // Its run's directory.
+  std::filesystem::path run;
+};
+
 // The frames of a product gathered from the run directories.
 struct Gathered {
-  // Each frame's name below its run's directory, mapped to that directory.
-  std::map<std::string, std::filesystem::path> frames;
+  // Each frame by its key: its name below the directory that holds it. A
+  // product without a frame token has the same name in every run, and each
+  // is a frame of its own, so its key is the frame's path.
+  std::map<std::string, GatheredFrame> frames;
   // The directories that hold any of its frames, in the runs' order.
   std::vector<std::filesystem::path> directories;
   // The frames two run directories hold.
   std::vector<FrameHeldTwice> twice;
+  // The frames that the names of the run directories give, and that are not
+  // there, by their time codes.
+  std::vector<std::optional<base::quantity::TimeCode>> missing;
+  // How many of the frames are not finished: their run holds their
+  // checkpoint.
+  base::quantity::FrameCount unfinished;
 
-  // Adds the frame `name`, found in `directory`. Notes the frame in `twice`
-  // instead when another directory holds it already.
-  void Add(std::string name, const std::filesystem::path& directory) {
-    const auto [kept, added] = frames.try_emplace(name, directory);
+  // Adds `frame`, under the key `key`. Notes the frame in `twice` instead when
+  // another directory holds it already.
+  void Add(std::string key, GatheredFrame frame) {
+    const auto [kept, added] = frames.try_emplace(key, frame);
     if (!added) {
       twice.push_back({
-          .name = std::move(name),
-          .first = kept->second,
-          .second = directory,
+          .name = std::move(key),
+          .first = kept->second.directory,
+          .second = std::move(frame.directory),
       });
     }
   }
 };
 
-// Adds to `gathered` the frames of the productName `pattern` in each of `runs`.
-// `pieces` are the pieces of its part below the directory. Fails with
-// kUnavailable when a directory cannot be read.
-std::expected<void, Error> Gather(std::string_view pattern,
-                                  const std::vector<Piece>& pieces,
-                                  std::span<const FoundRun> runs,
-                                  Gathered& gathered) {
-  for (const FoundRun& run : runs) {
-    const FrameFiles frames = FrameFilesOf(pattern, run.directory);
-    auto files = FindFrames(frames, pieces);
-    if (!files.has_value()) {
-      return std::unexpected(files.error());
-    }
-    if (!files->empty()) {
-      gathered.directories.push_back(frames.directory);
-    }
-    for (const std::string& file : *files) {
-      gathered.Add(std::filesystem::path(file)
-                       .lexically_relative(frames.directory)
-                       .generic_string(),
-                   frames.directory);
-    }
-  }
-  return {};
+// The key in Gathered of the frame `name` of `product`, below `directory`.
+std::string KeyOf(const FramedProduct& product, std::string_view name,
+                  const std::filesystem::path& directory) {
+  return HasFrameToken(product) ? std::string(name)
+                                : (directory / name).generic_string();
 }
 
 // The path of the frame of `product` at `time_code`, below the directory that
@@ -281,6 +316,58 @@ std::string FrameFileName(const FramedProduct& product,
   return product.scene.has_value()
              ? contract::product::ImplicitProductFile(*product.scene, time_code)
              : contract::product::ExpandFrame(pattern, time_code);
+}
+
+// The files of `product` in `run` that `pieces` match, in `frames`. The run of
+// the default time also holds the file of the frame at the default time, which
+// for the implicit product has no number for the pattern to match. Fails as
+// FindFrames does.
+std::expected<std::vector<std::string>, Error> FilesOfRun(
+    const FramedProduct& product, const FoundRun& run, const FrameFiles& frames,
+    const std::vector<Piece>& pieces, Search search) {
+  auto files = FindFrames(frames, pieces, CommandOf(search));
+  if (!files.has_value() || run.frames.has_value()) {
+    return files;
+  }
+  const std::filesystem::path still =
+      frames.directory / FrameFileName(product, frames.pattern, std::nullopt);
+  std::error_code error;
+  if (std::filesystem::is_regular_file(still, error) &&
+      !std::ranges::contains(*files, still.string())) {
+    files->push_back(still.string());
+  }
+  return files;
+}
+
+// Adds to `gathered` the frames of `product` in each of `runs`, for `search`.
+// `pieces` are the pieces of its pattern below the directory. Fails with
+// kUnavailable when a directory cannot be read.
+std::expected<void, Error> Gather(const FramedProduct& product,
+                                  const std::vector<Piece>& pieces,
+                                  std::span<const FoundRun> runs, Search search,
+                                  Gathered& gathered) {
+  for (const FoundRun& run : runs) {
+    const FrameFiles frames = FrameFilesOf(product.pattern, run.directory);
+    auto files = FilesOfRun(product, run, frames, pieces, search);
+    if (!files.has_value()) {
+      return std::unexpected(files.error());
+    }
+    if (!files->empty()) {
+      gathered.directories.push_back(frames.directory);
+    }
+    for (const std::string& file : *files) {
+      const std::string name = std::filesystem::path(file)
+                                   .lexically_relative(frames.directory)
+                                   .generic_string();
+      gathered.Add(KeyOf(product, name, frames.directory),
+                   {
+                       .directory = frames.directory,
+                       .file = file,
+                       .run = run.directory,
+                   });
+    }
+  }
+  return {};
 }
 
 // What to do about a frame that `run` lacks. A run with a checkpoint goes on
@@ -306,80 +393,128 @@ bool HasCheckpoint(const FoundRun& run,
                              });
 }
 
-// Checks that `gathered` holds, from the directory of `run`, every frame of
-// `product` that the directory's name gives. It stops at the first that is
-// missing. Returns how many of those frames are not finished: `run` holds
-// their checkpoint. Fails with kInvalidArgument, naming the run directory and
-// the missing frame.
-std::expected<base::quantity::FrameCount, Error> CheckEveryFrame(
-    const FramedProduct& product, const FoundRun& run,
-    const Gathered& gathered) {
-  base::quantity::FrameCount unfinished;
+// The frames that the name of `run` gives: one at the default time for the
+// run of the default time. Fails with kInvalidArgument when the name gives
+// more frames than one run renders, with a message that begins with
+// `command`.
+std::expected<Frames, Error> FramesOfRun(const FoundRun& run,
+                                         std::string_view command) {
   if (!run.frames.has_value()) {
-    return unfinished;
+    return Frames();
   }
-  const auto frames = Frames::Of(
+  auto frames = Frames::Of(
       {.start = run.frames->first, .end = run.frames->last}, run.frames->step);
   if (!frames.has_value()) {
     return std::unexpected(
         Error(frames.error().code(),
-              std::format("encode: '{}' names {}", run.directory.string(),
+              std::format("{}: '{}' names {}", command, run.directory.string(),
                           frames.error().message())));
+  }
+  return frames;
+}
+
+// Checks that `gathered` holds, from the directory of `run`, every frame of
+// `product` that the directory's name gives. For a movie, it stops at the
+// first that is missing, and fails with kInvalidArgument, naming the run
+// directory and that frame. For a denoise, it notes each in
+// `gathered.missing`. It counts in `gathered.unfinished` the frames that are
+// there and whose checkpoint `run` holds.
+std::expected<void, Error> CheckEveryFrame(const FramedProduct& product,
+                                           const FoundRun& run, Search search,
+                                           Gathered& gathered) {
+  if (!run.frames.has_value() && search == Search::kMovie) {
+    return {};
+  }
+  const auto frames = FramesOfRun(run, CommandOf(search));
+  if (!frames.has_value()) {
+    return std::unexpected(frames.error());
   }
   const FrameFiles files = FrameFilesOf(product.pattern, run.directory);
   for (base::quantity::FrameIndex index;
        index.Value() < frames->count().Value(); ++index) {
     const std::optional<base::quantity::TimeCode> time_code = frames->At(index);
     const std::string name = FrameFileName(product, files.pattern, time_code);
-    const auto found = gathered.frames.find(name);
-    if (found == gathered.frames.end() || found->second != files.directory) {
-      return std::unexpected(
-          Error(ErrorCode::kInvalidArgument,
-                std::format("encode: the run in '{}' lacks frame {} of {}, "
-                            "'{}'. {}",
-                            run.directory.string(),
-                            time_code.value_or(base::quantity::TimeCode()),
-                            product.name, name, AdviceForMissing(run))));
+    const auto found =
+        gathered.frames.find(KeyOf(product, name, files.directory));
+    if (found != gathered.frames.end() &&
+        found->second.directory == files.directory) {
+      if (HasCheckpoint(run, time_code)) {
+        gathered.unfinished += base::quantity::FrameCount(1);
+      }
+      continue;
     }
-    if (HasCheckpoint(run, time_code)) {
-      unfinished += base::quantity::FrameCount(1);
+    if (search == Search::kDenoise) {
+      gathered.missing.push_back(time_code);
+      continue;
     }
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("encode: the run in '{}' lacks frame {} of {}, "
+                          "'{}'. {}",
+                          run.directory.string(),
+                          time_code.value_or(base::quantity::TimeCode()),
+                          product.name, name, AdviceForMissing(run))));
   }
-  return unfinished;
+  return {};
 }
 
-// Checks the frames `gathered` of `product` from `runs`, in `settings`.
-// `pattern` is the part of the productName below the directory that is the same
-// for all its frames. Returns how many of them are not finished, as
-// CheckEveryFrame counts them. Fails with kInvalidArgument when there are no
-// frames, when two runs hold the same frame, and as CheckEveryFrame does.
-std::expected<base::quantity::FrameCount, Error> CheckGathered(
-    const FramedProduct& product, const std::filesystem::path& settings,
-    std::string_view pattern, std::span<const FoundRun> runs,
-    const Gathered& gathered) {
+// The usage error for `product`, which has no frames in the run directories
+// `runs` of `settings`. `pattern` is the part of the productName below the
+// directory that is the same for all its frames.
+Error NoFrames(const FramedProduct& product,
+               const std::filesystem::path& settings, std::string_view pattern,
+               std::span<const FoundRun> runs) {
+  return {ErrorCode::kInvalidArgument,
+          std::format("encode: {} has no frames in the run directories of "
+                      "'{}': no file is named '{}' for any frame, from frame "
+                      "{} in '{}' on. Was it renamed since the run? Or the run "
+                      "may have been killed, or may still render its first "
+                      "frame",
+                      product.name, settings.string(), pattern,
+                      runs.front().frames.value_or(RunFrames{}).first,
+                      runs.front().directory.string())};
+}
+
+// Checks the frames `gathered` of `product` from `runs`. Fails with
+// kInvalidArgument when two runs hold the same frame, and as CheckEveryFrame
+// does.
+std::expected<void, Error> CheckGathered(const FramedProduct& product,
+                                         std::span<const FoundRun> runs,
+                                         Search search, Gathered& gathered) {
   if (!gathered.twice.empty()) {
-    return std::unexpected(FoundTwice(product.name, gathered.twice));
+    return std::unexpected(FoundTwice(product.name, gathered.twice, search));
   }
-  if (gathered.frames.empty()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("encode: {} has no frames in the run directories of '{}': "
-                    "no file is named '{}' for any frame, from frame {} in "
-                    "'{}' on. Was it renamed since the run? Or the run may "
-                    "have been killed, or may still render its first frame",
-                    product.name, settings.string(), pattern,
-                    runs.front().frames.value_or(RunFrames{}).first,
-                    runs.front().directory.string())));
-  }
-  base::quantity::FrameCount unfinished;
   for (const FoundRun& run : runs) {
-    const auto checked = CheckEveryFrame(product, run, gathered);
-    if (!checked.has_value()) {
-      return std::unexpected(checked.error());
+    if (auto checked = CheckEveryFrame(product, run, search, gathered);
+        !checked.has_value()) {
+      return checked;
     }
-    unfinished += *checked;
   }
-  return unfinished;
+  return {};
+}
+
+// Gathers the frames of `product` from `runs`, in `settings`, and checks them
+// for `search`. Fails as Gather and CheckGathered do. A movie also fails when
+// there are no frames.
+std::expected<Gathered, Error> GatherAndCheck(
+    const FramedProduct& product, const std::filesystem::path& settings,
+    std::span<const FoundRun> runs, Search search) {
+  const FrameFiles below = FrameFilesOf(product.pattern, settings);
+  Gathered gathered;
+  if (auto added =
+          Gather(product, PiecesOf(below.pattern), runs, search, gathered);
+      !added.has_value()) {
+    return std::unexpected(added.error());
+  }
+  if (gathered.twice.empty() && gathered.frames.empty() &&
+      search == Search::kMovie) {
+    return std::unexpected(NoFrames(product, settings, below.pattern, runs));
+  }
+  if (auto checked = CheckGathered(product, runs, search, gathered);
+      !checked.has_value()) {
+    return std::unexpected(checked.error());
+  }
+  return gathered;
 }
 
 }  // namespace
@@ -431,26 +566,46 @@ std::expected<ProductFrames, Error> FindProductFrames(
     const FramedProduct& product, const std::filesystem::path& settings,
     std::span<const FoundRun> runs) {
   UMBRA_ASSERT(!runs.empty(), "the frames of no run are searched for");
-  const FrameFiles below = FrameFilesOf(product.pattern, settings);
-  Gathered gathered;
-  if (auto added =
-          Gather(product.pattern, PiecesOf(below.pattern), runs, gathered);
-      !added.has_value()) {
-    return std::unexpected(added.error());
-  }
-  const auto unfinished =
-      CheckGathered(product, settings, below.pattern, runs, gathered);
-  if (!unfinished.has_value()) {
-    return std::unexpected(unfinished.error());
+  auto gathered = GatherAndCheck(product, settings, runs, Search::kMovie);
+  if (!gathered.has_value()) {
+    return std::unexpected(gathered.error());
   }
   ProductFrames found{
       .frames = {},
-      .directories = std::move(gathered.directories),
-      .unfinished = *unfinished,
+      .directories = std::move(gathered->directories),
+      .unfinished = gathered->unfinished,
   };
-  found.frames.reserve(gathered.frames.size());
-  for (const auto& [name, directory] : gathered.frames) {
-    found.frames.push_back((directory / name).string());
+  found.frames.reserve(gathered->frames.size());
+  for (const GatheredFrame& frame : gathered->frames | std::views::values) {
+    found.frames.push_back(frame.file.string());
+  }
+  return found;
+}
+
+FramedProduct SearchedProductOf(
+    const contract::product::PlannedProduct& product) {
+  return {
+      .name = product.path,
+      .pattern =
+          std::filesystem::path(product.name).lexically_normal().string(),
+      .scene = std::nullopt,
+  };
+}
+
+std::expected<FramesToDenoise, Error> FindFramesToDenoise(
+    const FramedProduct& product, const std::filesystem::path& settings,
+    std::span<const FoundRun> runs) {
+  auto gathered = GatherAndCheck(product, settings, runs, Search::kDenoise);
+  if (!gathered.has_value()) {
+    return std::unexpected(gathered.error());
+  }
+  FramesToDenoise found{
+      .frames = {},
+      .missing = std::move(gathered->missing),
+  };
+  found.frames.reserve(gathered->frames.size());
+  for (const GatheredFrame& frame : gathered->frames | std::views::values) {
+    found.frames.push_back({.file = frame.file, .run = frame.run});
   }
   return found;
 }
