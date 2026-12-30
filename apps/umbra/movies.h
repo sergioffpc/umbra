@@ -35,7 +35,8 @@ using movie::PlannedMovie;
 // Plans the movies of the runs of `scene`, whose render plan is `plan`.
 // `settings` is the settings' directory, and `runs` are its runs of frames.
 // `timestamp` ends the name of every movie, unless it is empty.
-// Each product with a frame token gets its frames and its movie's file. A
+// Each product with a frame token gets its frames, its movie's file, and the
+// count of its frames whose run holds their checkpoint. A
 // product without a frame token is left out with a warning, since one frame
 // makes no movie. The file of every product lies in the run directory
 // (coordinator::directory::CheckProductFiles). Fails with kInvalidArgument

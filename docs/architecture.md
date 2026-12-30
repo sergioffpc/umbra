@@ -155,7 +155,7 @@ with:
 | USD stage | The prims that Hydra syncs: meshes, lights, cameras, materials, instancers, and the render settings, products and vars. A stage's layers are the files that it is made of: USD files, or Alembic archives (`.abc`, Ogawa only). OpenUSD's usdAbc plugin reads an archive as prims, and umbra builds that plugin against the Alembic submodule. A material may name texture files and `.oso` shaders. They cross as file paths, and no device reads them. |
 | OpenColorIO config | How to convert each color space that the stage's colors are in. Without `$OCIO`, umbra uses OpenColorIO's built-in `ocio://cg-config-latest`. |
 | OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. |
-| MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
+| MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Beside the movies, `stats.encode.json` holds their figures, which `umbra stats` shows. |
 | tev | The whole image of the product that renders, over tev's TCP protocol. umbra sends it again each time that new samples join it. |
 | Other machines of a cluster | How they find each other, and the work of a render (see below). |
 | CPUs and GPUs | The devices: one per NUMA node, and one per usable GPU. A run renders on one of the two kinds. |
@@ -667,7 +667,7 @@ its headers. In the order of the drawing:
 | `base/math` | Points, vectors, directions, normals and transforms, typed by their coordinate space ([Math](#math)). | [src/base/math/README.md](../src/base/math/README.md) |
 | `base/colorimetry` | A color as three numbers, in ACEScg or in CIE XYZ, and the step from one to the other. | [src/base/colorimetry/README.md](../src/base/colorimetry/README.md) |
 | `base/bridge` | One thin layer over each third-party library bridged ([Bridges to third-party libraries](#bridges-to-third-party-libraries)). | [src/base/bridge/README.md](../src/base/bridge/README.md) |
-| `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It names the movie, chooses the layer that it shows, and refuses a movie that exists. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
+| `movie` | The encoding of one product's frames into an HDR10 AV1 movie. It names the movie, chooses the layer that it shows, and refuses a movie that exists. It checks that the frames are one sequence and finds its rate. It measures how bright they are, as MaxCLL and MaxFALL, then encodes them through `bridge::ffmpeg`. It writes and reads `stats.encode.json`, the figures of the movies. | [src/movie/README.md](../src/movie/README.md) |
 
 ### Level 2: inside the render delegate
 
@@ -2534,6 +2534,9 @@ umbra encode scene.usda
      again, into Y′CbCr 4:2:0, and append it               three bridges
    finish the movie, and rename it <movie>.mp4           bridge::ffmpeg
    log the movie's summary line                          apps/umbra
+ write stats.encode.json, the figures of the movies      movie
+   written, into <root>/<scene>/<settings>; after a
+   failure, of the movies before it
 ```
 
 What the plan refuses is a usage error. It costs no more than a read of the
@@ -2562,6 +2565,8 @@ The two bracketed steps are phases of the progress, `Measuring <movie>` and
 `include/umbra/movie/encode.h` owns what a movie is and how it is encoded, and
 `include/umbra/coordinator/directory/product_frames.h` how the frames are
 gathered, and `include/umbra/movie/movie_plan.h` how a movie is named.
+`include/umbra/movie/encode_stats.h` owns `stats.encode.json`, which `umbra
+stats` shows after the frames.
 [apps/umbra/README.md](../apps/umbra/README.md#making-a-movie) gives the
 command's options and every reason to refuse.
 
@@ -3718,6 +3723,7 @@ cost to anyone, and one-way when it cannot:
 | The TXT keys of a coordinator node's build, `version` and `commit` ([ADR 0070](adr/0070-the-txt-record-says-the-build.md)) | People and their scripts, through `avahi-browse`. No program of umbra's reads them | `include/umbra/network/discovery/cluster.h` | Two-way. No build reads them |
 | The run directory's file names: `checkpoint.<frame>`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/coordinator/directory/`, `src/coordinator/checkpoint/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way. penumbra is released with umbra |
 | The stats file's schema, its `schema` field | Scripts, run after run, and `umbra stats` of the same build | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way. `schema` is 1 while umbra is 0.X.Y, and a change keeps it. From 1.0, a change other than a new field bumps it |
+| The schema of the movies' figures, `stats.encode.json` | Scripts, and `umbra stats` of the same build | `src/movie/encode_stats.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#the-figures-of-the-movies) | Two-way, as the stats file's |
 
 Two formats look as if they belonged here, and do not:
 

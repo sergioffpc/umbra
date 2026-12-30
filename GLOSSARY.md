@@ -1129,6 +1129,12 @@ docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md).
 _Owner:_ `include/umbra/movie/encode.h`
 _Avoid:_ export, transcode, render (which makes the frames)
 
+**Encode stats**:
+The encode stats are the figures of the movies that the last `umbra encode`
+wrote, in `stats.encode.json` beside them: one entry per movie, keyed by its
+name. `umbra stats` shows them after the frames.
+_Owner:_ `include/umbra/movie/encode_stats.h`
+
 **Reference image**:
 A reference image is an image that the repository keeps of a reference scene,
 in `tests/references/`. The release build renders it on the CPU device, and

@@ -33,7 +33,7 @@ umbra_apply_settings(umbra_app_diagnostics)
 add_library(umbra_app_stats STATIC stats_change.cc stats_compare.cc
                                    stats_fields.cc stats_files.cc stats_guiding.cc
                                    stats_hints.cc stats_io.cc stats_marks.cc
-                                   stats_spread.cc stats_view.cc)
+                                   stats_movies.cc stats_spread.cc stats_view.cc)
 target_include_directories(umbra_app_stats PUBLIC
                            "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_app_stats PUBLIC
@@ -44,7 +44,8 @@ target_link_libraries(umbra_app_stats PUBLIC
                       umbra::base::identity
                       umbra::contract::metric
                       umbra::coordinator::directory
-                      umbra::coordinator::run)
+                      umbra::coordinator::run
+                      umbra::movie)
 umbra_apply_settings(umbra_app_stats)
 
 umbra_add_executable(umbra

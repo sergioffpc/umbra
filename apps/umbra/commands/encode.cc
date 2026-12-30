@@ -6,11 +6,13 @@
 
 #include "commands/encode.h"
 
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -31,6 +33,7 @@
 #include "umbra/base/quantity/rational.h"
 #include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/movie/encode.h"
+#include "umbra/movie/encode_stats.h"
 #include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
@@ -143,6 +146,8 @@ std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
 // The movies that `umbra encode` makes, all checked: each product's movie,
 // and the sequence of its frames, in the same order.
 struct EncodePlan {
+  // The settings' directory, where the movies and their figures go.
+  std::filesystem::path settings;
   // The movies, with their products' frames.
   std::vector<PlannedMovie> movies;
   // The sequence of each movie's frames.
@@ -224,6 +229,7 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   }
   WarnOfUnfinished(unfinished);
   return EncodePlan{
+      .settings = settings,
       .movies = std::move(*movies),
       .sequences = std::move(*sequences),
   };
@@ -246,6 +252,36 @@ std::expected<void, Error> CreateMovieDirectory(
   return {};
 }
 
+// What EncodeMovies did: the movies it wrote, and the error of the movie that
+// failed, if one did.
+struct EncodedMovies {
+  // The figures of each movie written, in order.
+  std::vector<umbra::movie::EncodedMovie> written;
+  // The error of the movie that failed, or none when every movie is written.
+  std::optional<Error> failure;
+};
+
+// Encodes every movie of `plan`, in order, and keeps the figures of each as it
+// completes. Stops at the first movie that fails, with the movies before it.
+EncodedMovies EncodeMovies(const EncodePlan& plan) {
+  EncodedMovies movies;
+  for (const auto& [movie, sequence] :
+       std::views::zip(plan.movies, plan.sequences)) {
+    const auto encoded = CreateMovieDirectory(movie.file).and_then([&] {
+      return umbra::movie::Encode(sequence, movie.file.string());
+    });
+    if (!encoded.has_value()) {
+      movies.failure = encoded.error();
+      return movies;
+    }
+    LogEncoded(movie.file, sequence, *encoded);
+    movies.written.push_back(
+        umbra::movie::EncodedMovieOf(movie, sequence, *encoded, plan.settings,
+                                     std::chrono::system_clock::now()));
+  }
+  return movies;
+}
+
 }  // namespace
 
 int Encode(const cli::ParsedCommand& encode) {
@@ -260,15 +296,19 @@ int Encode(const cli::ParsedCommand& encode) {
   if (!plan.has_value()) {
     return plan.error();
   }
-  for (const auto& [movie, sequence] :
-       std::views::zip(plan->movies, plan->sequences)) {
-    const auto encoded = CreateMovieDirectory(movie.file).and_then([&] {
-      return umbra::movie::Encode(sequence, movie.file.string());
-    });
-    if (!encoded.has_value()) {
-      return Failure(encoded.error());
+  const EncodedMovies movies = EncodeMovies(*plan);
+  const auto recorded =
+      umbra::movie::WriteEncodeStats(plan->settings, movies.written);
+  if (movies.failure.has_value()) {
+    if (!recorded.has_value()) {
+      UMBRA_LOG_ERROR(kCore, "encode: {}", recorded.error().message());
     }
-    LogEncoded(movie.file, sequence, *encoded);
+    return Failure(*movies.failure);
+  }
+  if (!recorded.has_value()) {
+    return Failure(
+        Error(recorded.error().code(),
+              std::format("encode: {}", recorded.error().message())));
   }
   return kExitSuccess;
 }

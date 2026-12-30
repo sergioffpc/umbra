@@ -899,6 +899,56 @@ rename or remove a field, or change what it holds, and `schema` stays 1. So a
 script reads the files of the release it was written for. From 1.0, `schema`
 stays when a release adds a field, and grows with any other change.
 
+### The figures of the movies
+
+`umbra encode` writes the figures of the movies it made into
+`stats.encode.json`, in the settings' directory, beside the movies. Only
+`umbra encode` writes it. The file holds one JSON object, on one line: its
+`schema`, 1 as for the stats files of the frames, and `movies`, one entry per
+movie under the movie's name. A movie in a subdirectory of the settings'
+directory is named by its path from there, such as
+`color/shot010-beauty.mp4`. Here is one file, on several lines:
+
+```json
+{"schema": 1,
+ "movies": {"shot010-beauty.mp4": {
+   "product": "/Render/beauty", "layer": "denoised",
+   "frames": 48, "first_frame": 1, "last_frame": 48, "unfinished_frames": 0,
+   "frame_rate": {"numerator": 24, "denominator": 1},
+   "width": 1920, "height": 1080, "bytes": 22439012,
+   "max_cll_nits": 912, "max_fall_nits": 31,
+   "seconds": 72.4, "encoded_at": "2026-12-27T15:42:10Z"}}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `product` | The render product of the movie, as messages name it: its prim's path, or `the implicit product`. |
+| `layer` | The layer of the frames that the movie shows. |
+| `frames` | How many frames the movie shows, one picture each. |
+| `first_frame`, `last_frame` | The time codes of the first and the last frame: an integer when the time code is whole, and else a number. |
+| `unfinished_frames` | How many of the frames were not finished when they were encoded: their run directory held their checkpoint. |
+| `frame_rate` | The movie's pictures per second, as an exact fraction: `{"numerator": 24000, "denominator": 1001}` for NTSC. |
+| `width`, `height` | The size of the movie's picture, in pixels. |
+| `bytes` | The size of the movie's file. |
+| `max_cll_nits`, `max_fall_nits` | MaxCLL and MaxFALL, in cd/m²: the brightest pixel of the movie, and the brightest average of one picture. |
+| `seconds` | The time that the two passes, the measure and the encode, took together. |
+| `encoded_at` | The date and the time that the movie was finished, in UTC, as ISO 8601 writes them. |
+
+Each `umbra encode` writes the whole file, with the movies it wrote, and
+nothing of the file before it. When a movie fails, the file holds the movies
+before it. A command refused before it encodes anything leaves the file as it
+was. The file is written under a temporary name that holds the number of the
+process, `stats.encode.json.<pid>.tmp`, then renamed, so a script reads all of
+it or none. Of two encodes at once, the file of the last to end stays.
+
+`umbra stats` shows the movies after the frames, and its `--json` holds them
+as `encode` (see [Reading a run's figures](README.md#reading-a-runs-figures)).
+A script reads the file as well:
+
+```sh
+jq '.movies[] | .bytes' output/shot010/final/stats.encode.json
+```
+
 ## Hints at the end of a run
 
 A render may be slow for a reason that you can remove: a container with too

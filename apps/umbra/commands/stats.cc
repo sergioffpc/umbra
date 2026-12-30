@@ -38,12 +38,14 @@
 #include "stats_compare.h"
 #include "stats_fields.h"
 #include "stats_files.h"
+#include "stats_movies.h"
 #include "stats_view.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/movie/encode_stats.h"
 
 namespace umbra::commands {
 namespace {
@@ -301,9 +303,35 @@ std::expected<JoinedRuns, Error> Join(const SettingsRuns& runs) {
   return stats::JoinRuns(joined);
 }
 
-// Prints the JSON of `frames`. Fails as the serializer does.
-std::expected<void, Error> PrintJson(std::span<const FrameFile> frames) {
-  const auto text = base::bridge::json::Serialize(stats::JoinedReport(frames));
+// The figures of the movies, as stats.encode.json holds them. None when there
+// is no such file.
+using Movies = std::optional<std::vector<movie::EncodedMovie>>;
+
+// The movies of `runs` that `request` shows: none with --frame, since a movie
+// is of many frames, none with --node, which shows one render node alone, and
+// none when the settings' directory has no stats.encode.json. Fails as
+// movie::ReadEncodeStats does.
+std::expected<Movies, Error> MoviesOf(const StatsRequest& request,
+                                      const SettingsRuns& runs) {
+  if (!request.frame.empty() || request.node.has_value()) {
+    return std::nullopt;
+  }
+  auto movies = movie::ReadEncodeStats(DirectoryOf(runs));
+  if (!movies.has_value()) {
+    return std::unexpected(
+        Error(movies.error().code(),
+              std::format("stats: {}", movies.error().message())));
+  }
+  return *std::move(movies);
+}
+
+// Prints the JSON of `frames`, with the member `encode` of `movies` when
+// there are any. Fails as the serializer does.
+std::expected<void, Error> PrintJson(std::span<const FrameFile> frames,
+                                     const Movies& movies) {
+  const base::bridge::json::Value joined = stats::JoinedReport(frames);
+  const auto text = base::bridge::json::Serialize(
+      movies.has_value() ? stats::WithMovies(joined, *movies) : joined);
   if (!text.has_value()) {
     return std::unexpected(text.error());
   }
@@ -319,29 +347,39 @@ stats::MarkStyle StdoutMarks() {
                                     : stats::MarkStyle::kNone;
 }
 
-// Prints `frames` of `joined`, as `request` asks. Fails with
+// The text of `frames` of `joined`, as `request` asks. Fails with
 // kInvalidArgument for a --node with several frames, or a render node the
 // frame lacks.
-std::expected<void, Error> PrintStats(const StatsRequest& request,
-                                      const JoinedRuns& joined,
-                                      std::span<const FrameFile> frames) {
-  if (request.output == StatsOutput::kJson) {
-    return PrintJson(frames);
-  }
+std::expected<std::string, Error> FramesText(
+    const StatsRequest& request, const JoinedRuns& joined,
+    std::span<const FrameFile> frames) {
   if (frames.size() == 1) {
-    const auto text =
-        stats::FrameText(frames.front().report, request.node, StdoutMarks());
-    if (!text.has_value()) {
-      return std::unexpected(text.error());
-    }
-    std::print("{}", *text);
-    return {};
+    return stats::FrameText(frames.front().report, request.node, StdoutMarks());
   }
   if (request.node.has_value()) {
     return std::unexpected(StatsUsage(
         "--node shows one frame; choose it with --frame among several"));
   }
-  std::print("{}", stats::RunText(frames, joined.not_completed, StdoutMarks()));
+  return stats::RunText(frames, joined.not_completed, StdoutMarks());
+}
+
+// Prints `frames` of `joined`, then the section of `movies`, as `request`
+// asks. Fails as FramesText and PrintJson do.
+std::expected<void, Error> PrintStats(const StatsRequest& request,
+                                      const JoinedRuns& joined,
+                                      std::span<const FrameFile> frames,
+                                      const Movies& movies) {
+  if (request.output == StatsOutput::kJson) {
+    return PrintJson(frames, movies);
+  }
+  const auto text = FramesText(request, joined, frames);
+  if (!text.has_value()) {
+    return std::unexpected(text.error());
+  }
+  std::print("{}", *text);
+  if (movies.has_value()) {
+    std::print("{}", stats::MoviesText(*movies));
+  }
   return {};
 }
 
@@ -425,7 +463,11 @@ std::expected<void, Error> Show(const StatsRequest& request,
     return std::unexpected(chosen.error());
   }
   if (!request.base.has_value()) {
-    return PrintStats(request, *joined, *chosen);
+    const auto movies = MoviesOf(request, runs);
+    if (!movies.has_value()) {
+      return std::unexpected(movies.error());
+    }
+    return PrintStats(request, *joined, *chosen, *movies);
   }
   return Compare(request, *request.base, runs, *chosen);
 }

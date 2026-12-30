@@ -902,6 +902,35 @@ writes the movie into its name with `.tmp` appended, and renames the file
 when the movie is complete. So an encode that fails leaves no movie behind. A
 summary line ends it, with the rate, the size, MaxCLL and MaxFALL.
 
+### The figures of the movies
+
+`umbra encode` ends by writing the figures of its movies into
+`stats.encode.json`, in the settings' directory, beside the movies:
+
+```text
+output/shot010/final/
+├── 1-24/
+├── shot010-beauty.mp4
+└── stats.encode.json
+```
+
+The file holds one entry per movie, under the movie's name. A movie in a
+subdirectory, such as `color/shot010-beauty.mp4`, is named by that path. Each
+entry gives the product, the layer that the movie shows, its frames, how many
+of them were not finished, its rate and picture, the size of its file, MaxCLL
+and MaxFALL, the time of its two passes, and when it was encoded. [The figures
+of the movies](diagnostics.md#the-figures-of-the-movies) describes each field.
+`umbra stats` shows them after the frames (see [Reading a run's
+figures](#reading-a-runs-figures)).
+
+Each `umbra encode` writes the whole file, with the movies it wrote, and nothing
+of the file before it. So after an encode of one movie, the file holds that
+movie alone. When a movie fails, the file holds the movies before it, and the
+command ends with the movie's error (exit status 1). A command refused before
+it encodes anything, with exit status 2, leaves the file as it was. The file is
+written under another name first, and renamed when it is whole, so it is
+never half a file. Of two encodes at once, the file of the last to end stays.
+
 ### Reading a movie
 
 ffprobe is a tool of FFmpeg that says what a movie file holds: the codec, the
@@ -1176,6 +1205,21 @@ hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while
       in 47 of 48 frames, as in frame 2, the slowest
 ```
 
+When `umbra encode` has made movies of the frames, a section of the movies
+ends the text, from `stats.encode.json` (see [The figures of the
+movies](#the-figures-of-the-movies)). Each line gives a movie's name, the layer
+that it shows, its frames and how many of them were not finished, the size of
+its file and the time of its encode:
+
+```text
+Movies
+  shot010-beauty.mp4: denoised, 48 frames from 1 to 48, all finished, 21.4 MiB, 1 min 12 s
+```
+
+The section shows after one frame too, unless `--frame` chooses it, since a
+movie is of many frames. `--node` and `--compare` leave it out too. A settings'
+directory without the file has no section.
+
 The text shows each kind of hint once: the hint of the slowest frame that has
 it. Its last line counts the frames that have one of that kind. A frame's
 detail shows each kind once too. Every hint is in `--json`.
@@ -1204,6 +1248,10 @@ frame has:
   `load_network_written_bytes`, the same five with `write_`, and
   `received_bytes`.
 
+`encode` follows them when the settings' directory holds `stats.encode.json`:
+the file's `movies`, each entry under its movie's name. Like the section of the
+movies, it is left out with `--frame`.
+
 `umbra stats` works while a run is still rendering, and shows the frames that
 are finished. It uses no device. Without `--render-settings`, it reads the
 name of the render settings from the scene, without its payloads.
@@ -1216,7 +1264,7 @@ error (exit status 2) in these cases:
   makes one;
 - the runs have no stats file;
 - a file is not JSON, or another build of umbra wrote it in a form that this
-  one does not know;
+  one does not know. This holds for `stats.encode.json` too;
 - the runs lack the frame or the render node you ask for.
 
 ### Comparing two runs

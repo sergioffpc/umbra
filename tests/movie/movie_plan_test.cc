@@ -43,6 +43,7 @@ PlannedMovie MovieOf(std::string product, std::filesystem::path file) {
       .frames = {},
       .directories = {},
       .layer = {},
+      .unfinished = {},
   };
 }
 
