@@ -4,24 +4,26 @@
 // How SIGINT and SIGTERM ask `umbra join`, `umbra encode` and `umbra denoise`
 // to stop.
 //
-// The problem. A signal interrupts a thread anywhere, so the function that
-// handles it may touch nothing but a lock-free atomic, and make only
-// async-signal-safe calls such as write. But a command stops through a stop
-// token, whose request may wake other threads.
+// The problem. A signal interrupts a thread anywhere, even one in code that
+// must not block, so the function that handles it may touch nothing but a
+// lock-free atomic. But a command stops through a stop token, whose request
+// may wake other threads, and a second signal needs a line written.
 //
 // The solution. There are two parts:
 //
-// 1. The handler of SIGINT and SIGTERM sets a flag. IsStopRequested reads it.
-// 2. A StopWatch is a thread that watches the flag. Once the flag is set, it
-//    requests the stop of its token, and the command stops cleanly.
+// 1. The handler of SIGINT and SIGTERM sets flags, and makes no call.
+//    IsStopRequested reads the flag of the stop.
+// 2. A StopWatch is a thread that watches the flags. Once the stop's flag is
+//    set, it requests the stop of its token, and the command stops cleanly.
+//    It goes on watching, and writes the line of a second signal.
 //
 // A second signal. A command chooses what a signal does once a stop is
 // requested (RepeatedStop):
 //
 // - `umbra join` ends at once, as the signal's default action does.
-// - `umbra encode` and `umbra denoise` go on stopping. The handler says so
-//   with the line "already stopping; Ctrl-\ ends at once", since only Ctrl-\
-//   (SIGQUIT) ends umbra at once
+// - `umbra encode` and `umbra denoise` go on stopping. The StopWatch says so,
+//   within kStopPoll, with the line "already stopping; Ctrl-\ ends at once",
+//   since only Ctrl-\ (SIGQUIT) ends umbra at once
 //   (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md,
 //   apps/umbra/thread_stacks.h). On a terminal, the line first clears the
 //   progress line.
@@ -48,7 +50,8 @@ namespace umbra {
 enum class RepeatedStop : std::uint8_t {
   // It ends umbra at once, as the signal's default action does.
   kEndsAtOnce,
-  // It changes nothing, and the handler says that umbra is already stopping.
+  // It changes nothing, and the StopWatch says that umbra is already
+  // stopping.
   kSaysAlreadyStopping,
 };
 
@@ -67,8 +70,9 @@ inline constexpr std::chrono::milliseconds kStopPoll{50};
 // Whether SIGINT or SIGTERM has requested a stop.
 [[nodiscard]] bool IsStopRequested();
 
-// A thread that turns a stop signal into the stop of its token. It looks every
-// kStopPoll, while it lives.
+// A thread that turns a stop signal into the stop of its token, and says when
+// a stop signal comes again. It looks every kStopPoll, while it lives, and a
+// last time as it ends.
 class StopWatch {
  public:
   StopWatch();
