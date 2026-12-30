@@ -3,8 +3,7 @@
 //
 // How Open Image Denoise is set up for the process. OIDN needs no setup of its
 // own, so Initialize only logs OIDN's version at debug, from the headers umbra
-// was built with. umbra::coordinator::image creates each OIDN device when it
-// needs one.
+// was built with. umbra::denoise creates each OIDN device when it needs one.
 
 #include "umbra/base/bridge/oidn/oidn.h"
 

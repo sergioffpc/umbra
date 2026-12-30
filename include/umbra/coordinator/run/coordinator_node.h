@@ -42,10 +42,8 @@
 // 3. It announces a frame (kFrame), hands out the passes, and folds the partial
 //    films. This frame is the frame in progress: started, and not finished.
 //    There is one at a time.
-// 4. Once every pass is folded, it denoises the products of the frame and
-//    writes their files. To denoise is to take away the grain that few samples
-//    leave in an image (include/umbra/coordinator/image/denoiser.h). Meanwhile
-//    it goes on with the next frame, from step 3.
+// 4. Once every pass is folded, it writes the files of the products of the
+//    frame. Meanwhile it goes on with the next frame, from step 3.
 // 5. After the last write, it ends the run for the render nodes (kEnd).
 //
 // A name such as kFrame is a kind of message.
@@ -136,8 +134,8 @@
 // them from the first render node that commits the frame, which is to load it
 // into its devices (kCommitted).
 //
-// Writing while the next frame renders. To denoise and write a frame takes
-// time, and no device needs to wait for it
+// Writing while the next frame renders. To write a frame takes time, and no
+// device needs to wait for it
 // (docs/adr/0036-frames-render-one-after-another.md). A thread of its own
 // writes frame 0 while frame 1 renders:
 //
@@ -248,8 +246,8 @@
 // - An error of the frame in progress: its learning phase fails, or no device
 //   has room for it. The coordinator node writes the checkpoint, which holds
 //   every pass that the frame folded, and the run fails.
-// - A frame that cannot be denoised or written. The coordinator node writes the
-//   checkpoint of that frame, and the run fails.
+// - A frame that cannot be written. The coordinator node writes the checkpoint
+//   of that frame, and the run fails.
 //
 // In every case, a write under way ends first. The frame before is then in its
 // files, or the run fails for it. If the last frame is already whole when a
@@ -299,7 +297,7 @@ namespace umbra::coordinator::run {
 
 // Called as the write of a frame starts, with the frame's number in the run. It
 // runs on the thread that writes the frame, before anything of the frame is
-// denoised or written. While the hook waits, so do the write and the films of
+// written. While the hook waits, so do the write and the films of
 // the next frame.
 using FrameWriting = std::function<void(base::quantity::FrameIndex frame)>;
 
@@ -442,7 +440,7 @@ struct RunRequest {
 // and names the frame. While a render node is joining, the run waits for it,
 // since it may have room.
 //
-// When a frame cannot be denoised or written, the run fails as soon as the
+// When a frame cannot be written, the run fails as soon as the
 // write does, and gives up the frame that renders meanwhile. The checkpoint
 // holds the frame that failed, so the run resumes there.
 //
@@ -473,7 +471,7 @@ struct RunRequest {
 // - kFailedPrecondition, and only then, when a checkpoint cannot be resumed.
 //   It cannot be read, is of another run, or holds products that are not the
 //   scene's. The message is "the checkpoint cannot be resumed: <why>";
-// - the error of the denoise, of a write or of the checkpoint.
+// - the error of a write or of the checkpoint.
 [[nodiscard]] std::expected<RunFigures, base::core::Error> Coordinate(
     network::transport::Listener& listener, const RunRequest& request,
     const network::protocol::Clock& clock = network::protocol::SteadyClock());

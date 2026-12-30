@@ -255,8 +255,8 @@ contract::product::FoldKind FoldOf(contract::product::VarSource source) {
 }
 
 // The vars among `bindings` that a product's devices render, each with its
-// buffer's pixels and its fold kind. They are the product's vars and denoise
-// inputs that a device renders.
+// buffer's pixels and its fold kind. They are the product's vars that a device
+// renders.
 std::vector<contract::product::FilmVar> RenderedVarsOf(
     const pxr::HdRenderPassAovBindingVector& bindings) {
   std::vector<contract::product::FilmVar> rendered;

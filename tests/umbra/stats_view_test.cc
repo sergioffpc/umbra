@@ -56,8 +56,9 @@ using ::umbra::stats::RunText;
 
 // The report of one frame of examples/cornell_box.usda, at `frame` (a JSON
 // number, or null), that took `seconds`. Its render node 1 rendered it on
-// one CPU device. `nodes` holds more render nodes, and `members` more
-// members of the report, each with a leading comma.
+// one CPU device. Its product holds a denoise, as the report of an earlier
+// build does, which the text leaves out. `nodes` holds more render nodes, and
+// `members` more members of the report, each with a leading comma.
 std::string Report(std::string_view frame, double seconds,
                    std::string_view nodes = {}, std::string_view members = {}) {
   return std::format(
@@ -143,7 +144,8 @@ bool HasLine(std::string_view text, std::string_view line) {
 }
 
 // One frame shows every section, and each figure in its place. What is zero or
-// absent shows no line: the frame synced no instancer, and diced no mesh.
+// absent shows no line: the frame synced no instancer, and diced no mesh. The
+// denoise of the product shows no line either, since a run never denoises.
 TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
   const auto text =
       FrameText(Parsed(Report("null", 9.34)), std::nullopt, MarkStyle::kNone);
@@ -152,14 +154,12 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
            "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0",
            "Frame default: 9.34 s",
            "  render: 8.50 s (91%)",
-           "  denoise: 750 ms (8%)",
            "  write: 88 ms (1%)",
            "  peak RSS: 542 MiB, coordinator node",
            "Product output/cornell_box.exr",
            "  pixels: 262,144",
            "  samples per pixel: 256",
            "  films: 9",
-           "  denoise: 750 ms, cpu",
            "  write: 88 ms, 1.79 MiB, 5 vars, 15 channels, zip",
            "  write IO: 0 major faults, 0 B read, 1.79 MiB written",
            "Render node 1 (render-01)",
@@ -190,6 +190,7 @@ TEST(StatsViewTest, AFrameShowsItsPhasesProductsRenderNodesAndDevices) {
   }
   EXPECT_EQ(text->find("instancers"), std::string::npos) << *text;
   EXPECT_EQ(text->find("dicing"), std::string::npos) << *text;
+  EXPECT_EQ(text->find("denoise"), std::string::npos) << *text;
   EXPECT_EQ(text->find(';'), std::string::npos) << *text;
 }
 
@@ -457,7 +458,6 @@ TEST(StatsViewTest, ARunShowsItsTotalsAndTheSpreadOfItsFrames) {
             "Run: examples/cornell_box.usda, /Render/final, umbra 0.5.0\n"
             "Frames 1 to 2: 2 frames in 22.00 s\n"
             "  render: 17.00 s (77%), 8.50 s per frame\n"
-            "  denoise: 1.50 s (7%), 750 ms per frame\n"
             "  write: 176 ms (1%), 88 ms per frame\n"
             "  rays: 536.9M, 4.0 per sample, 31.6 Mrays/s\n"
             "  frame time: median 11.00 s, 95th percentile 12.00 s,"
@@ -613,7 +613,7 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
   ASSERT_TRUE(written.has_value());
   EXPECT_EQ(*written,
             R"({"frames":2,"seconds":22.0,"render_seconds":17.0,)"
-            R"("denoise_seconds":1.5,"write_seconds":0.176,)"
+            R"("write_seconds":0.176,)"
             R"("rays_camera":134217728,"rays_bounce":268435456,)"
             R"("rays_shadow":134217728,)"
             R"("peak_rss_bytes":568365056,"load_blocked_seconds":0.0,)"

@@ -9,9 +9,10 @@
 //    table, by its sourceType and its sourceName. A var with no sourceName
 //    uses its name.
 // 2. A product's checks run in the order in which a user fixes them:
-//    a. what the product lacks: orderedVars, a camera, a var umbra renders;
-//    b. its samples per pixel, its own checked before the settings';
-//    c. its data window, found in pixels from its dataWindowNDC.
+//    a. a var named as umbra names its own layers, which no product may hold;
+//    b. what the product lacks: orderedVars, a camera, a var umbra renders;
+//    c. its samples per pixel, its own checked before the settings';
+//    d. its data window, found in pixels from its dataWindowNDC.
 // 3. The implicit product takes the settings' framing and samples. It holds
 //    one color var of half channels, the precision a displayed color needs.
 
@@ -157,6 +158,24 @@ ProductVars VarsOf(const ProductDescription& product) {
   return vars;
 }
 
+// Checks that no var of `product`, which messages name `owner`, takes a name
+// that umbra keeps for its own layers (IsReservedVarName). Fails with
+// kInvalidArgument, naming the first that does.
+std::expected<void, Error> CheckVarNames(const ProductDescription& product,
+                                         std::string_view owner) {
+  for (const VarDescription& var : product.vars) {
+    if (IsReservedVarName(var.name)) {
+      return std::unexpected(Error(
+          ErrorCode::kInvalidArgument,
+          std::format("{}: render var '{}' has a name that umbra keeps for the "
+                      "layers that it adds, those that start with umbra and "
+                      "an uppercase letter; rename it",
+                      owner, var.name)));
+    }
+  }
+  return {};
+}
+
 // The render product of `product` of `settings`, at the frame that `naming`
 // gives. `vars` are the vars of `product` that umbra renders.
 std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
@@ -164,6 +183,9 @@ std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
                                             const SettingsDescription& settings,
                                             const ProductNaming& naming) {
   const std::string owner = std::format("render product {}", product.path);
+  if (auto named = CheckVarNames(product, owner); !named.has_value()) {
+    return std::unexpected(named.error());
+  }
   if (product.vars.empty()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
                                  std::format("{} has no orderedVars", owner)));

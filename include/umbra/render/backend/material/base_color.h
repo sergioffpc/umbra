@@ -10,7 +10,7 @@
 // for red, one for green and one for blue, each within [0, 1] for a physical
 // material. For example, (0.63, 0.065, 0.05) is a red: it sends back 63% of the
 // red light, and about 6% of the rest. The denoiser reads the same color as the
-// albedo of an image (include/umbra/coordinator/image/denoiser.h).
+// albedo of an image (include/umbra/denoise/denoiser.h).
 //
 // Where it comes from. A material reaches umbra as a network of nodes. Each
 // node has named inputs, and an input holds a value or takes the output of

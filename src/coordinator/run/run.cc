@@ -430,8 +430,8 @@ void Run::WriteSoFar(
          product_frame->product_film->folded().IsEmpty())) {
       continue;
     }
-    const auto image = started.and_then(
-        [&] { return WriteImage(*product_frame, written, denoiser_); });
+    const auto image =
+        started.and_then([&] { return WriteImage(*product_frame, written); });
     if (!image.has_value()) {
       UMBRA_LOG_WARNING(kCluster, "the image so far is not written: {}",
                         image.error().message());
@@ -737,7 +737,7 @@ std::unique_ptr<FrameWrite> Run::WriteOf(
                          ? checkpoints_.get()
                          : nullptr,
       },
-      std::move(product_frames), denoiser_, request_->writing);
+      std::move(product_frames), request_->writing);
 }
 
 std::expected<void, Error> Run::Joined(RunFigures& figures) {

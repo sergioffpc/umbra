@@ -20,7 +20,6 @@
 //    "products": [{"file": "beauty.exr", "pixels": 2073600,
 //                  "lit_pixels": 1988412,
 //                  "render": {"samples_per_pixel": 512, "films": 84},
-//                  "denoise": {"seconds": 0.845, ...},
 //                  "write": {"seconds": 0.096, ...}}],
 //    "render_nodes": [{"number": 1, "host": "render-01", "passes": 512,
 //                      "films": 84, "received_bytes": 696729600,

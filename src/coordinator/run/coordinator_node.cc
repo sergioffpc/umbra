@@ -242,7 +242,8 @@ std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
 
 // Reads the products of every frame of `request` into `read`, and whether
 // each frame is guided, from the RenderSettings prim at `read.settings` of
-// `stage`. Warns of the products that the crop leaves out. Fails as
+// `stage`. Warns of the products that the crop leaves out, and once of each
+// product that umbra denoise cannot denoise (DenoiseWarnings). Fails as
 // FrameProductsOf does.
 std::expected<void, Error> ReadRunProducts(
     const base::bridge::usd::Scene& stage, const RunRequest& request,
@@ -260,6 +261,10 @@ std::expected<void, Error> ReadRunProducts(
     outside = AddOnce(std::move(outside), std::move(products->outside_crop));
   }
   WarnOfOutsideCrop(request, outside);
+  for (const std::string& warning :
+       DenoiseWarnings(read.products, read.settings)) {
+    UMBRA_LOG_WARNING(kCluster, "{}", warning);
+  }
   return {};
 }
 

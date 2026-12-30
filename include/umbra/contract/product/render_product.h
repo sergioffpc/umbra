@@ -59,9 +59,6 @@ enum class RenderVarSource : std::uint8_t {
   // It is a radiance in nits (include/umbra/render/frontend/delegate/light.h),
   // scaled by the camera's exposure.
   kColor,
-  // The denoised color, and the color's own alpha. Open Image Denoise computes
-  // it from the color, the albedo and the normal.
-  kDenoisedColor,
   // The distance to the first hit along the camera's ray, in meters.
   kDepth,
   // The geometric normal of the first hit, in world space.
@@ -106,7 +103,7 @@ struct RenderVar {
   // include/umbra/contract/product/render_vars.h).
   ChannelType type = ChannelType::kHalf;
   // The channels of the var's layer:
-  // - 4 for color and denoised (RGBA);
+  // - 4 for color (RGBA);
   // - 3 for normal, albedo, the guiding direction and lpe;
   // - 1 for depth;
   // - the components of its dataType, for a primvar var.

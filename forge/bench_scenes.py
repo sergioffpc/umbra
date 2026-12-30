@@ -42,8 +42,8 @@ Every scene has three RenderSettings, the prims that say how to render it:
 - ``/Render/open``: the same with 1 sample per pixel. A benchmark that
   times the load and the sync uses it, to keep the rest of the frame short;
 - ``/Render/denoise``: three times as wide and as high, 1920 × 1080, at 1
-  sample per pixel. It holds the color, the albedo and the normal that the
-  denoise reads, and the denoised color.
+  sample per pixel. It holds the color, the albedo and the normal that
+  ``umbra denoise`` reads.
 
 The Cornell box is square: its images are 512 × 512, and 1536 × 1536 for the
 denoise.
@@ -242,16 +242,16 @@ def write_render(out: TextIO, resolution: tuple[int, int] = (640, 360)) -> None:
 
     The bench and open settings are at `resolution`, with one product each
     that holds the color var. The denoise settings are DENOISE_SCALE times
-    `resolution`, and their product denoises its color.
+    `resolution`, and their product holds what ``umbra denoise`` reads.
     """
     width, height = resolution
     color = ["color"]
-    denoised = ["color", "albedo", "normal", "denoised"]
+    denoise_vars = ["color", "albedo", "normal"]
     out.write('def Scope "Render"\n{\n')
     for settings, scale, samples, product_vars in (
         ("bench", 1, 16, color),
         ("open", 1, 1, color),
-        ("denoise", DENOISE_SCALE, 1, denoised),
+        ("denoise", DENOISE_SCALE, 1, denoise_vars),
     ):
         out.write(f'    def RenderSettings "{settings}"\n    {{\n')
         out.write("        rel camera = </World/camera>\n")
@@ -267,7 +267,7 @@ def write_render(out: TextIO, resolution: tuple[int, int] = (640, 360)) -> None:
         out.write(f"        rel orderedVars = [{targets}]\n")
         out.write("    }\n\n")
     out.write('    def Scope "vars"\n    {\n')
-    for var in denoised:
+    for var in denoise_vars:
         out.write(f'        def RenderVar "{var}"\n        {{\n')
         out.write(f'            uniform string sourceName = "{var}"\n')
         out.write("        }\n")

@@ -34,12 +34,14 @@ How umbra works, in short:
   exchange 3D scenes. The scene file also says which images to make, in its
   render settings.
 - **It writes OpenEXR files**, an image format that holds very bright values
-  and several images at once. Umbra can write five for each pixel:
+  and several images at once. Umbra can write four for each pixel:
   - the color, which is the light that reaches the camera;
-  - the denoised color, without the grain that random paths leave;
   - the albedo, which is the surface's own color, without the lighting;
   - the normal, which is the direction the surface faces;
   - the depth, which is the distance to the surface.
+- **It takes the noise out of the frames on disk.** `umbra denoise` adds the
+  denoised color to each frame's file, without the grain that random paths
+  leave. It reads the color, the albedo and the normal of the frame.
 - **It renders on all the processors of the machine**, or on all its NVIDIA
   GPUs, or on those you choose. Several machines can render one image together.
 - **It shows the image as it renders**, in

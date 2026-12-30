@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The denoiser: it removes the noise from the color of a render product, once
-// the image is whole. The result is the denoised color, a render var of its own
-// (include/umbra/contract/product/render_vars.h). This file owns what denoising
-// is, and what the images are that help it, the denoise features.
+// The denoiser: it removes the noise from the color of a rendered frame. The
+// result is the denoised color, which `umbra denoise` adds to the frame's file
+// as the layer umbraDenoise (include/umbra/denoise/denoise_plan.h). This file
+// owns what denoising is, and what the images are that help it, the denoise
+// features.
 //
 // The problem. A pixel's color is the mean of many samples. Each sample is a
 // random try at the light that the pixel receives, so the mean is a little too
@@ -75,10 +76,8 @@
 // the layers, one pixel of the result depends on about 200 × 200 pixels of the
 // render.
 //
-// That is why the denoise waits for the whole image. It runs once per product,
-// after the coordinator node, the process that directs the render, has folded
-// the last sample of every pixel into the product film
-// (include/umbra/contract/film/film_layout.h).
+// That is why the denoise needs the whole image. It runs on a frame that is on
+// disk, after its run has written every pixel of it.
 //
 // The three filters. In OIDN, a filter is a network with its settings and its
 // images. One denoise runs three:
@@ -101,8 +100,8 @@
 // samples bring it to the true value. The denoiser may be wrong in another way:
 // it can smooth away a faint detail that looked like noise, or leave a blotch
 // where the noise was too strong. So it gives up exactness for smoothness. For
-// that reason the denoised color is a var beside the color, and never replaces
-// it.
+// that reason the denoised color is a layer beside the color, and never
+// replaces it.
 //
 // Two more things set the denoised color apart from the color:
 //
@@ -113,11 +112,8 @@
 //   covered, is copied from the color.
 //
 // Where it runs. OIDN can run on a GPU or on the CPU, and a Denoiser is made
-// for either. The coordinator node has no render devices
-// (docs/adr/0035-only-the-render-node-renders.md), and makes its Denoiser on
-// the CPU (src/coordinator/run/frame_write.h). `umbra denoise`, which denoises
-// the frames on disk, makes one on the CPU too
-// (include/umbra/denoise/denoise.h), or one on each GPU that its
+// for either. `umbra denoise`, which denoises the frames on disk, makes one on
+// the CPU (include/umbra/denoise/denoise.h), or one on each GPU that its
 // --devices names. On the CPU, OIDN works on the threads of oneTBB, the pool
 // that all of umbra shares
 // (docs/adr/0001-onetbb-thread-pool.md).
@@ -153,7 +149,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::coordinator::image {
+namespace umbra::denoise {
 
 // A GPU that a denoiser may run on.
 struct Gpu {
@@ -176,7 +172,7 @@ struct DenoiseDevice {
 
 // Chooses where a denoiser runs: on the GPU of `gpus` with the lowest CUDA
 // ordinal, or on the CPU when `gpus` is empty. The order of `gpus` does not
-// matter. The coordinator node gives no GPU, so its denoiser runs on the CPU.
+// matter.
 [[nodiscard]] DenoiseDevice DenoiseDeviceOf(std::span<const Gpu> gpus);
 
 // The images of one denoise: three that it reads and one that it writes. All
@@ -185,7 +181,7 @@ struct DenoiseDevice {
 // width × height pixels of its channels.
 struct DenoiseImages {
   // The width and the height in pixels, each above 0. They are those of the
-  // product's data window, the pixels that the product holds
+  // product's data window, the pixels that the frame's file holds
   // (include/umbra/contract/product/image.h).
   base::math::Vector2i<base::math::Raster> size;
   // The noisy color, four floats per pixel. The first three are the light in
@@ -205,8 +201,8 @@ struct DenoiseImages {
 };
 
 // The denoiser: the OIDN device, where OIDN computes, and the three filters.
-// Making them is slow, so a run makes one Denoiser and uses it for every
-// product.
+// Making them is slow, so `umbra denoise` makes one Denoiser and uses it for
+// every frame.
 //
 // The denoiser copies the images into memory of its own on the OIDN device. It
 // allocates that memory again only when the size of the images changes. One
@@ -250,6 +246,6 @@ class Denoiser {
   std::unique_ptr<State> state_;
 };
 
-}  // namespace umbra::coordinator::image
+}  // namespace umbra::denoise
 
 UMBRA_ASSUME_NONNULL_END

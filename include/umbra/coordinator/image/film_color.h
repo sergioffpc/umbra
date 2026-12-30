@@ -14,8 +14,8 @@
 //   observer, an average eye, turns them into X, Y and Z
 //   (include/umbra/render/backend/spectrum/observer.h).
 // - The image files hold ACEScg, an amount of red, of green and of blue
-//   (docs/adr/0007-spectral-rendering-from-acescg.md). The denoiser too works
-//   on red, green and blue (include/umbra/coordinator/image/denoiser.h).
+//   (docs/adr/0007-spectral-rendering-from-acescg.md). The denoiser of `umbra
+//   denoise` reads them so (include/umbra/denoise/denoiser.h).
 //
 // So somewhere between the two, every pixel has to change from one to the
 // other.
@@ -25,9 +25,9 @@
 //
 //   CIE XYZ                              │  ACEScg
 //                                        │
-//   films of the ──▶ product film ── ShowPlane ─┬─▶ denoiser ─▶ image file
-//   render nodes          │              │      ├─▶ image file
-//                         ▼              │      └─▶ display
+//   films of the ──▶ product film ── ShowPlane ─┬─▶ image file
+//   render nodes          │              │      └─▶ display
+//                         ▼              │
 //                     checkpoint         │
 //
 // The coordinator node, the process that directs the render, adds up the films

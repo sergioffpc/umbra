@@ -252,8 +252,9 @@ same on every run:
 | `animated` | 8 frames of moving transforms and points |
 | `cornell_box` | `examples/cornell_box.usda`, as a sublayer |
 
-Each has three settings. The cases of the phases render `/Render/bench`, and
-the denoise's cases `/Render/denoise`. `BM_SessionOpen`
+Each has three settings. The cases of the phases render `/Render/bench`.
+`/Render/denoise` holds the color, the albedo and the normal that `umbra
+denoise` reads, at 1920 x 1080 (1536 x 1536 for the box). `BM_SessionOpen`
 (`bench/render/frontend/session/`) opens the first four with
 `/Render/open`. It is a micro case that times their load and sync in one
 process, without umbra's start-up.
@@ -282,7 +283,6 @@ seconds of the phase, summed over the frames of a render:
 | `sync` | bringing a frame of the scene into umbra | the triangles, and the millions of them per second |
 | `commit` | bringing it to the devices | the millions of triangles per second, and the bytes that the devices hold after the last commit |
 | `render` | from a frame's first pass handed out to its last pass folded | |
-| `denoise` | taking the noise out, when a product asks for it | |
 | `write` | writing the images | the bytes, the time blocked on IO and the major faults |
 | `frame` | the whole frames | the frames, and the peak RSS, the most memory the process held |
 

@@ -25,10 +25,8 @@
 // One product shows at a time. Its End comes once its film holds every pass, or
 // when the run stops before that.
 //
-// What does not show. The denoised color is computed from the whole image,
-// after the product's End (include/umbra/coordinator/image/denoiser.h). So a
-// denoised var stays black on the display. So does any other var that no device
-// renders (include/umbra/contract/product/render_vars.h).
+// What does not show. A var that no device renders stays black on the display
+// (include/umbra/contract/product/render_vars.h).
 
 #pragma once
 

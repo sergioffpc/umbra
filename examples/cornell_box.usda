@@ -221,7 +221,7 @@ def Scope "Render"
     def RenderProduct "beauty"
     {
         token productName = "cornell_box.exr"
-        rel orderedVars = [</Render/vars/color>, </Render/vars/albedo>, </Render/vars/normal>, </Render/vars/depth>, </Render/vars/denoised>]
+        rel orderedVars = [</Render/vars/color>, </Render/vars/albedo>, </Render/vars/normal>, </Render/vars/depth>]
     }
 
     def Scope "vars"
@@ -241,10 +241,6 @@ def Scope "Render"
         def RenderVar "depth"
         {
             uniform string sourceName = "depth"
-        }
-        def RenderVar "denoised"
-        {
-            uniform string sourceName = "denoised"
         }
     }
 }

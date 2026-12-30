@@ -34,7 +34,9 @@
 //
 // - The implicit product. Settings that name no product still give one image,
 //   the implicit product. It holds the color, and is named after the scene.
-// - Which vars umbra renders (include/umbra/contract/product/render_vars.h).
+// - Which vars umbra renders (include/umbra/contract/product/render_vars.h),
+//   and which names a var may not take, since umbra keeps them for its own
+//   layers (IsReservedVarName).
 // - The samples per pixel: how many camera rays each pixel averages
 //   (include/umbra/render/backend/sampler/sampler.h).
 // - The pixels of the data window (include/umbra/contract/product/image.h),
@@ -277,6 +279,8 @@ struct SettingsProducts {
 // Its camera id and its camera's transforms stay at their defaults. Fails
 // with kInvalidArgument when:
 //
+// - a var has a name that umbra keeps for its own layers (IsReservedVarName in
+//   include/umbra/contract/product/render_vars.h);
 // - a product has no orderedVars, no camera or no var that umbra renders;
 // - settings that name no product have no camera;
 // - an umbra:samplesPerPixel, a product's or the settings', is not an int

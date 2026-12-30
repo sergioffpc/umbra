@@ -66,7 +66,7 @@ struct FrameFigures {
   Seconds whole{};
   // The render's time.
   Seconds render{};
-  // The products' denoise and write.
+  // The products' write.
   ProductTimes products;
   // The time of the frame's sync on the render node that took longest.
   Seconds sync{};
@@ -360,10 +360,6 @@ void AddIo(Lines& lines, const FrameIo& was, const FrameIo& now) {
 // Adds the phases of a frame, compared.
 void AddPhases(Lines& lines, const FrameFigures& was, const FrameFigures& now) {
   lines.Add(1, "render", PhaseText(now.render, was.render));
-  if (now.products.denoised > 0 || was.products.denoised > 0) {
-    lines.Add(1, "denoise",
-              PhaseText(now.products.denoise, was.products.denoise));
-  }
   lines.Add(1, "write", PhaseText(now.products.write, was.products.write));
   lines.Add(1, "sync", PhaseText(now.sync, was.sync));
   lines.Add(1, "commit", PhaseText(now.commit, was.commit));
@@ -534,8 +530,6 @@ struct PairTotals {
 void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
   sum.whole += frame.whole;
   sum.render += frame.render;
-  sum.products.denoise += frame.products.denoise;
-  sum.products.denoised += frame.products.denoised;
   sum.products.write += frame.products.write;
   sum.sync += frame.sync;
   sum.commit += frame.commit;
@@ -580,10 +574,6 @@ void AddTotalPhases(Lines& lines, const PairTotals& totals,
   const FrameFigures& now = totals.now;
   const FrameFigures& was = totals.was;
   lines.Add(1, "render", TotalText(now.render, was.render, frames));
-  if (now.products.denoised > 0 || was.products.denoised > 0) {
-    lines.Add(1, "denoise",
-              TotalText(now.products.denoise, was.products.denoise, frames));
-  }
   lines.Add(1, "write",
             TotalText(now.products.write, was.products.write, frames));
   lines.Add(1, "sync", TotalText(now.sync, was.sync, frames));
@@ -642,7 +632,6 @@ Object FiguresJson(const FrameFigures& figures) {
   Object members{
       {.name = "seconds", .value = figures.whole.count()},
       {.name = "render_seconds", .value = figures.render.count()},
-      {.name = "denoise_seconds", .value = figures.products.denoise.count()},
       {.name = "write_seconds", .value = figures.products.write.count()},
       {.name = "sync_seconds", .value = figures.sync.count()},
       {.name = "commit_seconds", .value = figures.commit.count()},

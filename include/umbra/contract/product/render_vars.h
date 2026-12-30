@@ -76,17 +76,14 @@
 //   within [−1, 1], and the mean of several directions is shorter than 1
 //   where they differ. A ray that meets nothing counts as 0, and so does a
 //   sample where the field has no answer or the frame has no field.
-// - denoised: the color without its noise, the grain of a render with few
-//   samples. No device renders it. The coordinator node, the process that
-//   directs the render, computes it once the image is whole, from the color,
-//   the albedo and the normal (include/umbra/coordinator/image/denoiser.h). It
-//   keeps the color's alpha.
 // - lpe and primvar: see below. No device renders them, so their pixels stay 0.
 //
 // What they are for. The depth lets a compositor, who joins images into one
 // picture, add fog or blur without a new render. The normal lets them change
 // the light a little. The albedo and the normal tell the denoiser an edge or a
-// texture from noise. And a wrong normal shows a mistake that the color hides.
+// texture from noise, when `umbra denoise` takes the grain out of the color
+// (include/umbra/denoise/denoiser.h). And a wrong normal shows a mistake that
+// the color hides.
 //
 // Alpha. Alpha is the share of a pixel that is covered by what the camera sees,
 // from 0 to 1. A pixel half filled by the edge of a wall, with nothing behind,
@@ -167,16 +164,6 @@ enum class RenderVarKind : std::uint8_t {
   kNamed,
 };
 
-// Whether the denoise of a denoised var reads the vars of a source.
-enum class DenoiseRole : std::uint8_t {
-  // The denoise does not read it.
-  kNone,
-  // The denoise reads it. It is the color that the denoise denoises, or an
-  // auxiliary feature: the albedo or the normal. A product with a denoised
-  // var renders it, whether or not the product has a var of it.
-  kInput,
-};
-
 // What a render var of one source is.
 struct RenderVarTraits {
   // The source this row describes: its index in kRenderVars.
@@ -195,8 +182,6 @@ struct RenderVarTraits {
   // holds CIE XYZ (kXyz). Every other source holds its own channels
   // (include/umbra/contract/product/film_value.h).
   FilmValue film = FilmValue::kAsShown;
-  // Whether the denoise of a denoised var reads it.
-  DenoiseRole denoise = DenoiseRole::kNone;
   // How the var's plane of a film folds, that is, merges with the same plane
   // of another film (see FoldKind in
   // include/umbra/contract/product/image.h). Every source of this table folds
@@ -207,7 +192,7 @@ struct RenderVarTraits {
 // Every source's traits, in the order of RenderVarSource. RenderVarOf finds
 // a source's row by the source's value. IsInSourceOrder checks the order at
 // compile time.
-inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
+inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
     {
         {
             .source = RenderVarSource::kColor,
@@ -216,15 +201,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .rendered = VarSource::kColor,
             .channels = base::quantity::ChannelCount(4),
             .film = FilmValue::kXyz,
-            .denoise = DenoiseRole::kInput,
-        },
-        {
-            .source = RenderVarSource::kDenoisedColor,
-            .name = "denoised",
-            .kind = RenderVarKind::kRaw,
-            .rendered = std::nullopt,
-            .channels = base::quantity::ChannelCount(4),
-            .denoise = DenoiseRole::kNone,
         },
         {
             .source = RenderVarSource::kDepth,
@@ -232,7 +208,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kDepth,
             .channels = base::quantity::ChannelCount(1),
-            .denoise = DenoiseRole::kNone,
         },
         {
             .source = RenderVarSource::kNormal,
@@ -240,7 +215,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kNormal,
             .channels = base::quantity::ChannelCount(3),
-            .denoise = DenoiseRole::kInput,
         },
         {
             .source = RenderVarSource::kAlbedo,
@@ -248,7 +222,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kAlbedo,
             .channels = base::quantity::ChannelCount(3),
-            .denoise = DenoiseRole::kInput,
         },
         {
             .source = RenderVarSource::kGuiding,
@@ -256,7 +229,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .kind = RenderVarKind::kRaw,
             .rendered = VarSource::kGuiding,
             .channels = base::quantity::ChannelCount(3),
-            .denoise = DenoiseRole::kNone,
         },
         {
             .source = RenderVarSource::kLpe,
@@ -264,7 +236,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .kind = RenderVarKind::kNamed,
             .rendered = std::nullopt,
             .channels = base::quantity::ChannelCount(3),
-            .denoise = DenoiseRole::kNone,
         },
         {
             .source = RenderVarSource::kPrimvar,
@@ -272,7 +243,6 @@ inline constexpr std::array<RenderVarTraits, 8> kRenderVars = {
             .kind = RenderVarKind::kNamed,
             .rendered = std::nullopt,
             .channels = base::quantity::ChannelCount(0),
-            .denoise = DenoiseRole::kNone,
         },
     },
 };
@@ -304,6 +274,18 @@ static_assert(IsInSourceOrder());
     }
   }
   return std::nullopt;
+}
+
+// Whether `name`, the name of a render var, is one that umbra keeps for the
+// layers that it adds to a frame's file itself, such as umbraDenoise
+// (include/umbra/denoise/denoise_plan.h). Such a name starts with "umbra" and
+// an uppercase letter. So "umbraDenoise" is kept, and "umbrella" and "umbra"
+// are not. A scene may not name a var so, since its layer would take the place
+// of umbra's.
+[[nodiscard]] constexpr bool IsReservedVarName(std::string_view name) {
+  constexpr std::string_view kPrefix = "umbra";
+  return name.size() > kPrefix.size() && name.starts_with(kPrefix) &&
+         name.at(kPrefix.size()) >= 'A' && name.at(kPrefix.size()) <= 'Z';
 }
 
 // The most channels a render buffer holds. A var whose quantity has more

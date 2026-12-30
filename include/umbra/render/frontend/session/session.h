@@ -62,9 +62,8 @@
 // product takes its sample passes, one sample of every pixel each, from the
 // ProductPasses that the session is given. The images go back the same way, as
 // partial films (include/umbra/contract/pass/product_passes.h). The coordinator
-// node adds up the partial films of all render nodes, denoises the images and
-// writes the files. The session does none of that
-// (docs/adr/0035-only-the-render-node-renders.md).
+// node adds up the partial films of all render nodes and writes the files. The
+// session does none of that (docs/adr/0035-only-the-render-node-renders.md).
 //
 // Render plans. Opening a large stage in full takes long. Before that, umbra
 // has to know which files the render writes, and for which frames: the files of
@@ -348,11 +347,6 @@ class Session {
   // - A device film is the image that one device has so far. The devices'
   //   films merge into one partial film, in render buffers of float32, one
   //   per var. The buffers of the lpe and primvar vars stay at 0.
-  // - A denoised var is a raw var whose sourceName is "denoised". The
-  //   denoiser needs the color, the albedo and the normal of the image
-  //   (include/umbra/coordinator/image/denoiser.h). So a product with a
-  //   denoised var renders all three. Those it has no var of go into render
-  //   buffers of their own, and its partial films carry them too.
   // - The samples per pixel are umbra:samplesPerPixel, an int from the
   //   product, else from the settings, else 64.
   //
@@ -360,12 +354,13 @@ class Session {
   // - kNotFound: no RenderSettings prim is at the settings' path.
   // - kInvalidArgument: the settings or a product have no camera, or one
   //   that is not a Camera, or one whose transform cannot be inverted. Or a
-  //   product has no orderedVars, or none that umbra renders, or its file is
-  //   not .exr. Or its dataWindowNDC holds no pixel. Or umbra:samplesPerPixel
-  //   is not an int above 0. Or the settings' umbra:dicingRate is not a
-  //   float above 0. Or a material reads a texture or shader, or a light a
-  //   texture, inside a package (.usdz). Or the passes have no feed for a
-  //   product.
+  //   product has no orderedVars, or none that umbra renders, or a var named
+  //   as umbra names its own layers (IsReservedVarName in
+  //   include/umbra/contract/product/render_vars.h), or its file is not .exr.
+  //   Or its dataWindowNDC holds no pixel. Or umbra:samplesPerPixel is not an
+  //   int above 0. Or the settings' umbra:dicingRate is not a float above 0. Or
+  //   a material reads a texture or shader, or a light a texture, inside a
+  //   package (.usdz). Or the passes have no feed for a product.
   // - A device's error, naming the device, when its commit or its render
   //   fails.
   // StartFrame fails with the errors of the sync and of the commit's build.

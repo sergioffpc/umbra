@@ -49,8 +49,7 @@ shows errors only. stdout holds nothing but results, such as the list of
 - a guided frame's learning phase, which counts the passes of its small
   images over every round and camera, and ends with its samples, the field's
   regions and its size (see [Path guiding](README.md#path-guiding));
-- each product's render and denoise, each ending with its time and how
-  much work it was;
+- each product's render, ending with its time and how much work it was;
 - a line for each file written;
 - a summary for each frame.
 
@@ -64,7 +63,6 @@ last line gives the peak memory of the coordinator node itself:
 ```text
 Learning light: 100% (8/8 passes), 412 ms, 61,440 samples, 34 regions, 98.6 KiB, done.
 Rendering output/cornell_box/final/default/cornell_box.exr: 100% (256/256 spp), 1.70 s, done.
-Denoising output/cornell_box/final/default/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
 Wrote output/cornell_box/final/default/cornell_box.exr
 Frame default: 256 passes on 1 render node, 2 devices in 1.70 s
   learning: 412 ms, guided
@@ -94,6 +92,20 @@ Path guiding adds three messages:
   frame N failed: <why>`. A run with checkpoints writes the frame's checkpoint
   first, and the error ends with where it is. One such `<why>` is a render
   node that `sent no light sample of round R for 15 s`: its device hangs.
+
+The render products add two messages, as the run starts:
+
+- a warning of each product that `umbra denoise` cannot denoise, since it has
+  the color and lacks the albedo, the normal or both (see
+  [Denoising the frames](README.md#denoising-the-frames)). It names the
+  product, or the implicit product of the settings, and what it lacks:
+  `render product /Render/beauty lacks the albedo and the normal, so umbra
+  denoise cannot denoise it`. The run goes on;
+- the error that ends a run whose render var takes a name that umbra keeps for
+  the layers that it adds, one that starts with `umbra` and an uppercase
+  letter: `render product /Render/beauty: render var 'umbraDenoise' has a name
+  that umbra keeps for the layers that it adds, those that start with umbra
+  and an uppercase letter; rename it`.
 
 A phase that does not finish ends its line with what it had done, and why
 it ended: `failed.` on an error, `cancelled.` when the run is cancelled,
@@ -544,8 +556,8 @@ The text does not show the figures of the other rules, such as `cpu-pressure`
 and `retransmissions`. Nor does it show the coordinator node's own machine. A
 hint about one of them marks nothing, and its text still ends the figures.
 
-A value that is high and normal is never marked: the shares of the render, the
-denoise and the write, the memory in use, the uncounted memory, and the
+A value that is high and normal is never marked: the shares of the render and
+the write, the memory in use, the uncounted memory, and the
 throughputs.
 
 **The time blocked** on these lines is the larger of `blocked_seconds` and the
@@ -618,8 +630,7 @@ and without some of its fields:
  "products": [{"file": "output/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
                "lit_pixels": 1988412,
                "render": {"samples_per_pixel": 512, "films": 61},
-               "denoise": {"seconds": 0.845, "device": "cpu"},
-               "write": {"seconds": 0.096, "bytes": 33182510, "vars": 5, "channels": 15,
+               "write": {"seconds": 0.096, "bytes": 33182510, "vars": 4, "channels": 11,
                          "compression": "zip", "blocked_seconds": 0.001,
                          "major_faults": 0, "read_bytes": 0,
                          "written_bytes": 33185792, "network_read_bytes": null,
@@ -693,12 +704,10 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `system` | The coordinator node's machine over the frame, from the frame's announcement to its report. It holds the figures of `render_nodes[].system`, below. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
-| `products[].pixels` | The pixels of the product's data window. The product renders every one of them. Its denoise, when it has one, denoises every one. |
+| `products[].pixels` | The pixels of the product's data window. The product renders every one of them. |
 | `products[].lit_pixels` | The pixels of the product's `color` whose red, green or blue is not 0, counted when the coordinator node writes the frame. 0 when the image is black, and `umbra stats` names such a frame (see [Reading a run's figures](README.md#reading-a-runs-figures)). Null or absent when the product has no count, as a product with no `color`. `umbra denoise` leaves it as it is. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
 | `products[].render.films` | The partial films folded into the product film. |
-| `products[].denoise.seconds` | The time of denoising the product. `denoise` is absent for a product that does not denoise. |
-| `products[].denoise.device` | The device that denoised the product: `cpu`, on the coordinator node. |
 | `products[].write.seconds` | The time of writing the product's file, until the disk has it. Each product writes one file. |
 | `products[].write.bytes` | The size of the file written, on disk. |
 | `products[].write.vars` | The product's render vars, each a layer of the file. |

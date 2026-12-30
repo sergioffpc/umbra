@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a Denoiser runs Open Image Denoise (OIDN) over a render product's color,
-// albedo and normal. include/umbra/coordinator/image/denoiser.h says what
-// denoising is, and why it takes three filters.
+// How a Denoiser runs Open Image Denoise (OIDN) over a frame's color, albedo
+// and normal. include/umbra/denoise/denoiser.h says what denoising is, and why
+// it takes three filters.
 //
 // Create prepares what every denoise shares:
 // 1. It makes the OIDN device, where OIDN computes: on the GPU given, else on
@@ -40,7 +40,7 @@
 // half done, half of its third is counted. When the filter returns, the rest of
 // its third is.
 
-#include "umbra/coordinator/image/denoiser.h"
+#include "umbra/denoise/denoiser.h"
 
 #include <atomic>
 #include <cstddef>
@@ -63,7 +63,7 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
-namespace umbra::coordinator::image {
+namespace umbra::denoise {
 namespace {
 
 using ::umbra::base::bridge::oidn::Buffer;
@@ -454,4 +454,4 @@ std::expected<void, Error> Denoiser::Denoise(
   return {};
 }
 
-}  // namespace umbra::coordinator::image
+}  // namespace umbra::denoise

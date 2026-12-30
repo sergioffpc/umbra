@@ -94,7 +94,7 @@ enum class Unfinished : std::uint8_t {
 // 1. The run announces the frame, once every pass of the frame before is
 //    folded.
 // 2. It hands out the passes and folds the films (FrameRun).
-// 3. It denoises and writes the frame, while the next one renders (FrameWrite).
+// 3. It writes the frame, while the next one renders (FrameWrite).
 // 4. It reports the frame, once it is written and the figures of the render
 //    nodes are in.
 class Run {
@@ -364,8 +364,6 @@ class Run {
   RunStartAt from_;
   // The run's checkpoints, or null for none.
   std::unique_ptr<Checkpoints> checkpoints_;
-  // Serves every frame's write, one at a time.
-  RunDenoiser denoiser_;
   // The write of the frame rendered last, with that frame's number. `joined_`
   // points at the write once its thread has been waited for.
   std::unique_ptr<FrameWrite> writing_;

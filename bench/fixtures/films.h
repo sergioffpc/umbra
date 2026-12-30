@@ -43,7 +43,7 @@
 // A film holds 1 or 4 render vars, the quantities that each pixel has. With 1,
 // it is the color, in 4 numbers: red, green, blue and alpha, which says how
 // much of the pixel is covered. With 4, the film adds what a denoiser reads
-// (include/umbra/coordinator/image/denoiser.h). Those are the albedo, the share
+// (include/umbra/denoise/denoiser.h). Those are the albedo, the share
 // of light that a surface sends back; the depth, how far away it is; and the
 // normal, the direction that it faces. With the count of samples, 4 vars take
 // 12 floats per pixel:

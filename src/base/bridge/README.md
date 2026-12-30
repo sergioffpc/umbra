@@ -213,8 +213,8 @@ calls through them (`owners.h`). It creates each OIDN device with its output
 off. On the CPU, it leaves the device's threads to oneTBB, and sets their
 count when the caller gives one. It turns the errors
 an OIDN device reports into a `core::Error`. It converts umbra's image formats
-and qualities into OIDN's. `umbra::coordinator::image`
-(`src/coordinator/image/`) denoises with the bridge.
+and qualities into OIDN's. `umbra::denoise` (`src/denoise/`) denoises with the
+bridge.
 
 The FFmpeg bridge, `umbra::base::bridge::ffmpeg`, routes FFmpeg's messages
 into the log, and libaom's through FFmpeg. It logs FFmpeg's version, license

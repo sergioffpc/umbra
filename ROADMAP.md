@@ -18,8 +18,8 @@ steps:
 2. It commits the scene to every CPU NUMA node and NVIDIA GPU of the
    machine, or of each render node of a cluster.
 3. It renders the scene in sample passes.
-4. It writes its render products as OpenEXR files, denoised, with
-   checkpoints to suspend and resume a run.
+4. It writes its render products as OpenEXR files, with checkpoints to
+   suspend and resume a run. `umbra denoise` then denoises the frames on disk.
 
 umbra shades light on its CPU and GPU devices. A path tracer carries light
 from the lights to the camera, over any number of matte surfaces. penumbra is umbra's render farm manager. It queues jobs across

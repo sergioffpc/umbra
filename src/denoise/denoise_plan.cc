@@ -45,6 +45,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/contract/product/render_product.h"
+#include "umbra/contract/product/render_vars.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/product_frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -52,6 +53,9 @@
 
 namespace umbra::denoise {
 namespace {
+
+// No var of a run takes the layer's name, since a run refuses such names.
+static_assert(contract::product::IsReservedVarName(kDenoiseLayer));
 
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;

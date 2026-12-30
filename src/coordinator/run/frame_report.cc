@@ -444,10 +444,9 @@ Object MeasuresOf(const RenderNodeFrame& node) {
 }
 
 // A product of the frame: its file, its pixels and those of its color that hold
-// light, its samples per pixel, its folded films, its denoise when it has one,
-// and its write.
+// light, its samples per pixel, its folded films, and its write.
 Value ProductOf(const ProductReport& product) {
-  Object members{
+  return Object{
       {.name = "file", .value = product.file},
       {.name = "pixels", .value = product.pixels},
       {
@@ -466,16 +465,8 @@ Value ProductOf(const ProductReport& product) {
                   {.name = "films", .value = product.films},
               },
       },
+      {.name = "write", .value = contract::metric::WriteOf(product.write)},
   };
-  if (product.denoise.has_value()) {
-    members.push_back({
-        .name = "denoise",
-        .value = contract::metric::DenoiseOf(*product.denoise),
-    });
-  }
-  members.push_back(
-      {.name = "write", .value = contract::metric::WriteOf(product.write)});
-  return members;
 }
 
 // The name of the frame of `report` in a log line: "Frame 1001", or "Frame

@@ -119,7 +119,6 @@ FrameReport ReportOf(std::uint32_t samples,
        .samples_per_pixel = base::quantity::SampleCount(samples),
        .passes = base::quantity::PassCount(samples),
        .films = contract::film::PartialFilmCount(6),
-       .denoise = std::nullopt,
        .write = {}});
   report.render_nodes = std::move(nodes);
   report.peak_rss_bytes = kGiB;

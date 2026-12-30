@@ -32,8 +32,9 @@ Public headers (`include/umbra/contract/product/`):
   - `render_vars.h`: what render products, render vars, channels, alpha and light
     path expressions are. It holds the table of render vars, with one row per
     source. A row gives the var's name in Hydra, what a device renders for it,
-    its channels, what a film holds, and whether the denoise reads it. The file
-    also reads a RenderVar prim's `sourceType`, `sourceName` and `dataType`.
+    its channels and what a film holds. It also says which var names umbra
+    keeps for the layers that it adds (`IsReservedVarName`). The file also
+    reads a RenderVar prim's `sourceType`, `sourceName` and `dataType`.
   - `film_value.h`: whether a plane of a film holds a var's own channels, or
     light in CIE XYZ. `include/umbra/coordinator/image/film_color.h` turns that
     light into ACEScg.
@@ -44,7 +45,8 @@ Public headers (`include/umbra/contract/product/`):
   - `settings_products.h`: `ProductsOf`, the rules that turn a description of
     the render settings into products. They cover the product of settings that
     name none, the vars that umbra renders, the samples per pixel, the data
-    window, and which settings cannot be rendered.
+    window, and which settings cannot be rendered, a var of a reserved name
+    among them.
   - `image.h`: which pixels a product covers, and how the camera's aperture
     conforms to an image of another shape. It explains pixel coordinates and
     NDC.
@@ -60,8 +62,8 @@ Public headers (`include/umbra/contract/product/`):
   - `outputs.h`: the names of the files, with the frame's number in them, and
     the check that they can be written.
 - How a product is rendered:
-  - `buffer_layout.h`: the render buffers that a product needs, one per var, and
-    one for each image that the denoise reads and no var holds. The render task
+  - `buffer_layout.h`: the render buffers that a product needs, one per var.
+    The render task
     of `session` creates them. The coordinator node plans the product's film
     from the same list.
   - `frame_parameters.h`: the frame parameters, and what the shutter is. A

@@ -1685,8 +1685,9 @@ def sbom(options: Options) -> list[Step]:
 
 
 # The README's showcase image: the denoised color of the showcase scene's
-# product, rendered by the release preset into its own run directory root,
-# through OCIO's ACES 2.0 SDR view for an sRGB display.
+# product, rendered by the release preset into its own run directory root and
+# denoised by umbra denoise, through OCIO's ACES 2.0 SDR view for an sRGB
+# display.
 SHOWCASE_SCENE = "examples/showcase.usda"
 SHOWCASE_ROOT = BUILD_DIR / "showcase"
 SHOWCASE_PRODUCT = "showcase/final/default/showcase.exr"
@@ -1698,8 +1699,9 @@ def showcase(options: Options) -> list[Step]:
     """Returns the steps that render the README's showcase image.
 
     The release preset builds umbra, which renders the showcase scene into
-    build/showcase. oiiotool then takes the product's denoised color, from
-    ACEScg to sRGB, into an 8-bit PNG.
+    build/showcase and denoises its frame, as the layer umbraDenoise.
+    oiiotool then takes that denoised color, from ACEScg to sRGB, into an
+    8-bit PNG.
     """
     umbra = BUILD_DIR / Preset.RELEASE / "bin" / "umbra"
     root = relative(SHOWCASE_ROOT)
@@ -1724,11 +1726,15 @@ def showcase(options: Options) -> list[Step]:
             UMBRA_ENV,
         ),
         Program(
+            [relative(umbra), "denoise", f"--root={root}", SHOWCASE_SCENE],
+            UMBRA_ENV,
+        ),
+        Program(
             [
                 "oiiotool",
                 f"{root}/{SHOWCASE_PRODUCT}",
                 "--ch",
-                "R=denoised.R,G=denoised.G,B=denoised.B",
+                "R=umbraDenoise.R,G=umbraDenoise.G,B=umbraDenoise.B",
                 "--iscolorspace",
                 "ACEScg",
                 "--ociodisplay",
@@ -3278,9 +3284,10 @@ RELEASE = Command(
             ),
             details=(
                 "Builds umbra with the release preset and renders the scene"
-                " into build/showcase on the CPUs of the machine. The"
-                " image is the denoised color of its product, converted from"
-                " ACEScg to sRGB through OCIO's ACES 2.0 SDR view."
+                " into build/showcase on the CPUs of the machine, then"
+                " denoises it with umbra denoise. The image is the layer"
+                " umbraDenoise of its product, converted from ACEScg to sRGB"
+                " through OCIO's ACES 2.0 SDR view."
             ),
             args=(VERBOSE,),
         ),

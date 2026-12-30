@@ -43,10 +43,10 @@
 #include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
-#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise.h"
 #include "umbra/denoise/denoise_plan.h"
 #include "umbra/denoise/denoise_stats.h"
+#include "umbra/denoise/denoiser.h"
 #include "umbra/render/frontend/session/session.h"
 
 namespace umbra::commands {
@@ -356,10 +356,10 @@ Error CannotKeep(std::span<const devices::RenderDevice> chosen,
 // (include/umbra/base/machine/cpu_affinity.h), and the denoiser runs one
 // thread per CPU. Fails as CpusOfNodes and RunEveryThreadOn do, naming the
 // nodes.
-std::expected<coordinator::image::DenoiseDevice, Error> CpuDenoiseDevice(
+std::expected<denoise::DenoiseDevice, Error> CpuDenoiseDevice(
     const devices::DeviceChoice& choice,
     std::span<const devices::RenderDevice> chosen) {
-  coordinator::image::DenoiseDevice device{
+  denoise::DenoiseDevice device{
       .cuda_ordinal = std::nullopt,
       .name = {},
       .threads = std::nullopt,
@@ -385,16 +385,16 @@ std::expected<coordinator::image::DenoiseDevice, Error> CpuDenoiseDevice(
 
 // Where the denoisers of `choice` run: one on the CPU, or one on each GPU of
 // `chosen`. Fails as CpuDenoiseDevice does.
-std::expected<std::vector<coordinator::image::DenoiseDevice>, Error>
-DenoiseDevicesOf(const devices::DeviceChoice& choice,
-                 std::span<const devices::RenderDevice> chosen) {
+std::expected<std::vector<denoise::DenoiseDevice>, Error> DenoiseDevicesOf(
+    const devices::DeviceChoice& choice,
+    std::span<const devices::RenderDevice> chosen) {
   if (choice.kind == contract::metric::DeviceKind::kCpu) {
     return CpuDenoiseDevice(choice, chosen)
-        .transform([](coordinator::image::DenoiseDevice device) {
+        .transform([](denoise::DenoiseDevice device) {
           return std::vector{std::move(device)};
         });
   }
-  std::vector<coordinator::image::DenoiseDevice> gpus;
+  std::vector<denoise::DenoiseDevice> gpus;
   for (const devices::RenderDevice& gpu : chosen) {
     gpus.push_back({
         .cuda_ordinal = std::get<base::identity::CudaOrdinal>(gpu.id),
@@ -407,16 +407,16 @@ DenoiseDevicesOf(const devices::DeviceChoice& choice,
 
 // The denoisers of `request`, one for each of the devices `chosen`. Fails
 // with the device named when one cannot be made, or as DenoiseDevicesOf does.
-std::expected<std::vector<std::unique_ptr<coordinator::image::Denoiser>>, Error>
+std::expected<std::vector<std::unique_ptr<denoise::Denoiser>>, Error>
 MakeDenoisers(const DenoiseRequest& request,
               std::span<const devices::RenderDevice> chosen) {
   const auto devices = DenoiseDevicesOf(request.devices, chosen);
   if (!devices.has_value()) {
     return std::unexpected(devices.error());
   }
-  std::vector<std::unique_ptr<coordinator::image::Denoiser>> denoisers;
-  for (const coordinator::image::DenoiseDevice& device : *devices) {
-    auto denoiser = coordinator::image::Denoiser::Create(device);
+  std::vector<std::unique_ptr<denoise::Denoiser>> denoisers;
+  for (const denoise::DenoiseDevice& device : *devices) {
+    auto denoiser = denoise::Denoiser::Create(device);
     if (!denoiser.has_value()) {
       return std::unexpected(
           Error(denoiser.error().code(),
@@ -440,9 +440,9 @@ int DenoiseOn(const DenoiseRequest& request, const denoise::DenoisePlan& plan,
     return Failure(denoisers.error());
   }
   std::vector<denoise::DenoiseFunction> functions;
-  for (const std::unique_ptr<coordinator::image::Denoiser>& made : *denoisers) {
+  for (const std::unique_ptr<denoise::Denoiser>& made : *denoisers) {
     functions.emplace_back(
-        [&denoiser = *made](const coordinator::image::DenoiseImages& images,
+        [&denoiser = *made](const denoise::DenoiseImages& images,
                             base::diagnostic::ProgressPhase& phase) {
           return denoiser.Denoise(images, phase);
         });

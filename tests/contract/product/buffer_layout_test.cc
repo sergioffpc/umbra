@@ -6,9 +6,8 @@
 // and the coordinator node each make it, and have to get the same list. Two
 // properties make the layout right:
 // 1. It names exactly the buffers the render needs. There is one buffer per
-//    render var, in the product's order, so buffer i holds var i. Then come
-//    the denoise inputs (color, normal, albedo) that the product has no var
-//    of. So the denoiser always has what it reads.
+//    render var, in the product's order, so buffer i holds var i, and no
+//    other.
 // 2. Two frames' layouts are equal exactly when the same buffers can serve
 //    both. The file, the samples and a var's name leave the layout equal.
 //    The data window's size, a var's channels and an added var change it.
@@ -78,10 +77,10 @@ TEST(LayoutOfTest, GivesABufferPerVarInItsOrderOverTheDataWindow) {
 // Every buffer takes its fold kind from its source's row of kRenderVars.
 // Every source that a device renders folds as a running mean
 // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). A
-// product of denoised and depth shows it on every buffer.
+// product of color and depth shows it on every buffer.
 TEST(LayoutOfTest, GivesEachBufferItsSourcesFoldKind) {
   const RenderProduct product = Product({
-      Var("denoised", RenderVarSource::kDenoisedColor, 4),
+      Var("color", RenderVarSource::kColor, 4),
       Var("depth", RenderVarSource::kDepth, 1),
   });
 
@@ -94,45 +93,16 @@ TEST(LayoutOfTest, GivesEachBufferItsSourcesFoldKind) {
   }
 }
 
-// A denoised var adds a buffer for each denoise input with no var. A
-// product of denoised and color gains normal and albedo, in that order.
-TEST(LayoutOfTest, AddsTheDenoiseInputsTheProductHasNoVarOf) {
+// A product holds one buffer per var and no other, whatever the vars. A
+// product of color alone has no buffer of the albedo or of the normal.
+TEST(LayoutOfTest, HoldsOnlyTheBuffersOfTheVars) {
   const RenderProduct product = Product({
-      Var("denoised", RenderVarSource::kDenoisedColor, 4),
       Var("color", RenderVarSource::kColor, 4),
   });
 
   const std::vector<BufferSlot> expected = {
-      {.source = RenderVarSource::kDenoisedColor,
-       .channels = base::quantity::ChannelCount(4)},
       {.source = RenderVarSource::kColor,
        .channels = base::quantity::ChannelCount(4)},
-      {.source = RenderVarSource::kNormal,
-       .channels = base::quantity::ChannelCount(3)},
-      {.source = RenderVarSource::kAlbedo,
-       .channels = base::quantity::ChannelCount(3)},
-  };
-  EXPECT_EQ(LayoutOf(product).slots, expected);
-}
-
-// The color that the denoise reads is RGBA, as the color var is, whichever
-// vars the product has. A product of denoised and normal gains a color of
-// four channels, then albedo.
-TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
-  const RenderProduct product = Product({
-      Var("denoised", RenderVarSource::kDenoisedColor, 4),
-      Var("normal", RenderVarSource::kNormal, 3),
-  });
-
-  const std::vector<BufferSlot> expected = {
-      {.source = RenderVarSource::kDenoisedColor,
-       .channels = base::quantity::ChannelCount(4)},
-      {.source = RenderVarSource::kNormal,
-       .channels = base::quantity::ChannelCount(3)},
-      {.source = RenderVarSource::kColor,
-       .channels = base::quantity::ChannelCount(4)},
-      {.source = RenderVarSource::kAlbedo,
-       .channels = base::quantity::ChannelCount(3)},
   };
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }

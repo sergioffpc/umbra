@@ -18,9 +18,6 @@
 // copy. Each render node sends a film of the product at most about every T
 // (include/umbra/coordinator/run/film_interval.h), so there are few copies.
 //
-// The denoised color shows nothing here. It is made only once the frame is
-// whole, and the product frame has left the display by then.
-//
 // The small image of a learning phase. A guided frame starts with a learning
 // phase, which traces a small image through each camera
 // (include/umbra/contract/pass/learning.h). Its color shows the whole frame

@@ -224,17 +224,13 @@ struct Throttle {
 // The time and the reason of `throttle`: "5.00 s, thermal".
 [[nodiscard]] std::string ThrottleText(const Throttle& throttle);
 
-// The denoise and the write of a frame's products, summed.
+// The write of a frame's products, summed.
 struct ProductTimes {
-  // The time of the products' denoises.
-  Seconds denoise{};
-  // The products that denoise.
-  std::uint64_t denoised = 0;
   // The time of the products' writes.
   Seconds write{};
 };
 
-// The denoise and the write of `report`'s products, summed.
+// The write of `report`'s products, summed.
 [[nodiscard]] ProductTimes ProductTimesOf(
     const base::bridge::json::Value& report);
 

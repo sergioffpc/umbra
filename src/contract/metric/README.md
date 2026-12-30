@@ -8,7 +8,7 @@ the hints, the advice that a run ends with, and the JSON of the report
 
 The module stands between those who measure and those who report. The render
 nodes measure the load, the sync, the commit and the render. The coordinator
-node measures the denoise, the writes and the checkpoints. Each keeps its
+node measures the writes and the checkpoints. Each keeps its
 figures in the module's structs, and `protocol` carries a render node's figures
 to the coordinator node. The summary line, the report and the hints all read
 those figures, so they show the same numbers. The module itself times no phase.

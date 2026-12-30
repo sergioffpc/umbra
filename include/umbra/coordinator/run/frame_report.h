@@ -26,7 +26,7 @@
 // them when the next frame is announced, or when the run ends. So the report of
 // frame N comes while frame N+1 renders:
 //
-//   passes of N folded ─┬─ denoise and write N ───────┐
+//   passes of N folded ─┬─ write N ───────────────────┐
 //                       │                             ├─▶ report of N
 //                       └─ kFrame N+1 ─▶ kFigures N ──┘
 //
@@ -212,8 +212,6 @@ struct ProductReport {
   base::quantity::PassCount passes;
   // The partial films folded into the product film.
   contract::film::PartialFilmCount films;
-  // The product's denoise. None when it has no denoised render var.
-  std::optional<contract::metric::DenoiseStatistics> denoise;
   // The product's write.
   contract::metric::WriteStatistics write;
 };

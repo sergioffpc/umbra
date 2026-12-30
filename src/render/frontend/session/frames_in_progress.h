@@ -109,10 +109,7 @@ class FramesInProgress;
 class CommitTally;
 
 // The render buffers of a rendered product, which its partial films merge
-// into. The product has one buffer per render var, in the vars' order. A
-// product to be denoised then has one more buffer for each input of the
-// denoiser (color, normal, albedo) that it has no var of. The coordinator node
-// denoises from those inputs.
+// into. The product has one buffer per render var, in the vars' order.
 using ProductBuffers = std::vector<std::unique_ptr<delegate::RenderBuffer>>;
 
 // One render product of a frame in progress, as the render task prepares it.

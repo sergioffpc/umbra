@@ -110,9 +110,8 @@ CreateBuffer(const delegate::RenderProduct& product,
 }
 
 // Creates the render buffers of `product`, the `index`th, set to 0.
-// `layout` is the product's layout. The buffers of its render vars come
-// first, named after the vars. Then come the buffers of the denoise inputs
-// that it has no var of, named after their AOV names.
+// `layout` is the product's layout, one buffer per render var, each named
+// after its var.
 std::expected<ProductBuffers, base::core::Error> CreateBuffers(
     const delegate::RenderProduct& product,
     const contract::product::BufferLayout& layout,
@@ -121,11 +120,8 @@ std::expected<ProductBuffers, base::core::Error> CreateBuffers(
   buffers.reserve(layout.slots.size());
   for (const contract::product::BufferSlot& slot : layout.slots) {
     const std::size_t position = buffers.size();
-    auto buffer =
-        CreateBuffer(product, index, position, slot.channels,
-                     position < product.vars.size()
-                         ? product.vars.at(position).name
-                         : delegate::AovName(slot.source).GetString());
+    auto buffer = CreateBuffer(product, index, position, slot.channels,
+                               product.vars.at(position).name);
     if (!buffer.has_value()) {
       return std::unexpected(std::move(buffer.error()));
     }

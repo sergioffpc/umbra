@@ -200,10 +200,6 @@ std::string ThrottleText(const Throttle& throttle) {
 ProductTimes ProductTimesOf(const Value& report) {
   ProductTimes times;
   for (const Value& product : Elements(report, "products")) {
-    if (const Value* const denoise = Child(product, "denoise")) {
-      times.denoise += TimeOf(*denoise, "seconds").value_or(Seconds());
-      ++times.denoised;
-    }
     if (const Value* const write = Child(product, "write")) {
       times.write += TimeOf(*write, "seconds").value_or(Seconds());
     }
