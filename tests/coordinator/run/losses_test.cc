@@ -7,7 +7,7 @@
 // A machine of a cluster may crash, hang or be switched off during a render. A
 // pass that it was rendering must not go missing from the image, and must not
 // count twice. So the coordinator node remembers which render node holds each
-// pass (include/umbra/contract/pass/pass_ledger.h). When it loses a render
+// pass (src/coordinator/run/pass_ledger.h). When it loses a render
 // node, the passes that render node held return, and go to another.
 //
 // The test plays the render nodes by hand, over a network in memory, and moves

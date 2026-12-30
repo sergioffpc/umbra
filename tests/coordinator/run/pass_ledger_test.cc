@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Tests the coordinator node's ledger of the passes of one product frame
-// (include/umbra/contract/pass/pass_ledger.h). The tests check five
+// (src/coordinator/run/pass_ledger.h). The tests check five
 // properties:
 //
 // 1. The ledger cuts zones, in order, from the image tiles it has not handed
@@ -23,7 +23,7 @@
 // The types check a sixth property, as the file compiles. TakeZone accepts a
 // render node, then work in passes of image tiles, and nothing else.
 
-#include "umbra/contract/pass/pass_ledger.h"
+#include "pass_ledger.h"
 
 #include <gtest/gtest.h>
 
@@ -41,7 +41,7 @@
 #include "umbra/contract/pass/zone_feed.h"
 #include "umbra/contract/product/image_tiles.h"
 
-namespace umbra::contract::pass {
+namespace umbra::coordinator::run {
 namespace {
 
 using ::umbra::base::identity::RenderNodeId;
@@ -49,6 +49,7 @@ using ::umbra::base::quantity::ImageTilePassTotal;
 using ::umbra::base::quantity::PassCount;
 using ::umbra::base::quantity::SampleCount;
 using ::umbra::contract::film::ZonePasses;
+using ::umbra::contract::pass::TakenZone;
 using ::umbra::contract::product::Zone;
 
 // The zone of image tiles [first, end).
@@ -357,4 +358,4 @@ TEST(PassLedgerTest, CutsAZoneOfTheImageTilesThatItsWorkCovers) {
 }
 
 }  // namespace
-}  // namespace umbra::contract::pass
+}  // namespace umbra::coordinator::run

@@ -20,6 +20,7 @@ umbra_add_module(
   frame_write.cc
   guiding_report.cc
   members.cc
+  pass_ledger.cc
   product_frame_state.cc
   product_progress.cc
   products.cc

@@ -608,7 +608,7 @@ void FramePasses::Folded(Member& member, ProductFrameState& into,
     End(into);
   } else {
     // Passes that a device lost wait for the film of the passes before them,
-    // which may be this one (contract::pass::PassLedger).
+    // which may be this one (PassLedger).
     AnswerWaitingRequests();
   }
 }

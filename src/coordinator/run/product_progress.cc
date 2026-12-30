@@ -10,7 +10,7 @@
 // that render node alone, and moves the phase by the difference.
 //
 // The passes folded add with no limit of their own. They are those of films
-// that the pass ledger checked (include/umbra/contract/pass/pass_ledger.h):
+// that the pass ledger checked (src/coordinator/run/pass_ledger.h):
 // each pass of the product folds once, so their sum is at most the product's
 // passes.
 

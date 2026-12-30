@@ -15,7 +15,7 @@ which are other processes. An image tile goes this way:
 
 1. The coordinator node's ledger gives a render node a zone of the image with
    every pass left of its image tiles, and writes down who holds them
-   (`PassLedger`). A zone holds at most the image tiles that the render node
+   (`PassLedger`, of `coordinator/run`). A zone holds at most the image tiles that the render node
    renders in its film interval, by its rate, and at most its share by rate
    of what is left (`ShareByRate`), on CPU devices and on GPUs alike.
 2. The render node's feed holds the zone (`ZoneFeed`).
@@ -91,10 +91,6 @@ Public headers (`include/umbra/contract/pass/`):
   of a round and its passes; and `FrameGuidance`, which a device's thread asks
   what to do next (`GuidanceStep`) between its commit and the frame's first
   product. This file owns the learning phase and the light sample.
-- `pass_ledger.h`: `PassLedger`, where each pass of each zone of a product
-  frame is: not handed out, held by a render node, returned, or folded. It
-  counts the passes of each image tile in each place. Passes that a device
-  lost return once no render node holds earlier passes of those image tiles.
 - `product_passes.h`: `PartialFilms`, which merges the devices' films into the
   partial films that a render node sends, and `ProductPasses`, through which a
   render gets its feeds and sends its films. This file owns what a partial film

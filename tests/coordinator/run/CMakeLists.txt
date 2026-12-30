@@ -23,6 +23,7 @@ umbra_add_test(
   frame_report_test.cc
   hang_watch_test.cc
   losses_test.cc
+  pass_ledger_test.cc
   product_progress_test.cc
   render_phase_test.cc
   to_pass_test.cc

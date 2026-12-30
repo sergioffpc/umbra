@@ -648,13 +648,13 @@ its headers. In the order of the drawing:
 | `device/pipeline` | The `Device` interface, and the frame pipeline: the host threads that take each device from product to product and from frame to frame. Between a frame's commit and its products, a device may take the frame's guiding field. It also reads `--devices`, and finds the devices that it chooses among a machine's. | [src/device/pipeline/README.md](../src/device/pipeline/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node. It finds what rays meet with Embree, in the node's memory, and renders on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX. It also reads each GPU's memory, slowdown and load from NVML, and renders on a machine without NVML too. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
-| `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
+| `coordinator/run` | The coordinator node. It reads the render settings and the stage's identity through `bridge::usd`, and closes the stage before the run begins. It accepts the render nodes whose stage is its own, hands out passes and keeps the ledger of who holds which pass, and folds the partial films. It writes a frame while the next one renders ([Level 2: a coordinator node and its render nodes](#level-2-a-coordinator-node-and-its-render-nodes)). | [src/coordinator/run/README.md](../src/coordinator/run/README.md) |
 | `coordinator/checkpoint` | A run's checkpoints, the files from which a stopped run goes on ([ADR 0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)). Each is one multipart OpenEXR of one unfinished frame. The module refuses a resume whose run changed, and names what changed ([Resuming a run](#resuming-a-run)). | [src/coordinator/checkpoint/README.md](../src/coordinator/checkpoint/README.md) |
 | `coordinator/directory` | The run directory, `<root>/<scene>/<settings>/<frames>/`, whose contents decide whether a run starts, resumes or is refused ([ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)). It also lists the run directories of one scene and settings, and finds the frames of a product in them. It owns the frames of a run: the time codes that `--frames` and `--step` give. It deletes nothing. | [src/coordinator/directory/README.md](../src/coordinator/directory/README.md) |
 | `coordinator/image` | How a whole product film becomes a file. It turns CIE XYZ into ACEScg, denoises the color with Open Image Denoise, on the CPU, and writes the OpenEXR file. It holds the display's interface, too. | [src/coordinator/image/README.md](../src/coordinator/image/README.md) |
 | `contract/product` | What a render product and its render vars are, and how a described RenderSettings prim becomes products, with its defaults and checks. It numbers the image tiles of a data window in the image tile order. It has no OpenUSD, so a render node and a coordinator node share it. | [src/contract/product/README.md](../src/contract/product/README.md) |
 | `contract/film` | The film: its layout, the running mean, the count of passes that it holds in each zone, and how films join. | [src/contract/film/README.md](../src/contract/film/README.md) |
-| `contract/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, the feed of the zones that a render node is handed, and the ledger of who holds which pass. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
+| `contract/pass` | The sample passes of a product ([ADR 0094](adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md)): the counter of image tiles that devices take zones from, the size of a device's zone, and the feed of the zones that a render node is handed. | [src/contract/pass/README.md](../src/contract/pass/README.md) |
 | `contract/metric` | What a run measures of itself: the figures of each frame and their JSON, and the hints drawn from them ([ADR 0025](adr/0025-a-run-ends-with-measured-hints.md)). It also names the kinds of device, one of which each run renders on. | [src/contract/metric/README.md](../src/contract/metric/README.md) |
 | `contract/provenance` | A stage's identity: a digest of each of its layers, and one of the OpenColorIO config. A coordinator node compares it with each render node's. A checkpoint records it too, and a resumed run compares it with its own. | [src/contract/provenance/README.md](../src/contract/provenance/README.md) |
 | `contract/prim` | The render data and the change sets that a device is handed, as views: geometry, instances, cameras, lights, material networks and textures, each prim under its id. | [src/contract/prim/README.md](../src/contract/prim/README.md) |
@@ -1294,7 +1294,7 @@ coordinator node then writes the frame's checkpoint, fails the run with
 `kResourceExhausted`, and names the frame.
 
 **Losing a render node.** The **pass ledger** of a product frame
-(`include/umbra/contract/pass/pass_ledger.h`) says where each pass is, in each
+(`src/coordinator/run/pass_ledger.h`) says where each pass is, in each
 zone of the image: a run of image tiles, numbered as the image tile order
 numbers them (`include/umbra/contract/product/image_tiles.h`). The coordinator
 node cuts zones from the image as it hands them out, sized by each render
@@ -2073,7 +2073,7 @@ directory, the first frame it goes on with, and how many passes of each product
 the checkpoint holds.
 
 **Only the missing passes.** The ledger is the coordinator node's record of
-where each pass is (`include/umbra/contract/pass/pass_ledger.h`). It starts
+where each pass is (`src/coordinator/run/pass_ledger.h`). It starts
 with the checkpoint's passes as folded, and hands out the others. A checkpoint
 holds a count of passes for each zone (`umbra:zonePasses`). A zone has one
 holder at a time, and the passes of a pixel render in order, so the passes of

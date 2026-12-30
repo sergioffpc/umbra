@@ -190,7 +190,7 @@ class ProductFilm {
   // - `floats` is the size of the film of those zones.
   // The caller checks that the film holds no pass folded already: the
   // coordinator node asks its ledger
-  // (include/umbra/contract/pass/pass_ledger.h).
+  // (src/coordinator/run/pass_ledger.h).
   [[nodiscard]] std::expected<void, base::core::Error> Begin(
       base::identity::RenderNodeId sender, const ZonePasses& passes,
       FilmFloatCount floats);

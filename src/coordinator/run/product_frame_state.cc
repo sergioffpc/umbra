@@ -37,6 +37,7 @@
 #include <utility>
 #include <vector>
 
+#include "pass_ledger.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
@@ -46,7 +47,6 @@
 #include "umbra/contract/film/zone_passes.h"
 #include "umbra/contract/film/zone_pixels.h"
 #include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/pass_ledger.h"
 #include "umbra/contract/product/buffer_layout.h"
 #include "umbra/contract/product/film_value.h"
 #include "umbra/contract/product/frame_parameters.h"
@@ -376,7 +376,7 @@ void HandOut(ProductFrameState& product_frame,
   contract::film::ZonePasses ends_with(product_frame.zone, end);
   ends_with.Add(contract::film::Without(held, ends_with));
   product_frame.wanted = ends_with.In(product_frame.zone);
-  product_frame.ledger = std::make_unique<contract::pass::PassLedger>(
+  product_frame.ledger = std::make_unique<PassLedger>(
       base::quantity::SamplesIn(end), std::span(&product_frame.zone, 1), held);
 }
 

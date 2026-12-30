@@ -26,7 +26,7 @@
 //   │ next tile: 640  │  64–639        │ left: 320–639    │ ───────▶ cpu1
 //   └─────────────────┘ ─────────────▶ └──────────────────┘
 //
-// The ledger of the product (include/umbra/contract/pass/pass_ledger.h) hands
+// The ledger of the product (src/coordinator/run/pass_ledger.h) hands
 // each zone to one render node, so no two render nodes hold the same image
 // tile. The coordinator node renders nothing itself
 // (docs/adr/0035-only-the-render-node-renders.md). A pass computes the same

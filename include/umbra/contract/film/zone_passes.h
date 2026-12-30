@@ -149,7 +149,7 @@ struct LostPasses {
 //
 // The coordinator node asks its pass ledger whether a render node holds the
 // passes that it says it lost, together with those of its film that is
-// arriving (PassLedger::IsHolding, include/umbra/contract/pass/pass_ledger.h).
+// arriving (PassLedger::IsHolding, src/coordinator/run/pass_ledger.h).
 // The true sum is more than the render node holds, and the answer is no. A
 // sum that wrapped is a few passes, and the answer is yes. So what adds the
 // counts of a message to others asks for the sum here, and refuses the message
