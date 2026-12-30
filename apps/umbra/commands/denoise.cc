@@ -188,13 +188,17 @@ denoise::DenoiseRequest PlanRequestOf(
   };
 }
 
-// Runs `umbra denoise --dry-run` for `request`. It reads the render settings
-// and checks the products as the denoise does before it reads a frame
-// (denoise::CheckDenoiseProducts), and prints one line of JSON on stdout: the
-// members of DryRunHead. It reads no run directory and no frame, and writes
-// nothing. Returns 0 when the checks pass, 2 with the error reported when they
-// do not, and 1 when the line fails to serialize.
+// Runs `umbra denoise --dry-run` for `request`. It initializes the libraries,
+// reads the render settings and checks the products as the denoise does before
+// it reads a frame (denoise::CheckDenoiseProducts), and prints one line of JSON
+// on stdout: the members of DryRunHead. It reads no run directory and no frame,
+// and writes nothing. Returns 0 when the checks pass, 2 with the error reported
+// when they do not, and 1 when the libraries fail to initialize or the line
+// fails to serialize.
 int DryRun(const DenoiseRequest& request) {
+  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+    return Failure(initialized.error());
+  }
   const auto scene = ReadSettings(request);
   if (!scene.has_value()) {
     return kExitUsage;
@@ -467,9 +471,6 @@ int Denoise(const cli::ParsedCommand& denoise) {
     return UsageError(request.error());
   }
   if (denoise.Count("dry-run") > 0) {
-    if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
-      return Failure(initialized.error());
-    }
     return DryRun(*request);
   }
   if (auto handled = HandleStopSignals(RepeatedStop::kSaysAlreadyStopping);
