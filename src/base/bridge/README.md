@@ -182,7 +182,8 @@ the colors it syncs with the bridge. `umbra::movie` (`src/movie/`) converts
 the frames it encodes.
 
 The OpenImageIO bridge, `umbra::base::bridge::oiio`, sets OpenImageIO to loop
-on oneTBB, with OpenEXR's own thread pool off. It logs OpenImageIO's version.
+on oneTBB, or on the calling thread where OpenImageIO has no oneTBB loop, with
+the thread pools of OpenImageIO and OpenEXR off. It logs OpenImageIO's version.
 It writes and reads OpenEXR files of two kinds:
 
 - A render product, as a single-part file of layers. The file holds the

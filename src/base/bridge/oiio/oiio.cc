@@ -748,11 +748,14 @@ std::expected<ExrWritten, Error> WriteExr(const ExrImage& image) {
 }
 
 std::expected<void, Error> Initialize() {
-  // Parallel loops run on the process's oneTBB pool. OpenEXR decodes on the
-  // calling thread, with no pool of its own (-1: none).
-  auto configured = SetAttribute("use_tbb", 1).and_then([] {
-    return SetAttribute("exr_threads", -1);
-  });
+  // Parallel loops run on the process's oneTBB pool, and the others on the
+  // calling thread (oiio.h): with one thread, the caller, OpenImageIO's own
+  // pool has no thread. OpenEXR decodes on the calling thread, with no pool of
+  // its own (-1: none).
+  auto configured =
+      SetAttribute("use_tbb", 1)
+          .and_then([] { return SetAttribute("threads", 1); })
+          .and_then([] { return SetAttribute("exr_threads", -1); });
   if (!configured.has_value()) {
     return configured;
   }
