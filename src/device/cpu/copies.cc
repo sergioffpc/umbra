@@ -34,7 +34,8 @@
 //
 // Counting. Each storage counts the bytes of the chunks that it allocates, the
 // unused room included. So a device can say how many bytes it copied, and how
-// many it holds.
+// many it holds. A storage that measures follows the same steps with the room
+// left as a number alone, and so counts the same chunks.
 
 #include "copies.h"
 
@@ -237,9 +238,12 @@ std::span<std::byte> Storage::NewChunk(std::size_t size) {
   // operator new's own alignment already meets the arrays'.
   static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >=
                 contract::prim::kBufferAlignment);
+  bytes_ += base::quantity::Bytes(size);
+  if (mode_ == Mode::kMeasure) {
+    return {};
+  }
   const Chunk& chunk =
       chunks_.emplace_back(std::make_unique_for_overwrite<ChunkBytes>(size));
-  bytes_ += base::quantity::Bytes(size);
   // SAFETY: the chunk just allocated holds `size` bytes.
   UMBRA_UNSAFE_BUFFER_BEGIN
   return {chunk.get(), size};
@@ -249,7 +253,7 @@ std::span<std::byte> Storage::NewChunk(std::size_t size) {
 std::span<std::byte> Storage::Bytes(std::size_t size) {
   const std::size_t aligned = (size + contract::prim::kBufferAlignment - 1) &
                               ~(contract::prim::kBufferAlignment - 1);
-  if (aligned > open_.size()) {
+  if (aligned > open_left_) {
     const std::size_t grown =
         open_size_ == 0 ? kFirstChunk : std::min(2 * open_size_, kLargestChunk);
     if (aligned > grown) {
@@ -258,7 +262,12 @@ std::span<std::byte> Storage::Bytes(std::size_t size) {
       return NewChunk(aligned);
     }
     open_ = NewChunk(grown);
+    open_left_ = grown;
     open_size_ = grown;
+  }
+  open_left_ -= aligned;
+  if (mode_ == Mode::kMeasure) {
+    return {};
   }
   const std::span<std::byte> bytes = open_.first(aligned);
   open_ = open_.subspan(aligned);
@@ -268,6 +277,7 @@ std::span<std::byte> Storage::Bytes(std::size_t size) {
 void Storage::Clear() {
   chunks_.clear();
   open_ = {};
+  open_left_ = 0;
   open_size_ = 0;
   bytes_ = {};
 }

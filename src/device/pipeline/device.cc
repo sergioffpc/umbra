@@ -21,7 +21,9 @@
 #include "umbra/contract/metric/commit_figures.h"
 #include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/contract/pass/learning.h"
+#include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 namespace umbra::device::pipeline {
@@ -45,6 +47,14 @@ Device::Learn(const contract::product::FrameParameters& /*frame*/,
   return std::unexpected(base::core::Error(
       base::core::ErrorCode::kFailedPrecondition,
       std::format("{} keeps no light samples for path guiding", name())));
+}
+
+std::expected<MemoryEstimate, base::core::Error> Device::EstimateMemory(
+    const contract::prim::ChangeSet& /*changes*/,
+    std::span<const contract::product::FrameParameters> /*products*/) {
+  return std::unexpected(
+      base::core::Error(base::core::ErrorCode::kFailedPrecondition,
+                        std::format("{} estimates no memory", name())));
 }
 
 contract::metric::CommitFigures Device::last_commit() const { return {}; }

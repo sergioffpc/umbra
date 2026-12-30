@@ -70,6 +70,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/contract/product/image_tiles.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
@@ -261,6 +262,18 @@ class CpuDevice final : public pipeline::Device {
   Learn(const contract::product::FrameParameters& frame,
         const contract::film::PassBatch& passes,
         std::span<float> film) override;
+
+  // Estimates what the device would hold once it had committed `changes`
+  // and rendered `products`, from `changes` alone
+  // (src/device/cpu/estimate.h). The copies, the tables, the film and the
+  // paths are known to the byte. The lists that a commit grows, and Embree's
+  // BVHs, are ranges. The capacity is the NUMA node's memory, when the
+  // machine says it. Fails with kInvalidArgument as
+  // pipeline::ListPrims does.
+  [[nodiscard]] std::expected<pipeline::MemoryEstimate, base::core::Error>
+  EstimateMemory(
+      const contract::prim::ChangeSet& changes,
+      std::span<const contract::product::FrameParameters> products) override;
 
   // Returns the last commit's figures. The bytes held are counted after a
   // failed commit too.

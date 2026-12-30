@@ -35,9 +35,11 @@
 #include "umbra/device/cpu/cpu_device.h"
 
 #include <embree4/rtcore_device.h>
+#include <oneapi/tbb/task_arena.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -53,6 +55,7 @@
 #include "commit.h"
 #include "copies.h"
 #include "embree_memory.h"
+#include "estimate.h"
 #include "held.h"
 #include "learning.h"
 #include "paths.h"
@@ -77,6 +80,7 @@
 #include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 #include "umbra/render/backend/guiding/guiding_field.h"
@@ -251,6 +255,25 @@ std::expected<void, Error> CpuDevice::Guide(
       CountDevice(render, state.embree_memory.bytes());
   state.last_commit.held_bytes = state.last_commit.held_by_kind.total();
   return {};
+}
+
+std::expected<pipeline::MemoryEstimate, Error> CpuDevice::EstimateMemory(
+    const contract::prim::ChangeSet& changes,
+    std::span<const contract::product::FrameParameters> products) {
+  auto estimate = pipeline::ListPrims(changes);
+  if (!estimate.has_value()) {
+    return estimate;
+  }
+  State& state = *state_;
+  // Each thread of the arena holds a buffer of paths once a product renders.
+  internal::ArenaThreadCount threads;
+  state.arena.Execute([&threads] {
+    threads = internal::ArenaThreadCount(
+        static_cast<std::uint32_t>(tbb::this_task_arena::max_concurrency()));
+  });
+  internal::EstimateHeld(changes, products, threads, *estimate);
+  estimate->capacity = state.meter.Read().memory_total;
+  return estimate;
 }
 
 contract::metric::CommitFigures CpuDevice::last_commit() const {

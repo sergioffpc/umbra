@@ -126,6 +126,7 @@
 #include "umbra/contract/pass/learning.h"
 #include "umbra/contract/prim/change_set.h"
 #include "umbra/contract/product/frame_parameters.h"
+#include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/guiding/field_arrays.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -217,6 +218,22 @@ class Device {
                                       base::core::Error>
   Learn(const contract::product::FrameParameters& frame,
         const contract::film::PassBatch& passes, std::span<float> film);
+
+  // Estimates what the device would hold once it had committed `changes`
+  // and rendered each of `products`, and holds none of it: by prim and by
+  // kind, as ranges of bytes, with the bytes of no prim and the device's
+  // capacity (include/umbra/device/pipeline/memory_estimate.h). `changes` is a
+  // frame's whole change set, as ListPrims takes it, and the products are the
+  // frame's render products. A learning phase and its guiding field are left
+  // out (include/umbra/contract/pass/learning.h). It changes nothing that the
+  // device holds, and allocates no device memory beyond what the estimate
+  // itself needs. It is called on the device's thread, never while the device
+  // commits or renders, and before or after any commit. Fails with
+  // kInvalidArgument as ListPrims does, and with kFailedPrecondition by
+  // default, for a device that estimates nothing.
+  [[nodiscard]] virtual std::expected<MemoryEstimate, base::core::Error>
+  EstimateMemory(const contract::prim::ChangeSet& changes,
+                 std::span<const contract::product::FrameParameters> products);
 
   // What the device's last commit did, as the device counted it while it
   // committed (see include/umbra/contract/metric/commit_figures.h). The caller

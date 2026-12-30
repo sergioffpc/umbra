@@ -595,50 +595,25 @@ Bytes EmitterBytes(const render::backend::light::EmitterArrays& emitters) {
          base::quantity::BytesOf<float>(emitters.cumulative.capacity());
 }
 
-// Adds the bytes of `prototypes` to `kinds`, each storage under its kind. The
-// materials of a prototype are the indices of its material networks, as the
-// host copies count them. Its record and its path count with its indices.
+// Adds the bytes of `prototypes` to `kinds` (PrototypeBytes).
 void AddPrototypeBytes(
     const memory::IdTable<PrototypeRecord, contract::prim::PrototypeId>&
         prototypes,
     contract::metric::HeldByKind& kinds) {
-  using enum contract::metric::MemoryKind;
   prototypes.ForEach(
       [&](contract::prim::PrototypeId /*prim*/, const PrototypeRecord& record) {
-        const PrototypeCopy& copy = record.copy;
-        kinds.at(kPoints) += copy.points.bytes();
-        kinds.at(kIndices) += base::quantity::BytesOf<PrototypeRecord>(1) +
-                              copy.path.bytes() + copy.topology.bytes() +
-                              copy.materials.bytes();
-        kinds.at(kPrimvars) += copy.primvars.bytes();
-        kinds.at(kInstances) += copy.placement.bytes();
+        kinds += PrototypeBytes(record.copy);
       });
 }
 
-// Adds the bytes of `lights` to `kinds`. A light's instances count as
-// instances, as the host copies count them. The rest of its copy and its
-// record count as lights.
+// Adds the bytes of `lights` to `kinds` (LightBytes).
 void AddLightBytes(
     const memory::IdTable<LightRecord, contract::prim::LightId>& lights,
     contract::metric::HeldByKind& kinds) {
-  using enum contract::metric::MemoryKind;
-  using base::quantity::BytesOf;
-  lights.ForEach([&](contract::prim::LightId /*prim*/,
-                     const LightRecord& record) {
-    const std::span<const contract::prim::LightInstance> placed =
-        record.copy.view.instances;
-    Bytes instances = BytesOf<contract::prim::LightInstance>(placed.size());
-    for (const contract::prim::LightInstance& instance : placed) {
-      instances +=
-          BytesOf<base::math::Transformd<base::math::Light, base::math::World>>(
-              instance.to_world.size());
-    }
-    // The storage holds the instances. The min guards the subtraction.
-    const Bytes copy = record.copy.storage.bytes();
-    instances = std::min(instances, copy);
-    kinds.at(kInstances) += instances;
-    kinds.at(kLights) += BytesOf<LightRecord>(1) + (copy - instances);
-  });
+  lights.ForEach(
+      [&](contract::prim::LightId /*prim*/, const LightRecord& record) {
+        kinds += LightBytes(record.copy.view, record.copy.storage.bytes());
+      });
 }
 
 }  // namespace
@@ -670,6 +645,37 @@ Status Commit(Held& held, const contract::prim::ChangeSet& changes,
   CountCommit(held, changes, figures);
   LogCommit(name, held, changes);
   return {};
+}
+
+contract::metric::HeldByKind PrototypeBytes(const PrototypeCopy& copy) {
+  using enum contract::metric::MemoryKind;
+  contract::metric::HeldByKind kinds;
+  kinds.at(kPoints) = copy.points.bytes();
+  kinds.at(kIndices) = base::quantity::BytesOf<PrototypeRecord>(1) +
+                       copy.path.bytes() + copy.topology.bytes() +
+                       copy.materials.bytes();
+  kinds.at(kPrimvars) = copy.primvars.bytes();
+  kinds.at(kInstances) = copy.placement.bytes();
+  return kinds;
+}
+
+contract::metric::HeldByKind LightBytes(const contract::prim::Light& copy,
+                                        Bytes storage) {
+  using enum contract::metric::MemoryKind;
+  using base::quantity::BytesOf;
+  Bytes instances =
+      BytesOf<contract::prim::LightInstance>(copy.instances.size());
+  for (const contract::prim::LightInstance& instance : copy.instances) {
+    instances +=
+        BytesOf<base::math::Transformd<base::math::Light, base::math::World>>(
+            instance.to_world.size());
+  }
+  // The storage holds the instances. The min guards the subtraction.
+  instances = std::min(instances, storage);
+  contract::metric::HeldByKind kinds;
+  kinds.at(kInstances) = instances;
+  kinds.at(kLights) = BytesOf<LightRecord>(1) + (storage - instances);
+  return kinds;
 }
 
 contract::metric::HeldByKind CountHeld(const Held& held) {
