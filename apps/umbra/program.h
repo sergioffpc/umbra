@@ -18,6 +18,7 @@
 #include <array>
 
 #include "command_line.h"
+#include "commands/check.h"
 #include "commands/command.h"
 #include "commands/completion.h"
 #include "commands/denoise.h"
@@ -52,10 +53,10 @@ inline constexpr cli::CommandSpec kProgram = {
 };
 
 // umbra's commands, in the order its help lists them.
-inline constexpr std::array<cli::CommandSpec, 9> kCommands = {
-    kDevicesCommand, kRenderCommand, kStatsCommand,
-    kDenoiseCommand, kEncodeCommand, kJoinCommand,
-    kVersionCommand, kHelpCommand,   kCompletionCommand,
+inline constexpr std::array<cli::CommandSpec, 10> kCommands = {
+    kDevicesCommand, kRenderCommand,     kCheckCommand, kStatsCommand,
+    kDenoiseCommand, kEncodeCommand,     kJoinCommand,  kVersionCommand,
+    kHelpCommand,    kCompletionCommand,
 };
 
 }  // namespace umbra::commands

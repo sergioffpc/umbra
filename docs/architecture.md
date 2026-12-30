@@ -579,6 +579,7 @@ manual. Each command has its own file in `apps/umbra/commands/`:
 | `umbra join` | It searches for the coordinator node of its cluster through `discovery`, and renders its run through `service` ([A distributed render](#a-distributed-render)). |
 | `umbra encode` | It finds the run directories of a scene and settings with `directory`, gathers each product's frames, refuses a run that lacks the image of a frame, and has `movie` encode them ([Encoding a movie](#encoding-a-movie)). |
 | `umbra denoise` | It reads the render settings, finds every run directory of a scene and settings with `directory`, and has `denoise` plan and denoise the frames on the devices of `--devices`, the CPU or GPUs ([Denoising the frames](#denoising-the-frames)). |
+| `umbra check` | It opens a `session` without render passes on every device of the machine, or those of `--devices`, has it estimate each frame of `--frames`, and has `device/pipeline` judge and group the devices and lay out what takes the memory ([Host copies, change sets and device memory](#host-copies-change-sets-and-device-memory), [ADR 0101](adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md)). It writes nothing. |
 | `umbra stats` | It finds every run directory of a scene and settings, those not completed included, and shows their figures ([apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures)). |
 | `umbra devices`, `version`, `help`, `completion` | They list the devices, as text or as JSON for the agents of a render farm, the version, the help, and the completion script of bash. The help and the script are written from the tables that the parser reads (`program.h`). |
 
@@ -3457,6 +3458,23 @@ counts once, at the nearest common ancestor of the prims that use it, and a
 prototype at that of its instances, whose paths the caller gives. The tree is
 the same for a CPU and a GPU, and a view of it folds the small nodes into one
 (`CutForDisplay`).
+
+`umbra check` puts these together. It opens a session without render passes,
+which loads the whole stage, and has it estimate each frame
+(`Session::EstimateFrame`, `include/umbra/render/frontend/session/session.h`).
+The session syncs the frame through Hydra as a render does, dicing included,
+and builds the change set of the whole frame against an empty ledger, so that
+each frame is whole. It hands the change set to every device's estimate,
+commits nothing, and then forgets the frame's Hydra objects. It also gives
+the paths that place each prototype, from the instancers' instance locations,
+and the meshes that it diced (`include/umbra/render/frontend/session/frame_estimate.h`).
+`device/pipeline` judges each device by its tree: it fits when the most the
+frame may take fits the capacity, it does not fit when the least does not, and
+it cannot tell otherwise. It groups the devices of one kind, capacity and
+estimate, and writes their text
+(`include/umbra/device/pipeline/memory_check.h`). The hints of a frame that
+may not fit, a coarser dicing rate or a smaller texture, are rules of the
+session (`include/umbra/render/frontend/session/memory_hints.h`).
 
 The devices do not hold everything. As the last device commits a frame, the
 render node reads the RSS, the memory that its process has in RAM. The host

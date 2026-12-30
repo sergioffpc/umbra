@@ -84,8 +84,10 @@
 #include <thread>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "umbra/base/bridge/json/json.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/build.h"
 
@@ -2564,6 +2566,41 @@ TEST_F(EndToEndTest, RenderNodeIsAnUnknownCommand) {
   EXPECT_TRUE(ended.errors.contains(
       "'render-node' is not an umbra command; see 'umbra --help'"))
       << ended.errors;
+}
+
+// `umbra check` syncs each frame of --frames and says that it fits the CPU,
+// as text and as a line of JSON that parses, and exits 0. It writes no run
+// directory.
+TEST_F(EndToEndTest, CheckSaysThatEachFrameFitsTheCpu) {
+  const auto scene = WriteScene(StageOf(2, 24, 16, 8));
+  const auto checked = [&](std::vector<std::string> options) {
+    std::vector<std::string> arguments{"check", "--devices=cpu0",
+                                       "--frames=1..2"};
+    std::ranges::move(options, std::back_inserter(arguments));
+    arguments.push_back(scene.string());
+    const std::filesystem::path output =
+        directory_ / std::format("check-{}.out", renders_);
+    Umbra umbra(std::move(arguments),
+                directory_ / std::format("check-{}.log", renders_++), output);
+    Ended ended = umbra.Wait();
+    return std::pair{std::move(ended), Contents(output)};
+  };
+
+  const auto [text, said] = checked({});
+  ASSERT_EQ(text.status, 0) << text.errors;
+  EXPECT_TRUE(said.starts_with("cpu0: it fits in frame ")) << said;
+
+  const auto [json, line] = checked({"--json"});
+  ASSERT_EQ(json.status, 0) << json.errors;
+  const auto parsed = base::bridge::json::Parse(line);
+  ASSERT_TRUE(parsed.has_value()) << line;
+  const auto* const fits = base::bridge::json::Find(*parsed, "fits");
+  ASSERT_NE(fits, nullptr) << line;
+  EXPECT_TRUE(std::holds_alternative<bool>(fits->data()) &&
+              std::get<bool>(fits->data()))
+      << line;
+  EXPECT_TRUE(line.contains(R"("frames":[1.0,2.0])")) << line;
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
 }  // namespace

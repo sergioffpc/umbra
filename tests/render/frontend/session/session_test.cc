@@ -84,6 +84,8 @@
 // The stages of one frame render 9 × 9 pixels. With an odd number of pixels,
 // one column has its center on the camera's axis: the middle one, column 4.
 
+#include "umbra/render/frontend/session/session.h"
+
 #include <gtest/gtest.h>
 #include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec3f.h>
@@ -108,6 +110,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -128,9 +131,16 @@
 #include "stage_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/identity/identity.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
+#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/pipeline/device.h"
+#include "umbra/device/pipeline/memory_estimate.h"
 #include "umbra/render/backend/spectrum/uplift.h"
+#include "umbra/render/frontend/subdivision/dicing.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -2026,6 +2036,146 @@ TEST(SessionTest, AFileThatCannotBeReadIsTheOuterError) {
   const auto found = FindRenderSettings(missing.string(), "draft");
   ASSERT_FALSE(found.has_value());
   EXPECT_FALSE(found.error().message().empty());
+}
+
+// A stage of a diced cage, and of a box shown twice by native instancing
+// under /World/Trees, through the camera of its settings.
+constexpr std::string_view kEstimatedStage = R"(#usda 1.0
+(
+    defaultPrim = "World"
+    renderSettingsPrimPath = "/Render/settings"
+)
+
+class Xform "Box"
+{
+    def Mesh "mesh"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+}
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "cage"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+        uniform token subdivisionScheme = "catmullClark"
+    }
+
+    def Xform "Trees"
+    {
+        def "Tree_0" (instanceable = true
+                      references = </Box>)
+        {
+        }
+        def "Tree_1" (instanceable = true
+                      references = </Box>)
+        {
+            double3 xformOp:translate = (3, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </World/camera>
+        int2 resolution = (16, 16)
+        rel products = </Render/product>
+    }
+
+    def RenderProduct "product"
+    {
+        token productName = "product.exr"
+        rel orderedVars = </Render/color>
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+    }
+}
+)";
+
+// A session on kEstimatedStage, written into the test's directory, that
+// estimates its frames on `device`.
+std::expected<std::unique_ptr<Session>, base::core::Error> EstimatingSession(
+    std::span<device::pipeline::Device* const> devices) {
+  if (auto initialized = StageRender::Initialize(); !initialized.has_value()) {
+    return std::unexpected(initialized.error());
+  }
+  const std::filesystem::path scene =
+      std::filesystem::path(::testing::TempDir()) / "estimated.usda";
+  std::ofstream(scene) << kEstimatedStage;
+  return OpenSession(scene.string(), {.settings = {}, .passes = nullptr},
+                     devices);
+}
+
+// The estimated frame holds every prim on the device, with the device's
+// capacity. The tree places the instanced box at its instances, under
+// /World/Trees, and the cage is diced.
+TEST(SessionTest, EstimatedFrameHoldsEveryPrimWithItsPlaces) {
+  device::cpu::CpuDevice cpu(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 1> devices = {&cpu};
+  auto session = EstimatingSession(devices);
+  ASSERT_TRUE(session.has_value()) << session.error().message();
+
+  const auto estimate =
+      (*session)->EstimateFrame(base::quantity::FrameIndex(0), std::nullopt);
+
+  ASSERT_TRUE(estimate.has_value()) << estimate.error().message();
+  ASSERT_EQ(estimate->devices.size(), 1U);
+  ASSERT_TRUE(estimate->devices.front().has_value())
+      << estimate->devices.front().error().message();
+  const device::pipeline::MemoryEstimate& held = *estimate->devices.front();
+  EXPECT_GT(held.ByKind().total().maximum, base::quantity::Bytes());
+  EXPECT_TRUE(std::ranges::any_of(
+      held.prims, [](const auto& prim) { return prim.path == "/World/cage"; }));
+  EXPECT_EQ(estimate->stage.default_prim, "/World");
+  ASSERT_EQ(estimate->stage.places.size(), 1U);
+  EXPECT_EQ(estimate->stage.places.front().places.ancestor(), "/World/Trees");
+  EXPECT_EQ(estimate->diced, std::vector<std::string>{"/World/cage"});
+  EXPECT_EQ(estimate->dicing_rate, subdivision::Pixels<double>(1.0));
+}
+
+// A second frame syncs every prim again, so its estimate holds as much as
+// the first. A session that estimates renders no frame.
+TEST(SessionTest, EachEstimatedFrameSyncsTheWholeStage) {
+  device::cpu::CpuDevice cpu(base::identity::NumaNode{0});
+  const std::array<device::pipeline::Device*, 1> devices = {&cpu};
+  auto session = EstimatingSession(devices);
+  ASSERT_TRUE(session.has_value()) << session.error().message();
+
+  const auto first =
+      (*session)->EstimateFrame(base::quantity::FrameIndex(0), std::nullopt);
+  const auto second =
+      (*session)->EstimateFrame(base::quantity::FrameIndex(1), std::nullopt);
+
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  ASSERT_TRUE(second.has_value()) << second.error().message();
+  ASSERT_TRUE(first->devices.front().has_value());
+  ASSERT_TRUE(second->devices.front().has_value());
+  EXPECT_EQ(second->devices.front()->prims.size(),
+            first->devices.front()->prims.size());
+  EXPECT_EQ(second->devices.front()->ByKind(),
+            first->devices.front()->ByKind());
+  const auto started =
+      (*session)->StartFrame(base::quantity::FrameIndex(2), std::nullopt);
+  ASSERT_FALSE(started.has_value());
+  EXPECT_EQ(started.error().code(), base::core::ErrorCode::kFailedPrecondition);
 }
 
 }  // namespace

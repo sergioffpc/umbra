@@ -10,8 +10,10 @@ umbra_add_module(
   EXCEPTIONS
   SOURCES
   device_lines.cc
+  frame_estimate.cc
   frames_in_progress.cc
   learning_render.cc
+  memory_hints.cc
   render_plan.cc
   render_task.cc
   session.cc
@@ -34,6 +36,7 @@ umbra_add_module(
   render::frontend::delegate
   render::frontend::ies
   render::frontend::scene
+  render::frontend::subdivision
   LINK
   tf
   gf

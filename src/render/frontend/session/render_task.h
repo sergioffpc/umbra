@@ -104,10 +104,13 @@ class RenderTask final : public pxr::HdTask {
   // Syncs the prims of the render index whose render delegate is `delegate`.
   // The products take their passes from `passes`, which hands them their
   // feeds and takes their partial films. The delegate and `passes` outlive
-  // the task.
+  // the task. With no `passes`, the task only syncs: a frame takes what the
+  // commit gave, and prepares no product, as a session that estimates a
+  // frame wants (Session::EstimateFrame).
   RenderTask(delegate::RenderDelegate& delegate UMBRA_LIFETIMEBOUND,
              pxr::SdfPath settings,
-             contract::pass::ProductPasses& passes UMBRA_LIFETIMEBOUND);
+             contract::pass::ProductPasses* UMBRA_NULLABLE passes
+                 UMBRA_LIFETIMEBOUND);
 
   // Runs after the cameras and lights sync, and before the meshes. It takes
   // these steps, in this order, since a later one needs an earlier one:
@@ -128,9 +131,9 @@ class RenderTask final : public pxr::HdTask {
   // on.
   void Prepare(pxr::HdTaskContext* context, pxr::HdRenderIndex* index) override;
   // Runs after CommitResources. Unless the commit failed, it takes what the
-  // commit gave into the frame that SetFrame set. Then it prepares the
-  // products and holds the frame for the devices. It keeps whether it could,
-  // for TakeResult.
+  // commit gave into the frame that SetFrame set. Then, with passes, it
+  // prepares the products and holds the frame for the devices. It keeps whether
+  // it could, for TakeResult.
   void Execute(pxr::HdTaskContext* context) override;
   // The render tags that Sync read. Hydra syncs only the rprims with those
   // tags.
@@ -201,8 +204,8 @@ class RenderTask final : public pxr::HdTask {
   // The render index, from Prepare. It is null before Prepare.
   pxr::HdRenderIndex* UMBRA_NULLABLE index_ = nullptr;
   // Where the products' passes come from and their films go. It outlives the
-  // task.
-  contract::pass::ProductPasses* passes_;
+  // task. Null for a task that only syncs.
+  contract::pass::ProductPasses* UMBRA_NULLABLE passes_;
   // See SetFrame. It is null before SetFrame.
   FrameInProgress* UMBRA_NULLABLE frame_ = nullptr;
   // What the last Execute gave, until TakeResult takes it.

@@ -13,6 +13,7 @@
 //   command              what it does                           file
 //   devices              lists the devices to render on         list_devices.h
 //   render               renders a scene                        render.h
+//   check                checks that a frame fits the devices   check.h
 //   stats                shows the figures of a scene's runs    stats.h
 //   denoise              denoises the frames of a scene         denoise.h
 //   encode               makes movies of a scene's frames       encode.h
@@ -87,6 +88,7 @@
 #include <string_view>
 
 #include "command_line.h"
+#include "commands/check.h"
 #include "commands/command.h"
 #include "commands/completion.h"
 #include "commands/denoise.h"
@@ -295,6 +297,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   umbra::base::thread::ConfigureThreadPoolWorkers();
   if (command.name() == "join") {
     return umbra::commands::Join(global, command);
+  }
+  if (command.name() == "check") {
+    return umbra::commands::Check(command);
   }
   if (command.name() == "denoise") {
     return umbra::commands::Denoise(command);

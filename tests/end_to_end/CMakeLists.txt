@@ -12,6 +12,7 @@ umbra_add_test(
   SOURCES
   end_to_end_test.cc
   DEPENDS
+  base::bridge::json
   base::bridge::oiio
   base::core
   TIMEOUT

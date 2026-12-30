@@ -166,11 +166,11 @@ std::expected<contract::pass::PassFeed*, base::core::Error> FeedOf(
 
 RenderTask::RenderTask(delegate::RenderDelegate& delegate,
                        pxr::SdfPath settings,
-                       contract::pass::ProductPasses& passes)
+                       contract::pass::ProductPasses* UMBRA_NULLABLE passes)
     : pxr::HdTask(TaskPath()),
       delegate_(&delegate),
       settings_(std::move(settings)),
-      passes_(&passes) {}
+      passes_(passes) {}
 
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
@@ -210,6 +210,10 @@ void RenderTask::Execute(pxr::HdTaskContext* /*context*/) {
   delegate::Committed& taken = **committed;
   frame_->Adopt(std::move(taken.settings), taken.frame,
                 std::move(taken.changes));
+  if (passes_ == nullptr) {
+    result_ = std::move(taken.description);
+    return;
+  }
   result_ = Begin(*frame_).transform(
       [&taken] { return std::move(taken.description); });
 }
@@ -225,7 +229,7 @@ RenderTask::TakeResult() {
 
 std::expected<void, base::core::Error> RenderTask::Begin(
     FrameInProgress& frame) {
-  if (index_ == nullptr) {
+  if (index_ == nullptr || passes_ == nullptr) {
     return std::unexpected(base::core::Error(
         base::core::ErrorCode::kInternal, "the render task was not prepared"));
   }
@@ -237,7 +241,8 @@ std::expected<void, base::core::Error> RenderTask::Begin(
   if (!pipeline_.has_value()) {
     pipeline_.emplace(delegate_->devices());
   }
-  frame.Hold(*pipeline_, *std::move(renders), passes_->Guidance());
+  contract::pass::ProductPasses& passes = *passes_;
+  frame.Hold(*pipeline_, *std::move(renders), passes.Guidance());
   return {};
 }
 
@@ -338,17 +343,22 @@ std::expected<void, base::core::Error> RenderTask::Prepare(
   const delegate::RenderProduct& product =
       frame.settings().products.at(index.Position());
   FrameProduct& into = frame.products().at(index.Position());
+  if (passes_ == nullptr) {
+    return std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
+                                             "the render task has no passes"));
+  }
+  contract::pass::ProductPasses& passes = *passes_;
   if (auto bound = Bind(into, product, index); !bound.has_value()) {
     return bound;
   }
-  const auto feed = FeedOf(*passes_, index, product);
+  const auto feed = FeedOf(passes, index, product);
   if (!feed.has_value()) {
     return std::unexpected(feed.error());
   }
   delegate::RenderPass& pass = *into.pass;
   pass.SetProduct(product, frame.parameters(),
                   frame.statistics().products.at(index.Position()),
-                  {.passes = passes_, .index = index, .feed = *feed});
+                  {.passes = &passes, .index = index, .feed = *feed});
   pass.Execute(into.state, render_tags_);
   if (pass.render() != nullptr) {
     return {};

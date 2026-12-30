@@ -33,6 +33,7 @@ These words are about the machine:
 - [Messages and logging](#messages-and-logging)
 - [Reporting a render's figures](#reporting-a-renders-figures)
 - [Hints at the end of a run](#hints-at-the-end-of-a-run)
+- [The memory a frame takes](#the-memory-a-frame-takes)
 - [When umbra crashes](#when-umbra-crashes)
 - [Where umbra is working](#where-umbra-is-working)
 
@@ -1097,6 +1098,30 @@ measured. umbra cannot measure everything, such as how fast a disk could be.
 There, the hint gives the commands that measure it. umbra never changes the
 system, and never runs the commands it suggests. The stats file of each frame
 also holds the hints of that frame, under `hints`.
+
+## The memory a frame takes
+
+`umbra check` ends with hints too, when a frame may not fit a device (see
+[Checking that a frame fits the devices](README.md#checking-that-a-frame-fits-the-devices)).
+They have the form of a run's hints: what the check measures, what explains
+it, and what to change. A rule reads a group of devices whose frame may take more
+than their memory, and stays quiet when the change it would suggest saves
+less than the bytes too many. Each hint appears once, however many groups
+have it.
+
+```text
+hint: /World/Trees/Oak takes 9.1 GiB of the 20.4 GiB that frame 1001 takes on gpu0, in 61210112 triangles diced at 1 px.
+      Set umbra:dicingRate to 1.4 on the RenderSettings prim. Its triangles fall to about 51%, and the frame fits 16 GiB.
+```
+
+| Rule | Fires when | Remedy |
+| --- | --- | --- |
+| `dicing-rate` | A mesh that the sync diced takes a quarter of the frame's most or more, and a dicing rate at most four times the one in use would save the bytes too many. A rate twice as large leaves a quarter of the triangles. The figures are the `mesh_bytes`, the `frame_bytes`, the `capacity_bytes`, the `triangles`, the `dicing_rate` and the `coarser_rate`. | The coarser rate, rounded up to a tenth of a pixel, as `umbra:dicingRate` on the RenderSettings prim. The rate is one setting for every diced mesh, so the others save bytes too. |
+| `texture-size` | A texture takes a tenth of the frame's most or more, has four texels or more across for each pixel across that its prims cover, and a texture as large as those pixels would save the bytes too many. The figures are the `texture_bytes`, the `frame_bytes`, the `capacity_bytes`, the `texels` and the `covered_pixels`. | A texture of the power of two at or above the pixels it covers, which shows the same. |
+
+A device's estimate of a texture is its name alone, with no texels. So
+`umbra check` gives `texture-size` no texture to read, and the rule stays
+quiet.
 
 ## When umbra crashes
 

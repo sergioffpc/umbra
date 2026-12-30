@@ -152,6 +152,23 @@ and folds the others into the rest of their parent
 (docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md).
 _Owner:_ `include/umbra/device/pipeline/memory_tree.h`
 
+**Memory verdict**:
+A memory verdict is what `umbra check` says of a frame on a device, from the
+range of its memory tree and the device's capacity. The frame fits when the
+most it may take fits the capacity, and does not fit when the least it may
+take is above it. Between the two, the check cannot tell, and names the kind
+of memory whose range decides. A device that does not know its capacity gets
+no verdict. Devices of one kind, capacity and estimate share one verdict
+(docs/adr/0101-the-memory-a-scene-takes-is-checked-by-a-command-of-its-own-which-syncs-the-frame.md).
+_Owner:_ `include/umbra/device/pipeline/memory_check.h`
+
+**Frame estimate**:
+A frame estimate is what a session gives of one frame that it syncs only to
+estimate: each device's memory estimate, the paths that place each
+prototype, and the meshes it diced. The session builds the change set of the
+whole frame, and commits it to no device.
+_Owner:_ `include/umbra/render/frontend/session/frame_estimate.h`
+
 **Frame parameters**:
 Frame parameters are what a device receives for each render product of a
 frame, besides render data

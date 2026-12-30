@@ -57,6 +57,14 @@ Public headers (`include/umbra/render/frontend/session/`):
   - `Session`: syncs, commits and finishes the frames.
   - `FindRenderSettings`: finds the render settings that a name chooses.
   - `ReadRenderPlan`: reads what a render writes, before anything slow.
+- `frame_estimate.h`: `FrameEstimate`, what `Session::EstimateFrame` gives of
+  a frame that a session without render passes syncs only to estimate: each
+  device's memory estimate, the paths that place each prototype, and the
+  meshes it diced. This file owns the frame estimate.
+- `memory_hints.h`: the hints of `umbra check` for a frame that may not fit a
+  device. `DicingHint` gives the dicing rate that brings the largest diced
+  mesh down enough, and `TextureSizeHint` the size of a texture that the
+  image shows no larger.
 
 Sources (`src/render/frontend/session/`):
 
@@ -69,6 +77,14 @@ Sources (`src/render/frontend/session/`):
     stage's layers, before the stage is loaded and without Hydra.
   - `settings_path.h`: the RenderSettings prim a render uses. A session and
     a render plan choose it the same way.
+  - `session_state.h`: what a session holds, which `session.cc` and
+    `frame_estimate.cc` share.
+  - `frame_estimate.cc`: `Session::EstimateFrame`. Before each frame, it
+    forgets the render index, the scene indices and the ledger of the frame
+    before, so that the commit builds the change set of the whole frame. It
+    hands the change set to each device's estimate, and finishes the frame
+    without a commit.
+  - `memory_hints.cc`: the rules of `memory_hints.h`.
 - Frames:
   - `render_task.h`: the render task, umbra's own code in the middle of Hydra's
     run of a frame. In the sync, it chooses what the meshes depend on, such as

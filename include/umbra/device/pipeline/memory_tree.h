@@ -65,6 +65,7 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/contract/metric/byte_range.h"
 #include "umbra/contract/metric/frame_counts.h"
 #include "umbra/contract/prim/instance.h"
@@ -170,6 +171,11 @@ struct MemoryNode {
   std::optional<contract::metric::TriangleCount> triangles;
   // The nodes a kRest node folds. 0 for the other kinds.
   NodeCount folded;
+  // The frame whose range the node holds, by its position among the frames
+  // checked. A tree of one frame holds 0 in every node. A tree merged over
+  // several frames holds each node's frame of the largest maximum
+  // (include/umbra/device/pipeline/memory_check.h, MergeFrames).
+  base::quantity::FrameIndex frame;
   // The nodes under it, by their positions in the tree, the largest maximum
   // first.
   std::vector<NodeIndex> children;

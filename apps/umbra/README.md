@@ -28,6 +28,7 @@ first.
 - [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)
 - [Rendering a part of the image](#rendering-a-part-of-the-image)
 - [Checking a render without rendering it](#checking-a-render-without-rendering-it)
+- [Checking that a frame fits the devices](#checking-that-a-frame-fits-the-devices)
 - [Denoising the frames](#denoising-the-frames)
 - [Making a movie](#making-a-movie)
 - [Reading a run's figures](#reading-a-runs-figures)
@@ -879,6 +880,132 @@ stdout, `--dry-run` prints one line of JSON with what it resolved:
   The kind is `null` when no checkpoint there says it, as when they are
   damaged. A run resumes only on that kind. `checkpoints` is `{}` when there is
   no checkpoint.
+
+## Checking that a frame fits the devices
+
+```sh
+umbra check shot010.usda
+```
+
+`umbra check` says whether a frame of a scene fits each device of the
+machine, and what takes the memory. A frame that does not fit a GPU stops a
+render only once the render has loaded the scene, which may be hours into a
+farm's queue. `umbra check` finds it before the job is submitted.
+
+It loads the whole stage, payloads included, and syncs the frame as a render
+does, with the subdivision surfaces diced. So it takes about as long as a
+render takes to reach its first pass. Then each device estimates the memory
+that it would hold for the frame. It renders nothing, writes no file and
+creates no run directory.
+
+It takes these options:
+
+- `--devices` checks the devices that it names, as `umbra render` takes them
+  (see [Choosing the devices](#choosing-the-devices)). Without it, umbra checks
+  every device of the machine, the CPUs and the GPUs together.
+- `--frames` checks each frame of a range, as `umbra render` takes it, at a
+  step of 1. Without it, umbra checks the first frame of the stage, or its
+  default time when the stage has no range. Each frame is synced in full, so a
+  range takes as many syncs.
+- `--render-settings` names the RenderSettings prim, as `umbra render` takes
+  it.
+- `--json` prints the figures as one line of JSON, instead of the text.
+
+The devices of the same kind and memory, whose estimates agree, share one
+line. Each line gives a verdict:
+
+- `it fits`: the most the frame may take fits the device's memory.
+- `it does not fit`: the least the frame may take is above the device's
+  memory. The line says by how many bytes.
+- `it cannot tell`: the device's memory lies between the least and the most.
+  The line names the kind of memory whose range is the widest, which decides
+  it.
+- `its memory is unknown`: the device does not say how much memory it has,
+  and gets no verdict.
+
+An estimate is a range, since some memory depends on the render: the size of
+an acceleration structure, for example, is known only once it is built. With
+`--frames`, a device is judged by the frame it fits worst, and the line names
+that frame.
+
+```text
+cpu0: it fits. 30.7 – 109 GiB, of 126 GiB.
+
+gpu0: it does not fit. 45.9 GiB, of 15.9 GiB: 30 GiB too much.
+
+  45.5 GiB  /root
+  32.1 GiB  ├── alab_set01
+  14.9 GiB  │   ├── lab_structure01_0001
+  5.49 GiB  │   │   ├── structure_roof_0001
+  1.83 GiB  │   │   │   ├── …/CeramicPlates_M_geo            13591044 triangles
+   950 MiB  │   │   │   ├── …/bigPlasticPanels_M_geo         6885736 triangles
+  …
+  13.2 GiB  ├── dmp_skydome_alab01
+  13.2 GiB  │   └── GEO
+  13.2 GiB  │       └── L000_M_geo                           112179524 triangles
+  …
+   4.5 KiB  /UsdNiPropagatedPrototypes
+   4.5 KiB  └── the rest                                     304 nodes
+       0 B  the rest of /                                    45 nodes
+   437 MiB  not of a prim                                    paths 312 MiB, films 121 MiB, structures 3.6 MiB
+```
+
+Under a line that does not say `it fits` comes the tree of what takes the
+memory, as `du` shows a directory. Each row gives the bytes, the prim, and a
+note. A prim's bytes hold those of the prims under it. A row shows the rest
+of its path under the row above, `the rest` for the prims too small to show,
+and the whole path otherwise, or `…/` and its last name when the path is
+long:
+
+- a prim that an instance holds appears under the place of the instance, as
+  its prototype's path, with the number of instances. A point instancer's
+  instances all sit at its own path;
+- a texture or a material that several prims use is counted once, at the
+  prim above all of them, with the number of its users;
+- a mesh's note gives its triangles, after dicing;
+- `the rest` holds the prims under the row above too small to show, and its
+  note says how many there are;
+- `not of a prim` holds what the device holds for the whole frame: the films
+  and the paths in flight, for example. Its note names the kinds that take the
+  most.
+
+With `--frames`, each row's bytes are its most over the frames, and its note
+names the frame. The rows of a parent and its children may then come from
+different frames, so they need not add up to the line, which gives the frame
+that decides the verdict.
+
+After the trees come the hints that the check finds, as at the end of a run
+(see [The memory a frame takes](diagnostics.md#the-memory-a-frame-takes)).
+
+The exit status is 0 when a device fits every frame checked. It is 1 when no
+device fits, or when none can tell, and when umbra fails, as when the scene
+does not open. It is 2 on a usage error.
+
+With `--json`, stdout holds one line of JSON:
+
+```json
+{"schema":1,"version":"0.7.0","commit":"0fcdbdb02ceb9c4e1d2a7b3f8e6d5c4b3a291807","scene":"shot010","settings":"final","frames":[1001.0],"fits":true,"groups":[{"devices":["cpu0"],"kind":"cpu","capacity_bytes":135291469824,"verdict":"fits","frame":0,"minimum_bytes":34707456,"maximum_bytes":34734080,"too_many_bytes":0,"deciding_kind":null,"tree":{"name":"/","kind":"stage","minimum_bytes":21548,"maximum_bytes":21548,"kinds":{"points":[576,576]},"users":0,"instances":0,"triangles":null,"folded":0,"frame":0,"children":[]},"not_of_a_prim":{"name":"not of a prim","kind":"not_of_a_prim","minimum_bytes":34685908,"maximum_bytes":34712532,"kinds":{"paths":[19333120,19333120]},"users":0,"instances":0,"triangles":null,"folded":0,"frame":0,"children":[]}}],"hints":[]}
+```
+
+- `schema` is the version of the fields, 1.
+- `version`, `commit`, `scene` and `settings` are as in `--dry-run`'s line
+  (see [Checking a render without rendering it](#checking-a-render-without-rendering-it)).
+- `frames` are the time codes checked, or `[null]` for the default time.
+- `fits` says whether a device fits, as the exit status does.
+- `groups` holds each group of devices. `capacity_bytes` is `null` for a
+  device whose memory is unknown. `verdict` is `fits`, `does_not_fit`,
+  `cannot_tell` or `no_capacity`. `frame` is the position, in `frames`, of the
+  frame that decides the verdict. `minimum_bytes` and `maximum_bytes` are that
+  frame's range, `too_many_bytes` the bytes beyond the memory when it does
+  not fit, and `deciding_kind` the kind that decides when it cannot tell.
+- `tree` is the tree as the text shows it, from the stage's root, and
+  `not_of_a_prim` its row of no prim. Each node has its `name`, its `kind`
+  (`stage`, `placed`, `not_of_a_prim` or `rest`), its range, its bytes of each
+  kind of memory as `[minimum, maximum]`, its `users`, `instances`,
+  `triangles` (`null` for no mesh), the number of nodes `folded` into a
+  `rest` node, the `frame` of its range, and its `children`.
+- `hints` holds the hints, each with its `rule`, `devices`, `finding`,
+  `remedy` and `figures`.
 
 ## Denoising the frames
 
@@ -2496,7 +2623,7 @@ of the earlier frames say.
 | Status | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
+| 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. Or `umbra check` found no device that fits the frames (see [Checking that a frame fits the devices](#checking-that-a-frame-fits-the-devices)). |
 | 2 | Usage error: umbra cannot do what the command asks, and trying again fails the same way. The list below gives the cases. |
 | 3 | A run with `--to-pass` whose frames all reached the pass, and some have passes left. The same command without `--to-pass` renders the rest (see [Reviewing a sequence before it is finished](#reviewing-a-sequence-before-it-is-finished)). |
 | 75 | A run suspended by SIGTERM or SIGTSTP. Its frame in progress is in its checkpoint. Or an encode stopped by SIGTERM or SIGINT, whose complete movies stay (see [Stopping an encode](#stopping-an-encode)), or a denoise, whose finished frames keep their layer (see [Stopping a denoise](#stopping-a-denoise)). |

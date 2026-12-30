@@ -25,6 +25,7 @@ umbra_add_test(
   device_test.cc
   device_threads_test.cc
   frame_render_test.cc
+  memory_check_test.cc
   memory_estimate_test.cc
   memory_tree_test.cc
   DEPENDS

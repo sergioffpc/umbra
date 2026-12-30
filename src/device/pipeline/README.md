@@ -102,6 +102,12 @@ Public headers (`include/umbra/device/pipeline/`):
   of its instances, which `Places` sums up. `CutForDisplay` folds the small
   children of each node into one, and `NameOf` and `NoteOf` give a node's
   name and what it is shared by.
+- `memory_check.h`: the memory verdict of each device, and the text of
+  `umbra check`. This file owns the memory verdict. `Judge` compares a range
+  with a capacity, `MergeFrames` keeps each node's largest range over the
+  frames, `GroupDevices` groups the devices of one kind, capacity and
+  estimate, and `CheckText` writes each group's line, and its tree when it
+  may not fit.
 - `frame_render.h`: `FramePipeline`, which renders the frames on every device.
   This file owns the frame pipeline, and what it is for a device to sit out.
   `ProductRender` is what the devices read and write of one product.
