@@ -222,14 +222,14 @@ class FrameInProgress final : public device::pipeline::ProductEvents {
   // Moves `device` to the frame, on the device's thread. The device commits
   // the change set, and the commit is timed and counted. A device that runs
   // out of memory as it commits (kResourceExhausted) sits the frame out, and
-  // counts as committed. The frames also retire it, for the reasons that
-  // FramesInProgress gives. A retired device gets no later change set: its
-  // Commit fails with kResourceExhausted at once.
+  // counts as committed. The frame warns once. The frame pipeline keeps the
+  // device from every later frame, for the reasons that FramesInProgress
+  // gives, and calls SitsOut in place of Commit.
   [[nodiscard]] std::expected<void, base::core::Error> Commit(
       device::pipeline::Device& device) override;
-  // Records that `device` sits the frame out without a commit: it failed as
-  // it rendered an earlier frame. It counts as committed, and as sitting
-  // out.
+  // Records that `device` sits the frame out without a commit: it ran out of
+  // memory at the commit of an earlier frame, or failed as it rendered one.
+  // It counts as committed, and as sitting out.
   void SitsOut(device::pipeline::Device& device) override;
   // Has `device` take part in the frame's learning phase, then hands it the
   // field of the render (LearningRender::Guide). A frame with no guidance
@@ -306,10 +306,11 @@ inline constexpr std::size_t kFramesInProgress = 2;
 // at most. The calling thread begins, finishes and ends each frame, in that
 // order.
 //
-// Retired devices. The object also remembers, for the whole run, which devices
-// ran out of memory as they committed a frame (FrameInProgress::Commit). Such a
-// device is retired: it renders nothing more in the run. It cannot come back at
-// the next frame, for these reasons:
+// Devices that run out of memory. A device that runs out of memory as it
+// commits a frame (FrameInProgress::Commit) renders nothing more in the run.
+// The frame pipeline keeps that standing, and gives the device no later frame
+// (include/umbra/device/pipeline/frame_render.h). The device cannot come back
+// at the next frame, for these reasons:
 //
 // 1. Its commit stopped halfway. So it holds only a part of the frame. Say it
 //    has the floor, and had no room for the trees.
@@ -381,26 +382,10 @@ class FramesInProgress {
     std::unique_ptr<FrameInProgress> frame;
   };
 
-  // Whether a device takes the frames' change sets. A retired device ran out
-  // of memory as it committed one, and sits out the rest of the run.
-  enum class Standing : std::uint8_t { kInRun, kRetired };
-
-  // Retires `device`, one of devices_, for the rest of the run.
-  void Retire(const device::pipeline::Device& device)
-      UMBRA_EXCLUDES(standings_mutex_);
-  // Whether `device`, one of devices_, is retired.
-  [[nodiscard]] bool IsRetired(const device::pipeline::Device& device) const
-      UMBRA_EXCLUDES(standings_mutex_);
-
   // The devices every frame commits to and renders on.
   std::span<device::pipeline::Device* const> devices_;
   // See the constructor.
   std::function<void()> free_host_copies_;
-  // Guards standings_. Each device's thread reads and writes only its own
-  // standing, but the devices share one vector.
-  mutable std::mutex standings_mutex_;
-  // The standing of each device, in the devices' order.
-  std::vector<Standing> standings_ UMBRA_GUARDED_BY(standings_mutex_);
   // Guards everything below.
   mutable std::mutex mutex_;
   // The frames in progress, the oldest first.

@@ -214,6 +214,11 @@ void FrameSchedule::AwaitCommitted() {
   }
 }
 
+std::optional<FrameSchedule::Entry> FrameSchedule::EntryOf(DeviceIndex index) {
+  const std::scoped_lock lock(mutex_);
+  return entries_.at(index.Position());
+}
+
 FrameSchedule::Stage FrameSchedule::AwaitStart(ProductIndex product) {
   const std::scoped_lock lock(mutex_);
   while (slots_.at(product.Position()).stage == Stage::kWaiting &&

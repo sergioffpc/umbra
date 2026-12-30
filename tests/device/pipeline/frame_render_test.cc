@@ -16,13 +16,14 @@
 //    the tail of a product leaves no device idle.
 // 2. The products finish in their order.
 // 3. The host can wait for every device's commit of the frame.
-// 4. A device that the frame does not fit sits the frame out.
+// 4. A device that the frame does not fit sits out the rest of the run.
 // 5. A frame is added only once the frame before is finished.
 // 6. A device that fails halts the render. The pipeline starts no product that
 //    no device has started.
 // 7. A GPU that fails as it renders sits out the rest of the run instead, while
-//    another device is left. Its image tiles go back to its feed, and the other
-//    devices render them.
+//    another device renders the frame. It decides once every device's commit
+//    of the frame is counted. Its image tiles go back to its feed, and the
+//    other devices render them.
 // 8. The process's wait sampler runs its thread while the pipeline lives.
 //
 // How a test sees which image tiles were merged. A product here is a row of n
@@ -198,6 +199,9 @@ class PassDevice final : public Device {
   }
 
   [[nodiscard]] bool CanSitOut() const override {
+    if (asked_ != nullptr) {
+      asked_->Raise();
+    }
     return sits_out_ == SitsOut::kYes;
   }
 
@@ -293,6 +297,9 @@ class PassDevice final : public Device {
     sits_out_ = sits_out;
     failure_ = failure;
   }
+  // Raises `asked` as the pipeline asks whether the device can sit out, after
+  // its render failed. `asked` outlives the device.
+  void RaiseOnCanSitOut(Signal& asked) { asked_ = &asked; }
 
  private:
   std::string name_;
@@ -303,6 +310,7 @@ class PassDevice final : public Device {
   ZoneHook before_;
   ZoneHook after_;
   const contract::product::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
+  Signal* UMBRA_NULLABLE asked_ = nullptr;
   std::vector<std::string> calls_;
 };
 
@@ -1094,6 +1102,38 @@ TEST(FramePipelineTest, AGpuThatFailsWithNoOtherDeviceLeftHaltsTheRender) {
   EXPECT_EQ(second_events.end(0), ProductEnd::kFailed);
 }
 
+// A GPU that fails while another device still commits the frame waits for
+// that commit before it decides to sit out. It sits out only when another
+// device renders the frame. Here gpu0 fails on its first zone. cpu0's commit
+// waits until the pipeline asks whether gpu0 can sit out, then runs out of
+// memory. No device is left to render gpu0's image tiles, so the render halts
+// with gpu0's error.
+TEST(FramePipelineTest, AGpuThatFailsAwaitsTheCommitsBeforeItSitsOut) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  gpu0.FailAfter(0, PassDevice::SitsOut::kYes);
+  Signal asked;
+  gpu0.RaiseOnCanSitOut(asked);
+  const std::array<Device*, 2> devices{&cpu0, &gpu0};
+  ScriptedFeeds feeds(1);
+  FedProducts frame(feeds, {32}, devices.size());
+  RecordedEvents events(1);
+  events.HoldCommitOf("cpu0", asked);
+  events.SitOut("cpu0");
+  FramePipeline pipeline(devices);
+
+  feeds.Give(0, ZoneOf(0, 32));
+  pipeline.Add(frame.renders, events);
+  ASSERT_TRUE(feeds.HasLostInTime());
+  feeds.End();
+  const auto finished = pipeline.Finish();
+
+  ASSERT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().message(),
+            "device gpu0: an illegal memory access");
+  EXPECT_EQ(events.end(0), ProductEnd::kFailed);
+}
+
 // A GPU whose lost passes cannot go back halts the render. A counter of
 // its own, as tests and benchmarks use, hands out no image tile twice. gpu0
 // fails before it takes an image tile, and the render halts.
@@ -1273,10 +1313,11 @@ TEST(FramePipelineTest, AHaltReachesAGuideThatWaits) {
   EXPECT_TRUE(frames.events.at(0).HasHaltedInTime());
 }
 
-// A device that the frame does not fit sits the frame out, and halts
-// nothing. The other device renders every image tile. The next frame has both
-// devices again.
-TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
+// A device that the frame does not fit sits out the rest of the run, and
+// halts nothing. The other device renders every image tile. At the next
+// frame, gpu0 gets no commit: the events hear that it sits out, and cpu0
+// renders every image tile again.
+TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsOutTheRestOfTheRun) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 2);
   const std::array<Device*, 2> devices{&cpu0, &gpu0};
@@ -1292,12 +1333,12 @@ TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
   ASSERT_TRUE(first.has_value()) << first.error().message();
   ASSERT_TRUE(second.has_value()) << second.error().message();
   ExpectEveryImageTileOnce(frames.products.at(0).at(0), 16);
-  base::quantity::ImageTilePassTotal sat_out;
-  frames.products.at(0).at(0).films.at(1).Read(
-      [&sat_out](const contract::film::FilmView& view) {
-        sat_out = view.passes;
-      });
-  EXPECT_EQ(sat_out, base::quantity::ImageTilePassTotal(0));
+  EXPECT_EQ(PassesOf(frames.products.at(0).at(0).films.at(1)),
+            ImageTilePassTotal());
+  EXPECT_EQ(frames.events.at(1).committed(),
+            (std::vector<std::string>{"cpu0"}));
+  EXPECT_EQ(frames.events.at(1).sat_out(), (std::vector<std::string>{"gpu0"}));
+  EXPECT_EQ(gpu0.calls(), (std::vector<std::string>{"commit"}));
   ExpectEveryImageTileOnce(frames.products.at(1).at(0), 16);
 }
 

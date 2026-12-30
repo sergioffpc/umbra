@@ -104,12 +104,15 @@
 // - the feed of its product takes back the passes it lost
 //   (ImageTileCounter::CanTakeBack). On a render node, they go back to the
 //   coordinator node, which hands them out again;
-// - another device is left in the run;
+// - another device renders the frame: it committed the frame, and is still in
+//   the run. The GPU decides only once every device's commit of the frame is
+//   counted, since a device still in its commit may yet run out of memory;
 // - the render is not halted already.
 //
 // A device that sits out leaves every product of the frame. It commits no later
-// frame. When the last device of a render node fails, the render halts there,
-// and the render node leaves the run.
+// frame, whether it ran out of memory at a commit or failed as it rendered.
+// When the last device of a render node fails, the render halts there, and the
+// render node leaves the run.
 //
 // Waits on files. A CPU device reads its textures from their files piece by
 // piece, while it renders. When a file is on a server, that may be a long wait.
@@ -201,10 +204,9 @@ class ProductEvents {
   // to its render data. It is called once per device, on the device's
   // thread, before the device starts any of the frame's products. An error
   // halts the render, except kResourceExhausted. That error means the device
-  // ran out of memory, at this commit or an earlier one. The device then
-  // sits the frame out (src/render/frontend/session/frames_in_progress.h).
-  // Commit is off the hot path, so it may allocate. By default it commits
-  // nothing.
+  // ran out of memory at this commit. The device then sits out the rest of
+  // the run, and gets no later Commit. Commit is off the hot path, so it may
+  // allocate. By default it commits nothing.
   [[nodiscard]] virtual std::expected<void, base::core::Error> Commit(
       Device& /*device*/) {
     return {};
@@ -232,10 +234,10 @@ class ProductEvents {
   // pipeline. It must not wait. By default it does nothing.
   virtual void Halted() {}
 
-  // Tells that `device` sits the frame out without a commit. The device
-  // failed as it rendered an earlier frame, and sits out the rest of the
-  // run. It is called in place of Commit, on the device's thread. By
-  // default it does nothing.
+  // Tells that `device` sits the frame out without a commit. The device ran
+  // out of memory at the commit of an earlier frame, or failed as it
+  // rendered one, and sits out the rest of the run. It is called in place of
+  // Commit, on the device's thread. By default it does nothing.
   virtual void SitsOut(Device& /*device*/) {}
 
   // Tells that `product` starts. It is called once, on the thread of the
