@@ -24,9 +24,13 @@
 // - --node keeps one render node of the frame;
 // - --json writes the files joined into one JSON object, with the totals.
 //
-// After the frames come the movies that `umbra encode` made of them, from
-// `stats.encode.json` in the settings' directory (apps/umbra/stats_movies.h).
-// With --frame, --node or a base, they do not show.
+// After the frames come the figures of the commands that follow a render, from
+// files in the settings' directory: the denoise that `umbra denoise` made of
+// the frames, from `stats.denoise.json` (apps/umbra/stats_denoise.h), and the
+// movies that `umbra encode` made of them, from `stats.encode.json`
+// (apps/umbra/stats_movies.h). With --node or a base, neither shows. With
+// --frame, the denoise shows that frame's entries, and the movies do not
+// show.
 //
 // The base. To tell whether a change made a render faster, one compares it with
 // a render from before. --compare, --compare-render-settings and --compare-root
@@ -42,9 +46,11 @@
 //    that two run directories hold, are usage errors.
 // 4. With a base, find its runs and join them alike. A base that is the runs
 //    themselves is a usage error.
-// 5. Without a base, --frame or --node, read `stats.encode.json` when it is
-//    there. A file that umbra did not write is a usage error.
-// 6. Print the frames and the movies, or the comparison with the base.
+// 5. Without a base or --node, read `stats.denoise.json` when it is there, and
+//    without --frame too, `stats.encode.json`. A file that umbra did not write
+//    is a usage error.
+// 6. Print the frames, the denoise and the movies, or the comparison with the
+//    base.
 //
 // The command touches no hardware, and reads no more of the scene than its
 // render settings.

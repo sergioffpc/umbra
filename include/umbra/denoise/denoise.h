@@ -44,15 +44,21 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
+#include "umbra/contract/metric/device_kind.h"
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise_plan.h"
 
@@ -74,6 +80,33 @@ using DenoiseFunction = std::function<std::expected<void, base::core::Error>(
     const coordinator::image::DenoiseImages& images,
     base::diagnostic::ProgressPhase& phase)>;
 
+// What happened to one frame.
+enum class FrameOutcome : std::uint8_t {
+  // It was denoised, and its file holds the layer.
+  kDenoised,
+  // Its file changed during its denoise, and was kept as it is.
+  kChanged,
+  // Its file was gone when its denoise started.
+  kNotFound,
+};
+
+// What the denoise did with one frame of a plan. The file of figures takes its
+// entries from these (include/umbra/denoise/denoise_stats.h).
+struct FrameResult {
+  // The frame's product as messages name it, as PlannedFrame::product.
+  std::string product;
+  // The frame's time code. None for the frame of the default time.
+  std::optional<base::quantity::TimeCode> time_code;
+  // Whether its run has finished it.
+  FrameState state = FrameState::kFinished;
+  // What happened to it.
+  FrameOutcome outcome = FrameOutcome::kDenoised;
+  // The kind of device that denoised it.
+  contract::metric::DeviceKind device = contract::metric::DeviceKind::kCpu;
+  // The time of its read, its denoise and its write.
+  std::chrono::duration<double> time{};
+};
+
 // What the denoise of a plan's frames did.
 struct DenoiseSummary {
   // The frames denoised, those not finished among them.
@@ -87,6 +120,8 @@ struct DenoiseSummary {
   base::quantity::FrameCount not_found;
   // The time from the first frame to the last.
   std::chrono::duration<double> time{};
+  // Each frame that the denoise took, in the order of the plan.
+  std::vector<FrameResult> results;
 };
 
 // Denoises `frames`, in order, with `denoise`, on the CPU. Each frame is a

@@ -36,6 +36,7 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "stats_compare.h"
+#include "stats_denoise.h"
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_movies.h"
@@ -45,6 +46,7 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/denoise/denoise_stats.h"
 #include "umbra/movie/encode_stats.h"
 
 namespace umbra::commands {
@@ -325,13 +327,53 @@ std::expected<MaybeMovies, Error> MoviesOf(const StatsRequest& request,
   return *std::move(movies);
 }
 
-// Prints the JSON of `frames`, with the member `encode` of `movies` when
-// there are any. Fails as the serializer does.
+// The figures of the denoise, as stats.denoise.json holds them. None when
+// there is no such file.
+using MaybeDenoised = std::optional<std::vector<denoise::DenoisedFrame>>;
+
+// The entries of the denoise of `runs` that `request` shows: those of the
+// frame of --frame, or every one. None with --node, which shows one render
+// node alone, and none when the settings' directory has no stats.denoise.json.
+// Fails as denoise::ReadDenoiseStats does.
+std::expected<MaybeDenoised, Error> DenoisedOf(const StatsRequest& request,
+                                               const SettingsRuns& runs) {
+  if (request.node.has_value()) {
+    return std::nullopt;
+  }
+  auto frames = denoise::ReadDenoiseStats(DirectoryOf(runs));
+  if (!frames.has_value()) {
+    return std::unexpected(
+        Error(frames.error().code(),
+              std::format("stats: {}", frames.error().message())));
+  }
+  if (!request.frame.empty() && frames->has_value()) {
+    return stats::FrameEntries(**frames, request.frame);
+  }
+  return *std::move(frames);
+}
+
+// What `umbra stats` shows beside the frames: the figures of the files that
+// later commands write in the settings' directory.
+struct LaterFigures {
+  // The movies of `umbra encode`.
+  MaybeMovies movies;
+  // The frames of `umbra denoise`.
+  MaybeDenoised denoised;
+};
+
+// Prints the JSON of `frames`, with the member `encode` of the movies and the
+// member `denoise` of the denoised frames of `later`, when there are any.
+// Fails as the serializer does.
 std::expected<void, Error> PrintJson(std::span<const FrameFile> frames,
-                                     const MaybeMovies& movies) {
-  const base::bridge::json::Value joined = stats::JoinedReport(frames);
-  const auto text = base::bridge::json::Serialize(
-      movies.has_value() ? stats::WithMovies(joined, *movies) : joined);
+                                     const LaterFigures& later) {
+  base::bridge::json::Value joined = stats::JoinedReport(frames);
+  if (later.movies.has_value()) {
+    joined = stats::WithMovies(joined, *later.movies);
+  }
+  if (later.denoised.has_value()) {
+    joined = stats::WithDenoise(joined, *later.denoised);
+  }
+  const auto text = base::bridge::json::Serialize(joined);
   if (!text.has_value()) {
     return std::unexpected(text.error());
   }
@@ -363,22 +405,27 @@ std::expected<std::string, Error> FramesText(
   return stats::RunText(frames, joined.not_completed, StdoutMarks());
 }
 
-// Prints `frames` of `joined`, then the section of `movies`, as `request`
-// asks. Fails as FramesText and PrintJson do.
+// Prints `frames` of `joined`, then the sections of the denoise and of the
+// movies of `later`, as `request` asks. Fails as FramesText and PrintJson do.
 std::expected<void, Error> PrintStats(const StatsRequest& request,
                                       const JoinedRuns& joined,
                                       std::span<const FrameFile> frames,
-                                      const MaybeMovies& movies) {
+                                      const LaterFigures& later) {
   if (request.output == StatsOutput::kJson) {
-    return PrintJson(frames, movies);
+    return PrintJson(frames, later);
   }
   const auto text = FramesText(request, joined, frames);
   if (!text.has_value()) {
     return std::unexpected(text.error());
   }
   std::print("{}", *text);
-  if (movies.has_value()) {
-    std::print("{}", stats::MoviesText(*movies));
+  if (later.denoised.has_value()) {
+    std::print("{}", request.frame.empty()
+                         ? stats::DenoiseText(*later.denoised)
+                         : stats::FrameDenoiseText(*later.denoised));
+  }
+  if (later.movies.has_value()) {
+    std::print("{}", stats::MoviesText(*later.movies));
   }
   return {};
 }
@@ -463,11 +510,17 @@ std::expected<void, Error> Show(const StatsRequest& request,
     return std::unexpected(chosen.error());
   }
   if (!request.base.has_value()) {
-    const auto movies = MoviesOf(request, runs);
+    auto movies = MoviesOf(request, runs);
     if (!movies.has_value()) {
       return std::unexpected(movies.error());
     }
-    return PrintStats(request, *joined, *chosen, *movies);
+    auto denoised = DenoisedOf(request, runs);
+    if (!denoised.has_value()) {
+      return std::unexpected(denoised.error());
+    }
+    return PrintStats(
+        request, *joined, *chosen,
+        {.movies = *std::move(movies), .denoised = *std::move(denoised)});
   }
   return Compare(request, *request.base, runs, *chosen);
 }

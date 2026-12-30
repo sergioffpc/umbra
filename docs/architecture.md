@@ -158,7 +158,7 @@ with:
 | User | In: the command and its options. Out, on stderr: the devices that a render runs on, its progress, warnings and errors ([ADR 0002](adr/0002-cli-diagnostics-on-stderr.md)). Out, on stdout: results, such as the list of `umbra devices`. Out: the exit status. |
 | USD stage | The prims that Hydra syncs: meshes, lights, cameras, materials, instancers, and the render settings, products and vars. A stage's layers are the files that it is made of: USD files, or Alembic archives (`.abc`, Ogawa only). OpenUSD's usdAbc plugin reads an archive as prims, and umbra builds that plugin against the Alembic submodule. A material may name texture files and `.oso` shaders. They cross as file paths, and no device reads them. |
 | OpenColorIO config | How to convert each color space that the stage's colors are in. Without `$OCIO`, umbra uses OpenColorIO's built-in `ocio://cg-config-latest`. |
-| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. `umbra denoise` adds the layer `umbraDenoise` to each, and keeps the rest of the file ([ADR 0100](adr/0100-umbra-denoise-denoises-the-frames-on-disk.md)). |
+| OpenEXR files | One file for each render product of each frame, with one layer per render var. Each file records its time code and how many time codes pass in a second (`frame`, `framesPerSecond`). `umbra encode` reads the files back. `umbra denoise` adds the layer `umbraDenoise` to each, and keeps the rest of the file ([ADR 0100](adr/0100-umbra-denoise-denoises-the-frames-on-disk.md)). In the settings' directory, `stats.denoise.json` holds the figures of each frame denoised, which `umbra stats` shows. |
 | MP4 movies | One HDR10 AV1 movie for each product, made by `umbra encode`. It joins the frames of the runs of one scene and settings. Its rate comes from `framesPerSecond` and the distance between the frames ([ADR 0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Beside the movies, `stats.encode.json` holds their figures, which `umbra stats` shows. |
 | tev | The whole image of the product that renders, over tev's TCP protocol. umbra sends it again each time that new samples join it. |
 | Other machines of a cluster | How they find each other, and the work of a render (see below). |
@@ -2553,6 +2553,13 @@ umbra denoise scene.usda
      temporary file over it; else drop it, and count       bridge::oiio
      the frame as changed
  log the summary line                                    apps/umbra
+ join the frames into stats.denoise.json, in             denoise
+   <root>/<scene>/<settings>: read it, replace the
+   entries of the frames denoised, drop those of the
+   frames that changed or were gone, write
+   stats.denoise.json.<pid>.tmp, and rename it over
+   the file if the file still holds what was read;
+   else read and join again
 ```
 
 What the plan refuses is a usage error, and nothing is written. A failure
@@ -2564,6 +2571,11 @@ midway is a failure: the frames denoised by then keep their layer.
 - **A file that changed.** A resumed render may write a frame again while the
   command denoises it. The check before the rename finds a new inode, size or
   time, and the command keeps the new file. The check is not atomic.
+- **The figures join.** Each command keeps the entries of the frames that it
+  did not take, so `stats.denoise.json` covers every frame denoised, whichever
+  command denoised it. There is no lock file, which a command that died would
+  leave behind on a network disk. Two commands that end in the same instant
+  may lose the figures of one, never an image.
 - **One frame at a time.** Each frame is denoised alone, with the denoiser that
   a run uses (`include/umbra/coordinator/image/denoiser.h`), on the threads of
   oneTBB.
@@ -2571,7 +2583,8 @@ midway is a failure: the frames denoised by then keep their layer.
 The bracketed step is a phase of the progress, `Denoising <file> (3 of 24)`,
 which names the frame's place among the frames to denoise.
 `include/umbra/denoise/denoise_plan.h` owns which frames are denoised, and
-`include/umbra/denoise/denoise.h` how a frame's file is written.
+`include/umbra/denoise/denoise.h` how a frame's file is written, and
+`include/umbra/denoise/denoise_stats.h` owns `stats.denoise.json`.
 [apps/umbra/README.md](../apps/umbra/README.md#denoising-the-frames) gives the
 command's options and every reason to refuse.
 
@@ -3833,6 +3846,7 @@ cost to anyone, and one-way when it cannot:
 | The run directory's file names: `checkpoint.<frame>`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/coordinator/directory/`, `src/coordinator/checkpoint/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way. penumbra is released with umbra |
 | The stats file's schema, its `schema` field | Scripts, run after run, and `umbra stats` of the same build | `apps/umbra/stats_report.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#reporting-a-renders-figures) | Two-way. `schema` is 1 while umbra is 0.X.Y, and a change keeps it. From 1.0, a change other than a new field bumps it |
 | The schema of the movies' figures, `stats.encode.json` | Scripts, and `umbra stats` of the same build | `src/movie/encode_stats.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#the-figures-of-the-movies) | Two-way, as the stats file's |
+| The schema of the denoise's figures, `stats.denoise.json` | Scripts, `umbra stats` of the same build, and `umbra denoise`, which joins its frames into the file that an earlier command wrote | `src/denoise/denoise_stats.cc`, [apps/umbra/diagnostics.md](../apps/umbra/diagnostics.md#the-figures-of-the-denoise) | Two-way, as the stats file's. A file that another build wrote in another form is refused, and the user removes it |
 
 Two formats look as if they belonged here, and do not:
 

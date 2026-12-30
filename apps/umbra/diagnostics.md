@@ -949,6 +949,59 @@ A script reads the file as well:
 jq '.movies[] | .bytes' output/shot010/final/stats.encode.json
 ```
 
+### The figures of the denoise
+
+`umbra denoise` writes the figures of the frames it denoised into
+`stats.denoise.json`, in the settings' directory, beside the run directories
+and the movies. Only `umbra denoise` writes it. The file holds one JSON object,
+on one line: its `schema`, 1 as for the stats files of the frames, and
+`frames`, one entry per product and frame, in the order of the products' names
+and of their frames, the frame of the default time first. Here is one file, on
+several lines:
+
+```json
+{"schema": 1,
+ "frames": [
+   {"product": "/Render/beauty", "frame": 1, "device": "cpu",
+    "seconds": 2.41, "unfinished": false},
+   {"product": "/Render/beauty", "frame": 2, "device": "cpu",
+    "seconds": 2.38, "unfinished": true}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `product` | The render product of the frame, as messages name it: its prim's path, or `the implicit product`. |
+| `frame` | The frame's time code: an integer when it is whole, and else a number. `null` for the frame of the default time. |
+| `device` | The kind of device that denoised the frame: `cpu` or `gpu`. |
+| `seconds` | The time of the frame's denoise: the read of its file, the denoise itself and the write of its layer. |
+| `unfinished` | Whether the frame was not finished when it was denoised: its run directory held its checkpoint. |
+
+Each `umbra denoise` joins its frames into the file. When it ends, it reads the
+file, replaces the entries of the frames it denoised, and keeps the others. A
+frame that it takes and that has no `umbraDenoise` layer loses its entry: its
+file changed during its denoise, as when a render finished the frame and wrote
+it again, or the file was gone. A frame that it skips, because it has the layer
+already, keeps its entry. A command that fails midway, or that refuses its
+frames, leaves the file as it was.
+
+The file is written under a temporary name that holds the number of the
+process, `stats.denoise.json.<pid>.tmp`, then renamed, so a script reads all of
+it or none. Before the rename, the command checks that the file still holds
+what it read. If another command wrote it in the meantime, it reads and joins
+again. There is no lock file. The check is not atomic, so two commands that end
+at the same instant may lose the entries of one. Figures are lost then, never
+images: the `umbraDenoise` layer of each frame's file says which frames are
+denoised.
+
+`umbra stats` shows the denoise after the frames, and its `--json` holds the
+entries as `denoise` (see [Reading a run's
+figures](README.md#reading-a-runs-figures)). It reads the file alone, and opens
+no frame's file to confirm an entry. A script reads the file as well:
+
+```sh
+jq '[.frames[] | .seconds] | add' output/shot010/final/stats.denoise.json
+```
+
 ## Hints at the end of a run
 
 A render may be slow for a reason that you can remove: a container with too

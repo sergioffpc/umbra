@@ -9,8 +9,10 @@ umbra_add_test(
   umbra_denoise_tests
   SOURCES
   denoise_plan_test.cc
+  denoise_stats_test.cc
   denoise_test.cc
   DEPENDS
+  base::bridge::json
   base::bridge::oiio
   base::core
   base::diagnostic

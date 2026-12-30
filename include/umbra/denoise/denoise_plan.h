@@ -68,6 +68,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -140,6 +141,9 @@ struct PlannedFrame {
       base::bridge::oiio::ChannelFormat::kHalf;
   // Whether its run has finished it.
   FrameState state = FrameState::kFinished;
+  // Its time code, as its file's header gives it. None for the frame of the
+  // default time.
+  std::optional<base::quantity::TimeCode> time_code;
 };
 
 // Why a product is left out of the denoise.
@@ -161,6 +165,9 @@ struct LeftOutProduct {
 // The frames that `umbra denoise` denoises, and what it counts before it
 // starts.
 struct DenoisePlan {
+  // The settings' directory, which holds the run directories and the file of
+  // figures (include/umbra/denoise/denoise_stats.h).
+  std::filesystem::path settings;
   // The frames to denoise, product after product, each product's in the order
   // of their paths.
   std::vector<PlannedFrame> frames;

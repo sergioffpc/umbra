@@ -31,6 +31,7 @@
 #include "umbra/coordinator/image/denoiser.h"
 #include "umbra/denoise/denoise.h"
 #include "umbra/denoise/denoise_plan.h"
+#include "umbra/denoise/denoise_stats.h"
 
 namespace umbra::commands {
 namespace {
@@ -183,6 +184,24 @@ void LogDenoised(const denoise::DenoisePlan& plan,
       LeftOut(plan));
 }
 
+// Joins the frames of `summary` into the file of figures of `plan`'s settings'
+// directory (include/umbra/denoise/denoise_stats.h). Returns the exit status: a
+// file that cannot be written is a failure, after the frames are denoised.
+int Recorded(const denoise::DenoisePlan& plan,
+             const denoise::DenoiseSummary& summary) {
+  if (auto updated = denoise::UpdateDenoiseStats({
+          .settings = plan.settings,
+          .results = summary.results,
+          .before_check = {},
+      });
+      !updated.has_value()) {
+    return Failure(Error(updated.error().code(),
+                         std::format("denoise: the frames are denoised, but {}",
+                                     updated.error().message())));
+  }
+  return kExitSuccess;
+}
+
 // Denoises the frames of `plan` on the CPU, with a denoiser made for them.
 // Returns the exit status, and reports a failure.
 int DenoiseOnCpu(const denoise::DenoisePlan& plan) {
@@ -203,7 +222,7 @@ int DenoiseOnCpu(const denoise::DenoisePlan& plan) {
     return Failure(summary.error());
   }
   LogDenoised(plan, *summary);
-  return kExitSuccess;
+  return Recorded(plan, *summary);
 }
 
 }  // namespace

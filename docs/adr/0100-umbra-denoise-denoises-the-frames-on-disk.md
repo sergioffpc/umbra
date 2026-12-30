@@ -89,7 +89,7 @@ What the later issues decide:
   It joins with the file that is there, drops the entries of frames that it
   visits without the layer, and reads the file again when it changed before the
   replace. There is no lock file. `umbra stats` shows a denoise section, and a
-  `denoise` member in `--json`.
+  `denoise` member in `--json`. This part is built.
 - **The run stops denoising (#1568).** `denoised` leaves the table of render
   vars. A render var whose name starts with `umbra` and an uppercase letter is
   refused, since umbra keeps such names for the layers that it adds. A run warns

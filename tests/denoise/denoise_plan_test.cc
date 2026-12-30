@@ -5,8 +5,9 @@
 // Each test writes small frames' files into run directories of its own. The
 // plan is right when:
 // - it plans every frame of a product that has the color, the albedo and the
-//   normal, with the names of their layers, in every run directory, the run of
-//   the default time and products without a frame token included;
+//   normal, with the names of their layers and their time codes, in every run
+//   directory, the run of the default time and products without a frame token
+//   included;
 // - --frames keeps the frames whose time codes it holds, across run
 //   directories, and counts the frames within it that are not on disk;
 // - it skips a frame that has the umbraDenoise layer, unless --overwrite, and
@@ -120,13 +121,16 @@ TEST_F(DenoisePlanTest, PlansEveryFrameOfAProductInEveryRun) {
   EXPECT_EQ(first.layers.normal, "normal");
   EXPECT_EQ(first.format, base::bridge::oiio::ChannelFormat::kFloat);
   EXPECT_EQ(first.state, FrameState::kFinished);
+  EXPECT_EQ(first.time_code, base::quantity::TimeCode(1.0));
+  EXPECT_EQ(plan->settings, settings());
   EXPECT_EQ(plan->skipped, FrameCount());
   EXPECT_EQ(plan->not_found, FrameCount());
   EXPECT_TRUE(plan->left_out.empty());
 }
 
 // A product without a frame token has one image in the run of the default
-// time, as examples/cornell_box.usda renders it. It is planned too.
+// time, as examples/cornell_box.usda renders it. It is planned too, without a
+// time code.
 TEST_F(DenoisePlanTest, PlansAStillInTheRunOfTheDefaultTime) {
   const std::vector<FoundRun> runs = {DefaultRunOf(settings())};
   WriteFrame(settings() / "default/cornell_box.exr", std::nullopt);
@@ -137,6 +141,7 @@ TEST_F(DenoisePlanTest, PlansAStillInTheRunOfTheDefaultTime) {
   ASSERT_TRUE(plan.has_value()) << plan.error().message();
   EXPECT_EQ(FilesOf(*plan, settings()),
             (std::vector<std::string>{"default/cornell_box.exr"}));
+  EXPECT_EQ(plan->frames.front().time_code, std::nullopt);
 }
 
 // A product without a frame token in two runs of one frame each has two

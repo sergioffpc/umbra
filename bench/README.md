@@ -290,7 +290,9 @@ A major fault is a read of memory that Linux first had to fetch from the disk.
 
 **The denoise** has cases of its own, on the Cornell box and the forest. They
 render frames 1 to 5 of `/Render/denoise`, at 1920 x 1080 (1536 x 1536 for the
-box) and 1 sample per pixel, denoised on the CPU:
+box) and 1 sample per pixel. Then `umbra denoise` denoises them on the CPU, and
+the cases read the time of each frame from its `stats.denoise.json`: the read of
+the frame's file, its denoise and the write of its layer.
 
 - `macro/<scene>/cpu/denoise/cold` is the denoise of the first frame, which
   also sets the denoiser up;
