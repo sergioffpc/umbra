@@ -477,6 +477,64 @@ class RetentionTest(fixtures.FarmTestCase):
         self.assertEqual(self.farm.job(active).state, models.JobState.QUEUED)
 
 
+class HostDevicesTest(fixtures.FarmTestCase):
+    """The software and the devices that the engine keeps of each host."""
+
+    def introduce_with(self, devices: models.Devices | None) -> models.HostView:
+        """Introduces h1 with its software and devices, and returns its view."""
+        self.farm.introduce(
+            models.Introduction(
+                host="h1",
+                version=farm_module.penumbra.__version__,
+                cpus=64,
+                gpus=2,
+                memory=256 << 30,
+                system=fixtures.SYSTEM,
+                devices=devices,
+            )
+        )
+        return self.farm.hosts()[0]
+
+    def test_the_introduction_gives_the_software_and_the_devices(self):
+        """The host's view holds what its introduction gave."""
+        host = self.introduce_with(fixtures.devices())
+        self.assertEqual(host.system, fixtures.SYSTEM)
+        self.assertEqual(host.devices, fixtures.devices())
+
+    def test_a_host_not_yet_described_has_them_unknown(self):
+        """A host whose agent has not sent them has neither, never zeros."""
+        self.introduce()
+        host = self.farm.hosts()[0]
+        self.assertIsNone(host.system)
+        self.assertIsNone(host.devices)
+
+    def test_a_heartbeat_gives_the_devices_and_the_next_keeps_them(self):
+        """A heartbeat with the devices replaces them, and one without keeps
+        them."""
+        self.introduce_with(None)
+        self.farm.heartbeat(
+            models.Heartbeat(host="h1", devices=fixtures.devices(1))
+        )
+        self.farm.heartbeat(models.Heartbeat(host="h1"))
+        self.assertEqual(self.farm.hosts()[0].devices, fixtures.devices(1))
+
+    def test_devices_of_another_form_show_as_unknown(self):
+        """A row whose JSON this release does not read shows as unknown."""
+        self.introduce_with(fixtures.devices())
+        with self.database.begin() as connection:
+            connection.execute(
+                schema.hosts.update().values(devices='{"cpus": 1}')
+            )
+        self.assertIsNone(self.farm.hosts()[0].devices)
+
+    def test_an_introduction_without_devices_keeps_them(self):
+        """An agent that starts again keeps the devices until umbra answers
+        it."""
+        self.introduce_with(fixtures.devices())
+        host = self.introduce_with(None)
+        self.assertEqual(host.devices, fixtures.devices())
+
+
 class VersionTest(fixtures.FarmTestCase):
     """An engine refuses an agent of another version, naming both."""
 

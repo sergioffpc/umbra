@@ -376,11 +376,12 @@ class AskTest(PodmanTestCase):
 
     NAME = "/containers/penumbra-question"
 
-    def ask(self, status: int = 0) -> str:
+    def ask(self, status: int = 0, gpus: bool = True) -> str:
         """Asks umbra for its devices.
 
         Args:
             status: The exit status of umbra.
+            gpus: Whether the container gets the host's GPUs.
 
         Returns:
             What umbra printed on stdout.
@@ -395,7 +396,7 @@ class AskTest(PodmanTestCase):
         self.libpod.answer(
             "GET", f"{self.NAME}/logs", Answer(body=frame(1, "a line\n"))
         )
-        question = self.podman.ask("umbra:latest", ("devices", "--json"))
+        question = self.podman.ask("umbra:latest", ("devices", "--json"), gpus)
         self.assertTrue(question.wait(10))
         return question.result
 
@@ -429,6 +430,19 @@ class AskTest(PodmanTestCase):
         self.assertEqual(spec["devices"], [{"path": "nvidia.com/gpu=all"}])
         self.assertEqual(spec["netns"], {"nsmode": "host"})
         self.assertNotIn("labels", spec)
+
+    def test_a_host_without_gpus_gives_the_question_none(self):
+        """The container of a host without GPUs asks podman for no device.
+
+        Such a host has no CDI device of them, which podman would refuse.
+        """
+        self.ask(gpus=False)
+        spec = next(
+            request.json()
+            for request in self.libpod.requests
+            if request.path.endswith("/create")
+        )
+        self.assertNotIn("devices", spec)
 
     def test_the_container_does_not_stay_behind(self):
         """The container is removed at the end, and an older one before it."""
@@ -700,6 +714,41 @@ class TagTest(PodmanTestCase):
         with self.assertRaises(podman_module.PodmanError) as failed:
             self.podman.tag("penumbra", "localhost/penumbra-agent:current")
         self.assertIn("image not known", str(failed.exception))
+
+
+class SystemTest(PodmanTestCase):
+    """podman's version and the host's OS."""
+
+    def test_the_system_is_read_from_podmans_info(self):
+        """podman's info gives its version, and the OS and its release."""
+        self.libpod.answer(
+            "GET",
+            "/info",
+            answer_json(
+                {
+                    "host": {
+                        "distribution": {
+                            "distribution": "ubuntu",
+                            "version": "26.04",
+                        },
+                        "kernel": "6.17.0-8-generic",
+                    },
+                    "version": {"Version": "5.4.2"},
+                }
+            ),
+        )
+        self.assertEqual(
+            self.podman.system(),
+            podman_module.System(podman="5.4.2", os="ubuntu", release="26.04"),
+        )
+
+    def test_what_podman_does_not_say_is_unknown(self):
+        """A fact that podman's info lacks is None, and no error."""
+        self.libpod.answer("GET", "/info", answer_json({"host": {}}))
+        self.assertEqual(
+            self.podman.system(),
+            podman_module.System(podman=None, os=None, release=None),
+        )
 
 
 class ErrorTest(PodmanTestCase):
