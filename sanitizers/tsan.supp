@@ -51,3 +51,14 @@ race:tsl::detail_robin_hash::robin_hash<std::__1::pair<std::__1::__thread_id
 # OpenImageIO's own function, which every such report holds on the thread
 # that reads; umbra's code only calls it.
 race:OpenImageIO::*::ImageInput::read_image
+
+# OpenImageIO: a ustring is a string that OpenImageIO keeps once, in a table of
+# its own, for the whole process. Opening a file makes ustrings of the names in
+# its header, so two threads that read headers at once, as umbra denoise's
+# denoisers do, both use the table. OpenImageIO guards it with a lock of its
+# own, in libOpenImageIO_Util, which is not instrumented: TSan does not see the
+# lock, and reports one thread writing a new entry while another compares its
+# characters as a race. The match is on the constructor of an entry, which
+# every such report holds on the thread that writes; umbra's code only calls
+# OpenImageIO.
+race:OpenImageIO::*::ustring::TableRep::TableRep
