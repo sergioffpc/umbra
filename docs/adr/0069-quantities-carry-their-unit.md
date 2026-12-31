@@ -176,8 +176,8 @@ None of this is a bug today. Every one of them compiles when it becomes one.
        listed set of exceptions. `umbra-raw-arithmetic` fails on any other.
        It exempts the bridges, `base/quantity`, which implements the typed
        numbers, and the encoders. Its other exceptions live only in the
-       reviewed list of its query file,
-       `checks/queries/umbra-raw-arithmetic.query`. The list groups them by
+       reviewed list of its query, the custom check
+       `umbra-raw-arithmetic` of `.clang-tidy`. The list groups them by
        reason, one reason per group. A `NOLINT` does not suppress the rule,
        so a new exception is a new entry, reviewed with its pull request.
 11. **A quantity writes itself with its unit.** Each unit has a
