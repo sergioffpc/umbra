@@ -13,7 +13,8 @@
 //       stays as it is, since a checkpoint needs it if the write fails.
 //    c. A buffer that no device renders, as of an lpe var, has memory of its
 //       own, all 0.
-// 2. Count the pixels of the color that hold light, for the frame's report
+// 2. Count the pixels of the color that hold light, and measure its mean
+//    luminance, for the frame's report
 //    (include/umbra/coordinator/image/lit_pixels.h).
 // 3. Write the file, and measure its time and its IO.
 // 4. Free the product film.
@@ -104,14 +105,14 @@ FrameBuffers BuffersOf(const ProductFrameState& product_frame,
   return buffers;
 }
 
-// The pixels of the color of `product_frame` in `buffers` that hold light. None
-// when the product has no color.
-std::optional<base::quantity::PixelCount> LitPixelsOf(
+// The figures of the color of `product_frame` in `buffers`: its lit pixels and
+// its mean luminance. None when the product has no color.
+std::optional<image::ColorFigures> ColorFiguresOf(
     const ProductFrameState& product_frame, const FrameBuffers& buffers) {
   for (std::size_t index = 0; index < product_frame.slots.size(); ++index) {
     const shared::product::BufferSlot& slot = product_frame.slots.at(index);
     if (slot.source == shared::product::RenderVarSource::kColor) {
-      return image::CountLitPixels(buffers.pixels.at(index), slot.channels);
+      return image::MeasureColor(buffers.pixels.at(index), slot.channels);
     }
   }
   return std::nullopt;
@@ -164,12 +165,18 @@ std::expected<ProductReport, Error> WriteImage(ProductFrameState& product_frame,
                                                const WrittenFrame& frame) {
   const FrameBuffers buffers =
       BuffersOf(product_frame, product_frame.product_film->film());
+  const std::optional<image::ColorFigures> color =
+      ColorFiguresOf(product_frame, buffers);
   ProductReport report{
       .file = product_frame.product.file,
       .pixels = base::quantity::PixelCount(
           static_cast<std::uint64_t>(product_frame.product.window.width()) *
           static_cast<std::uint64_t>(product_frame.product.window.height())),
-      .lit_pixels = LitPixelsOf(product_frame, buffers),
+      .lit_pixels = color.transform(
+          [](const image::ColorFigures& figures) { return figures.lit; }),
+      .mean_luminance = color.transform([](const image::ColorFigures& figures) {
+        return figures.mean_luminance;
+      }),
       .samples_per_pixel = product_frame.product.samples_per_pixel,
       .passes = product_frame.FoldedPasses(),
       .films = product_frame.product_film->films(),

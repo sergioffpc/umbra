@@ -53,25 +53,6 @@ using ::umbra::base::bridge::json::Value;
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The time code of the frame that `report` reports, or none for the
-// default time. The file writes it as an integer when it is whole.
-std::optional<base::quantity::TimeCode> TimeCodeOf(const Value& report) {
-  const Value* const frame = Find(report, "frame");
-  if (frame == nullptr) {
-    return std::nullopt;
-  }
-  if (const auto* const whole = std::get_if<std::uint64_t>(&frame->data())) {
-    return base::quantity::TimeCode(static_cast<double>(*whole));
-  }
-  if (const auto* const negative = std::get_if<std::int64_t>(&frame->data())) {
-    return base::quantity::TimeCode(static_cast<double>(*negative));
-  }
-  if (const auto* const number = std::get_if<double>(&frame->data())) {
-    return base::quantity::TimeCode(*number);
-  }
-  return std::nullopt;
-}
-
 // The schema of `report`, or none when it holds none.
 std::optional<std::uint64_t> SchemaOf(const Value& report) {
   const Value* const schema = Find(report, "schema");
@@ -241,6 +222,23 @@ std::expected<JoinedRuns, Error> JoinRuns(std::span<const RunToJoin> runs) {
 bool HasStatsFile(const std::filesystem::path& directory) {
   const auto files = StatsFilesIn(directory);
   return files.has_value() && !files->empty();
+}
+
+std::optional<base::quantity::TimeCode> TimeCodeOf(const Value& report) {
+  const Value* const frame = Find(report, "frame");
+  if (frame == nullptr) {
+    return std::nullopt;
+  }
+  if (const auto* const whole = std::get_if<std::uint64_t>(&frame->data())) {
+    return base::quantity::TimeCode(static_cast<double>(*whole));
+  }
+  if (const auto* const negative = std::get_if<std::int64_t>(&frame->data())) {
+    return base::quantity::TimeCode(static_cast<double>(*negative));
+  }
+  if (const auto* const number = std::get_if<double>(&frame->data())) {
+    return base::quantity::TimeCode(*number);
+  }
+  return std::nullopt;
 }
 
 std::string FrameName(const Value& report) {

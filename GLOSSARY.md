@@ -2082,8 +2082,8 @@ _Owner:_ `apps/umbra/stats_findings.h`
 
 **Lit pixels**:
 The lit pixels of a product are the pixels of its color whose red, green or
-blue is not 0. The report of a frame keeps their count, and a count of 0 makes
-the frame black.
+blue is not 0. The report of a frame keeps their count. A count of 0 makes
+the frame black, and a count under 1% of the pixels almost black.
 _Owner:_ `include/umbra/coordinator/image/lit_pixels.h`
 
 **Mean luminance**:

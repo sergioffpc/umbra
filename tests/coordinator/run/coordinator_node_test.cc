@@ -766,19 +766,24 @@ std::vector<ProductReport> ProductsOfOneFrame(std::string_view stage) {
 }
 
 // The report of a frame counts the pixels of each product's color that hold
-// light. The lit ball covers part of the beauty's 24 × 16 pixels, and the
-// background around it is black. The aux has no color, so it has no count.
-TEST_F(CoordinatorNodeTest, TheReportCountsThePixelsOfAColorThatHoldLight) {
+// light, and measures its mean luminance. The lit ball covers part of the
+// beauty's 24 × 16 pixels, and the background around it is black. The aux has
+// no color, so it has neither figure.
+TEST_F(CoordinatorNodeTest, TheReportMeasuresTheColorOfEachProduct) {
   const std::vector<ProductReport> products = ProductsOfOneFrame(kStage);
   ASSERT_EQ(products.size(), 2U);
   const ProductReport& beauty = products.front();
   ASSERT_TRUE(beauty.lit_pixels.has_value());
   EXPECT_GT(*beauty.lit_pixels, base::quantity::PixelCount(0));
   EXPECT_LT(*beauty.lit_pixels, beauty.pixels);
+  ASSERT_TRUE(beauty.mean_luminance.has_value());
+  EXPECT_GT(*beauty.mean_luminance, 0.0);
   EXPECT_FALSE(products.back().lit_pixels.has_value());
+  EXPECT_FALSE(products.back().mean_luminance.has_value());
 }
 
-// A stage with no light renders a black color, whose count is 0.
+// A stage with no light renders a black color, whose count and mean luminance
+// are 0.
 TEST_F(CoordinatorNodeTest, AStageWithNoLightCountsNoPixelThatHoldsLight) {
   std::string stage(kStage);
   const std::size_t sun = stage.find("    def DistantLight \"sun\"");
@@ -789,6 +794,7 @@ TEST_F(CoordinatorNodeTest, AStageWithNoLightCountsNoPixelThatHoldsLight) {
   const std::vector<ProductReport> products = ProductsOfOneFrame(stage);
   ASSERT_EQ(products.size(), 2U);
   EXPECT_EQ(products.front().lit_pixels, base::quantity::PixelCount(0));
+  EXPECT_EQ(products.front().mean_luminance, 0.0);
 }
 
 // kStage with a ball that moves from frame 1 to frame 3. Each file's name holds

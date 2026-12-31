@@ -619,7 +619,7 @@ TEST(StatsViewTest, TheJoinedReportHoldsTheReportsAndTheirTotals) {
             R"("peak_rss_bytes":568365056,"load_blocked_seconds":0.0,)"
             R"("load_read_bytes":0,"load_written_bytes":0,)"
             R"("write_read_bytes":0,"write_written_bytes":3751936,)"
-            R"("received_bytes":226513666})");
+            R"("received_bytes":226513666,"dropped_samples_median":0})");
   const Value* const reports = base::bridge::json::Find(joined, "frames");
   ASSERT_NE(reports, nullptr);
   const auto& joined_frames =

@@ -443,7 +443,8 @@ Object MeasuresOf(const RenderNodeFrame& node) {
 }
 
 // A product of the frame: its file, its pixels and those of its color that hold
-// light, its samples per pixel, its folded films, and its write.
+// light, the mean luminance of its color, its samples per pixel, its folded
+// films, and its write.
 Value ProductOf(const ProductReport& product) {
   return Object{
       {.name = "file", .value = product.file},
@@ -452,6 +453,12 @@ Value ProductOf(const ProductReport& product) {
           .name = "lit_pixels",
           .value = product.lit_pixels.has_value() ? Value(*product.lit_pixels)
                                                   : Value(),
+      },
+      {
+          .name = "mean_luminance",
+          .value = product.mean_luminance.has_value()
+                       ? Value(*product.mean_luminance)
+                       : Value(),
       },
       {
           .name = "render",
