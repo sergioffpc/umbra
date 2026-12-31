@@ -159,6 +159,9 @@ Before 1.0.0, breaking changes bump the minor version.
 - **protocol:** Build the fuzzers with the source of FilmImageTiles (#1611)
 - Keep OpenImageIO off a thread pool of its own (#1617)
 - The stop handler writes nothing, the stop watcher says so (#1653)
+- **pipeline:** Walk a memory tree backward without wrapping the index
+- Suppress TSan on OpenImageIO's table of ustrings
+- **penumbra:** Digest a secret's value with scrypt, not SHA-256
 
 ### Performance
 
