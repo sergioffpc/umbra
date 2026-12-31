@@ -1,7 +1,7 @@
 # umbra stats names the frames to look at, from figures their writer measures
 
-The maintainer decided this on 2026-12-30, in the triage of #1550. It is decided
-and not built.
+The maintainer decided this on 2026-12-30, in the triage of #1550. It is built
+(#1615).
 
 Revised by
 docs/adr/0106-umbra-stats-names-the-frames-that-stand-out-by-rules-with-a-threshold.md.
