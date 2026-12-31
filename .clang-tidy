@@ -198,8 +198,9 @@ CustomChecks:
       # A ratio of two quantities of one unit, a factor, a weight, a probability
       # or a coverage: a pixel's aspect, an f-number, an exposure scale, an
       # alpha, a roulette's survival and the ratio of densities it judges a
-      # bounce by, a blend between motion samples, a crease's sharpness.
-      let ratio allOf(isExpansionInFileMatching("/umbra/(base/colorimetry/color|shared/prim/camera|coordinator/checkpoint/checkpoint|shared/product/(image|render_product|settings_products)|network/protocol/(protocol|product_view)|render/backend/(camera/camera_rays|pixel/accumulation|integrator/(indirect_light|path_throughput|pixel_sums))|render/frontend/(delegate/camera_prim|delegate/motion|scene/host_copy|subdivision/subdivision))[.]h$"), hasAnyName("pixel_aspect_ratio", "file_pixel_aspect_ratio", "f_stop", "exposure_f_stop_", "exposure_scale", "alpha", "roulette", "scale", "weight", "sharpness", "drawn_over_own"))
+      # bounce by, a blend between motion samples, a crease's sharpness, and
+      # an image's mean luminance, a ratio to ACEScg's white.
+      let ratio allOf(isExpansionInFileMatching("/umbra/(base/colorimetry/color|shared/prim/camera|coordinator/(checkpoint/checkpoint|image/lit_pixels)|shared/product/(image|render_product|settings_products)|network/protocol/(protocol|product_view)|render/backend/(camera/camera_rays|pixel/accumulation|integrator/(indirect_light|path_throughput|pixel_sums))|render/frontend/(delegate/camera_prim|delegate/motion|scene/host_copy|subdivision/subdivision))[.]h$"), hasAnyName("pixel_aspect_ratio", "file_pixel_aspect_ratio", "f_stop", "exposure_f_stop_", "exposure_scale", "alpha", "roulette", "scale", "weight", "sharpness", "drawn_over_own", "mean_luminance"))
       # The floats of a film's planes: the mean of a var of any quantity, and a
       # sample count as the count plane encodes it, which SamplesOf decodes.
       let film allOf(isExpansionInFileMatching("/umbra/(shared/film/film_layout|render/backend/pixel/accumulation)[.]h$"), hasAnyName("mean", "batch", "count"))

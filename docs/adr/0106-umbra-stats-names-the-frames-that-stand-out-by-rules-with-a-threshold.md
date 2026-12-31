@@ -1,14 +1,14 @@
 # umbra stats names the frames that stand out, by rules with a threshold
 
-The maintainer decided this on 2026-12-31, in the triage of #1605. It is decided
-and not built.
+The maintainer decided this on 2026-12-31, in the triage of #1605. It is built
+(#1708).
 
 This decision revises
 docs/adr/0102-umbra-stats-names-the-frames-to-look-at-from-figures-their-writer-measures.md.
 The frames to look at gain two findings, each by a rule with a threshold: a
 frame almost black, and a frame much brighter or darker than both its
 neighbors. The finding of dropped samples becomes relative to the run: when
-every frame drops some, only the frames far above the others are named. The
+most frames drop some, only the frames far above the others are named. The
 coordinator measures the mean luminance of each product's `color` when it
 writes the frame, beside the count of its lit pixels.
 
@@ -56,14 +56,19 @@ and the one frame that dropped a hundred times more is lost among them.
   when it dropped at least one sample as not a number or infinite, and the
   median over the run's frames is 0 or its count is at least 10 times the
   median. When the median is 0, which is most runs, nothing changes from
-  ADR 0102. When it is not, the section opens with a line that says so, and
-  names only the frames far above it. The median is taken over the frames that
-  the section reads, as the median of the frames' times is.
+  ADR 0102. When it is not, more than half the frames drop samples, and the
+  section opens with a line that says so, and names only the frames far above
+  it. The median is taken over the frames that the section reads. For an even
+  number of frames it is the lower of the two middle counts, so that a run of
+  one frame that drops and one that does not has a median of 0.
+- **A frame shown alone**, as with `--frame`, has no neighbors and no run: it
+  is never judged for a jump, and its dropped samples are named as ADR 0102
+  names them.
 - **The text** keeps one line per frame, with its findings joined by `; `:
 
   ```text
     frames to look at: 3 of 240
-      every frame drops samples: median 12 per frame
+      most frames drop samples: median 12 per frame
       frame 47    almost black in beauty.exr (0.3% of pixels lit)
       frame 112   2.6× brighter than its neighbors in beauty.exr
       frame 113   1,204 samples dropped as NaN or infinite (most on gpu1)

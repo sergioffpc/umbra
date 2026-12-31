@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,6 +50,7 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/directory/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -111,6 +113,11 @@ struct JoinedRuns {
 
 // Whether `directory` holds a stats file. False when it cannot be read.
 [[nodiscard]] bool HasStatsFile(const std::filesystem::path& directory);
+
+// The time code of the frame that `report` reports, or none for the default
+// time. The file writes it as an integer when it is whole.
+[[nodiscard]] std::optional<base::quantity::TimeCode> TimeCodeOf(
+    const base::bridge::json::Value& report);
 
 // The name of the frame that `report` reports: its time code, such as
 // "1001" or "12.5", or "default" for the default time.

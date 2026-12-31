@@ -205,6 +205,10 @@ struct ProductReport {
   // (include/umbra/coordinator/image/lit_pixels.h). 0 when the color is black.
   // None when the product has no color var.
   std::optional<base::quantity::PixelCount> lit_pixels;
+  // The mean luminance of the product's color, a ratio to ACEScg's white
+  // (include/umbra/coordinator/image/lit_pixels.h). None when the product has
+  // no color var.
+  std::optional<double> mean_luminance;
   // The product's samples per pixel.
   base::quantity::SampleCount samples_per_pixel;
   // The passes that its image holds. They are fewer than its samples per pixel

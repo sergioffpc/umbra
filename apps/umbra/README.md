@@ -1690,8 +1690,9 @@ Frames 1 to 48: 48 frames in 51.98 s
   render time: median 1.07 s, 95th percentile 1.14 s, 826 ms to 1.17 s
     ▁▆▅▅▆▅▅▅▅▆▅▇█▆▆▅▇▆▆▅▅▇▆▅▆▅▅▆▆▆▅▅▅▆▆▆▆▇▆▆▆▆▆▆▆▆▆█
   frames over 1.5× the median: none
-  frames to look at: 3 of 48
+  frames to look at: 4 of 48
     frame 7    black in beauty.exr
+    frame 15   2.6× brighter than its neighbors in beauty.exr
     frame 21   1,204 samples dropped as NaN or infinite (most on gpu1)
     frame 22   gpu0 sat out; 30 samples dropped as NaN or infinite (most on cpu0)
   slowest frame: 12, 1.18 s
@@ -1706,21 +1707,40 @@ hint: umbra's threads waited for a CPU 499 ms of the frame's 1.70 s (29%), while
 ```
 
 A frame can be wrong and still be written with success. The frames to look at
-are those with one of these findings, each by a rule with no threshold:
+are those with one of these findings:
 
 - *black*: every pixel of a product's `color` is 0. The line names the black
   products, or says only `black` when every product with a count is black. A
   product whose report has no count is never black;
+- *almost black*: at least 1 pixel of a product's `color` holds light, and
+  fewer than 1% do, as when a light is switched off and only a reflection is
+  left. The line gives the share of the pixels lit, as `almost black in
+  beauty.exr (0.3% of pixels lit)`, or says only `almost black` when every
+  product with a count is almost black;
+- *a jump of brightness*: the mean luminance of a product's `color`, how bright
+  it looks on average, is at least 2 times that of the same product in both
+  the frame before and the frame after, or at most half of it in both. The
+  line gives the smaller of the two factors, as `2.6× brighter than its
+  neighbors in beauty.exr` or `3.1× darker`. A change that lasts, as at a cut,
+  differs from one neighbor only, so it is no jump. The first and the last
+  frame are never judged, nor a frame next to one that is missing, nor a frame
+  whose report or whose neighbor's has no mean luminance;
 - *sat out*: a device sat the frame out, as its memory was too small for it;
 - *samples dropped*: the devices dropped at least one sample as not a number or
   infinite. The line gives the total, and the device that dropped the most.
+  When most frames drop some, as when a shader gives not a number in a few
+  pixels of every frame, a line under the heading gives the median, `most
+  frames drop samples: median 12 per frame`, and only a frame that drops 10
+  times the median or more is named for it.
 
-A device is named alone when the frame has one render node, and after its
-render node's host, as `render-02 gpu0`, when it has several. The first 20
-frames are named, and a last line counts the rest: `and 4 more frames`. A run
-with no finding shows `frames to look at: none`. A frame's detail shows its
-findings on a line `look at`, under its phases. A finding is a warning: only you
-know whether a black frame is a fault or the shot, so the exit status of
+The thresholds are fixed. A device is named alone when the frame has one
+render node, and after its render node's host, as `render-02 gpu0`, when it
+has several. The first 20 frames are named, and a last line counts the rest:
+`and 4 more frames`. A run with no finding shows `frames to look at: none`. A
+frame's detail shows its findings on a line `look at`, under its phases. There
+a frame stands alone: it has no neighbors to jump from, and its dropped samples
+are named whatever the run's median. A finding is a warning: only you know
+whether a black frame is a fault or the shot, so the exit status of
 `umbra stats` stays the same.
 
 When `umbra denoise` has denoised frames, a section of the denoise follows the
@@ -1774,6 +1794,11 @@ the frame, empty when it has none. Each object names its `kind`, and its
 figures:
 
 - `{"kind": "black", "product": "beauty.exr"}`, one per black product;
+- `{"kind": "almost_black", "product": "beauty.exr", "lit_fraction": 0.003}`,
+  one per almost black product, with the share of its pixels lit;
+- `{"kind": "brightness_jump", "product": "beauty.exr", "direction":
+  "brighter", "factor": 2.6}`, one per product that jumps, `"darker"` when it
+  is darker;
 - `{"kind": "sat_out", "host": "render-01", "device": "gpu0"}`, one per device
   that sat the frame out;
 - `{"kind": "dropped_samples", "samples": 1204, "most": {"host": "render-01",
@@ -1790,7 +1815,8 @@ frame has:
 - the IO, summed: `load_blocked_seconds`, `load_read_bytes`,
   `load_written_bytes`, `load_network_read_bytes` and
   `load_network_written_bytes`, the same five with `write_`, and
-  `received_bytes`.
+  `received_bytes`;
+- `dropped_samples_median`, the median of the samples that the frames dropped.
 
 `encode` follows them when the settings' directory holds `stats.encode.json`:
 the file's `movies`, each entry under its movie's name. Like the section of the

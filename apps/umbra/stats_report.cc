@@ -18,7 +18,7 @@
 //    "frame": 1001, "seconds": 78.6, "end_seconds": 79.1,
 //    "render_seconds": 72.0, "peak_rss_bytes": 1052266987,
 //    "products": [{"file": "beauty.exr", "pixels": 2073600,
-//                  "lit_pixels": 1988412,
+//                  "lit_pixels": 1988412, "mean_luminance": 0.21,
 //                  "render": {"samples_per_pixel": 512, "films": 84},
 //                  "write": {"seconds": 0.096, ...}}],
 //    "render_nodes": [{"number": 1, "host": "render-01", "passes": 512,

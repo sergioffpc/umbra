@@ -711,7 +711,7 @@ std::expected<std::string, Error> FrameText(const Value& report,
     return lines.Take();
   }
   AddFrameFigures(lines, report);
-  lines.Add(1, "look at", FindingsText(report));
+  lines.Add(1, "look at", FindingsText(report, Surroundings{}));
   AddGuiding(lines, report);
   for (const Value& product : Elements(report, "products")) {
     AddProduct(lines, report, product);
@@ -741,10 +741,13 @@ std::string RunText(std::span<const FrameFile> frames,
 
 Value JoinedReport(std::span<const FrameFile> frames) {
   const Totals totals = TotalsOf(frames);
+  const RunFigures run = RunFiguresOf(frames);
   Array reports;
   reports.reserve(frames.size());
-  for (const FrameFile& frame : frames) {
-    reports.push_back(WithFindings(frame.report));
+  for (const auto& [index, frame] : std::views::enumerate(frames)) {
+    reports.push_back(WithFindings(
+        frame.report,
+        SurroundingsOf(frames, static_cast<std::size_t>(index), run)));
   }
   const Value peak = totals.largest == nullptr
                          ? Value()
@@ -765,6 +768,8 @@ Value JoinedReport(std::span<const FrameFile> frames) {
   for (Member& member : IoMembers(totals.io)) {
     sums.push_back(std::move(member));
   }
+  sums.push_back(
+      {.name = "dropped_samples_median", .value = run.dropped_median});
   return Object{
       {.name = "frames", .value = std::move(reports)},
       {.name = "totals", .value = std::move(sums)},

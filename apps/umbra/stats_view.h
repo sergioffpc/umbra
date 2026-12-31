@@ -112,7 +112,9 @@ namespace umbra::stats {
 //   when a frame holds rays;
 // - `peak_rss_bytes`, the largest of the coordinator node;
 // - the IO, summed, named as IoFiguresOf names it (apps/umbra/stats_io.h). A
-//   figure that no frame holds is left out.
+//   figure that no frame holds is left out;
+// - `dropped_samples_median`, the median of the frames' dropped samples
+//   (apps/umbra/stats_findings.h).
 [[nodiscard]] base::bridge::json::Value JoinedReport(
     std::span<const FrameFile> frames);
 

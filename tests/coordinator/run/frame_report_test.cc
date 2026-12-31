@@ -116,6 +116,7 @@ FrameReport ReportOf(std::uint32_t samples,
       {.file = "beauty.exr",
        .pixels = base::quantity::PixelCount(4),
        .lit_pixels = base::quantity::PixelCount(3),
+       .mean_luminance = 0.25,
        .samples_per_pixel = base::quantity::SampleCount(samples),
        .passes = base::quantity::PassCount(samples),
        .films = shared::film::PartialFilmCount(6),
@@ -329,21 +330,25 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
 }
 
-// A product's entry holds its pixels, and the pixels of its color that hold
-// light. A product with no color has no count, which is null.
-TEST(FrameReportTest, AProductHoldsThePixelsOfItsColorThatHoldLight) {
+// A product's entry holds its pixels, the pixels of its color that hold light,
+// and the mean luminance of its color. A product with no color has neither,
+// and both are null.
+TEST(FrameReportTest, AProductHoldsTheFiguresOfItsColor) {
   FrameReport report =
       ReportOf(64, {NodeOf(1, "render-01", 1, 64, PhaseTime(2.0))});
   ProductReport aux = report.products.front();
   aux.file = "aux.exr";
   aux.lit_pixels = std::nullopt;
+  aux.mean_luminance = std::nullopt;
   report.products.push_back(aux);
   const auto line = base::bridge::json::Serialize(FrameLineOf(report));
   ASSERT_TRUE(line.has_value());
-  EXPECT_NE(line->find(R"({"file":"beauty.exr","pixels":4,"lit_pixels":3,)"),
+  EXPECT_NE(line->find(R"({"file":"beauty.exr","pixels":4,"lit_pixels":3,)"
+                       R"("mean_luminance":0.25,)"),
             std::string::npos)
       << *line;
-  EXPECT_NE(line->find(R"({"file":"aux.exr","pixels":4,"lit_pixels":null,)"),
+  EXPECT_NE(line->find(R"({"file":"aux.exr","pixels":4,"lit_pixels":null,)"
+                       R"("mean_luminance":null,)"),
             std::string::npos)
       << *line;
 }
