@@ -140,6 +140,8 @@ umbra renders on every device of a machine at once: its CPUs and its GPUs.
 
 ### [0.7.0: scheduling and path guiding](https://github.com/sergioffpc/umbra/milestone/3)
 
+**Released on 2026-12-31.**
+
 umbra orders its work so that a frame and a sequence show early, and finds the
 light that is hard to find with less noise.
 
