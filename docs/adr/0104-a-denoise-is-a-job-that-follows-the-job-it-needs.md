@@ -123,7 +123,8 @@ penumbra denoise shot010.usda --after=12          job 13: waits for job 12
   of one scene may be queued at once. `umbra denoise` leaves alone a frame that
   changed while it denoised it, and its figures have no lock, so a user runs
   one at a time.
-- A denoise with `--overwrite` that is tried again denoises every frame again,
-  since `--overwrite` is part of the job.
+- A denoise with `--overwrite` that is tried again, or queued again after a
+  75, denoises every frame again, since `--overwrite` is part of the job. A
+  host that goes down mid-denoise costs such a job every frame it denoised.
 - `penumbra encode` can follow a denoise job, or a render job, in the same way:
   one more kind of job, with its own task and its own exit statuses.

@@ -30,16 +30,16 @@ place: it has no 130
     status   umbra denoise                     the task
     ──────   ───────────────────────────────   ─────────────────────────────
     0        handled every frame               is completed
-    75       was stopped: the frames it        goes back into the queue, and
-             denoised keep their layer         goes on with the frames left
+    75       was stopped: the frames it        goes back into the queue
+             denoised keep their layer
     2        refused the command, a usage      fails
              error
     1        failed                            goes back into the queue, up to
                                                ``retries`` times, then fails
 
-For a denoise, 130 is a status that the table lacks, so it counts as 1. A
-task that goes back into the queue runs the same command again, which skips the
-frames that have the layer: so it goes on where the last invocation stopped.
+A denoise task that goes back into the queue runs the same command again,
+which skips the frames that have the layer: so it goes on where the last
+invocation stopped. With ``--overwrite``, it denoises every frame again.
 
 A signal ended umbra if the status is 128 plus the signal's number. For
 example, 137 is 128 + 9, and signal 9 is SIGKILL. Such a status, and any
