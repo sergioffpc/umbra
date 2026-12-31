@@ -2075,14 +2075,22 @@ _Owner:_ `apps/umbra/stats_compare.h`
 
 **Frame to look at**:
 A frame to look at is a frame of a run that `umbra stats` names as possibly
-wrong: black, with dropped samples, or sat out by a device. Each rule has no
-threshold, and its finding is a warning.
+wrong: black or almost black, much brighter or darker than both its
+neighbors, with dropped samples far above the run's, or sat out by a device.
+Its finding is a warning.
 _Owner:_ `apps/umbra/stats_findings.h`
 
 **Lit pixels**:
 The lit pixels of a product are the pixels of its color whose red, green or
 blue is not 0. The report of a frame keeps their count, and a count of 0 makes
 the frame black.
+_Owner:_ `include/umbra/coordinator/image/lit_pixels.h`
+
+**Mean luminance**:
+The mean luminance of a product is how bright its color is, on average over
+its pixels, as the eye sees it. The report of a frame keeps it, and a frame
+whose product is much brighter or darker than in both its neighbors is a
+frame to look at.
 _Owner:_ `include/umbra/coordinator/image/lit_pixels.h`
 
 ## Acronyms
