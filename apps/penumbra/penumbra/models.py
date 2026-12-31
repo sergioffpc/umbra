@@ -23,11 +23,13 @@ chooses and which never changes. Every invocation of the job renders on that
 kind, also one that goes on with the work of another
 (docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md).
 
-A kind of job. A job renders, or denoises
+A kind of job. A job renders, denoises or encodes
 (docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md). A render
 job is split into tasks, as above. A denoise job has one task, with no
 run directory and no frames of its own: one run of ``umbra denoise``, which
 denoises the frames of the job's scene, settings and root that are on disk.
+An encode job has one task too: one run of ``umbra encode``, which makes the
+movies of those frames. It encodes on the CPU, so its kind of device is CPU.
 
 A job that follows another. A job may name another job that it follows, by the
 other's number. Its task waits while that job is queued or running, and no host
@@ -45,6 +47,8 @@ stops the jobs that follow it too. For example:
 
     job 12, render of shot010, frames 1 to 240
     └── job 13, denoise of shot010, after job 12: waits until job 12 completed
+        └── job 14, encode of shot010, after job 13: waits until job 13
+            completed
 
 An invocation. An invocation is one process of umbra that runs a task on
 a host. Most tasks need one. But a task may be suspended and go on later, or
@@ -104,10 +108,11 @@ class DeviceKind(enum.StrEnum):
 
 class JobKind(enum.StrEnum):
     """What a job runs: umbra render for each of its tasks, or umbra denoise
-    once."""
+    or umbra encode once."""
 
     RENDER = "render"
     DENOISE = "denoise"
+    ENCODE = "encode"
 
 
 class TaskState(enum.StrEnum):
@@ -268,13 +273,14 @@ class JobSubmission(Model):
     """A job that its client resolved.
 
     The engine checks only what its own state shows. A render job gives its
-    tasks. A denoise job gives none, and the engine makes its one task.
+    tasks. A denoise job and an encode job give none, and the engine makes
+    their one task.
     """
 
     kind: JobKind = pydantic.Field(
         default=JobKind.RENDER,
         description="What the job runs: umbra render for each of its tasks,"
-        " or umbra denoise once.",
+        " or umbra denoise or umbra encode once.",
     )
     after: int | None = pydantic.Field(
         default=None,
@@ -294,7 +300,15 @@ class JobSubmission(Model):
     overwrite: bool = pydantic.Field(
         default=False,
         description="For a denoise job, whether umbra denoise denoises again"
-        " the frames that have the layer umbraDenoise.",
+        " the frames that have the layer umbraDenoise. For an encode job,"
+        " whether umbra encode replaces the movies that exist.",
+    )
+    layer: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description="For an encode job, the --layer of umbra encode: the"
+        " layer that its movies show. None lets umbra encode choose it.",
+        examples=["umbraDenoise"],
     )
 
     name: str = pydantic.Field(min_length=1, description="The job's name.")
@@ -320,12 +334,13 @@ class JobSubmission(Model):
     device_kind: DeviceKind = pydantic.Field(
         default=DeviceKind.CPU,
         description="The kind of device that every task of the job renders"
-        " on. Only a host with a GPU takes a task of a GPU job.",
+        " on. Only a host with a GPU takes a task of a GPU job. An encode"
+        " job is a CPU job.",
     )
     tasks: list[TaskSubmission] = pydantic.Field(
         default=[],
         description="The tasks of a render job, at least one, in the order"
-        " of their frames. A denoise job gives none.",
+        " of their frames. A denoise job and an encode job give none.",
     )
 
     @pydantic.model_validator(mode="after")
@@ -341,9 +356,18 @@ class JobSubmission(Model):
                 )
         elif self.tasks:
             raise ValueError(
-                f"a {self.kind} job has one task, which the engine makes:"
+                f"the {self.kind} job has one task, which the engine makes:"
                 " it takes no tasks"
             )
+        if self.kind == JobKind.ENCODE:
+            if self.frames is not None:
+                raise ValueError(
+                    "an encode job encodes every frame, and takes no frames"
+                )
+            if self.device_kind != DeviceKind.CPU:
+                raise ValueError("an encode job encodes on the CPU")
+        elif self.layer is not None:
+            raise ValueError(f"the {self.kind} job takes no layer")
         return self
 
 
@@ -353,17 +377,17 @@ class TaskView(Model):
     job: int
     name: str = pydantic.Field(
         description="The name of its run directory, or its job's kind for the"
-        " one task of a denoise job."
+        " one task of a denoise or encode job."
     )
     first: float | None = pydantic.Field(
-        description="Its first time code; none for a denoise task."
+        description="Its first time code; none for a denoise or encode task."
     )
     last: float | None = pydantic.Field(
-        description="Its last time code; none for a denoise task."
+        description="Its last time code; none for a denoise or encode task."
     )
     step: float
     directory: str | None = pydantic.Field(
-        description="Its run directory; none for a denoise task."
+        description="Its run directory; none for a denoise or encode task."
     )
     state: TaskState
     reason: str | None = pydantic.Field(
@@ -403,7 +427,12 @@ class JobView(Model):
     overwrite: bool = pydantic.Field(
         default=False,
         description="Whether a denoise job denoises again the frames that"
-        " have the layer umbraDenoise.",
+        " have the layer umbraDenoise, or an encode job replaces the movies"
+        " that exist.",
+    )
+    layer: str | None = pydantic.Field(
+        default=None,
+        description="The --layer of an encode job, if given.",
     )
     device_kind: DeviceKind = pydantic.Field(
         description="The kind of device that its tasks run on."

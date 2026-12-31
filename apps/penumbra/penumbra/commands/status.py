@@ -11,9 +11,9 @@
   complete.
 - For each task of a job: its frames, its state, the host of its last
   invocation, and its attempts. The one task of a denoise job has the frames
-  of the job's --frames, or ``all``. The attempts are the invocations that
-  failed in a way that is worth a retry. Suspends and lost hosts are not
-  among them.
+  of the job's --frames, or ``all``, and that of an encode job ``all``. The
+  attempts are the invocations that failed in a way that is worth a retry.
+  Suspends and lost hosts are not among them.
 """
 
 import argparse

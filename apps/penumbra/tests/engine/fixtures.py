@@ -139,6 +139,24 @@ def denoise(
     )
 
 
+def encode(
+    name: str = "shot010",
+    after: int | None = None,
+    root: str = "/mnt/renders",
+) -> models.JobSubmission:
+    """Returns a resolved encode job of the scene that job() renders."""
+    return models.JobSubmission(
+        kind=models.JobKind.ENCODE,
+        after=after,
+        name=name,
+        user="artist",
+        scene=f"/mnt/shots/{name}.usda",
+        settings=None,
+        root=root,
+        image=IMAGE,
+    )
+
+
 # The software of the tests' hosts.
 SYSTEM = models.HostSystem(
     podman="5.4.2",

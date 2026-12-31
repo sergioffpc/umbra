@@ -4,8 +4,10 @@
 
 A task's command. A task of a render job runs ``umbra render`` on its frames,
 and the task of a denoise job runs ``umbra denoise`` on the frames of its job's
-scene, settings and root (penumbra.models). Each command takes the job's kind
-of device, so that it runs on every device of that kind on its host.
+scene, settings and root (penumbra.models). A render and a denoise take the
+job's kind of device, so that they run on every device of that kind on their
+host. The task of an encode job runs ``umbra encode`` on the same frames, and
+takes no device, since umbra encodes on the CPU.
 
 The problem. penumbra has to find the files that umbra writes, without
 asking umbra. It names a task before umbra renders it, and it looks for the
@@ -166,6 +168,38 @@ def denoise_arguments(
     if settings:
         arguments.append(f"--render-settings={settings}")
     arguments.append(f"--devices=all,{device_kind}")
+    if overwrite:
+        arguments.append("--overwrite")
+    return [*arguments, f"--root={root}", scene]
+
+
+def encode_arguments(
+    scene: str,
+    root: str,
+    settings: str | None,
+    layer: str | None,
+    overwrite: bool,
+) -> list[str]:
+    """Returns the arguments of ``umbra`` that encode a job's movies.
+
+    Args:
+        scene: The path of the scene's USD file.
+        root: The root of the run directories.
+        settings: The name of the RenderSettings prim of --render-settings,
+            if any.
+        layer: The --layer of the job, the layer that the movies show, if
+            any. Without it, umbra chooses the layer.
+        overwrite: Whether umbra replaces the movies that exist.
+
+    Returns:
+        ``encode [--render-settings=...] [--layer=...] [--overwrite]
+        --root=<root> <scene>``.
+    """
+    arguments = ["encode"]
+    if settings:
+        arguments.append(f"--render-settings={settings}")
+    if layer:
+        arguments.append(f"--layer={layer}")
     if overwrite:
         arguments.append("--overwrite")
     return [*arguments, f"--root={root}", scene]

@@ -31,7 +31,8 @@ machines that are free, and act when a machine fails. penumbra does this
 5. The number that umbra exits with says what becomes of the task: it is
    done, it goes back into the queue, or it failed.
 6. A second job may denoise the frames once the render job completed. Its one
-   task runs ``umbra denoise`` (penumbra.models).
+   task runs ``umbra denoise`` (penumbra.models). A third may then encode
+   their movies, with ``umbra encode``.
 
 The programs. penumbra is one Python package, and one command with several
 parts. They run on different machines, and talk over HTTP:

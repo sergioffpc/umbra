@@ -41,6 +41,24 @@ A denoise task that goes back into the queue runs the same command again,
 which skips the frames that have the layer: so it goes on where the last
 invocation stopped. With ``--overwrite``, it denoises every frame again.
 
+The task of an encode job runs ``umbra encode``, whose statuses are those of
+``umbra denoise``
+(docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md):
+
+    status   umbra encode                      the task
+    ──────   ───────────────────────────────   ─────────────────────────────
+    0        wrote every movie                 is completed
+    75       was stopped: the movies it        goes back into the queue
+             wrote are complete
+    2        refused the command, a usage      fails
+             error, such as a movie that
+             exists
+    1        failed                            goes back into the queue, up to
+                                               ``retries`` times, then fails
+
+An encode task that goes back into the queue gives ``--overwrite``, and
+encodes every movie again (penumbra.engine.farm).
+
 A signal ended umbra if the status is 128 plus the signal's number. For
 example, 137 is 128 + 9, and signal 9 is SIGKILL. Such a status, and any
 other that the table lacks, counts as 1.

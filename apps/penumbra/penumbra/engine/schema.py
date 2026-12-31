@@ -90,8 +90,12 @@ jobs = sa.Table(
     # The --frames of a denoise job, as its user wrote them. Null for every
     # frame on disk, and for a render job, whose tasks hold their frames.
     sa.Column("frames", sa.Text, nullable=True),
-    # 1 when a denoise job denoises again the frames that have the layer.
+    # 1 when a denoise job denoises again the frames that have the layer, or
+    # an encode job replaces the movies that exist.
     sa.Column("overwrite", sa.Integer, nullable=False, server_default="0"),
+    # The --layer of an encode job. Null for umbra encode's choice, and for
+    # the other kinds.
+    sa.Column("layer", sa.Text, nullable=True),
     sa.Column("submitted", sa.Double, nullable=False),
     # When the job finished. Null while a task is queued or running.
     sa.Column("finished", sa.Double, nullable=True),

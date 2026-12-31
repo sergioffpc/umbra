@@ -315,7 +315,8 @@ def create_app(
         responses={**CONFLICT, 422: {"model": models.ErrorBody}},
         summary="Queue a resolved job",
         description="Queues a job its client resolved and checked: a render"
-        " with its tasks, or a denoise, whose one task the engine makes. A job"
+        " with its tasks, or a denoise or an encode, whose one task the engine"
+        " makes. A job"
         " with after waits until the job that it names completed. Refused"
         " with 409 when a run directory of its tasks belongs to a job still"
         " in the queue, which the message names, and when after names a job"

@@ -571,6 +571,148 @@ class DenoiseExitStatusTest(fixtures.FarmTestCase):
                 self.assertEqual(self.state(job, "denoise"), TaskState.FAILED)
 
 
+class EncodeTest(fixtures.FarmTestCase):
+    """An encode job runs umbra encode once, after the job it follows."""
+
+    # The command of the tests' encode task, before --overwrite.
+    ENCODE = ["encode", "--render-settings=final", "--layer=umbraDenoise"]
+    # The scene and the root, which the command ends with.
+    ENDS = ["--root=/mnt/renders", "/mnt/shots/shot010.usda"]
+
+    def submit_encode(self, **options) -> int:
+        """Submits the encode of the tests' scene with final settings and the
+        layer umbraDenoise, and returns its id."""
+        submission = fixtures.encode(**options)
+        submission.settings = "final"
+        submission.layer = "umbraDenoise"
+        return self.farm.submit(submission).id
+
+    def test_an_encode_after_a_denoise_runs_umbra_encode_once_it_completed(
+        self,
+    ):
+        """An encode job after a denoise job waits until it completed, and its
+        one task then runs umbra encode with the job's options."""
+        denoising = fixtures.denoise()
+        denoising.settings = "final"
+        denoise = self.farm.submit(denoising).id
+        job = self.submit_encode(after=denoise)
+        self.introduce()
+        denoising = self.take()
+        self.assertEqual(denoising.job, denoise)
+        self.assertEqual(
+            self.farm.job(job).waits, f"job {denoise} has to complete first"
+        )
+        self.report(denoising, exit_status.SUCCESS)
+        assignment = self.take()
+        self.assertEqual((assignment.job, assignment.task), (job, "encode"))
+        self.assertEqual(assignment.arguments, [*self.ENCODE, *self.ENDS])
+        view = self.farm.job(job)
+        self.assertEqual(
+            (view.kind, view.after, view.layer, view.device_kind, view.tasks),
+            ("encode", denoise, "umbraDenoise", "cpu", 1),
+        )
+        task = view.task_list[0]
+        self.assertEqual(
+            (task.name, task.first, task.last, task.directory),
+            ("encode", None, None, None),
+        )
+
+    def test_a_task_stopped_after_a_movie_encodes_every_movie_again(self):
+        """A task that exits with 75 without a stop goes back into the queue,
+        without counting a retry. Its next invocation gives --overwrite, and
+        exit 0 completes it."""
+        job = self.submit_encode()
+        self.introduce()
+        first = self.take()
+        self.assertNotIn("--overwrite", first.arguments)
+        self.report(first, exit_status.SUSPENDED)
+        task = self.farm.task(job, "encode")
+        self.assertEqual((task.state, task.attempts), (TaskState.QUEUED, 0))
+        again = self.take()
+        self.assertEqual(
+            again.arguments, [*self.ENCODE, "--overwrite", *self.ENDS]
+        )
+        self.report(again, exit_status.SUCCESS)
+        self.assertEqual(self.state(job, "encode"), TaskState.COMPLETED)
+
+    def test_a_retry_or_a_lost_host_encodes_every_movie_again(self):
+        """The invocations after the first give --overwrite, whatever ended
+        the one before: a failure, a fault of the host, or a lost host."""
+        job = self.submit_encode()
+        self.introduce()
+        self.report(self.take(), exit_status.FAILURE)
+        self.assertIn("--overwrite", self.take().arguments)
+        self.clock.advance(self.configuration.loss + 1)
+        self.farm.sweep()
+        self.introduce()
+        self.assertIn("--overwrite", self.take().arguments)
+        self.assertEqual(self.farm.task(job, "encode").invocations, 3)
+
+    def test_an_encode_with_overwrite_gives_it_from_the_first(self):
+        """An encode job with overwrite gives --overwrite to every
+        invocation."""
+        submission = fixtures.encode()
+        submission.overwrite = True
+        self.farm.submit(submission)
+        self.introduce()
+        self.assertEqual(
+            self.take().arguments, ["encode", "--overwrite", *self.ENDS]
+        )
+
+    def test_seventy_five_after_a_stop_stops_it(self):
+        """75 after penumbra stop of the encode job leaves its task
+        stopped."""
+        job = self.submit_encode()
+        self.introduce()
+        assignment = self.take()
+        self.farm.stop_job(job)
+        self.report(assignment, exit_status.SUSPENDED)
+        self.assertEqual(self.state(job, "encode"), TaskState.STOPPED)
+
+    def test_two_fails_and_the_rest_retry_then_fail(self):
+        """2 fails the task at once. 1, 137 for SIGKILL, and 130 queue it
+        again, up to retries times, then fail it."""
+        job = self.submit_encode()
+        self.introduce()
+        self.report(self.take(), exit_status.USAGE)
+        self.assertEqual(self.state(job, "encode"), TaskState.FAILED)
+        for status in (exit_status.FAILURE, 137, exit_status.CANCELLED):
+            with self.subTest(status=status):
+                job = self.submit_encode(root=f"/mnt/renders/{status}")
+                for _ in range(self.configuration.retries):
+                    self.report(self.take(), status)
+                    self.assertEqual(
+                        self.state(job, "encode"), TaskState.QUEUED
+                    )
+                self.report(self.take(), status)
+                self.assertEqual(self.state(job, "encode"), TaskState.FAILED)
+
+    def test_a_second_encode_of_the_same_movies_waits_for_the_first(self):
+        """The engine refuses an encode job of the scene, settings and root of
+        an encode job still in the queue, and takes it once that job ended.
+        An encode of other settings is queued."""
+        first = self.submit_encode()
+        with self.assertRaises(farm_module.Conflict) as refused:
+            self.submit_encode()
+        self.assertIn(f"job {first} encodes the movies", str(refused.exception))
+        self.farm.submit(fixtures.encode())
+        self.introduce()
+        self.report(self.take(), exit_status.SUCCESS)
+        self.submit_encode()
+
+    def test_a_host_takes_it_as_a_cpu_job(self):
+        """A host without a GPU takes the encode task. A host with one takes a
+        GPU job's task first, and the encode task when none waits."""
+        job = self.submit_encode()
+        gpu_job = self.farm.submit(
+            fixtures.job("gpu", (1,), device_kind=models.DeviceKind.GPU)
+        ).id
+        self.introduce("h1", gpus=1)
+        self.assertEqual(self.take("h1").job, gpu_job)
+        self.introduce("h2", gpus=0)
+        self.assertEqual(self.take("h2").job, job)
+
+
 class StopTest(fixtures.FarmTestCase):
     """What a stop does to tasks that run, and to tasks that wait."""
 

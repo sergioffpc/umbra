@@ -8,8 +8,8 @@ of its own. The module says which arguments the command takes, and holds the
 function that runs it.
 
 The program exits as umbra does: 0 for success, 1 for a failure, 2 for a
-usage error. ``penumbra render --wait`` and ``penumbra denoise --wait`` also
-exit with 75 (penumbra.commands.render).
+usage error. ``penumbra render --wait``, ``penumbra denoise --wait`` and
+``penumbra encode --wait`` also exit with 75 (penumbra.commands.render).
 """
 
 import argparse
@@ -20,6 +20,7 @@ from penumbra import exit_status
 from penumbra.agent import command as agent_command
 from penumbra.commands import completion
 from penumbra.commands import denoise
+from penumbra.commands import encode
 from penumbra.commands import farm
 from penumbra.commands import host
 from penumbra.commands import log
@@ -42,7 +43,17 @@ def parser() -> argparse.ArgumentParser:
         version=f"penumbra {penumbra.__version__}",
     )
     commands = program.add_subparsers(dest="command", metavar="COMMAND")
-    for command in (render, denoise, status, log, stop, farm, host, setup):
+    for command in (
+        render,
+        denoise,
+        encode,
+        status,
+        log,
+        stop,
+        farm,
+        host,
+        setup,
+    ):
         command.add_parser(commands)
     engine_command.add_parser(commands)
     agent_command.add_parser(commands)

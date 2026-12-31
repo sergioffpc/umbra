@@ -39,6 +39,7 @@ stopped, and 1 when it failed. A job that is refused exits with 2.
 """
 
 import argparse
+from collections.abc import Callable
 import getpass
 import os
 
@@ -122,6 +123,34 @@ def denoise_arguments(
 
 def denoise(arguments: argparse.Namespace) -> int:
     """Checks and queues a denoise job. With --wait, waits for it too."""
+    return queue(
+        arguments,
+        denoise_arguments,
+        kind=models.JobKind.DENOISE,
+        device_kind=arguments.devices,
+        frames=arguments.frames,
+        overwrite=arguments.overwrite,
+    )
+
+
+def queue(
+    arguments: argparse.Namespace,
+    command_of: Callable[[argparse.Namespace, str, str], list[str]],
+    **options: object,
+) -> int:
+    """Checks and queues a job of one task, and waits for it with --wait.
+
+    The steps are those of the docstring above, for a denoise job and for an
+    encode job (penumbra.commands.encode).
+
+    Args:
+        arguments: The command's arguments: the scene, --after,
+            --render-settings, --root, --image, --name and --wait.
+        command_of: Returns the arguments of umbra that the job's task runs,
+            from the command's arguments, the scene and the root, both
+            absolute. The dry run gives them with --dry-run.
+        **options: The fields of the job's submission that its kind adds.
+    """
     engine = common.client(arguments)
     podman = getattr(arguments, "podman", None) or render.LocalPodman()
     farm = engine.farm()
@@ -129,7 +158,7 @@ def denoise(arguments: argparse.Namespace) -> int:
     root = os.path.abspath(arguments.root or "output")
     render.check_mounts(scene, root, farm.mounts)
     image = podman.resolve(arguments.image or farm.image)
-    command = denoise_arguments(arguments, scene, root)
+    command = command_of(arguments, scene, root)
     checked = podman.dry_run(
         image, [command[0], "--dry-run", *command[1:]], farm.mounts
     )
@@ -141,7 +170,6 @@ def denoise(arguments: argparse.Namespace) -> int:
     resolved = render.read_dry_run(checked.stdout)
     job = engine.submit(
         models.JobSubmission(
-            kind=models.JobKind.DENOISE,
             after=arguments.after,
             name=arguments.name
             or f"{resolved["scene"]}/{resolved["settings"]}",
@@ -150,9 +178,7 @@ def denoise(arguments: argparse.Namespace) -> int:
             settings=arguments.render_settings,
             root=root,
             image=image,
-            device_kind=arguments.devices,
-            frames=arguments.frames,
-            overwrite=arguments.overwrite,
+            **options,
         )
     )
     print(

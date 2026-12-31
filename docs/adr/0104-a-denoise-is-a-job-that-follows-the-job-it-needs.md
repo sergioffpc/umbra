@@ -2,14 +2,15 @@
 
 This decision revises
 docs/adr/0054-penumbra-is-umbras-render-farm-manager.md. penumbra runs
-`umbra denoise` as well as `umbra render`. A job has a kind, and may follow
-another job, which ADR 0054 did not have: its queue had no order between jobs
-but their age.
+`umbra denoise` and `umbra encode` as well as `umbra render`. A job has a kind,
+and may follow another job, which ADR 0054 did not have: its queue had no order
+between jobs but their age.
 
 The maintainer decided this on 2026-12-30, in the triage of #1571. The rule
 for a denoise task that exits with 75 was changed on 2026-12-30, in the triage
 of #1641: such a task goes back into the queue, as a render's does, where it
-was stopped before.
+was stopped before. The encode job was decided on 2026-12-30, in the triage of
+#1573, and follows the denoise job in every rule that the two share.
 
 ## Why
 
@@ -23,7 +24,9 @@ frames that nobody wants.
 
 ADR 0054 left steps that are not renders to penumbra, once they are needed, and
 named the encode of a movie as one. The denoise is the first, and the encode
-follows it in the same way.
+follows it in the same way: a movie is made once every frame is rendered, and
+denoised when it is to show the denoised frames
+(docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md).
 
 ## The decision
 
@@ -81,15 +84,38 @@ follows it in the same way.
   (docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md) nor a
   layer. `penumbra denoise --overwrite` passes `--overwrite` to
   `umbra denoise`, which then denoises again the frames that have the layer.
+- **The encode is a job of its own too**, of the kind `encode`.
+  `penumbra encode <scene>` submits it, with the options of `umbra encode`:
+  `--render-settings`, `--root`, `--layer` and `--overwrite`, and with
+  `--after`, `--image`, `--name` and `--wait`, as `penumbra denoise` takes
+  them. It follows a job by the rules above, and is checked before it is
+  queued with `umbra encode --dry-run`, given `--overwrite` when the user gave
+  it. The dry run refuses a movie that exists, so the job is not queued. Its
+  one task, with no run directory, runs `umbra encode` with the job's options.
+  `umbra encode` encodes on the CPU, so an encode job is a CPU job, and a host
+  takes it as one (ADR 0089).
+- **An encode task that goes on encodes every movie again.** Its invocations
+  after the first pass `--overwrite`, whatever ended the one before. The check
+  at submission refused any movie that was there, so a movie that exists is
+  the task's own (ADR 0099). So that no other encode writes them meanwhile,
+  the engine refuses an encode job of the scene, settings and root of an
+  encode job still in the queue. Its exit statuses move it as those of a denoise
+  task move a denoise: 0 completes it, 75 queues it again without counting a
+  retry, 2 fails it, and 1, a signal, or any other retries it. If someone
+  stopped it, every status but 0 leaves it stopped.
 - **The HTTP API takes the kind and the job to follow** with a submission. A
-  denoise job comes without tasks, and the engine makes its one task.
+  denoise job and an encode job come without tasks, and the engine makes their
+  one task. An encode job also takes its `layer`.
 
 ```text
 penumbra render  shot010.usda --frames=1..240     job 12: 240 tasks
 penumbra denoise shot010.usda --after=12          job 13: waits for job 12
+penumbra encode  shot010.usda --after=13          job 14: waits for job 13
         12 completed  ──▶  13 runs umbra denoise on one host
-        12 stopped    ──▶  13 stopped
+        13 completed  ──▶  14 runs umbra encode on one CPU host
+        12 stopped    ──▶  13 stopped  ──▶  14 stopped
         12 failed     ──▶  13 failed: job 12, which it follows, failed
+                           14 failed: job 13, which it follows, failed
 ```
 
 ## Considered options
@@ -108,6 +134,9 @@ penumbra denoise shot010.usda --after=12          job 13: waits for job 12
   it plainly.
 - **Dependencies on several jobs, or on single tasks.** Rejected for now: one
   job to follow covers a render followed by its denoise, then by its encode.
+- **A job that renders, denoises and encodes in one submission.** Rejected for
+  now: three submissions, each after the one before, say the same with the
+  rules above, and each can be submitted on its own.
 - **A failed job followed lets the job after it run.** Rejected: the denoise of
   frames that a failed render left would hide the failure. The failure names the
   job followed, and submitting the denoise without `--after` runs it on the
@@ -116,9 +145,10 @@ penumbra denoise shot010.usda --after=12          job 13: waits for job 12
 ## Consequences
 
 - The engine's database holds the kind of each job, the job that it follows,
-  and the options of a denoise. Its HTTP API takes them with a submission, and
-  its views show them. `penumbra status` shows each job's kind and the job that
-  it follows, and for a job that waits, the job that it waits for.
+  and the options of a denoise and of an encode. Its HTTP API takes them with a
+  submission, and its views show them. `penumbra status` shows each job's kind
+  and the job that it follows, and for a job that waits, the job that it waits
+  for.
 - The task of a denoise job has no frames and no run directory. Two denoise jobs
   of one scene may be queued at once. `umbra denoise` leaves alone a frame that
   changed while it denoised it, and its figures have no lock, so a user runs
@@ -126,5 +156,7 @@ penumbra denoise shot010.usda --after=12          job 13: waits for job 12
 - A denoise with `--overwrite` that is tried again, or queued again after a
   75, denoises every frame again, since `--overwrite` is part of the job. A
   host that goes down mid-denoise costs such a job every frame it denoised.
-- `penumbra encode` can follow a denoise job, or a render job, in the same way:
-  one more kind of job, with its own task and its own exit statuses.
+- `penumbra encode` follows a denoise job, or a render job, in the same way:
+  one more kind of job, with its own task and its own command. A host that goes
+  down mid-encode costs the job every movie it encoded, since the next
+  invocation encodes them all again.
