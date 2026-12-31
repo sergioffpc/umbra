@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -109,7 +110,8 @@ json::Object NodeOf(const MemoryNode& node) {
 // `tree`'s root as JSON, with every node under it.
 json::Value TreeOf(const MemoryTree& tree) {
   std::vector<json::Value> made(tree.nodes.size());
-  for (std::size_t index = tree.nodes.size(); index-- > 0;) {
+  for (const std::size_t index :
+       std::views::iota(0UZ, tree.nodes.size()) | std::views::reverse) {
     const MemoryNode& node = tree.nodes.at(index);
     json::Array children;
     for (const device::pipeline::NodeIndex child : node.children) {

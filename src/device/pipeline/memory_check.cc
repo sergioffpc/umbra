@@ -29,6 +29,7 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -402,7 +403,8 @@ std::vector<Row> RowsUnder(const MemoryTree& tree, const MemoryNode& top,
     });
     const std::string under = next.prefix + std::string(UnderText(next.joint));
     const std::string name = NameOf(node);
-    for (std::size_t child = node.children.size(); child-- > 0;) {
+    for (const std::size_t child :
+         std::views::iota(0UZ, node.children.size()) | std::views::reverse) {
       pending.push_back({
           .node = &tree.at(node.children.at(child)),
           .prefix = under,
