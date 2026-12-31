@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A rational is an exact ratio of two integers
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 9). This file owns
-// what a rational is. Every exact ratio of umbra is one: a frame rate, and
-// the width of a pixel over its height.
+// A rational: an exact ratio of two whole numbers
+// (docs/adr/0069-quantities-carry-their-unit.md, rule 9). This file owns what a
+// rational is. Every exact ratio of umbra is one: a frame rate, and the width
+// of a pixel over its height.
 //
-// A float holds no such ratio exactly. An NTSC frame rate is 24 frames per
-// second slowed by 1000/1001: 24000 frames every 1001 seconds. As a float
-// it is 23.976..., and a movie timed by it drifts.
+// The problem. Some ratios have no exact decimal. The frame rates of NTSC, a
+// television standard, are such ratios. One of them is 24 frames per second
+// slowed by 1000/1001, which gives 24000 frames every 1001 seconds. That is
+// 23.976023976... frames per second, with no end. A float cuts the number
+// short. Each frame of a movie then lasts a little too long or too short, and
+// the errors add up from frame to frame.
 //
-// A Rational holds a numerator and a denominator, both signed 32-bit
-// integers. The numerator carries the sign. The denominator is above 0 by
-// invariant, which the constructor asserts in every build
+// The solution. A Rational keeps the two numbers and does not divide them: the
+// numerator, 24000, and the denominator, 1001. Both are signed 32-bit integers.
+// The denominator is above 0, and the numerator carries the sign of the ratio.
+// The constructor asserts that in every build
 // (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
 //
-// A rational keeps its terms as they are given. It does not reduce them, so
-// a file's 48/2 is written back as 48/2. Two rationals still compare by
-// the number they make: 48/2 equals 24/1.
+// Terms and value. A rational keeps its two numbers as they are given. If a
+// file says 48/2, it is written back as 48/2, and not as 24/1. Two rationals
+// still compare by the number they stand for, so 48/2 equals 24/1.
 //
-// A file format and a library each have a rational of their own. OpenEXR's
-// has an unsigned denominator, and FFmpeg's a signed one. Their bridges
-// take and give a Rational, and convert inside
+// Libraries. OpenEXR, which writes images, and FFmpeg, which writes movies,
+// each have a rational type of their own. OpenEXR's has an unsigned
+// denominator, and FFmpeg's a signed one. The bridges, umbra's code around each
+// library, take and give a Rational, and convert inside
 // (include/umbra/base/bridge/oiio/oiio.h,
 // include/umbra/base/bridge/ffmpeg/movie.h).
 
@@ -60,8 +65,8 @@ class Rational {
   }
 
   // Two rationals are equal when they are the same number, whatever their
-  // terms: a/b equals c/d when a·d equals c·b. The products fit 64 bits, so
-  // the comparison is exact.
+  // terms. a/b equals c/d when a·d equals c·b, so nothing is divided and
+  // nothing rounds. The products fit 64 bits, so the comparison is exact.
   [[nodiscard]] friend constexpr bool operator==(Rational lhs, Rational rhs) {
     return static_cast<std::int64_t>(lhs.numerator_) * rhs.denominator_ ==
            static_cast<std::int64_t>(rhs.numerator_) * lhs.denominator_;

@@ -10,7 +10,7 @@
 //   from the render settings;
 // - an attribute animated over time codes;
 // - targets that are not render products or render vars;
-// - umbra:samplesPerPixel of every kind.
+// - umbra:samplesPerPixel of every kind, and umbra:imageTileOrder.
 //
 // The test names the samples' attribute, as the caller does in a render.
 
@@ -51,6 +51,13 @@ using ::umbra::base::core::ErrorCode;
 // The name of the samples-per-pixel attribute that the reader is given. A
 // render gives the same name.
 constexpr std::string_view kSamples = "umbra:samplesPerPixel";
+
+// The names the reader is given: the samples per pixel alone.
+constexpr SettingNames kNames{
+    .samples = kSamples,
+    .guiding = {},
+    .image_tile_order = {},
+};
 
 // Render settings of two render products and a target that is no product.
 // beauty authors its camera, its samples and its resolution, animated from
@@ -137,7 +144,7 @@ pxr::UsdStageRefPtr StageOf(std::string_view usda) {
 SettingsPrim SettingsAt(std::optional<base::quantity::TimeCode> time_code) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   auto settings =
-      ReadRenderSettings(*stage, "/Render/final", time_code, kSamples);
+      ReadRenderSettings(*stage, "/Render/final", time_code, kNames);
   EXPECT_TRUE(settings.has_value()) << settings.error().message();
   return settings.value_or(SettingsPrim{});
 }
@@ -259,7 +266,7 @@ TEST(RenderSettingsTest, SettingsWithoutProductsHaveNone) {
 def RenderSettings "settings" {}
 )usda");
   const auto settings =
-      ReadRenderSettings(*stage, "/settings", std::nullopt, kSamples);
+      ReadRenderSettings(*stage, "/settings", std::nullopt, kNames);
   ASSERT_TRUE(settings.has_value());
   EXPECT_TRUE(settings->products.empty());
   EXPECT_EQ(settings->framing.resolution,
@@ -273,17 +280,17 @@ def RenderSettings "settings" {}
 TEST(RenderSettingsTest, NoRenderSettingsPrimIsNotFound) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty",
-                               base::quantity::TimeCode(1.0), kSamples)
+                               base::quantity::TimeCode(1.0), kNames)
                 .error()
                 .code(),
             ErrorCode::kNotFound);
   EXPECT_EQ(ReadRenderSettings(*stage, "/Render/none",
-                               base::quantity::TimeCode(1.0), kSamples)
+                               base::quantity::TimeCode(1.0), kNames)
                 .error()
                 .code(),
             ErrorCode::kNotFound);
   EXPECT_EQ(ReadRenderSettings(*stage, "Render", base::quantity::TimeCode(1.0),
-                               kSamples)
+                               kNames)
                 .error()
                 .code(),
             ErrorCode::kInvalidArgument);
@@ -299,11 +306,108 @@ def RenderSettings "settings"
     int umbra:samplesPerPixel = 16
 }
 )usda");
-  const auto settings =
-      ReadRenderSettings(*stage, "/settings", std::nullopt, "studio:samples");
+  const auto settings = ReadRenderSettings(*stage, "/settings", std::nullopt,
+                                           {
+                                               .samples = "studio:samples",
+                                               .guiding = {},
+                                               .image_tile_order = {},
+                                           });
   ASSERT_TRUE(settings.has_value());
   EXPECT_EQ(settings->samples_per_pixel.authored, Authored::kValue);
   EXPECT_EQ(settings->samples_per_pixel.value, 7);
+}
+
+// The reader reads the switch of path guiding from the attribute the caller
+// names: a bool, false here, is kValue with kOff; a float is kOtherType; no
+// attribute is kNo; and an empty name reads none.
+TEST(RenderSettingsTest, PathGuidingIsReadByTheNameGiven) {
+  const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
+def RenderSettings "off"
+{
+    bool umbra:pathGuiding = false
+}
+def RenderSettings "on"
+{
+    bool umbra:pathGuiding = true
+}
+def RenderSettings "float"
+{
+    float umbra:pathGuiding = 1
+}
+def RenderSettings "none"
+{
+}
+)usda");
+  constexpr std::string_view kGuiding = "umbra:pathGuiding";
+  const auto read = [&](std::string_view path, std::string_view name) {
+    return ReadRenderSettings(*stage, path, std::nullopt,
+                              {
+                                  .samples = kSamples,
+                                  .guiding = name,
+                                  .image_tile_order = {},
+                              })
+        .value()
+        .path_guiding;
+  };
+  EXPECT_EQ(read("/off", kGuiding).authored, Authored::kValue);
+  EXPECT_EQ(read("/off", kGuiding).value, Toggle::kOff);
+  EXPECT_EQ(read("/on", kGuiding).value, Toggle::kOn);
+  EXPECT_EQ(read("/float", kGuiding).authored, Authored::kOtherType);
+  EXPECT_EQ(read("/none", kGuiding).authored, Authored::kNo);
+  EXPECT_EQ(read("/off", "").authored, Authored::kNo);
+}
+
+// The image tile order is read as a word from the attribute the caller names:
+// a token or a string. A value of another type is told apart, and a caller
+// that names no attribute reads none.
+TEST(RenderSettingsTest, ImageTileOrderIsAWordByTheNameGiven) {
+  constexpr std::string_view kOrder = "umbra:imageTileOrder";
+  const auto read = [&](std::string_view stage, std::string_view name) {
+    return ReadRenderSettings(*StageOf(stage), "/settings", std::nullopt,
+                              {
+                                  .samples = kSamples,
+                                  .guiding = {},
+                                  .image_tile_order = name,
+                              })
+        .value_or(SettingsPrim{})
+        .image_tile_order;
+  };
+  const auto token = read(R"usda(#usda 1.0
+def RenderSettings "settings"
+{
+    uniform token umbra:imageTileOrder = "scanline"
+}
+)usda",
+                          kOrder);
+  EXPECT_EQ(token.authored, Authored::kValue);
+  EXPECT_EQ(token.value, "scanline");
+  const auto text = read(R"usda(#usda 1.0
+def RenderSettings "settings"
+{
+    string umbra:imageTileOrder = "spiral"
+}
+)usda",
+                         kOrder);
+  EXPECT_EQ(text.authored, Authored::kValue);
+  EXPECT_EQ(text.value, "spiral");
+  EXPECT_EQ(read(R"usda(#usda 1.0
+def RenderSettings "settings"
+{
+    int umbra:imageTileOrder = 2
+}
+)usda",
+                 kOrder)
+                .authored,
+            Authored::kOtherType);
+  EXPECT_EQ(read(R"usda(#usda 1.0
+def RenderSettings "settings"
+{
+    uniform token umbra:imageTileOrder = "scanline"
+}
+)usda",
+                 {})
+                .authored,
+            Authored::kNo);
 }
 
 // The time codes are the stage's startTimeCode and endTimeCode. kStage

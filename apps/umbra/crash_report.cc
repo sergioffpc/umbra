@@ -4,38 +4,57 @@
 // How umbra writes the crash report. See crash_report.h for what a report
 // holds.
 //
-// A signal handler runs at any point of the interrupted code. That code may
-// hold a lock or be inside malloc. So the report uses only calls that are
-// safe there, except the few that stack_trace.h lists. Those may wait on a
-// lock that another thread holds. A watchdog bounds the report: SIGALRM,
-// ten seconds after the report starts, ends the process with the fatal
-// signal. It does so whether the report is done or not.
+// A signal handler stops a thread in the middle of anything, so it may only
+// use signal-safe calls (stack_trace.h). The report makes a few others, and
+// those may wait for a lock that another thread holds. A watchdog bounds the
+// wait. It is the signal SIGALRM, which the kernel sends the process ten
+// seconds after the report starts. Its handler, EndReport, raises the fatal
+// signal again, with its default action, and the process ends.
+//
+// The kernel picks the thread that the alarm stops, and it prefers the main
+// thread. That may be the very thread whose report hangs. The fatal signals are
+// blocked there while the report runs. A fatal signal raised there waits until
+// the report returns, which a hung report never does. So EndReport also
+// unblocks the signal on its own thread. The kernel then delivers it at once,
+// whichever thread the alarm stopped.
+//
+// A process starts with the signals blocked that its parent had blocked, and so
+// does each thread it creates (signal(7)). If the parent of umbra had SIGALRM
+// blocked, the alarm would wait forever, and a hung report would never end. So
+// the thread that reports unblocks SIGALRM as it starts the watchdog. One
+// thread is enough, since the alarm goes to the process, and the kernel gives
+// it to any thread that does not block it.
+//
+// One process outlives even that: the first process of a container, whose
+// process ID is 1. The kernel ignores the default action of a signal that this
+// process sends itself. umbra is that process in its own image. So EndReport
+// last exits with 128 plus the signal's number, the status a shell shows for
+// the signal.
 //
 // Installing the report:
 // 1. Prepare what writing a stack needs and a handler cannot do
 //    (PrepareStackTraces, stack_trace.h). That is the version text, the
 //    program's path, the symbolizer and the unwinder's tables.
-// 2. Give the calling thread its alternate stack
-//    (include/umbra/base/thread/signal_stack.h).
+// 2. Give the calling thread its alternate signal stack, so that a stack
+//    overflow is reported too (include/umbra/base/thread/signal_stack.h).
 // 3. Install the handler on each fatal signal:
-//    a. SA_ONSTACK makes the handler run on the alternate stack.
-//    b. Every fatal signal is blocked while the handler runs. A fault
-//       inside the handler then has nothing to catch it. The kernel ends
-//       the process with the default action, and does not enter the
-//       handler again.
+//    a. The flag SA_ONSTACK makes the handler run on the alternate stack.
+//    b. Every fatal signal is blocked while the handler runs. A fault inside
+//       the handler then finds nothing to catch it. The kernel ends the process
+//       with the default action, and does not enter the handler again.
 //
 // On a fatal signal, the handler does this:
 // 1. Claim the report with an atomic flag, and start the watchdog. A thread
-//    that finds the flag claimed waits up to two seconds for the first
-//    report to end the process. Then it dies of its own signal.
-// 2. Write the signal, its reason, the fault address and the program
-//    counter, then the version line. The report starts with a newline,
-//    which ends a progress line drawn in place.
+//    that finds the flag claimed waits up to two seconds for the first report
+//    to end the process. Then it dies of its own signal.
+// 2. Write the signal, its reason, the fault address and the program counter,
+//    then the version line. The report starts with a newline, which ends a
+//    progress line drawn in place (stderr_output.h).
 // 3. Walk the stack and write its frames, then the objects they lie in
 //    (stack_trace.h).
-// 4. Restore the signal's default action and raise the signal again. The
-//    kernel delivers it as the handler returns. It dumps core and ends the
-//    process as it would have without the report.
+// 4. Restore the signal's default action, and raise the signal again. It is
+//    blocked until the handler returns. Then the kernel delivers it, dumps core
+//    and ends the process, as it would have without the report.
 
 #include "crash_report.h"
 
@@ -76,9 +95,13 @@ constexpr std::array kFatalSignals = {
 // of 10 ms. The 200 steps make two seconds.
 constexpr int kWaitSteps = 200;
 
-// How long a report may take before its watchdog ends the process anyway.
+// How long a report may take before its watchdog goes off (StartWatchdog).
 // The report may wait for a dlopen in another thread (stack_trace.h).
 constexpr std::chrono::seconds kWatchdog{10};
+
+// What a shell adds to a signal's number for the exit status of a process that
+// the signal ended.
+constexpr int kSignalStatus = 128;
 
 // Whether a thread has claimed the report. The first thread that reports
 // sets it. It is global, since the handler reaches nothing but globals.
@@ -102,8 +125,9 @@ std::string_view SignalName(int signal) {
   }
 }
 
-// Why a process sent a signal, from its si_code (signal(7)). Empty when the
-// kernel sent the signal for a fault.
+// Who sent a signal, from its si_code (sigaction(2)), when the si_code says no
+// more than that. Empty when it names a fault, such as an address that is not
+// mapped.
 std::string_view SenderReason(int code) {
   switch (code) {
     case SI_USER:
@@ -173,8 +197,8 @@ std::string_view FpeReason(int code) {
   }
 }
 
-// Why `signal` was sent, from its si_code. A sender's reason wins over the
-// fault's.
+// Why `signal` was sent, from its si_code: its sender (SenderReason), or else
+// the fault that the thread made.
 std::string_view Reason(int signal, int code) {
   if (const std::string_view sender = SenderReason(code); !sender.empty()) {
     return sender;
@@ -241,22 +265,57 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 std::atomic<int> reported_signal{0};
 
-// The watchdog's handler. Ends the process with the reported signal, on
-// whichever thread SIGALRM reaches.
-void EndReport(int /*alarm*/) {
-  RaiseDefault(reported_signal.load(std::memory_order_acquire));
+// Unblocks `signal` on the calling thread. The kernel delivers at once one that
+// waits there.
+void Unblock(int signal) {
+  sigset_t unblocked;
+  sigemptyset(&unblocked);
+  sigaddset(&unblocked, signal);
+  pthread_sigmask(SIG_UNBLOCK, &unblocked, nullptr);
 }
 
-// Arms SIGALRM to end the process with `signal` in kWatchdog. The alarm
-// fires only if the report has not ended the process by then.
+// The watchdog's handler, on whichever thread SIGALRM reaches. Ends the process
+// with the default action of the reported signal, or with its exit status where
+// the kernel ignores that action. Does not return.
+//
+// RaiseDefault comes before the unblock, because it also restores the default
+// action. A signal of the same number may already be waiting on this thread. If
+// the unblock came first, the kernel would deliver that signal to Report, which
+// is still its handler.
+void EndReport(int /*alarm*/) {
+  const int signal = reported_signal.load(std::memory_order_acquire);
+  RaiseDefault(signal);
+  Unblock(signal);
+  // Reached by process 1 of a container alone.
+  _exit(kSignalStatus + signal);
+}
+
+// Has the kernel send SIGALRM in kWatchdog, for EndReport to end the process
+// with `signal`. A report that ends sooner ends the process, and the alarm
+// with it.
+//
+// umbra may have started with SIGALRM blocked. One sent to it since then still
+// waits, and would end the report before its first line once the signal is
+// unblocked. So the steps go in this order:
+// 1. Cancel any alarm that the parent set before it started umbra. It would
+//    come at a time of its own.
+// 2. Ignore SIGALRM. The kernel then drops the one that waits.
+// 3. Install EndReport.
+// 4. Set the alarm. EndReport is there already, so the alarm reaches it even
+//    when the process is paused here for longer than kWatchdog.
+// 5. Unblock SIGALRM on this thread.
 void StartWatchdog(int signal) {
   reported_signal.store(signal, std::memory_order_release);
+  alarm(0);
   struct sigaction action{};
-  action.sa_handler = EndReport;
   sigemptyset(&action.sa_mask);
+  action.sa_handler = SIG_IGN;
+  sigaction(SIGALRM, &action, nullptr);
+  action.sa_handler = EndReport;
   sigaction(SIGALRM, &action, nullptr);
   // alarm takes its time as whole seconds.
   alarm(static_cast<unsigned>(kWatchdog.count()));
+  Unblock(SIGALRM);
 }
 
 // Waits up to two seconds for the reporting thread to end the process.

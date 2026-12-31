@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages that open each connection between a render node and its
-// coordinator node. Every transport sends them the same way. They are two
-// groups:
+// The messages that open a connection between a render node and its coordinator
+// node: how to send each one, and how to wait for it and check it. There are
+// two groups:
 //
-// - the greetings, hello and welcome, whose handshake
-//   include/umbra/network/transport/transport.h owns;
-// - the challenge, answer and verdict of the cluster token, whose exchange
-//   include/umbra/network/transport/token.h owns.
+// - the greetings, hello and welcome
+//   (include/umbra/network/transport/transport.h explains the handshake);
+// - the challenge, the answer and the verdict of the cluster token
+//   (include/umbra/network/transport/token.h explains the exchange).
 //
-// This file reads and writes these messages, and checks the greetings.
-// src/network/transport/authentication.h computes and checks the token's
-// proofs. So the fuzz target of these parsers
-// (fuzz/cluster_connection_fuzzer.cc) needs no cryptography.
+// This file only moves the proofs of the token, as bytes.
+// src/network/transport/authentication.h computes and checks them. So the fuzz
+// target, which feeds random bytes to the code that reads these messages
+// (fuzz/cluster_connection_fuzzer.cc), needs no cryptography.
 //
-// Each step of the handshake is a function of its own. The tests' transport
-// in memory (tests/network/transport/in_memory_transport.h) runs the steps of
-// both ends in turn, in one thread. A TCP transport runs each end's steps on
-// that end's machine.
+// Each step of the handshake is a function of its own. Over TCP, each end runs
+// its steps in its own process. The tests can also run the steps of both ends
+// in turn, in one thread, over the transport in memory
+// (tests/network/transport/in_memory_transport.h).
 
 #pragma once
 
@@ -43,16 +43,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::transport {
 
-// The role a greeting gives its connection. It is the render node's one
-// connection, which carries small messages and films in chunks. A render
-// node has one connection to its coordinator node
-// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). So
-// this is the only role. The greetings carry it because their layout stays
-// the same in every build. Two builds can then refuse each other
+// The role that a greeting gives its connection: what the connection is for. A
+// render node has one connection to its coordinator node, which carries
+// everything
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+// So this is the only role. The greetings hold it all the same, because their
+// layout is the same in every build, so that two builds can refuse each other
 // (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 inline constexpr std::uint32_t kControlRole = 1;
 
-// A hello or a welcome: the fields that follow the magic. On the wire, each
+// A hello or a welcome: the fields that follow the magic. As it crosses, each
 // fixed field is a little-endian 32-bit number. Each string is a
 // little-endian 32-bit length, then its bytes. A greeting takes at most
 // kMaxGreetingBytes. Its layout is the same in every build up to the
@@ -66,9 +66,9 @@ struct Greeting {
   // ask for one. A welcome holds the id it gives, or 0 when it refuses.
   base::identity::RenderNodeId render_node = base::identity::kNoRenderNode;
   // The build of the end that sends the greeting. It is ThisBuild
-  // (include/umbra/base/core/build.h), except
-  // in a test that another build is refused. Each of its strings is
-  // printable ASCII of at most kMaxBuildFieldBytes.
+  // (include/umbra/base/core/build.h), except in a test that another build is
+  // refused. Each of its strings is printable ASCII of at most
+  // kMaxBuildFieldBytes.
   base::core::Build build;
   // The host name of the render node's machine, in a hello: printable ASCII
   // of at most kMaxHostBytes. A welcome names no host, and neither does a
@@ -82,8 +82,9 @@ struct Greeting {
 // connection (include/umbra/network/transport/token.h).
 using Nonce = std::array<std::byte, kNonceBytes>;
 
-// A proof that an end holds the cluster token: an HMAC-SHA-256 tag. See
-// src/network/transport/authentication.cc for what it covers.
+// A proof that an end holds the cluster token: an HMAC-SHA-256 tag
+// (include/umbra/base/bridge/sodium/sodium.h).
+// src/network/transport/authentication.cc says what it covers.
 using Proof = std::array<std::byte, kProofBytes>;
 
 // Whether an end holds a cluster token. It is the first field of a

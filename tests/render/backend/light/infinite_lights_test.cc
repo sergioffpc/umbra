@@ -5,11 +5,12 @@
 // include/umbra/render/backend/light/infinite_lights.h).
 //
 // - A distant light lies toward its own +Z, wherever its transform turns it.
-// - A distant light of half-angle 30° draws its directions uniformly over its
-//   cone, and a dome over the whole sphere, by the chi-square test of
-//   tests/render/backend/integrator/chi_square.h. Each chart is (cos θ, φ)
-//   about the axis, where a density per steradian is a density per unit of the
-//   chart's area.
+// - A distant light of half-angle 30° draws its directions evenly over its
+//   cone, and a dome over the whole sphere. The chi-square test of
+//   tests/render/backend/integrator/chi_square.h counts the directions that
+//   fall in each cell of a flat grid. The grid lays the directions out by the
+//   cosine of their angle to the axis, cos θ, and by the angle φ around it.
+//   Cells of equal area then hold equal solid angles.
 // - The density that InfiniteDensity gives is the one each direction was
 //   drawn with, and 0 outside the cone.
 // - A ray sees a distant light's radiance only within its cone, and a dome's
@@ -34,11 +35,12 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/light.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/prim/light.h"
 
 namespace umbra::render::backend::light {
 namespace {
@@ -76,7 +78,7 @@ const std::array<double, 3> kToward = {0.0, -std::sin(kTilt), std::cos(kTilt)};
 // The one emitter of a light, as a device holds it.
 class OneEmitter {
  public:
-  explicit OneEmitter(const contract::prim::Light& light) {
+  explicit OneEmitter(const shared::prim::Light& light) {
     AddEmitters(light, arrays_);
     FinishEmitters(arrays_, {});
   }
@@ -122,7 +124,7 @@ ChartPoint ChartOf(const Direction& direction,
 
 // A distant light lies toward its own +Z, turned by its placement.
 TEST(InfiniteLightsTest, FindsADistantLightTowardItsZ) {
-  const PlacedLight sun(contract::prim::Light::Distant{}, {Turned()});
+  const PlacedLight sun(shared::prim::Light::Distant{}, {Turned()});
   const OneEmitter one(sun.light);
   const Direction toward = TowardDistant(one.to_world());
   EXPECT_NEAR(toward.x(), 0.0F, 1e-6F);
@@ -135,7 +137,7 @@ TEST(InfiniteLightsTest, FindsADistantLightTowardItsZ) {
 // each direction the density it was drawn with.
 TEST(InfiniteLightsTest, DrawsUniformlyOverADistantLightsCone) {
   const PlacedLight sun(
-      contract::prim::Light::Distant{
+      shared::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},
       {Turned()});
   const OneEmitter one(sun.light);
@@ -175,7 +177,7 @@ TEST(InfiniteLightsTest, DrawsUniformlyOverADistantLightsCone) {
 // A dome draws its directions uniformly over the whole sphere, of density
 // 1/(4π) per steradian.
 TEST(InfiniteLightsTest, DrawsUniformlyOverTheSphereForADome) {
-  const PlacedLight sky(contract::prim::Light::Dome{}, {Turned()});
+  const PlacedLight sky(shared::prim::Light::Dome{}, {Turned()});
   const OneEmitter one(sky.light);
   const auto sampler =
       [&](const base::math::Point2f<base::math::UnitSquare>& point) {
@@ -206,12 +208,12 @@ TEST(InfiniteLightsTest, IsSeenWithinItsCone) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
   spectrum::InitializeSpectralTables(*tables);
   const spectrum::PathWavelengths wavelengths =
-      spectrum::SampleWavelengths(0.4F);
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.4F));
   const PlacedLight sun(
-      contract::prim::Light::Distant{
+      shared::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},
       {Turned()});
-  const PlacedLight sky(contract::prim::Light::Dome{}, {Turned()});
+  const PlacedLight sky(shared::prim::Light::Dome{}, {Turned()});
   const OneEmitter distant(sun.light);
   const OneEmitter dome(sky.light);
   const Direction toward = TowardDistant(distant.to_world());

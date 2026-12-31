@@ -5,46 +5,54 @@
 // include/umbra/base/bridge/ffmpeg/movie.h explains AV1, the signal, HDR10 and
 // MP4.
 //
+// FFmpeg's encoder takes pictures and gives packets, the coded pictures. It may
+// hold several pictures before it gives the first packet. FFmpeg's MP4 muxer
+// takes the packets and writes the file.
+//
 // Movie::Open opens a movie in five steps:
 // 1. Check the spec. The size is even and positive, and the ratios are
-//    positive. The encoder has at least one thread. Its quality and speed
-//    lie in libaom's ranges by their types. The metadata lies in PQ's and
-//    xy's ranges.
-// 2. Find FFmpeg's libaom AV1 encoder. Create an MP4 output, with one
-//    stream, on the movie's file name with .tmp appended. Creating the
-//    output also finds the MP4 muxer.
+//    positive. The encoder has at least one thread. Its quality and speed lie
+//    in libaom's ranges by their types. The metadata lies in PQ's and xy's
+//    ranges.
+// 2. Find FFmpeg's libaom AV1 encoder. Create an MP4 output, with one stream,
+//    on the movie's file name with .tmp appended. Creating the output also
+//    finds the MP4 muxer.
 // 3. Configure the encoder, and open it. The configuration is:
 //    a. the size, and 10-bit 4:2:0;
-//    b. a time base of one tick per picture, 1 / frame rate;
+//    b. a time base of one tick per picture, 1 / frame rate. A time base is the
+//       length of the unit in which times are counted;
 //    c. the sample aspect ratio, the color description and the threads;
-//    d. no bitrate, and libaom's cq-level (FFmpeg's crf), cpu-used and
-//       row-mt. With no bitrate, cq-level selects constant-quality mode;
-//    e. the global-header flag, which the MP4 muxer asks for. MP4 keeps
-//       the sequence header in the sample entry's av1C box, not in the
-//       stream.
+//    d. no bitrate, and libaom's cq-level (FFmpeg's crf), cpu-used and row-mt.
+//       With no bitrate, cq-level selects constant-quality mode;
+//    e. the position of the color samples. FFmpeg's encoder takes no notice of
+//       the position in its own fields, so it goes to libaom by libaom's name,
+//       through FFmpeg's option aom-params. libaom writes it into the sequence
+//       header, and the muxer copies it from there into the av1C box;
+//    f. the global-header flag, which the MP4 muxer asks for. MP4 keeps the
+//       sequence header in the sample entry's av1C box, not in the stream.
 // 4. Describe the stream. Copy the encoder's parameters to the stream. The
-//    muxer writes them into the av01 sample entry and the colr and pasp
-//    boxes. Add the mastering display and the content light levels to the
-//    stream as side data. The muxer writes them as the mdcv and clli boxes.
-//    The chromaticities become fractions over 50000, and the luminances
-//    fractions over 10000. These are the steps of those boxes.
-// 5. Open the file and write the MP4's header. Allocate the one picture and
-//    the one packet that every Append reuses.
+//    muxer writes them into the av01 sample entry and the colr and pasp boxes.
+//    Add the mastering display and the content light levels to the stream as
+//    side data. The muxer writes them as the mdcv and clli boxes. The
+//    chromaticities become fractions over 50000, and the luminances fractions
+//    over 10000. These are the steps of those boxes.
+// 5. Open the file and write the MP4's header. Allocate the one picture and the
+//    one packet that every Append reuses.
 //
 // Movie::Append appends a picture in two steps:
-// 1. Check the planes' sizes. Make the picture's buffers writable, since
-//    the encoder may still hold the last ones. Copy each plane in row by
-//    row, since FFmpeg pads its rows.
-// 2. Stamp the picture with its index as its presentation time, and send it
-//    to the encoder. Write every packet the encoder has ready. Each
-//    packet's times move from the encoder's time base to the stream's,
-//    which the muxer chose.
+// 1. Check the planes' sizes. Make the picture's buffers writable, since the
+//    encoder may still hold the last ones. Copy each plane in row by row, since
+//    FFmpeg leaves room after each row.
+// 2. Stamp the picture with its index, the time at which a player shows it, and
+//    send it to the encoder. Write every packet the encoder has ready. Each
+//    packet's times move from the encoder's time base to the stream's, which
+//    the muxer chose.
 //
 // Movie::Finish finishes the movie in two steps:
-// 1. Send the encoder the end of the stream. Write the packets it still
-//    holds, until it says it has no more.
-// 2. Write the MP4's trailer, its moov box. Close the temporary file and
-//    rename it over the movie's file.
+// 1. Send the encoder the end of the stream. Write the packets it still holds,
+//    until it says it has no more.
+// 2. Write the MP4's trailer, its moov box. Close the temporary file and rename
+//    it over the movie's file.
 
 #include "umbra/base/bridge/ffmpeg/movie.h"
 
@@ -197,6 +205,14 @@ AVColorRange RangeOf(ColorRange range) {
                                        : AVCOL_RANGE_UNSPECIFIED;
 }
 
+// libaom's option for `position`, as FFmpeg's aom-params takes it: a name and a
+// value. A position outside the enumeration maps to unknown.
+const char* PositionOptionOf(ChromaSamplePosition position) {
+  return position == ChromaSamplePosition::kTopLeft
+             ? "chroma-sample-position=colocated"
+             : "chroma-sample-position=unknown";
+}
+
 // Whether the bit `flag` is set in `flags`, a field of FFmpeg's flags.
 bool HasFlag(int flags, int flag) {
   return (static_cast<unsigned>(flags) & static_cast<unsigned>(flag)) != 0U;
@@ -208,10 +224,11 @@ int WithFlag(int flags, int flag) {
                           static_cast<unsigned>(flag));
 }
 
-// Sets libaom's options of `encoding` on the encoder `context`, which is
-// not yet open. The options are cq-level, cpu-used and row-mt. On failure it
-// returns FFmpeg's negative code.
-int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
+// Sets libaom's options of `spec` on the encoder `context`, which is not yet
+// open. The options are cq-level, cpu-used, row-mt and the position of the
+// color samples. On failure it returns FFmpeg's negative code.
+int SetEncoderOptions(const AVCodecContext& context, const MovieSpec& spec) {
+  const Encoding& encoding = spec.encoding;
   int result =
       av_opt_set_int(context.priv_data, "crf", encoding.quality.Level(), 0);
   if (result >= 0) {
@@ -220,6 +237,10 @@ int SetEncoderOptions(const AVCodecContext& context, const Encoding& encoding) {
   }
   if (result >= 0) {
     result = av_opt_set_int(context.priv_data, "row-mt", 1, 0);
+  }
+  if (result >= 0) {
+    result = av_opt_set(context.priv_data, "aom-params",
+                        PositionOptionOf(spec.color.chroma_position), 0);
   }
   return result;
 }
@@ -476,7 +497,7 @@ std::expected<void, Error> Movie::Encoder::OpenCodec(const AVCodec& av1,
   if (HasFlag(format.get()->oformat->flags, AVFMT_GLOBALHEADER)) {
     context->flags = WithFlag(context->flags, AV_CODEC_FLAG_GLOBAL_HEADER);
   }
-  int result = SetEncoderOptions(*context, spec.encoding);
+  int result = SetEncoderOptions(*context, spec);
   if (result >= 0) {
     result = avcodec_open2(context, &av1, nullptr);
   }

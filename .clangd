@@ -15,15 +15,22 @@ CompileFlags:
   # Exported by the debug CMake preset, which the devcontainer configures
   # when it is created.
   CompilationDatabase: build/debug
+  # The build loads precompiled headers (cmake/UmbraPrecompiledHeaders.cmake)
+  # through -Xclang, which its commands use for nothing else. clangd makes
+  # a preamble of its own, and so needs neither the precompiled headers nor
+  # their build.
+  Remove: [-Xclang, -Winvalid-pch]
 
 Index:
   External:
     File: /opt/umbra/share/clangd/deps.idx
 
 Diagnostics:
-  # Runs the checks of .clang-tidy while typing, except those known to be
-  # slow; the pre-commit hook and CI run all of them.
+  # Runs the checks of .clang-tidy while typing, umbra's custom checks among
+  # them, except those known to be slow; the pre-commit hook and CI run all
+  # of them.
   ClangTidy:
+    ExperimentalCustomChecks: true
     FastCheckFilter: Loose
 
 Completion:

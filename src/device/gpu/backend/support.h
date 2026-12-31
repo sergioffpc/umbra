@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What every part of the GPU module shares: its logging through umbra, and
-// its errors. The errors are messages that the entry points turn into a
-// ModuleStatus. The module links no umbra library, so it logs through the
-// function that the loader hands it (include/umbra/device/gpu/module_abi.h).
+// What every part of the GPU module shares: how it logs, and how it says what
+// went wrong.
+//
+// The module is a shared library apart from the umbra binary, and has no access
+// to umbra's log. The loader hands it a function to log through
+// (include/umbra/device/gpu/module_abi.h). Errors are messages, which the entry
+// points of the module turn into a ModuleStatus.
 
 #pragma once
 
@@ -31,9 +34,9 @@ namespace umbra::device::gpu::backend {
 // logged until it is set.
 base::diagnostic::LogHook& Logging();
 
-// A format string and the source line it is written on. It is captured
-// where Log is called, so each message names the module's own file and line.
-// The format string is checked at compile time against `Args`.
+// A format string and the source line it is written on. The compiler makes it
+// where Log is called, so each message names the file and line of that call,
+// and not of Log itself.
 template <typename... Args>
 struct LocatedFormat {
   template <typename Text>

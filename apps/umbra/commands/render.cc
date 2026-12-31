@@ -1,48 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra render` starts, coordinates and ends its run. See
-// apps/umbra/commands/render.h for the steps.
+// How `umbra render` starts, coordinates and ends its run.
+// apps/umbra/commands/render.h gives the steps, and says why there are two
+// processes.
 //
-// The fork comes first, before anything starts a thread. A child of a
-// process with threads may call only async-signal-safe functions until it
-// execs (POSIX, fork(2)). A lock that another thread held at the fork stays
-// held in the child forever. oneTBB, OpenUSD and CUDA all start threads
-// and take locks as they initialize. So the order is:
-// 1. The parent reads its command line and opens its listening sockets.
-//    Neither starts a thread.
+// Why the fork comes first. fork copies the process, but only the thread that
+// calls it. Suppose that another thread holds a lock at that moment. The copy
+// of the lock is held too, and in the child no thread is left to release it.
+// The child would wait for it forever. So the child of a process with threads
+// may call only async-signal-safe functions, a short list that is safe even
+// then, until it runs another program with exec (POSIX, fork(2)). oneTBB,
+// OpenUSD and CUDA all start threads and take locks as they initialize. So the
+// order is:
+//
+// 1. The parent reads its command line and opens its listening sockets. Neither
+//    starts a thread.
 // 2. The parent forks.
 // 3. Each process starts oneTBB and initializes its own libraries.
 //
-// The child calls the entry point of `umbra join`
-// (apps/umbra/commands/join.h) without exec. The arguments are already
-// read, and the child closes its copies of the listening sockets.
+// The child calls the entry point of the render node
+// (apps/umbra/commands/join.h) without exec. The arguments are already read,
+// and the child closes its copies of the listening sockets.
 //
-// One process writes on the terminal while a progress line is drawn in
-// place (apps/umbra/stderr_output.h). So when the parent draws its progress
-// on a terminal, the child writes through it:
-// 1. The parent opens a pipe before the fork. A pipe starts no thread.
+// One writer on the terminal. The parent draws its progress line in place, over
+// and over. A second process that writes there would break the line
+// (apps/umbra/stderr_output.h). So the child then writes through the parent:
+//
+// 1. The parent opens a pipe before the fork. A pipe has two ends: what is
+//    written to one is read from the other. It starts no thread.
 // 2. The child makes the write end its stderr, and closes the read end.
-// 3. The parent closes the write end, and relays the read end from a
-//    thread of its own (apps/umbra/stderr_relay.h). The thread starts after
-//    the fork. It writes each line of the child above the progress line.
-// 4. At the run's end, the parent waits for the child to end, or kills it.
-//    Then it writes what the pipe still holds.
+// 3. The parent closes the write end, and relays the read end from a thread of
+//    its own (apps/umbra/stderr_relay.h). The thread starts after the fork. It
+//    writes each line of the child above the progress line.
+// 4. At the run's end, the parent waits for the child to end, or kills it. Then
+//    it writes what the pipe still holds.
 //
 // Off a terminal, and with -q, no line is drawn in place. The child then
 // inherits the parent's stderr, and both write there.
 //
-// The stop signals reach the run through one global, run_control. A
-// signal handler reaches nothing but a global. The handler counts SIGINT.
-// The coordinator node cancels the run once a second SIGINT follows the first
-// within 5 s (include/umbra/coordinator/run/cancel_confirmation.h). SIGTERM and
-// SIGTSTP ask the run to suspend. Once the run stops, by suspend or
-// cancel, a signal changes nothing. The handler then says so on stderr
-// itself, with write(2), which is async-signal-safe. Its line names
-// Ctrl-\ (SIGQUIT), the one key that ends umbra at once
-// (apps/umbra/thread_stacks.h). The child ignores all these signals. A
-// terminal sends them to its whole foreground process group, and the
-// coordinator node alone decides.
+// How a signal stops the run. A signal interrupts a thread anywhere, even
+// inside a function that holds a lock. So the function that handles it, the
+// handler, may also call only async-signal-safe functions. It is given no
+// pointer to the run, so it reaches it through a global, run_control. The
+// handler does little:
+//
+// - It counts SIGINT. The coordinator node looks at the count, and cancels the
+//   run once a second SIGINT follows the first within 5 s
+//   (include/umbra/coordinator/run/cancel_confirmation.h).
+// - For SIGTERM and SIGTSTP, it asks the run to suspend.
+// - Once the run stops, by suspend or cancel, a signal changes nothing. The
+//   handler then says so on stderr itself, with write(2), which is
+//   async-signal-safe. Its line names Ctrl-\ (SIGQUIT), the one key that ends
+//   umbra at once (apps/umbra/thread_stacks.h).
+//
+// The child ignores all of these but SIGQUIT. A terminal sends them to its
+// whole foreground process group, the child included, and the coordinator node
+// alone decides.
 
 #include "commands/render.h"
 
@@ -91,6 +105,8 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/core/version.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/directory/run_directory.h"
@@ -376,13 +392,10 @@ std::expected<void, Error> HandleRunSignals() {
 }
 
 // The checkpoints of the run whose plan is `plan`. The coordinator node writes
-// one every coordinator::run::kCheckpointInterval, to `checkpoint` in the run
-// directory. The run resumes from it when the plan says so.
+// one every coordinator::run::kCheckpointInterval into the run directory. The
+// run resumes from those there when the plan says so.
 coordinator::run::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
   return {
-      .path = (std::filesystem::path(plan.directory) /
-               coordinator::directory::kCheckpointFile)
-                  .string(),
       .interval = coordinator::run::kCheckpointInterval,
       .build = base::core::ThisBuild(),
       .start = plan.start,
@@ -392,6 +405,7 @@ coordinator::run::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
 // The exit status of the run whose plan is `plan`, which ended as
 // `figures` say. The coordinator node has already said how the run ended:
 // - 0 when the run completed;
+// - 3 when --to-pass left a frame unfinished;
 // - 75 when it was suspended;
 // - 130 when it was cancelled.
 //
@@ -420,7 +434,26 @@ int ExitOf(const RunPlan& plan,
     case coordinator::checkpoint::RunStop::kNone:
       break;
   }
-  return kExitSuccess;
+  return figures->unfinished == base::quantity::FrameCount() ? kExitSuccess
+                                                             : kExitUnfinished;
+}
+
+// Says that the run of `request` did what --to-pass asks, and how to render the
+// rest, when `figures` say that it left a frame unfinished.
+void LogUnfinished(
+    const RenderRequest& request,
+    const std::expected<coordinator::run::RunFigures, Error>& figures) {
+  if (!figures.has_value() || !request.to_pass.has_value() ||
+      figures->stopped != coordinator::checkpoint::RunStop::kNone ||
+      figures->unfinished == base::quantity::FrameCount()) {
+    return;
+  }
+  UMBRA_LOG_INFO(
+      kCore,
+      "Every frame reached pass {}, and {} of them {} passes left; "
+      "running the same command without --to-pass renders the rest",
+      *request.to_pass, figures->unfinished,
+      figures->unfinished == base::quantity::FrameCount(1) ? "has" : "have");
 }
 
 // The coordinator node's announcement of its cluster. While it lives, it claims
@@ -469,62 +502,116 @@ coordinator::run::RunRequest RunRequestOf(
   return {
       .scene = plan.scene,
       .settings = plan.settings_path,
+      .kind = request.devices.kind,
+      .crop = request.crop,
+      .idle_gpus = {},
       .directory = plan.directory,
       .time_codes = TimeCodesOf(plan.frames),
+      .to_pass = request.to_pass,
       .display = display,
       .writing = {},
       .frame_ended = FilesTo(report, identity),
       .cluster = request.cluster.cluster.has_value()
                      ? coordinator::run::Cluster::kYes
                      : coordinator::run::Cluster::kNo,
+      .own = HasOwnRenderNode(request)
+                 ? coordinator::run::OwnRenderNode::kForked
+                 : coordinator::run::OwnRenderNode::kNone,
       .checkpoints = CheckpointsOf(plan),
       .control = &run_control,
   };
 }
 
-// Names the command that shows the stats report of the run in `directory`,
-// once the run is over. A run that wrote no frame's file names nothing.
-void LogStatsCommand(const std::filesystem::path& directory) {
-  if (stats::HasStatsFiles(directory)) {
-    UMBRA_LOG_INFO(kCore, "Stats: umbra stats {}", directory.string());
+// Names the command that shows the stats report of the runs of
+// `request`'s scene, once the run in `directory` is over. The command
+// joins every run of the scene and its settings, whatever the number of
+// frames. A run that wrote no frame's file names nothing, and nor does a run
+// with --crop, which umbra stats leaves out
+// (include/umbra/coordinator/directory/run_directory.h).
+void LogStatsCommand(const RenderRequest& request,
+                     const std::filesystem::path& directory) {
+  if (!request.crop.has_value() && stats::HasStatsFile(directory)) {
+    UMBRA_LOG_INFO(
+        kCore, "Stats: {}",
+        SceneCommand("stats", request.scene, request.settings, request.root));
   }
 }
 
-// Shows umbra's version and build on stderr, and the devices of the render
-// node of the fork, unless `global` has -q. ShowDevices reads the hardware
-// for them, though the render node reads it too. So a --devices that names
-// no device is a usage error here. Otherwise the coordinator node would wait
-// forever for a render node that never joins. ShowDevices warns of the
-// devices the render leaves out, and the render node does not repeat the
-// warning. Fails with kInvalidArgument for such a --devices, or as reading
-// the hardware does.
-std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
-                                       const RenderRequest& request) {
-  std::vector<devices::RenderDevice> chosen;
+// Names the commands to type after the run of `request` in `directory`, which
+// ended with `figures`: the one that shows its report, and the one that renders
+// the frames left unfinished.
+void LogNextCommands(
+    const RenderRequest& request, const std::filesystem::path& directory,
+    const std::expected<coordinator::run::RunFigures, Error>& figures) {
+  LogStatsCommand(request, directory);
+  LogUnfinished(request, figures);
+}
+
+// The devices of the render node of the fork, and the GPUs that it leaves idle.
+struct OwnDevices {
+  // The machine's hardware. None without a render node of the fork, for which
+  // nothing looks at the machine.
   std::optional<devices::Hardware> hardware;
-  if (HasOwnRenderNode(request)) {
-    auto read = devices::ReadHardware();
-    if (!read.has_value()) {
-      return std::unexpected(read.error());
-    }
-    hardware = *std::move(read);
-    const auto every = devices::RenderDevices(*hardware);
-    auto resolved = devices::ResolveDevices(request.devices, every);
-    if (!resolved.has_value()) {
-      return std::unexpected(resolved.error());
-    }
-    chosen = *std::move(resolved);
+  // The devices of the render node of the fork.
+  std::vector<devices::RenderDevice> chosen;
+  // The names of the machine's usable GPUs, when those devices are CPUs.
+  std::vector<std::string> idle_gpus;
+};
+
+// The names of the usable GPUs of `hardware` that a render on devices of `kind`
+// leaves idle. A render on GPUs leaves none that this names.
+std::vector<std::string> IdleGpusOf(devices::DeviceKind kind,
+                                    const devices::Hardware& hardware) {
+  std::vector<std::string> idle;
+  if (kind == devices::DeviceKind::kGpu) {
+    return idle;
   }
+  for (devices::RenderDevice& device : devices::RenderDevices(hardware)) {
+    if (device.kind() == devices::DeviceKind::kGpu) {
+      idle.push_back(std::move(device.name));
+    }
+  }
+  return idle;
+}
+
+// Finds the devices of the render node of the fork, if `request` has one, on
+// the machine's hardware. The render node reads the hardware too. So a
+// --devices that names no device of the machine is a usage error here.
+// Otherwise the coordinator node would wait for a render node that never
+// joins. A render on CPUs looks for GPUs here all the same, to say at its end
+// that they were idle. Its render node does not. Fails with kInvalidArgument
+// for such a --devices, or as reading the hardware does.
+std::expected<OwnDevices, Error> FindOwnDevices(const RenderRequest& request) {
+  OwnDevices own;
+  if (!HasOwnRenderNode(request)) {
+    return own;
+  }
+  auto hardware = devices::ReadHardware();
+  if (!hardware.has_value()) {
+    return std::unexpected(hardware.error());
+  }
+  auto chosen = devices::ResolveDevices(request.devices, *hardware);
+  if (!chosen.has_value()) {
+    return std::unexpected(chosen.error());
+  }
+  own.idle_gpus = IdleGpusOf(request.devices.kind, *hardware);
+  own.chosen = *std::move(chosen);
+  own.hardware = *std::move(hardware);
+  return own;
+}
+
+// Shows umbra's version and build on stderr, and the devices `own` of the
+// render node of the fork, unless `global` has -q.
+void ShowDevices(const cli::ParsedCommand& global, const OwnDevices& own) {
   if (global.Count("quiet") > 0) {
-    return {};
+    return;
   }
   const base::core::BuildInfo build = base::core::GetBuildInfo();
   std::print(stderr, "umbra version {} ({}, {})\n{}", base::core::Version(),
              build.build_type, build.arch,
-             hardware.has_value()
-                 ? devices::FormatRenderDevices(*hardware, chosen)
+             own.hardware.has_value()
+                 ? devices::FormatRenderDevices(*own.hardware, own.chosen)
                  : std::string());
-  return {};
 }
 
 // Coordinates the render of `request` with the render nodes that connect
@@ -533,9 +620,11 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 // renders the run, and writes each frame's file of the report. Then the
 // command that shows the report is named. The run fails when `child`, the
 // render node of the fork, ends before it joins. Returns umbra's exit
-// status.
+// status. `idle_gpus` names the GPUs of the machine that the render leaves
+// idle.
 int CoordinateRender(const RenderRequest& request, Listening& listening,
-                     ForkedRenderNode& child) {
+                     ForkedRenderNode& child,
+                     std::vector<std::string> idle_gpus) {
   const auto plan = PlanRun(request);
   if (!plan.has_value()) {
     return plan.error();
@@ -559,19 +648,21 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
   }
   const umbra::RunIdentity identity{
       .build = base::core::ThisBuild(),
+      .build_type = std::string(base::core::GetBuildInfo().build_type),
       .scene = std::string(request.scene),
       .settings = plan->settings_path,
   };
   coordinator::run::RunRequest run =
       RunRequestOf(request, *plan, display.has_value() ? &*display : nullptr,
                    *report, identity);
+  run.idle_gpus = std::move(idle_gpus);
   if (HasOwnRenderNode(request)) {
     // The render node of the fork outlives the run. It counts as gone once
     // it ends.
     run.awaited = [&child] { return child.JoinOutlook(); };
   }
   const auto figures = coordinator::run::Coordinate(*listening.listener, run);
-  LogStatsCommand(plan->directory);
+  LogNextCommands(request, plan->directory, figures);
   return ExitOf(*plan, figures);
 }
 
@@ -600,7 +691,7 @@ int ServeAsForkedChild(const RenderRequest& request, Listening& listening,
                                request.cluster.token, relayed_stderr);
 }
 
-// Forks the render node of `request`, unless --devices=none, for the
+// Forks the render node of `request`, unless it has none of its own, for the
 // coordinator node that listens on `listening`. The pipe of the child's
 // stderr, if any, opens before the fork (OpenStderrPipe). In the parent,
 // `child` holds the render node, and the result is none. In the child, the
@@ -654,14 +745,17 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   if (forked->has_value()) {
     return **forked;
   }
-  base::thread::NameThreadPoolWorkers();
+  base::thread::ConfigureThreadPoolWorkers();
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
-  if (auto shown = ShowDevices(global, request); !shown.has_value()) {
-    return UsageError(shown.error());
+  auto own = FindOwnDevices(request);
+  if (!own.has_value()) {
+    return UsageError(own.error());
   }
-  const int status = CoordinateRender(request, *listening, child);
+  ShowDevices(global, *own);
+  const int status =
+      CoordinateRender(request, *listening, child, std::move(own->idle_gpus));
   // The run is over and its connections are closed. The render node of
   // the fork ends once it sees that. The sockets close first, so a child
   // that is still starting finds no coordinator node.

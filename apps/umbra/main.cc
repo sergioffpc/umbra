@@ -1,66 +1,79 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The umbra executable. Its command line has this shape:
+// The umbra program: what happens from its start to the run of a command.
+//
+// The command line has this shape:
 //
 //   umbra [--version] [-h | --help] [-q | --quiet] <command> [<args>]
 //
-// Each command has its own file in apps/umbra/commands/, with its options,
-// its help and its run:
-// - `umbra devices` lists the devices umbra can render on (list_devices.h);
-// - `umbra render` renders a scene on them (render.h). It is the coordinator
-//   node of its own render node and of a cluster's render nodes;
-// - `umbra stats` shows the stats report of a run (stats.h);
-// - `umbra join` joins a cluster and renders for its coordinator node (join.h);
-// - `umbra encode` encodes the frames of a run into movies (encode.h);
-// - `umbra version`, or `umbra --version`, shows the version (version.h);
-// - `umbra help [<command>]`, or -h before or after a command, shows the
-//   help (help.h);
-// - `umbra completion bash` prints the script that completes umbra in bash
-//   (completion.h).
-// commands/command.h holds what the commands share, the exit statuses
-// included. program.h gathers their tables, and command_line.h parses the
-// command line. Without a command, umbra shows its help and fails. With -q
-// it fails without the help.
+// Each command has its own file in apps/umbra/commands/, with its options, its
+// help and its run:
 //
-// Diagnostics go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md).
-// umbra shows errors, warnings and info, and -q shows errors only. The
-// UMBRA_LOG variable shows debug and trace messages, on stderr or in a file.
-// The progress of each phase of a render goes to stderr too, and -q hides
-// it. The libraries report diagnostics through base, and umbra presents them
-// (log_output.h, progress_output.h). umbra exits with 0 on success, 1 on
-// failure and 2 on a usage error. A render also exits with 75 when
-// suspended and 130 when cancelled.
+//   command              what it does                           file
+//   devices              lists the devices to render on         list_devices.h
+//   render               renders a scene                        render.h
+//   check                checks that a frame fits the devices   check.h
+//   stats                shows the figures of a scene's runs    stats.h
+//   denoise              denoises the frames of a scene         denoise.h
+//   encode               makes movies of a scene's frames       encode.h
+//   join                 renders for a cluster                  join.h
+//   version, --version   shows the version                      version.h
+//   help, -h             shows the help                         help.h
+//   completion           prints the completion script of bash   completion.h
 //
-// 1. Configure the main thread as every umbra thread is configured
-//    (include/umbra/base/thread/thread_setup.h), before it computes. Subnormals
-//    flush to zero, and the thread has a crash stack. Then show the log at
-//    its default settings, so that an error of the command line shows.
-// 2. Parse the command line against the global options and the commands'
-//    tables (program.h). A malformed command line is a usage error.
-// 3. Configure diagnostics and progress from -q and UMBRA_LOG. Every later
-//    message is filtered, the libraries' messages included. On a terminal,
-//    the progress shows the machine's counters under a phase's line: machine
-//    samples the machine, and the transport module sums the process's
-//    connections (docs/adr/0074-the-progress-shows-the-machines-io.md).
-// 4. Install the diagnostic signals:
-//    a. The crash report (crash_report.h). A fatal signal in any command
-//       writes the signal and the stack to stderr. Then the signal ends
-//       umbra as it would without the report.
-//    b. The thread stacks (thread_stacks.h). SIGUSR1 writes where every
-//       thread is, and umbra carries on. SIGQUIT (Ctrl-\) writes the same
-//       and ends umbra.
-// 5. Answer --help, --version, `help`, `version`, `completion`, `stats` and
-//    a command's -h. These touch neither the hardware nor the libraries.
+// commands/command.h holds what the commands share, the exit statuses included.
+// program.h puts their tables together, and command_line.h parses the command
+// line. Without a command, umbra shows its help and fails. With -q, it fails
+// without the help.
+//
+// Where the output goes. Results, such as a list of devices, go to stdout.
+// Diagnostics, the messages about the work, go to stderr
+// (docs/adr/0002-cli-diagnostics-on-stderr.md). umbra shows errors, warnings
+// and info, and -q shows errors only. The variable UMBRA_LOG adds the debug and
+// trace messages, on stderr or in a file. The progress of a render goes to
+// stderr too, and -q hides it. The libraries of umbra hand their messages to
+// base, and this program presents them (log_output.h, progress_output.h).
+//
+// The order matters, because each step serves those after it. An error of the
+// command line shows only once the log works. A crash is reported only once its
+// handler is there:
+//
+// 1. Configure the main thread as every umbra thread is configured, before it
+//    computes (include/umbra/base/thread/thread_setup.h). Subnormals, the
+//    numbers closest to zero, become zero, and the thread has a stack of its
+//    own for a crash. Then show the log at its default settings, so that an
+//    error of the command line shows.
+// 2. Parse the command line against the tables (program.h). A malformed command
+//    line is a usage error.
+// 3. Configure the log and the progress from -q and UMBRA_LOG. Every later
+//    message is filtered, those of the libraries included. On a terminal, the
+//    progress also shows the machine's figures under a phase's line. The
+//    machine module samples the machine, and the transport module sums the
+//    connections of the process
+//    (docs/adr/0074-the-progress-shows-the-machines-io.md).
+// 4. Install the handlers of the diagnostic signals:
+//    a. The crash report (crash_report.h). When umbra crashes, it writes the
+//       signal and the stack to stderr. Then the signal ends umbra as it would
+//       without the report.
+//    b. The thread stacks (thread_stacks.h). SIGUSR1 writes where every thread
+//       is, and umbra carries on. SIGQUIT (Ctrl-\) writes the same and ends
+//       umbra.
+// 5. Answer --help, --version, `help`, `version`, `completion`, `stats` and a
+//    command's -h. These touch no hardware, and need no check of the
+//    environment. Only `stats` may initialize the libraries, to read a stage's
+//    render settings.
 // 6. For a command that does work, check that the environment holds
-//    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1. With it, every process of a
-//    cluster names a stage's native instance prototypes alike. Without it,
-//    umbra stops with a usage error (Determinism in docs/architecture.md).
-// 7. Name oneTBB's pool threads as they start, which starts oneTBB. Then run
-//    the command, and exit with its status. The command initializes the
-//    libraries it needs once its options are checked. `umbra render` starts
-//    oneTBB itself, in each of its two processes. It forks its render node
-//    before anything starts a thread (render.h).
+//    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1. With it, OpenUSD gives an
+//    object that a scene places many times the same name in every process of a
+//    cluster. Without it, umbra stops with a usage error (Determinism in
+//    docs/architecture.md).
+// 7. Have each thread of oneTBB, the thread pool, set up and named as it comes
+//    to help the main thread, which starts oneTBB. Then run the command, and
+//    exit with its status. The command initializes the libraries it needs once
+//    its options are checked. `umbra render` starts oneTBB itself, in each of
+//    its two processes, since it forks its render node before anything starts a
+//    thread (render.h).
 
 #include <algorithm>
 #include <chrono>
@@ -75,8 +88,10 @@
 #include <string_view>
 
 #include "command_line.h"
+#include "commands/check.h"
 #include "commands/command.h"
 #include "commands/completion.h"
+#include "commands/denoise.h"
 #include "commands/encode.h"
 #include "commands/help.h"
 #include "commands/join.h"
@@ -239,9 +254,9 @@ std::expected<void, Error> CheckDeterministicPrototypes() {
                   kDeterministicPrototypes, found)));
 }
 
-// Runs `command` when it touches neither the hardware nor the libraries: a
-// command's -h, `help`, `completion`, `version` and `stats`. Returns none
-// for a command that does work.
+// Runs `command` when it touches no hardware, and needs no check of the
+// environment: a command's -h, `help`, `completion`, `version` and `stats`.
+// Returns none for a command that does work.
 std::optional<int> RunWithoutWork(const ParsedCommand& command) {
   if (command.Count("help") > 0) {
     const auto* const spec =
@@ -271,22 +286,28 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     return *status;
   }
   // A command that does work checks its environment before it touches
-  // OpenUSD. Then it names oneTBB's pool threads before any starts. A render
-  // forks first, and names them in each process.
+  // OpenUSD. Then it has oneTBB's pool threads set up, before any starts. A
+  // render forks first, and has them set up in each process.
   if (auto checked = CheckDeterministicPrototypes(); !checked.has_value()) {
     return umbra::commands::UsageError(checked.error());
   }
   if (command.name() == "render") {
     return umbra::commands::Render(global, command);
   }
-  umbra::base::thread::NameThreadPoolWorkers();
+  umbra::base::thread::ConfigureThreadPoolWorkers();
   if (command.name() == "join") {
     return umbra::commands::Join(global, command);
+  }
+  if (command.name() == "check") {
+    return umbra::commands::Check(command);
+  }
+  if (command.name() == "denoise") {
+    return umbra::commands::Denoise(command);
   }
   if (command.name() == "encode") {
     return umbra::commands::Encode(command);
   }
-  return umbra::commands::ListDevices();
+  return umbra::commands::ListDevices(command);
 }
 
 }  // namespace

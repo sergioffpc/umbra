@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app finds and creates its render devices. See devices.h.
+// How the umbra app reads its machine's devices and creates those of a render.
+// See devices.h.
 //
-// 1. ReadHardware reads the CPU nodes from sysfs. It asks the GPU module,
-//    from its default path, to describe the GPUs. A missing module or driver
-//    leaves the GPUs as the error, and is not a failure. amd64 and arm64 ask
-//    alike (docs/adr/0062-gpu-devices-on-both-architectures.md).
-// 2. RenderDevices names a device for every CPU node. Then it names one for
-//    every GPU that the module calls usable, in CUDA ordinal order.
-// 3. ResolveDevices takes "all", or no value, for every device a render may
-//    use. It takes "none" for no device. Otherwise it splits --devices at
-//    commas, and looks each name up in the order given. It rejects empty,
-//    unknown and repeated names.
-// 4. CreateDevices makes a CPU device per chosen node and a GPU device per
+// 1. ReadHardware reads the CPU nodes from sysfs, the files in which Linux
+//    describes the hardware. It asks the GPU module, the library with umbra's
+//    code for GPUs, to describe the GPUs. A missing module or driver is not a
+//    failure: `gpus` then holds the reason. amd64 and arm64 ask alike
+//    (docs/adr/0062-gpu-devices-on-both-architectures.md).
+// 2. MachineDevicesOf keeps what a choice of devices needs of the hardware:
+//    the CPU nodes, and the GPUs that the module calls usable.
+// 3. CreateDevices makes a CPU device per chosen node and a GPU device per
 //    chosen GPU. It loads the GPU module at the first GPU only.
 
 #include "devices.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -26,7 +23,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -37,11 +33,12 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
-#include "umbra/contract/metric/device_kind.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/device/pipeline/device_choice.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::devices {
 namespace {
@@ -52,26 +49,43 @@ using ::umbra::base::machine::CpuNode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuUsability;
 
-// The error of a --devices value that names no device, or a device twice.
-// Its code, kInvalidArgument, makes it a usage error.
-Error DeviceError(std::string message) {
-  return {ErrorCode::kInvalidArgument, std::move(message)};
-}
-
-// Whether `spec`, a --devices value, asks for every device a render may use.
-bool IsEveryDevice(std::string_view spec) {
-  return spec.empty() || spec == "all";
-}
-
-// The device of `devices` named `name`. Fails when there is none.
-std::expected<RenderDevice, Error> FindDevice(
-    std::string_view name, std::span<const RenderDevice> devices) {
-  const auto found = std::ranges::find(devices, name, &RenderDevice::name);
-  if (found == devices.end()) {
-    return std::unexpected(DeviceError(std::format(
-        "unknown device '{}'; run umbra devices to list them", name)));
+// Why no GPU of `hardware` is usable, in a few words.
+std::string NoGpuReason(const Hardware& hardware) {
+  if (!hardware.gpus.has_value()) {
+    return std::string(hardware.gpus.error().message());
   }
-  return *found;
+  return hardware.gpus->gpus.empty() ? "the machine has none"
+                                     : "umbra cannot use those it has";
+}
+
+// The GPUs of `hardware` that umbra can use, in the order of their CUDA
+// ordinals. None when the hardware describes no GPU.
+std::vector<base::identity::CudaOrdinal> UsableGpus(const Hardware& hardware) {
+  std::vector<base::identity::CudaOrdinal> usable;
+  if (!hardware.gpus.has_value()) {
+    return usable;
+  }
+  for (const GpuDevice& gpu : hardware.gpus->gpus) {
+    if (gpu.usability == GpuUsability::kUsable) {
+      usable.push_back(gpu.ordinal);
+    }
+  }
+  return usable;
+}
+
+// The devices that `hardware` offers to a render: its CPU nodes, its usable
+// GPUs, and why it has no usable GPU when it has none.
+device::pipeline::MachineDevices MachineDevicesOf(const Hardware& hardware) {
+  device::pipeline::MachineDevices machine{
+      .cpus = {},
+      .gpus = UsableGpus(hardware),
+      .no_gpu_reason = NoGpuReason(hardware),
+  };
+  machine.cpus.reserve(hardware.cpus.size());
+  for (const CpuNode& node : hardware.cpus) {
+    machine.cpus.push_back(node.node);
+  }
+  return machine;
 }
 
 // The GPUs that the GPU module at its default path describes, or why there
@@ -129,21 +143,28 @@ void Own(std::unique_ptr<device::pipeline::Device> device,
 }  // namespace
 
 std::string DeviceName(base::identity::NumaNode node) {
-  return contract::metric::DeviceName(node);
+  return shared::metric::DeviceName(node);
 }
 
 std::string DeviceName(base::identity::CudaOrdinal ordinal) {
-  return contract::metric::DeviceName(ordinal);
+  return shared::metric::DeviceName(ordinal);
 }
 
 std::expected<Hardware, Error> ReadHardware() {
+  return ReadHardwareFor(DeviceKind::kGpu);
+}
+
+std::expected<Hardware, Error> ReadHardwareFor(DeviceKind kind) {
   auto cpus = base::machine::ReadCpuNodes();
   if (!cpus.has_value()) {
     return std::unexpected(cpus.error());
   }
   return Hardware{
       .cpus = *std::move(cpus),
-      .gpus = ReadGpus(),
+      .gpus = kind == DeviceKind::kGpu
+                  ? ReadGpus()
+                  : std::unexpected(Error(ErrorCode::kUnavailable,
+                                          "a render on CPUs looks for none")),
       .cpu_isa = base::machine::CpuVectorIsa(),
       .embree_isa = base::bridge::embree::NativeIsa(),
       .osl_batch_width = base::bridge::osl::BatchWidth(),
@@ -151,60 +172,12 @@ std::expected<Hardware, Error> ReadHardware() {
 }
 
 std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
-  std::vector<RenderDevice> devices;
-  // At most every node and every GPU, usable or not.
-  devices.reserve(hardware.cpus.size() +
-                  (hardware.gpus.has_value() ? hardware.gpus->gpus.size() : 0));
-  for (const CpuNode& node : hardware.cpus) {
-    devices.push_back({
-        .id = node.node,
-        .name = DeviceName(node.node),
-    });
-  }
-  if (!hardware.gpus.has_value()) {
-    return devices;
-  }
-  for (const GpuDevice& gpu : hardware.gpus->gpus) {
-    if (gpu.usability == GpuUsability::kUsable) {
-      devices.push_back({
-          .id = gpu.ordinal,
-          .name = DeviceName(gpu.ordinal),
-      });
-    }
-  }
-  return devices;
+  return device::pipeline::RenderDevices(MachineDevicesOf(hardware));
 }
 
 std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
-    std::string_view spec, std::span<const RenderDevice> devices) {
-  if (IsEveryDevice(spec)) {
-    return std::vector<RenderDevice>(devices.begin(), devices.end());
-  }
-  if (spec == "none") {
-    return std::vector<RenderDevice>();
-  }
-  std::vector<RenderDevice> chosen;
-  // `start <= size` lets a trailing comma yield one last, empty name. The
-  // loop rejects that name.
-  for (std::size_t start = 0; start <= spec.size();) {
-    const std::size_t comma = std::min(spec.find(',', start), spec.size());
-    const std::string_view name = spec.substr(start, comma - start);
-    start = comma + 1;
-    if (name.empty()) {
-      return std::unexpected(DeviceError(
-          std::format("--devices={}: a device name is empty", spec)));
-    }
-    auto found = FindDevice(name, devices);
-    if (!found.has_value()) {
-      return std::unexpected(found.error());
-    }
-    if (std::ranges::contains(chosen, name, &RenderDevice::name)) {
-      return std::unexpected(
-          DeviceError(std::format("device '{}' is given twice", name)));
-    }
-    chosen.push_back(*std::move(found));
-  }
-  return chosen;
+    const DeviceChoice& choice, const Hardware& hardware) {
+  return device::pipeline::ResolveDevices(choice, MachineDevicesOf(hardware));
 }
 
 std::expected<CreatedDevices, Error> CreateDevices(
@@ -216,11 +189,6 @@ std::expected<CreatedDevices, Error> CreateDevices(
       return std::unexpected(made.error());
     }
     Own(*std::move(made), created);
-    // The denoiser may run on any GPU the render chose.
-    if (const auto* const ordinal =
-            std::get_if<base::identity::CudaOrdinal>(&device.id)) {
-      created.gpus.push_back({.cuda_ordinal = *ordinal, .name = device.name});
-    }
   }
   return created;
 }

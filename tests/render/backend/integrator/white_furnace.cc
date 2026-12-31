@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The white furnace test of white_furnace.h. It compares every value of a
-// render with the environment's radiance, within Hoeffding's tolerance.
+// How the white furnace test of white_furnace.h runs. It compares every value
+// of an image with the radiance of the sky, within the tolerance of Hoeffding's
+// inequality.
 
 #include "white_furnace.h"
 

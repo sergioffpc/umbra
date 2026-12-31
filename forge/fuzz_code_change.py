@@ -2,44 +2,79 @@
 # Copyright The Umbra Authors
 """Fuzzes the targets that ClusterFuzzLite built, with few API requests.
 
-The fuzz workflow's code-change jobs run this command in place of
-ClusterFuzzLite's run_fuzzers. They are fuzz-release and
-fuzz-daily-undefined, the run under UBSan after the batch run. The nightly
-run and a release call fuzz-release. ClusterFuzzLite's
-build_fuzzers builds the targets first, in GITHUB_WORKSPACE/build-out, with
-each target's seed corpus beside it. The command then:
+This file owns the fuzzing corpus: the kept inputs that led a program down
+new ways.
+
+Fuzzing. umbra reads bytes that others wrote, from files and from the
+network. Bytes that nobody thought of may crash it. Fuzzing looks for them by
+trying: it runs one function of umbra on input after input, very fast, and
+watches for a crash. The program that does this for one function is a fuzz
+target. umbra's targets are in fuzz/, and use libFuzzer.
+
+The corpus. Bytes at random are almost always refused at the first check, so
+they never get deep into the code. libFuzzer does better. The target tells it
+which parts of the code each input reaches. An input that reaches a part that
+none reached before is worth keeping. The kept inputs are the corpus. A new
+input is a kept one with a small change:
+
+       ┌──────── keep it, if it reaches new code ◀───────┐
+       ▼                                                 │
+    corpus ──▶ pick an input ──▶ change it a little ──▶ run the target
+                                                         │
+                                                         ▼
+                                                 a crash is a bug found
+
+Each kept input is a step deeper. A corpus takes long to grow, so a run
+starts from the one that earlier runs kept. The seed corpus is the small set
+of inputs of the repository, in fuzz/corpus/, for a target to begin with.
+
+Sanitizers. Many errors crash nothing by themselves, such as reading one byte
+past the end of a buffer. A sanitizer is a check that the compiler builds
+into the program. It stops the program at such an error. ASan finds wrong
+uses of memory, and UBSan finds operations that C++ leaves undefined.
+
+What runs this command. ClusterFuzzLite is the tool that fuzzes umbra in CI.
+Its build_fuzzers builds the targets, and its run_fuzzers runs them. In the
+fuzz workflow's code-change jobs, this command replaces run_fuzzers. The
+jobs are fuzz-release, which a nightly run and a release call, and
+fuzz-daily-undefined, the daily run under UBSan. build_fuzzers first puts the
+targets in GITHUB_WORKSPACE/build-out, each with its seed corpus beside it.
+Then this command:
 
 1. downloads each target's kept corpus to build/fuzz/corpus/<target>. That
-   corpus is the newest artifact named ``cifuzz-corpus-<target>``, which
-   the batch and pruning runs upload. A target without one starts from its
-   seed corpus alone.
-2. runs each target in turn, from that corpus and its seed corpus, for its
-   share of the time. The target runs under the sanitizer it was built
-   with.
-3. stops at the first crash that reproduces. It copies the crash's input
-   and the target's log to build/fuzz/crashes/<target>/<sanitizer>/, and
-   fails. The workflow keeps that directory as an artifact of the run.
+   corpus is the newest artifact named ``cifuzz-corpus-<target>``, which the
+   batch and pruning runs upload. An artifact is a file that a run of CI
+   leaves on GitHub. A target without one starts from its seed corpus alone.
+2. runs each target in turn, from both corpora, for its share of the time.
+   The target runs under the sanitizer it was built with.
+3. stops at the first crash that reproduces, that is, that happens again
+   with the same input. It copies the input and the target's log to
+   build/fuzz/crashes/<target>/<sanitizer>/, and fails. The workflow keeps
+   that directory as an artifact of the run.
 
-The command makes two requests to the GitHub API for each target, whatever
-the targets find. One finds the target's corpus by its name, and one
-downloads it. The command prints their count at the end.
+Why not run_fuzzers. GitHub allows a repository a number of API requests per
+hour, its rate limit, which every workflow shares. When a crash reproduces,
+run_fuzzers asks whether it is new: whether an earlier build has it too. It
+lists the repository's artifacts to find that build. The listing ends only
+once it counts the total that the first page announces. When the list comes
+up short, it requests empty pages until the limit is spent. The other
+workflows then fail.
 
-run_fuzzers asks of a crash that reproduces whether it is new: whether a
-build of one of the commits before the base has it too. It lists the
-repository's artifacts to find that build. The listing ends only once it
-counts the total the first page announces. When the list comes up short, it
-requests empty pages until the API's rate limit, which every workflow of the
-repository shares. This command has no such check. A crash fails the job,
-as one does in run_fuzzers when it finds no earlier build.
+This command does not ask. A crash fails the job, as one does in run_fuzzers
+when it finds no earlier build. The command makes at most two requests for
+each target, whatever the targets find: one finds the target's corpus by its
+name, and one downloads it. It prints their count at the end.
 
 The command keeps the rest of run_fuzzers' code-change mode:
 
 - the time: the targets share it, and a target that stops early leaves
   its time to the next ones;
-- libFuzzer's options: a fixed seed, no length control, 25 seconds and
-  2560 MB for an input;
+- libFuzzer's options: a fixed seed, so that its random choices repeat, no
+  length control, so that long inputs come from the start, and at most 25
+  seconds and 2560 MB for an input;
 - a part of the sanitizers' options that ClusterFuzz sets, with the
-  symbolizer that the build puts beside the targets;
+  symbolizer that the build puts beside the targets. A symbolizer turns the
+  addresses of a crash into functions and lines;
 - what fails: a crash, a leak or an input out of memory, once it
   reproduces in one of 10 runs of 100 executions each. An input that times
   out, or does not reproduce, is a warning and fails nothing.
@@ -127,7 +162,7 @@ class Outcome(enum.Enum):
     PASSED = "passed"
     # It found a crash that reproduces.
     CRASHED = "crashed"
-    # It stopped with an error, and kept no input.
+    # It exited with an error, and wrote no input.
     BROKEN = "broken"
 
 
@@ -251,7 +286,8 @@ def reproduces(
 ) -> bool:
     """Returns whether an input fails the target in one of a few runs.
 
-    A run that does not end in time does not reproduce the input.
+    A run that does not end in time ends the attempts: the input does not
+    reproduce.
     """
     for _ in range(REPRODUCE_ATTEMPTS):
         try:
@@ -397,7 +433,9 @@ def fuzz_all(run: Run, targets: Sequence[str], total_seconds: int) -> bool:
     """Fuzzes the targets in turn, until the first crash that reproduces.
 
     Each target has at least an equal share of the time. A target that
-    stops early leaves the rest of its share to the next ones.
+    stops early leaves the rest of its share to the next ones. For example,
+    three targets share 600 s, and the first stops after 100 s. The other
+    two then have (600 − 100) / 2 = 250 s each, not 200 s.
 
     Returns:
         Whether every target ran and passed.

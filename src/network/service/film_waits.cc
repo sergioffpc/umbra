@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node counts its devices' waits against its films' sends.
-// src/network/service/film_waits.h says what the two sums are. The films'
-// clock is the time films had spent going out. A wait's share of the sends is
-// that clock at its end, less that clock at its start.
+// How the films' clock is read, and how a wait adds to its sum.
+// src/network/service/film_waits.h says what they are.
+//
+// The clock at an instant is the time of all the films that are out, plus, if
+// one is going out, the time since it started.
 
 #include "film_waits.h"
 
@@ -33,22 +34,11 @@ FilmWaits::Mark FilmWaits::MarkAt(TimePoint when) const {
   };
 }
 
-void FilmWaits::Waited(const Mark& start, TimePoint now, WaitKind kind) {
-  const Duration overlap = MarkAt(now).sending - start.sending;
-  switch (kind) {
-    case WaitKind::kForPasses:
-      film_wait_ += overlap;
-      return;
-    case WaitKind::kAside:
-      aside_wait_ += overlap;
-      return;
-  }
+void FilmWaits::Waited(const Mark& start, TimePoint now) {
+  film_wait_ += MarkAt(now).sending - start.sending;
 }
 
-void FilmWaits::NewFrame() {
-  film_wait_ = {};
-  aside_wait_ = {};
-}
+void FilmWaits::NewFrame() { film_wait_ = {}; }
 
 }  // namespace umbra::network::service
 

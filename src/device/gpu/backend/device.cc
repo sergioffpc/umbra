@@ -1,46 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a device on a GPU commits a change set and renders. See device.h for
-// what the device holds, and pipeline.h for the traversable graph that its
-// IAS roots.
+// How a device on a GPU commits a change set and renders. See device.h for what
+// the device holds, and pipeline.h for the traversable graph that its IAS
+// roots.
 //
-// 1. Create. Load OptiX, and check that the GPU is sm_120 or newer. Make
-//    the GPU current, and make the device's stream and OptiX context.
+// 1. Create. Load OptiX, and check that the GPU is sm_120 or newer. Make the
+//    GPU current, have its waits sleep, and make the device's stream and OptiX
+//    context.
 // 2. Commit.
-//    a. Apply the prototypes. Removals come first. Updates refit or
-//       rebuild their GAS. Additions build their GAS.
-//    b. Apply the lights and cameras, each uploaded whole.
-//    c. Apply the materials, each held as its base color
-//       (include/umbra/render/backend/material/base_color.h).
-//    d. Apply the ids of the textures.
-//    e. Each kind applies its ids first. A failure is worded as a CPU
-//       device words it (include/umbra/device/memory/held_prims.h).
-//    f. Rebuild the IAS from every instance record. The build gives the
-//       box of the scene.
-//    g. Join the emitters of every light, in the order of their ids, as a
-//       CPU device does. Finish them with the sphere around the scene's
-//       box, and upload them, with the emitter of each instance record.
-//    h. Upload the lights' shapes by id. Upload what the stages read of a
-//       hit, by id: each light's color, each prototype's materials and
-//       box, and each material's base color.
-//    i. Wait for the stream, even when a step failed. The copies queued
-//       before the failure still read the change set's host memory.
-//    j. Count the commit's figures:
-//       - the bytes held and uploaded, from the CUDA bridge's counts for
-//         the GPU before and after;
+//    a. For each kind of prim, apply the ids first: free those removed, and
+//       take those added. A failure is worded as a CPU device words it
+//       (include/umbra/device/memory/held_prims.h).
+//    b. Apply the prototypes. An update refits, rebuilds or keeps its GAS, and
+//       an addition builds one.
+//    c. Apply the lights and cameras, each uploaded whole. Then come the
+//       materials, each held as its base color
+//       (include/umbra/render/backend/material/base_color.h), and the ids of
+//       the textures.
+//    d. Rebuild the IAS from every instance record. The build also gives the
+//       box around the scene.
+//    e. Join the emitters of every light, in the order of their ids, as a CPU
+//       device does. Finish them with the sphere around the scene's box, and
+//       upload them, with the emitter of each instance record.
+//    f. Upload the lights' shapes by id. Upload what the stages read of a hit,
+//       by id: each light's color, each prototype's materials and box, and each
+//       material's base color.
+//    g. Wait for the stream, even when a step failed. The copies queued before
+//       the failure still read the change set's memory on the host.
+//    h. Count the commit's figures:
+//       - the bytes held and uploaded, from the CUDA bridge's counts for the
+//         GPU before and after;
 //       - the GASes built and refitted, which BuildAccel tallies;
 //       - the IAS's instances and time;
 //       - the GASes kept: those held that were neither built nor refitted.
-// 3. PrepareRender. Make the product's camera model from the held camera.
-//    The renderer lays out the device film and writes the launch's
-//    parameters.
-// 4. RenderPasses. Run the batch's waves over the data window, and wait for
-//    it once.
-// 5. CopyFilm. Copy the device film into host memory.
+// 3. Guide. Drop the guiding field held, copy the new one, if any, into the
+//    GPU's memory (field.h), and count the bytes held again. The commit drops
+//    the field too, before it counts.
+// 4. CompilePrograms. Have the renderer make its pipeline, and say from the
+//    context's last lookup whether OptiX compiled it or found it in its cache.
+// 5. PrepareRender. Make the product's camera model from the held camera. The
+//    renderer lays out the device film, numbers the image tiles, and fills in
+//    the launch's parameters, with the address of the guiding field.
+// 6. RenderStep. Run the step's waves over the zone's pixels, and wait once.
+//    Learn runs the waves of a batch over every image tile, keeping the paths'
+//    light samples, and copies the samples into host memory (learning.h).
+// 7. CopyFilm. Copy the device film into host memory.
+// 8. ClearFilm. Set the device film to zero.
 //
-// Each commit rebuilds the IAS, and never refits it. Instances come and go,
-// and a refit cannot change the count of records the IAS was built over.
+// Each commit rebuilds the IAS, and never refits it. Instances come and go, and
+// a refit cannot change how many records the IAS was built over.
 
 #include "device.h"
 
@@ -59,6 +68,7 @@
 #include <vector>
 
 #include "accel.h"
+#include "accounts.h"
 #include "launch.h"
 #include "light.h"
 #include "prototype.h"
@@ -69,26 +79,29 @@
 #include "umbra/base/bridge/optix/optix.h"
 #include "umbra/base/bridge/optix/owners.h"
 #include "umbra/base/colorimetry/color.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/math/box.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/memory/frame_camera.h"
 #include "umbra/device/memory/held_prims.h"
 #include "umbra/device/memory/id_table.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/material/base_color.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -130,8 +143,8 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
 // table that UploadColors uploads is by id (memory::ValuesById). An id that
 // nothing holds thus keeps a fallback.
 std::vector<base::colorimetry::Color> LightColorsOf(
-    const memory::IdTable<backend::GpuLight, contract::prim::LightId>& lights,
-    const contract::prim::IdCounts& ids) {
+    const memory::IdTable<backend::GpuLight, shared::prim::LightId>& lights,
+    const shared::prim::IdCounts& ids) {
   return memory::ValuesById(
       lights, ids.lights, base::colorimetry::Color(),
       [](const backend::GpuLight& held) { return held.color; });
@@ -140,9 +153,9 @@ std::vector<base::colorimetry::Color> LightColorsOf(
 // Where the materials of each prototype lie, by id. An id that no prototype
 // holds has none, and shows the fallback material's gray.
 std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
-    const memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>&
+    const memory::IdTable<backend::GpuPrototype, shared::prim::PrototypeId>&
         prototypes,
-    const contract::prim::IdCounts& ids) {
+    const shared::prim::IdCounts& ids) {
   return memory::ValuesById(
       prototypes, ids.prototypes, backend::PrototypeMaterials(),
       [](const backend::GpuPrototype& held) {
@@ -150,7 +163,7 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
             .materials = held.materials.address(),
             .material_count = static_cast<std::uint32_t>(
                 held.materials.size() /
-                base::quantity::BytesOf<contract::prim::MaterialId>(1)),
+                base::quantity::BytesOf<shared::prim::MaterialId>(1)),
             .triangle_materials = held.triangle_materials.address(),
             .triangle_count = static_cast<std::uint32_t>(
                 held.triangle_materials.size() /
@@ -159,23 +172,12 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
       });
 }
 
-// The bounds of each prototype, by id, in its object space. An id that no
-// prototype holds has an empty box.
-std::vector<base::math::Boxf<base::math::Object>> BoundsOf(
-    const memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>&
-        prototypes,
-    const contract::prim::IdCounts& ids) {
-  return memory::ValuesById(
-      prototypes, ids.prototypes, base::math::Boxf<base::math::Object>(),
-      [](const backend::GpuPrototype& held) { return held.bounds; });
-}
-
 // The base color of each material, by id. An id that no material holds has
 // the fallback material's color.
 std::vector<base::colorimetry::Color> BaseColorsOf(
-    const memory::IdTable<base::colorimetry::Color, contract::prim::MaterialId>&
+    const memory::IdTable<base::colorimetry::Color, shared::prim::MaterialId>&
         materials,
-    const contract::prim::IdCounts& ids) {
+    const shared::prim::IdCounts& ids) {
   return memory::ValuesById(
       materials, ids.materials, render::backend::material::kFallbackColor,
       [](const base::colorimetry::Color& color) { return color; });
@@ -193,8 +195,8 @@ Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
 // `count` ids of the prims `kind`. `upload` uploads one prim, such as a
 // light or a camera. Each prim is added and updated whole.
 template <typename T, typename View, typename Id, typename Upload>
-Result<void> ApplyWhole(const contract::prim::Changes<View, Id>& changes,
-                        contract::prim::IdCount<Id> count,
+Result<void> ApplyWhole(const shared::prim::Changes<View, Id>& changes,
+                        shared::prim::IdCount<Id> count,
                         memory::IdTable<T, Id>& table, PrimKind kind,
                         const Upload& upload) {
   const auto upload_into = [&](const View& view) {
@@ -230,9 +232,9 @@ OptixAccelBuildOptions StaticBuild() {
 }
 
 // The device's tables of lights and of prototypes.
-using Lights = memory::IdTable<backend::GpuLight, contract::prim::LightId>;
+using Lights = memory::IdTable<backend::GpuLight, shared::prim::LightId>;
 using Prototypes =
-    memory::IdTable<backend::GpuPrototype, contract::prim::PrototypeId>;
+    memory::IdTable<backend::GpuPrototype, shared::prim::PrototypeId>;
 
 // The count of records that the prims of `table` add to the IAS, and how
 // many of them move. A prim without a GAS adds none.
@@ -287,44 +289,6 @@ std::uint64_t CountGases(const Table& table) {
   return gases;
 }
 
-// The box that an IAS build wrote into `box`, an OptixAabb in the GPU's
-// memory. It holds every instance over the whole shutter. Waits for the
-// copy.
-Result<base::math::Boxf<base::math::World>> ReadBox(const DeviceBuffer& box,
-                                                    cudaStream_t stream) {
-  std::array<OptixAabb, 1> read{};
-  return box.Read(std::as_writable_bytes(std::span(read)), {}, stream)
-      .and_then([&] {
-        return base::bridge::cuda::Synchronize(
-            stream, "cannot read the box of the IAS");
-      })
-      .transform([&] {
-        const OptixAabb& aabb = read.front();
-        return base::math::Boxf<base::math::World>(
-            {aabb.minX, aabb.minY, aabb.minZ},
-            {aabb.maxX, aabb.maxY, aabb.maxZ});
-      });
-}
-
-// Builds `ias` over `inputs`, and gives the box of everything it holds over
-// the whole shutter, which the build emits. Waits for the build and the box.
-Result<base::math::Boxf<base::math::World>> BuildBoxed(
-    const backend::Gpu& gpu, std::span<const OptixBuildInput> inputs,
-    backend::AccelStructure& ias) {
-  auto box = DeviceBuffer::Allocate(base::quantity::BytesOf<OptixAabb>(1));
-  if (!box.has_value()) {
-    return std::unexpected(box.error());
-  }
-  const std::array emitted = {
-      OptixAccelEmitDesc{
-          .result = box->address(),
-          .type = OPTIX_PROPERTY_TYPE_AABBS,
-      },
-  };
-  return backend::BuildAccel(gpu, StaticBuild(), inputs, ias, emitted)
-      .and_then([&] { return ReadBox(*box, gpu.stream); });
-}
-
 // The emitters of every light of `lights`, joined in the order of their
 // ids, as a CPU device makes them. Appends to `records` the emitter of each
 // record of the lights' instances in the IAS, in the order of the records.
@@ -332,7 +296,7 @@ render::backend::light::EmitterArrays JoinEmitters(
     const Lights& lights, std::vector<std::uint32_t>& records) {
   render::backend::light::EmitterArrays joined;
   lights.ForEach(
-      [&](contract::prim::LightId /*id*/, const backend::GpuLight& held) {
+      [&](shared::prim::LightId /*id*/, const backend::GpuLight& held) {
         const auto first = static_cast<std::uint32_t>(joined.emitters.size());
         // A light without records in the IAS keeps no record instances.
         const std::span<const std::uint32_t> instances =
@@ -353,8 +317,9 @@ render::backend::light::EmitterArrays JoinEmitters(
 Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
                                      const Lights& lights, std::uint32_t total,
                                      cudaStream_t stream) {
-  auto input =
-      DeviceBuffer::Allocate(base::quantity::BytesOf<OptixInstance>(total));
+  auto input = DeviceBuffer::Allocate(
+      base::quantity::BytesOf<OptixInstance>(total),
+      backend::AccountOf(shared::metric::MemoryKind::kInstances));
   if (!input.has_value()) {
     return input;
   }
@@ -378,14 +343,14 @@ Result<std::unique_ptr<ModuleDevice>> ModuleDevice::Create(
       !usable.has_value()) {
     return std::unexpected(usable.error());
   }
-  // The host thread sleeps while a batch renders, and leaves its core to the
+  // The host thread sleeps while a step renders, and leaves its core to the
   // CPU devices. A GPU whose waits cannot sleep still renders, and its host
   // thread spins while it waits.
   if (auto sleeps = base::bridge::cuda::SleepWhileWaiting(
           "cannot have its host thread sleep while it waits");
       !sleeps.has_value()) {
     Log(base::diagnostic::LogLevel::kWarning, "{}: {}",
-        contract::metric::DeviceName(ordinal), sleeps.error());
+        shared::metric::DeviceName(ordinal), sleeps.error());
   }
   auto stream = base::bridge::cuda::Stream::Create("cannot create a stream");
   if (!stream.has_value()) {
@@ -404,7 +369,7 @@ ModuleDevice::ModuleDevice(base::identity::CudaOrdinal ordinal,
                            base::bridge::cuda::Stream stream,
                            base::bridge::optix::DeviceContext context)
     : ordinal_(ordinal),
-      name_(contract::metric::DeviceName(ordinal)),
+      name_(shared::metric::DeviceName(ordinal)),
       stream_(std::move(stream)),
       context_(std::move(context)) {
   Log(base::diagnostic::LogLevel::kDebug,
@@ -429,7 +394,6 @@ ModuleDevice::~ModuleDevice() {
   light_shapes_ = {};
   light_colors_ = {};
   prototype_materials_ = {};
-  prototype_boxes_ = {};
   base_colors_ = {};
   instance_emitters_ = {};
   emitters_ = {};
@@ -458,33 +422,35 @@ Result<void> ModuleDevice::MakeCurrent() const {
                                        ordinal_);
 }
 
-Result<void> ModuleDevice::Commit(const contract::prim::ChangeSet& changes) {
+Result<void> ModuleDevice::Commit(const shared::prim::ChangeSet& changes) {
   using Clock = std::chrono::steady_clock;
   const Clock::time_point start = Clock::now();
   const base::bridge::cuda::BufferCounts before =
       base::bridge::cuda::CountsOf(ordinal_);
   last_commit_ = {};
   tally_ = {};
+  // The guiding field belongs to the frame before. Guide hands over the
+  // field of this one.
+  field_ = {};
   Result<void> committed = UploadAndBuild(changes);
+  CountHeld();
   const base::bridge::cuda::BufferCounts after =
       base::bridge::cuda::CountsOf(ordinal_);
-  last_commit_.held_bytes = after.held_bytes;
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
-  last_commit_.structures_refit =
-      contract::metric::StructureCount(tally_.refits);
+  last_commit_.structures_refit = shared::metric::StructureCount(tally_.refits);
   last_commit_.structures_rebuilt =
-      contract::metric::StructureCount(tally_.builds);
+      shared::metric::StructureCount(tally_.builds);
   last_commit_.structures_time = tally_.time;
   const std::uint64_t built = tally_.refits + tally_.builds;
   const std::uint64_t gases = CountGases(prototypes_) + CountGases(lights_);
   last_commit_.structures_kept =
-      contract::metric::StructureCount(gases > built ? gases - built : 0);
+      shared::metric::StructureCount(gases > built ? gases - built : 0);
   last_commit_.SetTotalTime(Clock::now() - start);
   return committed;
 }
 
 Result<void> ModuleDevice::UploadAndBuild(
-    const contract::prim::ChangeSet& changes) {
+    const shared::prim::ChangeSet& changes) {
   Result<void> applied =
       MakeCurrent()
           .and_then([&] { return ApplyPrims(changes); })
@@ -513,16 +479,15 @@ Result<void> ModuleDevice::UploadAndBuild(
   return waited;
 }
 
-Result<void> ModuleDevice::ApplyPrims(
-    const contract::prim::ChangeSet& changes) {
-  const auto upload_light = [&](const contract::prim::Light& light) {
+Result<void> ModuleDevice::ApplyPrims(const shared::prim::ChangeSet& changes) {
+  const auto upload_light = [&](const shared::prim::Light& light) {
     return backend::UploadLight(light, gpu());
   };
-  const auto upload_camera = [&](const contract::prim::Camera& camera) {
+  const auto upload_camera = [&](const shared::prim::Camera& camera) {
     return backend::UploadCamera(camera, stream_.get());
   };
   const auto resolve_material =
-      [](const contract::prim::MaterialNetwork& material) {
+      [](const shared::prim::MaterialNetwork& material) {
         return Result<base::colorimetry::Color>(
             render::backend::material::BaseColorOf(material));
       };
@@ -546,7 +511,7 @@ Result<void> ModuleDevice::ApplyPrims(
 }
 
 Result<void> ModuleDevice::UploadLightShapes(
-    contract::prim::IdCount<contract::prim::LightId> lights) {
+    shared::prim::IdCount<shared::prim::LightId> lights) {
   // The shapes are indexed by light id. A light without a shape, or an id
   // that no light holds, keeps zeros. Rays never reach those, since no
   // instance points there.
@@ -559,6 +524,7 @@ Result<void> ModuleDevice::UploadLightShapes(
   return base::bridge::cuda::Replace(
              light_shapes_,
              std::span<const render::backend::light::LightShape>(shapes),
+             backend::AccountOf(shared::metric::MemoryKind::kLights),
              stream_.get())
       .and_then([&] {
         return base::bridge::cuda::Synchronize(
@@ -566,38 +532,32 @@ Result<void> ModuleDevice::UploadLightShapes(
       });
 }
 
-Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
+Result<void> ModuleDevice::UploadTables(const shared::prim::IdCounts& ids) {
   const std::vector<base::colorimetry::Color> light_colors =
       LightColorsOf(lights_, ids);
   const std::vector<backend::PrototypeMaterials> prototypes =
       PrototypeMaterialsOf(prototypes_, ids);
-  const std::vector<base::math::Boxf<base::math::Object>> boxes =
-      BoundsOf(prototypes_, ids);
   const std::vector<base::colorimetry::Color> base_colors =
       BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes.Value();
   base_color_count_ = ids.materials.Value();
+  using enum shared::metric::MemoryKind;
+  // The materials of each prototype are indices of material networks.
   return base::bridge::cuda::Replace(
              light_colors_,
              std::span<const base::colorimetry::Color>(light_colors),
-             stream_.get())
+             backend::AccountOf(kLights), stream_.get())
       .and_then([&] {
         return base::bridge::cuda::Replace(
             prototype_materials_,
             std::span<const backend::PrototypeMaterials>(prototypes),
-            stream_.get());
-      })
-      .and_then([&] {
-        return base::bridge::cuda::Replace(
-            prototype_boxes_,
-            std::span<const base::math::Boxf<base::math::Object>>(boxes),
-            stream_.get());
+            backend::AccountOf(kIndices), stream_.get());
       })
       .and_then([&] {
         return base::bridge::cuda::Replace(
             base_colors_,
             std::span<const base::colorimetry::Color>(base_colors),
-            stream_.get());
+            backend::AccountOf(kMaterials), stream_.get());
       })
       .and_then([&] {
         return base::bridge::cuda::Synchronize(stream_.get(),
@@ -605,8 +565,23 @@ Result<void> ModuleDevice::UploadTables(const contract::prim::IdCounts& ids) {
       });
 }
 
+Result<ReadiedPrograms> ModuleDevice::CompilePrograms() {
+  return MakeCurrent().and_then([&] -> Result<ReadiedPrograms> {
+    const auto start = std::chrono::steady_clock::now();
+    return renderer_.Initialize(context_.get(), stream_.get()).transform([&] {
+      const bool cached = context_.last_cache_lookup() ==
+                          base::bridge::optix::CacheLookup::kHit;
+      return ReadiedPrograms{
+          .source = cached ? ProgramSource::kCache : ProgramSource::kCompiled,
+          .time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - start),
+      };
+    });
+  });
+}
+
 Result<void> ModuleDevice::PrepareRender(
-    const contract::product::FrameParameters& frame) {
+    const shared::product::FrameParameters& frame) {
   return MakeCurrent().and_then([&] -> Result<void> {
     const std::optional<render::backend::camera::CameraModel> camera =
         memory::FrameCameraModel(cameras_, frame,
@@ -623,22 +598,56 @@ Result<void> ModuleDevice::PrepareRender(
         .light_shapes = light_shapes_.address(),
         .light_colors = light_colors_.address(),
         .prototype_materials = prototype_materials_.address(),
-        .prototype_boxes = prototype_boxes_.address(),
         .prototype_count = prototype_count_,
         .base_colors = base_colors_.address(),
         .base_color_count = base_color_count_,
         .instance_emitters = instance_emitters_.address(),
         .emitters = emitters_.table,
+        .field = field_.address(),
     };
     return renderer_.Prepare(frame, scene, context_.get(), stream_.get());
   });
 }
 
-Result<RenderedBatch> ModuleDevice::RenderPasses(
-    const contract::film::PassBatch& batch,
-    base::quantity::PassCount rendered) {
+void ModuleDevice::CountHeld() {
+  const base::bridge::cuda::BufferCounts counts =
+      base::bridge::cuda::CountsOf(ordinal_);
+  last_commit_.held_bytes = counts.held_bytes;
+  last_commit_.held_by_kind = backend::HeldByKindOf(counts);
+  UMBRA_ASSERT(last_commit_.held_by_kind.total() == last_commit_.held_bytes,
+               "every buffer counts under the account of a MemoryKind");
+}
+
+Result<void> ModuleDevice::Guide(
+    const render::backend::guiding::GuidingField* UMBRA_NULLABLE field) {
+  field_ = {};
+  Result<void> guided = MakeCurrent().and_then([&] -> Result<void> {
+    if (field == nullptr) {
+      return {};
+    }
+    return backend::HeldField::Upload(*field, stream_.get())
+        .transform([&](backend::HeldField held) { field_ = std::move(held); });
+  });
+  CountHeld();
+  return guided;
+}
+
+Result<LearnedBatch> ModuleDevice::Learn(
+    const shared::film::PassBatch& batch,
+    std::span<shared::pass::LightSample> samples) {
   return MakeCurrent().and_then(
-      [&] { return renderer_.RenderPasses(batch, rendered, stream_.get()); });
+      [&] { return renderer_.Learn(batch, samples, stream_.get()); });
+}
+
+Result<RenderedStep> ModuleDevice::RenderStep(
+    shared::product::Zone zone, const shared::film::PassBatch& passes) {
+  return MakeCurrent().and_then(
+      [&] { return renderer_.RenderStep(zone, passes, stream_.get()); });
+}
+
+Result<void> ModuleDevice::ClearFilm() {
+  return MakeCurrent().and_then(
+      [&] { return renderer_.ClearFilm(stream_.get()); });
 }
 
 Result<void> ModuleDevice::CopyFilm(std::span<float> film) {
@@ -647,19 +656,19 @@ Result<void> ModuleDevice::CopyFilm(std::span<float> film) {
 }
 
 Result<void> ModuleDevice::ApplyPrototypes(
-    const contract::prim::PrototypeChanges& changes,
-    contract::prim::IdCount<contract::prim::PrototypeId> count) {
-  const auto update = [&](const contract::prim::UpdatedPrototype& updated) {
+    const shared::prim::PrototypeChanges& changes,
+    shared::prim::IdCount<shared::prim::PrototypeId> count) {
+  const auto update = [&](const shared::prim::UpdatedPrototype& updated) {
     return memory::HeldIn(prototypes_, updated.prototype.id,
                           PrimKind::kPrototype)
         .and_then([&](backend::GpuPrototype* held) {
           return backend::UpdatePrototype(updated, *held, gpu());
         });
   };
-  const auto upload = [&](const contract::prim::Prototype& added) {
+  const auto upload = [&](const shared::prim::Prototype& added) {
     return backend::AddPrototype(added, gpu());
   };
-  const auto add = [&](const contract::prim::Prototype& added) {
+  const auto add = [&](const shared::prim::Prototype& added) {
     return memory::HeldIn(prototypes_, added.id, PrimKind::kPrototype)
         .and_then([&](backend::GpuPrototype* held) {
           return UploadInto(*held, added, upload);
@@ -680,6 +689,7 @@ Result<void> ModuleDevice::UploadEmitters() {
       .and_then([&] {
         return base::bridge::cuda::Replace(
             instance_emitters_, std::span<const std::uint32_t>(records),
+            backend::AccountOf(shared::metric::MemoryKind::kLights),
             stream_.get());
       })
       .and_then([&] {
@@ -691,7 +701,7 @@ Result<void> ModuleDevice::UploadEmitters() {
 Result<void> ModuleDevice::BuildIas() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
-  last_commit_.tlas_instances = contract::metric::TlasInstanceCount(total);
+  last_commit_.tlas_instances = shared::metric::TlasInstanceCount(total);
   world_box_ = {};
   if (total == 0) {
     ias_ = {};
@@ -717,7 +727,7 @@ Result<void> ModuleDevice::BuildIas() {
   // apart.
   backend::Gpu untallied = gpu();
   untallied.tally = nullptr;
-  return BuildBoxed(untallied, inputs, ias_)
+  return backend::BuildBoxed(untallied, StaticBuild(), inputs, ias_)
       .transform([&](const base::math::Boxf<base::math::World>& read) {
         world_box_ = read;
         Log(base::diagnostic::LogLevel::kTrace,

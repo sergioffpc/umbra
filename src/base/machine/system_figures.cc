@@ -9,10 +9,11 @@
 //    - getrusage's major faults;
 //    - the `some` total of memory.pressure;
 //    - the `max` count of memory.events;
-//    - the `throttled_usec` and `usage_usec` of cpu.stat;
+//    - the `throttled_usec`, `nr_periods`, `nr_throttled` and `usage_usec` of
+//      cpu.stat;
 //    - the `some` total of cpu.pressure.
-//    A file the meter cannot read counts 0, or none for the PSI and the
-//    usage.
+//    A file the meter cannot read counts 0, or none for the PSI, the periods
+//    and the usage.
 // 2. Read() takes a second sample and subtracts. Then it reads the limits
 //    as they are:
 //    - memory.max, a number of bytes or "max";
@@ -32,6 +33,7 @@
 #include "cgroup.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/machine_sample.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -104,6 +106,21 @@ std::optional<double> CpuLimit(const std::string& directory) {
 
 }  // namespace
 
+std::optional<QuotaPeriods> GrowthOf(const std::optional<QuotaPeriods>& start,
+                                     const std::optional<QuotaPeriods>& end) {
+  if (!start.has_value() || !end.has_value()) {
+    return std::nullopt;
+  }
+  return QuotaPeriods{
+      .passed = Growth(start->passed, end->passed),
+      .throttled = Growth(start->throttled, end->throttled),
+  };
+}
+
+quantity::Fraction ThrottledShare(const QuotaPeriods& span) {
+  return quantity::ShareOf(span.throttled.Value(), span.passed.Value());
+}
+
 SystemMeter::SystemMeter()
     : directory_(internal::CgroupDirectory()), start_(Take(directory_)) {}
 
@@ -117,6 +134,7 @@ SystemFigures SystemMeter::Read() const {
           Growth(start_.memory_limit_reached, end.memory_limit_reached),
       .cpu_limit = CpuLimit(directory_),
       .throttled = Growth(start_.throttled, end.throttled),
+      .quota_periods = GrowthOf(start_.quota_periods, end.quota_periods),
       .cpus = CpuCount(internal::AffinityCpus()),
       .cpu_pressure = GrowthOf(start_.cpu_pressure, end.cpu_pressure),
       .cpu_usage = GrowthOf(start_.cpu_usage, end.cpu_usage),
@@ -137,6 +155,8 @@ SystemMeter::Sample SystemMeter::Take(const std::string& directory) {
           Microseconds(internal::KeyedValue(FileOf(directory, "cpu.stat"),
                                             "throttled_usec"))
               .value_or(std::chrono::microseconds::zero()),
+      .quota_periods = internal::FileText(FileOf(directory, "cpu.stat"))
+                           .and_then(ParseQuotaPeriods),
       .cpu_pressure = internal::PsiSomeTotal(FileOf(directory, "cpu.pressure")),
       .cpu_usage = Microseconds(
           internal::KeyedValue(FileOf(directory, "cpu.stat"), "usage_usec")),

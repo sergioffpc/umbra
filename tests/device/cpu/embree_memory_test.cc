@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device's Embree account outlives the device on the
-// threads that charged it (src/device/cpu/embree_memory.h).
+// Tests that a CPU device that is gone is charged nothing more for Embree's
+// memory (src/device/cpu/embree_memory.h).
 //
-// oneTBB tells an arena's observer that a thread leaves the arena only while
-// the observer is alive. So the pool threads still in a CPU device's arena
-// as the device goes stay charged to its account. Their next Embree
-// allocation, in another arena or in none, must charge no account. It must
-// not write into the gone device's account.
+// Each device has an account of the bytes that Embree allocates for it. A
+// thread that enters the device's arena notes the account, and drops the note
+// as it leaves. But oneTBB tells nobody that a thread leaves once the device is
+// gone. So a thread that is still in the arena at that moment keeps its note.
+// Its next allocation through Embree must not write to the account, whose
+// memory is freed.
 //
-// AddressSanitizer catches the write into freed memory. Without it, the
-// write corrupts the heap, and the process aborts later. Pool threads linger
-// in an arena longest on a loaded machine. There the test catches the write
-// on every run. On an idle machine, the threads often leave in time.
+// What fails. AddressSanitizer catches a write into freed memory. Without it,
+// the write corrupts the heap, and the process aborts later. Threads stay in an
+// arena longest on a loaded machine, and there the test catches the write on
+// every run. On an idle machine, they often leave in time.
 
 #include <embree4/rtcore.h>
 #include <gtest/gtest.h>
@@ -31,9 +32,9 @@
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -64,7 +65,7 @@ struct Grid {
       source_faces.push_back(face);
       face_vertex_counts.push_back(3);
     }
-    samples = {std::span<const contract::prim::Float3>(points)};
+    samples = {std::span<const shared::prim::Float3>(points)};
     prototype.path = "/Grid";
     prototype.points = samples;
     prototype.triangles = triangles;
@@ -75,18 +76,18 @@ struct Grid {
 
   // What the prototype views: the grid's corners, row by row, its
   // triangles, each its own face, and its one sample of points.
-  std::vector<contract::prim::Float3> points;
-  std::vector<contract::prim::Triangle> triangles;
+  std::vector<shared::prim::Float3> points;
+  std::vector<shared::prim::Triangle> triangles;
   std::vector<std::uint32_t> source_faces;
   std::vector<std::uint32_t> face_vertex_counts;
-  std::array<std::span<const contract::prim::Float3>, 1> samples;
+  std::array<std::span<const shared::prim::Float3>, 1> samples;
   // The grid's one instance, where the grid lies.
   std::array<base::math::Transformd<base::math::Object, base::math::World>, 1>
       identity{};
-  std::array<contract::prim::Instance, 1> instances = {
-      contract::prim::Instance{.to_world = identity, .primvars = {}}};
+  std::array<shared::prim::Instance, 1> instances = {
+      shared::prim::Instance{.to_world = identity, .primvars = {}}};
   // The grid as prototype 0.
-  contract::prim::Prototype prototype;
+  shared::prim::Prototype prototype;
 };
 
 // No Embree allocation is charged to a gone device's account. Each round
@@ -101,9 +102,9 @@ TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
   for (int round = 0; round < 20; ++round) {
     {
       CpuDevice device(base::identity::NumaNode{0});
-      contract::prim::ChangeSet changes;
+      shared::prim::ChangeSet changes;
       changes.ids.prototypes =
-          contract::prim::IdCount<contract::prim::PrototypeId>(1);
+          shared::prim::IdCount<shared::prim::PrototypeId>(1);
       changes.prototypes.added = prototypes;
       ASSERT_TRUE(device.Commit(changes).has_value());
     }

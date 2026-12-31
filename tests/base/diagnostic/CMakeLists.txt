@@ -20,6 +20,7 @@ umbra_add_test(
   log_test.cc
   number_format_test.cc
   progress_test.cc
+  word_list_test.cc
   DEPENDS
   base::core
   base::diagnostic

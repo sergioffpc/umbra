@@ -9,7 +9,8 @@
 //   file;
 // - a bad UMBRA_LOG, or a file that cannot be opened, is refused with the
 //   reason.
-// Each test reads stderr back from a file in memory (stderr_capture.h).
+// A test that looks at what is written reads stderr back from a file in memory
+// (stderr_capture.h).
 
 #include "log_output.h"
 

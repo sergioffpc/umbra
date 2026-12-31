@@ -1,11 +1,13 @@
 # quantity
 
-The `quantity` module holds umbra's typed numbers: a quantity with its
-unit, an index, a count, a fraction and the times of a render
-(`docs/adr/0069-quantities-carry-their-unit.md`). It also holds how each is
-written for a person. Two integer arithmetics go with them: the
-apportionment of shares and the wrapping multiply. It holds an exact ratio
-too. What only identifies a thing is `identity`'s.
+The `quantity` module holds the numbers of umbra whose type says what they
+mean: a size in bytes, the number of a frame, a share of a whole, an instant
+within a frame. The compiler then refuses to mix two that mean different
+things (`docs/adr/0069-quantities-carry-their-unit.md`). The module also holds
+how each is written for a person, and two pieces of whole-number arithmetic.
+What only names a thing, such as a network port, is `identity`'s.
+
+Each header explains its idea in full. This page says where to find what.
 
 The module depends on `core`. `math`, `prim`, `product` and the render
 backend type their numbers with it, and so do most other modules.
@@ -37,16 +39,19 @@ Public headers (`include/umbra/base/quantity/`):
     segments, and the motion samples of a moving thing. The file names each
     index and count: `FrameIndex`, `FrameCount`, `ProductIndex`,
     `ProductCount`, `PassIndex`, `PassCount`, `SampleCount`, `DeviceIndex`,
-    `DeviceCount`, `PassTotal`, `PixelCount`, `ChannelCount`, `BatchCount`,
-    `SampleTotal`, `RenderNodeCount`, `SegmentCount`, `MotionSampleCount`. A
-    module's own tags live beside the concept they count, as
-    `contract::film::FilmFloatIndex` does.
+    `DeviceCount`, `PassTotal`, `PixelIndex`, `PixelCount`, `ChannelCount`,
+    `BatchCount`, `SampleTotal`, `RenderNodeCount`, `SegmentCount`,
+    `MotionSampleCount`. A module's own tags live beside the concept they
+    count, as `shared::film::FilmFloatIndex` does.
   - `fraction.h`: `Fraction`, a share of a whole. An assertion keeps it
     within [0, 1]. `ShareOf` makes the share a part is of its whole.
     `FromHundredths` makes the share of a whole percentage, and
     `RoundToHundredths` rounds a share to one. `kHundredths` is the one
     conversion between a share and a percentage, and `HundredthsOf` the
     one place it turns a share into its percentage's number.
+  - `uniform_number.h`: `UniformNumber`, a random number within [0, 1),
+    as the sampler draws it and an inversion takes it. An assertion keeps
+    it below 1. It is not a `Fraction`, and neither converts to the other.
   - `rational.h`: `Rational`, an exact ratio of two signed integers, such
     as a frame rate of 24000/1001. An assertion keeps its denominator above
     0. The bridges of OpenEXR and FFmpeg convert it to their own.
@@ -56,8 +61,9 @@ Public headers (`include/umbra/base/quantity/`):
 - Typed numbers of the host:
   - `time_code.h`: `TimeCode`, a position on a stage's timeline, and
     `TimeCodeInterval`, the time codes between two of them.
-    `TimeCodesPerSecond` times a `std::chrono` duration is an interval. A
-    time code writes itself as its number.
+    `TimeCodesPerSecond` times a `std::chrono` duration is an interval.
+    `DecimalText` gives the text of a time code or an interval, which names
+    a frame and its files. It never has an exponent.
 - Rates, host-only:
   - `byte_rate.h`: `BytesPerSecond`, a rate of bytes, and `BytesIn`, the
     bytes a rate carries in a `std::chrono` duration.
@@ -72,9 +78,11 @@ Public headers (`include/umbra/base/quantity/`):
     call it.
 - Arithmetic:
   - `apportion.h`: shares of a whole, rounded to whole numbers that add up
-    to the whole. It uses Hamilton's method. The devices' percentages of a
-    product's passes use it, and so do the cluster map's percentages.
-  - `wrapping.h`: the wrapping multiply. It is the only overflow umbra
-    means to happen.
+    to the whole, by the method of largest remainders. The devices'
+    percentages of a product's passes use it, and so do the cluster map's
+    percentages.
+  - `wrapping.h`: the wrapping multiply, which keeps the lowest bits of a
+    product and drops the rest. Hashes need it. It is the only overflow
+    umbra means to happen.
 
 The tests are in `tests/base/quantity/`.

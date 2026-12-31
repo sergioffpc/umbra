@@ -2,6 +2,19 @@
 # Copyright The Umbra Authors
 """Conventional Commits 1.0.0 plus the project's commit message rules.
 
+Conventional Commits is a public convention for the first line of a commit
+message, the header (https://www.conventionalcommits.org/en/v1.0.0/). The
+header says what kind of change the commit makes, and to what part. A person
+or a program that reads the history can then pick out the changes of one kind.
+For example:
+
+  feat(checkpoint): record the build that wrote it
+  │    │            └─ the description
+  │    └─ the scope: the part of umbra that changes
+  └─ the type: a new feature
+
+The whole message has this shape, where the parts in brackets are optional:
+
     <type>[(<scope>)][!]: <description>
 
     [body]
@@ -9,25 +22,31 @@
     [footers]
 
 - type: one of TYPES;
-- scope: optional. A group of modules or a module, by the name of its
-  directory under src/ (render, backend, sampler), or one of FIXED_SCOPES.
-  Among those are penumbra, the application of apps/penumbra, and release,
-  the release's images and assets;
-- description: English (ASCII), imperative, starting with a lowercase letter,
-  no trailing period;
+- scope: a group of modules or a module, by the name of its directory under
+  src/ (render, backend, sampler), or one of FIXED_SCOPES. Among those are
+  penumbra, the application of apps/penumbra, and release, the release's
+  images and assets;
+- ``!``: the change breaks what users rely on;
+- description: English (ASCII), imperative ("add", not "added"), starting
+  with a lowercase letter, no trailing period;
 - header: at most MAX_HEADER_LENGTH characters;
 - body: separated from the header by a blank line;
-- sign-off: a ``Signed-off-by: Name <email>`` trailer whose email is the
-  author's (the Developer Certificate of Origin), when an author is given.
+- sign-off: a ``Signed-off-by: Name <email>`` line, whose email is the
+  author's. With it the author states that they have the right to submit the
+  change (the Developer Certificate of Origin, in CONTRIBUTING.md). It is
+  checked when the author is known.
 
 This module checks a message read from FILE without a sign-off, as for a pull
 request title. With --sign-off, the message must carry the sign-off of the
 author git would record (``git var GIT_AUTHOR_IDENT``).
 
 With --since BASE, this module validates the commits of BASE..HEAD instead,
-sign-off included. CI validates the commits of a pull request this way. It
-skips merge commits. It validates nothing when BASE does not exist, as in a
-shallow clone.
+those of HEAD that BASE does not hold, sign-off included. ``forge lint`` runs
+it so, since develop. It skips merge commits. It validates nothing when BASE
+does not exist, as in a shallow clone, which holds only the newest commits.
+
+The commit-msg hook (.githooks/commit-msg) and CI's check of a pull request
+(forge/pull_request.py) call ``validate`` themselves.
 
 --json FILE also writes the failures as JSON records (see ``checks.report``).
 
@@ -65,7 +84,11 @@ TYPES = (
 )
 FIXED_SCOPES = ("deps", "ci", "devcontainer", "lint", "penumbra", "release")
 MAX_HEADER_LENGTH = 72
+# The header of a commit that corrects an earlier one of the same branch opens
+# with one of these. ``git rebase --autosquash`` joins the two into one commit.
 AUTOSQUASH_PREFIXES = ("fixup! ", "squash! ", "amend! ")
+# The line below which git puts the diff in a message file, for the author to
+# read. git keeps nothing from this line on.
 SCISSORS = "------------------------ >8 ------------------------"
 
 HEADER = re.compile(
@@ -137,15 +160,17 @@ def allowed_scopes(root: pathlib.Path = git.REPO_ROOT) -> frozenset[str]:
 def clean(raw: str, comment_char: str = "#") -> str:
     """Strips what git strips from a message file before committing.
 
-    Drops everything from the scissors line on, comment lines, trailing
-    whitespace, and leading and trailing blank lines.
+    git writes hints for the author into the message file, as comments. They
+    are no part of the message. The function drops everything from the
+    scissors line on, comment lines, trailing whitespace, and leading and
+    trailing blank lines.
 
     Args:
         raw: The contents of the message file.
         comment_char: The comment prefix (git's ``core.commentChar``).
 
     Returns:
-        The message as git records it.
+        The message without them.
     """
     lines = []
     for line in raw.splitlines():
@@ -165,8 +190,10 @@ def is_autosquash(message: str) -> bool:
 def _is_imperative(word: str) -> bool:
     """Returns whether a word looks like an imperative verb.
 
-    Rejects past (``-ed``), progressive (``-ing``) and third-person (``-s``)
-    forms, apart from the known exceptions.
+    The function judges by the ending. It rejects a word in ``-ed`` (added),
+    ``-ing`` (adding) or ``-s`` (adds). It accepts IMPERATIVE_EXCEPTIONS, the
+    words in ``-eed`` (feed), and those with one of
+    NON_THIRD_PERSON_S_ENDINGS (pass).
     """
     word = word.lower()
     if word in IMPERATIVE_EXCEPTIONS or word.endswith("eed"):

@@ -27,7 +27,7 @@ static_assert(Addable<BytesPerSecond, BytesPerSecond>);
 static_assert(!Addable<BytesPerSecond, Bytes>);
 
 // The product is known as the code compiles. A link of 100 Gbit/s carries
-// 12.5 · 10⁹ bytes a second, and 6.25 · 10⁶ in a round trip of 500 µs.
+// 12.5 · 10⁹ bytes per second, and 6.25 · 10⁶ in a round trip of 500 µs.
 static_assert(BytesIn(BytesPerSecond(12'500'000'000),
                       std::chrono::microseconds(500)) == Bytes(6'250'000));
 

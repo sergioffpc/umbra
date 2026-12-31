@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to OpenSubdiv, the library that refines a mesh toward its
-// limit surface. The bridge sends OpenSubdiv's errors and warnings to
-// umbra's log as the osd component.
+// The bridge to OpenSubdiv, the library that computes smooth surfaces. The
+// bridge sends OpenSubdiv's errors and warnings to umbra's log, as the osd
+// component.
 //
-// OpenSubdiv refines a mesh's cage toward its limit surface, and evaluates
-// that surface. The render delegate drives OpenSubdiv in a mesh's sync. See
-// include/umbra/render/frontend/subdivision/subdivision.h. This bridge only
-// connects OpenSubdiv's process-wide diagnostics to umbra's log
+// What OpenSubdiv does. An artist can model a smooth shape as a coarse mesh,
+// the cage. Splitting its faces again and again, by fixed rules, leads to one
+// smooth surface, the limit surface. OpenSubdiv splits the cage, and computes
+// points of the limit surface. See
+// include/umbra/render/frontend/subdivision/subdivision.h for how, and for the
+// part of umbra that calls OpenSubdiv.
+//
+// What the bridge adds. OpenSubdiv reports its errors through two callbacks
+// that the whole process shares. The bridge installs umbra's own there. The
+// render delegate calls the rest of OpenSubdiv directly
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once

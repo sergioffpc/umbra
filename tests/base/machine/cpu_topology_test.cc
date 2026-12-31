@@ -8,22 +8,29 @@
 // matters, are in include/umbra/base/machine/cpu_topology.h.
 //
 // Tests ReadCpuNodes on a sysfs and procfs tree of the test's own:
-// - the model comes from the model name line, or on arm64 from the
-//   implementer and part numbers;
+// - the model comes from the model name line. An arm64 processor has none, and
+//   its model comes from two numbers of its ID register, MIDR_EL1: the
+//   implementer, who made the core, and the part, which core it is;
 // - a cache whose size sysfs omits has size 0, unknown;
 // - a node directory that cannot be read fails the read. The read neither
 //   throws nor reports fewer nodes than the machine has.
+//
+// Tests CpusOfNodes on such a tree: it gives the CPUs of the nodes asked for,
+// each once and in order, every online CPU on a machine without NUMA, and
+// refuses a node that the machine lacks.
 
 #include "umbra/base/machine/cpu_topology.h"
 
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <array>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +101,12 @@ class FakeMachine {
   // Returns the machine's nodes as ReadCpuNodes reads them, or its error.
   [[nodiscard]] std::expected<std::vector<CpuNode>, core::Error> Nodes() const {
     return ReadCpuNodes(root_);
+  }
+
+  // Returns the CPUs of `nodes`, as CpusOfNodes reads them, or its error.
+  [[nodiscard]] std::expected<std::vector<int>, core::Error> CpusOf(
+      std::span<const identity::NumaNode> nodes) const {
+    return CpusOfNodes(nodes, root_);
   }
 
   // Writes `text` to the file `path` under the root, making its directories.
@@ -185,6 +198,41 @@ TEST(ReadCpuNodesTest, ANodeDirectoryThatCannotBeReadFailsTheRead) {
   EXPECT_EQ(nodes.error().code(), core::ErrorCode::kUnavailable);
   EXPECT_TRUE(nodes.error().message().contains("sys/devices/system/node"))
       << nodes.error().message();
+}
+
+// Nodes 0 and 1 have CPUs 0-1 and 2-3. Node 1 and node 0 give all four, in
+// order; node 1 alone gives its two; node 2, which the machine lacks, is
+// refused.
+TEST(CpusOfNodesTest, GivesTheCpusOfTheNodesAskedFor) {
+  const FakeMachine machine("two_nodes", "processor\t: 0\n", "32K");
+  machine.Write("sys/devices/system/node/node0/cpulist", "0-1\n");
+  machine.Write("sys/devices/system/node/node1/cpulist", "2-3\n");
+  const std::array both{identity::NumaNode{1}, identity::NumaNode{0}};
+  const std::array second{identity::NumaNode{1}};
+  const std::array missing{identity::NumaNode{2}};
+
+  const auto all = machine.CpusOf(both);
+  const auto one = machine.CpusOf(second);
+  const auto none = machine.CpusOf(missing);
+
+  ASSERT_TRUE(all.has_value()) << all.error().message();
+  EXPECT_EQ(*all, (std::vector<int>{0, 1, 2, 3}));
+  ASSERT_TRUE(one.has_value()) << one.error().message();
+  EXPECT_EQ(*one, (std::vector<int>{2, 3}));
+  ASSERT_FALSE(none.has_value());
+  EXPECT_EQ(none.error().code(), core::ErrorCode::kInvalidArgument);
+}
+
+// A machine without NUMA in sysfs is node 0, with every online CPU.
+TEST(CpusOfNodesTest, NodeZeroOfAMachineWithoutNumaHasEveryOnlineCpu) {
+  const FakeMachine machine("no_numa", "processor\t: 0\n", "32K");
+  machine.Write("sys/devices/system/cpu/online", "0-2\n");
+  const std::array first{identity::NumaNode{0}};
+
+  const auto cpus = machine.CpusOf(first);
+
+  ASSERT_TRUE(cpus.has_value()) << cpus.error().message();
+  EXPECT_EQ(*cpus, (std::vector<int>{0, 1, 2}));
 }
 
 }  // namespace

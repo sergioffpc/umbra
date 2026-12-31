@@ -2,12 +2,29 @@
 # Copyright The Umbra Authors
 """Every header is included once by #pragma once, never by a guard.
 
-A header's first preprocessor directive, after its SPDX header and
-description block, is ``#pragma once`` (CONTRIBUTING.md, Style and lint).
-The header has no include guard. A guard is an ``#ifndef NAME`` or an
-``#if !defined(NAME)`` whose next directive is a bare ``#define NAME``.
+A source file may include the same header by several ways, each through
+another header. The compiler would then read the header's declarations twice,
+and reject the second. ``#pragma once`` tells it to read the file only the
+first time.
 
-Usage: python3 -m checks.pragma_once [--staged] [--json FILE] [PATH...]
+An include guard does the same by hand. It gives the header a name, and skips
+the header's text once the name is defined::
+
+    #ifndef UMBRA_BASE_CORE_BUILD_H_
+    #define UMBRA_BASE_CORE_BUILD_H_
+
+The name has to be unique, and has to change when the file moves. So umbra
+uses ``#pragma once`` alone (CONTRIBUTING.md, Style and lint).
+
+This validator checks two things:
+
+- a header's first preprocessor directive, after its SPDX header and
+  description block, is ``#pragma once``;
+- the header has no guard: no ``#ifndef NAME`` or ``#if !defined(NAME)``
+  whose next directive is a bare ``#define NAME``.
+
+Usage: python3 -m checks.pragma_once [--staged] [--kind KIND] [--json FILE]
+                                     [PATH...]
 """
 
 from collections.abc import Sequence

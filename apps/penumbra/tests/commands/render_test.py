@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the user commands.
+"""Tests of the user commands, from the arguments to what they print.
 
-The commands reach the engine's API over a farm in the test's process. A
-fake podman gives the dry-run.
+Each command calls the API of a farm in the test's process. ``penumbra
+render`` also needs podman, to run umbra's dry run. A fake podman answers in
+its place, with the line that umbra would print.
 """
 
 import contextlib
@@ -29,7 +30,9 @@ TOKEN = "s3cret"
 
 
 class RecordingLocalPodman(render_module.LocalPodman):
-    """podman on the submitting machine, which records its arguments."""
+    """podman on the user's machine, which records its arguments and runs
+    nothing.
+    """
 
     def __init__(self):
         super().__init__()
@@ -41,10 +44,12 @@ class RecordingLocalPodman(render_module.LocalPodman):
 
 
 class LocalPodmanTest(unittest.TestCase):
+    """How the dry run is started."""
 
     def test_the_dry_run_takes_the_hosts_network_and_name(self):
-        """The dry-run runs umbra as a task does: its container shares the
-        host's network and name.
+        """The dry run's container has the machine's network and name.
+
+        The container of a task has them too.
         """
         podman = RecordingLocalPodman()
         podman.dry_run("umbra@sha256:00", ["render", "--dry-run"], [])
@@ -53,11 +58,14 @@ class LocalPodmanTest(unittest.TestCase):
 
 
 class FakePodman:
-    """podman on the submitting machine, faked.
+    """podman on the user's machine, faked.
 
-    Every image resolves to IMAGE. The dry-run gives the time codes that the
-    test sets. Its line has the build that the test sets, penumbra's own by
-    default, or none.
+    Every image has the digest of fixtures.IMAGE. The dry run of umbra render
+    prints the time codes that the test sets. Each dry run prints the build
+    that the test sets: penumbra's own by default, or none. With ``refusal``
+    set, umbra refuses the job with that message. The dry run of umbra encode
+    names the movie of the scene, and refuses it without --overwrite while
+    ``movie_exists`` is set, as umbra does.
     """
 
     def __init__(self):
@@ -67,6 +75,9 @@ class FakePodman:
             "commit": penumbra.__commit__,
         }
         self.refusal: str | None = None
+        self.movie_exists = False
+        # The kind of each checkpoint, by its run directory's name.
+        self.checkpoints: dict[str, str | None] = {}
         self.dry_runs: list[list[str]] = []
 
     def resolve(self, image: str) -> str:
@@ -84,8 +95,20 @@ class FakePodman:
             "scene": scene,
             "settings": "final",
             "directory": f"{root}/{scene}/final",
-            "frames": self.time_codes,
         }
+        if arguments[0] == "render":
+            line |= {"frames": self.time_codes, "checkpoints": self.checkpoints}
+        if arguments[0] == "encode":
+            movie = f"{line["directory"]}/{scene}-beauty.mp4"
+            if self.movie_exists and "--overwrite" not in arguments:
+                return subprocess.CompletedProcess(
+                    arguments,
+                    2,
+                    "",
+                    f"error: encode: '{movie}' exists already; give"
+                    " --overwrite to replace it",
+                )
+            line |= {"movies": [movie]}
         if self.build is not None:
             line = {**self.build, **line}
         return subprocess.CompletedProcess(arguments, 0, json.dumps(line), "")
@@ -94,7 +117,8 @@ class FakePodman:
 class CommandTestCase(fixtures.FarmTestCase):
     """A test whose commands reach a farm through its API.
 
-    The farm's mounts are directories of the test.
+    The farm's one mount is a directory of the test, so that the test can put
+    files into run directories.
     """
 
     def configure(self):
@@ -237,8 +261,7 @@ class RenderTest(CommandTestCase):
     def test_a_dry_run_without_a_build_is_refused(self):
         """A dry-run line without a version and a commit is a usage error.
 
-        It is the line of a release that carried a schema instead. The
-        message says the line names no build, and no job is queued.
+        The message says that the line names no build, and no job is queued.
         """
         self.podman.build = None
         status, _, err = self.render()
@@ -257,14 +280,136 @@ class RenderTest(CommandTestCase):
         self.assertIn("job 1", err)
 
 
+def stats(*kinds: str) -> str:
+    """Returns the stats file of a frame that devices of these kinds
+    rendered.
+    """
+    return json.dumps(
+        {
+            "render_nodes": [
+                {"devices": [{"name": f"{kind}0", "kind": kind}]}
+                for kind in kinds
+            ]
+        }
+    )
+
+
+class DeviceKindTest(CommandTestCase):
+    """A job has one kind of device, and refuses work of the other."""
+
+    def test_a_job_is_for_cpus_by_default(self):
+        """A job without --devices is for CPUs, and the dry run is told so."""
+        self.assertEqual(self.render()[0], 0)
+        self.assertEqual(self.farm.job(1).device_kind, models.DeviceKind.CPU)
+        self.assertIn("--devices=all,cpu", self.podman.dry_runs[0])
+
+    def test_devices_gives_the_jobs_kind(self):
+        """--devices=all,gpu submits a job for GPUs."""
+        self.assertEqual(self.render("--devices=all,gpu")[0], 0)
+        self.assertEqual(self.farm.job(1).device_kind, models.DeviceKind.GPU)
+        self.assertIn("--devices=all,gpu", self.podman.dry_runs[0])
+
+    def test_any_other_devices_are_a_usage_error(self):
+        """A device's name, none, or a value without both words is refused.
+
+        The message says what to write instead.
+        """
+        for value in ("gpu0", "none,cpu", "none", "all", "gpu", "all,tpu"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                with self.assertRaises(SystemExit) as exited:
+                    cli.main(["render", "a.usda", f"--devices={value}"])
+            self.assertEqual(exited.exception.code, 2)
+            self.assertIn("write all,cpu or all,gpu", err.getvalue())
+
+    def test_a_checkpoint_of_the_other_kind_refuses_the_job(self):
+        """A checkpoint of the other kind refuses the job.
+
+        The message names the run directory, its kind, and the --devices that
+        goes on with it.
+        """
+        directory = self.run_directory("2-2")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint.0002").write_text("")
+        self.podman.checkpoints = {"2-2": "gpu"}
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn(f"'{directory}' holds work of GPU devices", err)
+        self.assertIn("--devices=all,gpu", err)
+        self.assertIn("--root", err)
+        self.assertEqual(self.farm.jobs(), [])
+        status, out, err = self.render("--devices=all,gpu")
+        self.assertEqual(status, 0, err)
+        self.assertIn("1 resuming", out)
+
+    def test_a_checkpoint_of_no_known_kind_is_left_to_umbra(self):
+        """A checkpoint whose kind umbra cannot tell does not refuse the job.
+
+        umbra decides on the host.
+        """
+        directory = self.run_directory("1-1")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint.0001").write_text("")
+        self.podman.checkpoints = {"1-1": None}
+        self.assertEqual(self.render()[0], 0)
+
+    def test_frames_of_the_other_kind_refuse_the_job(self):
+        """Frames of the other kind refuse the job, also in completed tasks.
+
+        Tasks 1-1 and 3-3 completed on GPUs, and the message names both.
+        """
+        for name, frame in (("1-1", 1), ("3-3", 3)):
+            directory = self.run_directory(name)
+            directory.mkdir(parents=True)
+            (directory / f"stats.000{frame}.json").write_text(
+                stats("gpu", "gpu")
+            )
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        for name in ("1-1", "3-3"):
+            self.assertIn(f"'{self.run_directory(name)}' holds work", err)
+        self.assertEqual(self.farm.jobs(), [])
+        status, out, err = self.render("--devices=all,gpu")
+        self.assertEqual(status, 0, err)
+        self.assertIn("2 completed already", out)
+
+    def test_the_frames_beside_a_checkpoint_count(self):
+        """The frames written before a checkpoint give their kind too."""
+        self.podman.time_codes = [1, 2]
+        directory = self.run_directory("1-2")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint.0002").write_text("")
+        (directory / "stats.0001.json").write_text(stats("gpu"))
+        self.podman.checkpoints = {"1-2": None}
+        self.assertEqual(self.render("--chunk=2")[0], 2)
+
+    def test_a_stats_file_that_is_no_json_tells_no_kind(self):
+        """A stats file that cannot be read as umbra's gives no kind."""
+        for text in ("", "[]", '{"render_nodes": 1}', "{}"):
+            path = self.directory / "stats.0001.json"
+            path.write_text(text)
+            self.assertEqual(run_directory.frame_kinds(self.directory), set())
+
+    def test_status_shows_the_kind_and_why_a_job_waits(self):
+        """status shows each job's kind, and why a GPU job waits."""
+        self.introduce(gpus=0)
+        self.assertEqual(self.render("--devices=all,gpu")[0], 0)
+        for arguments in (("status",), ("status", "1")):
+            _, out, _ = self.penumbra(*arguments)
+            self.assertIn("gpu", out)
+            self.assertIn("no enabled host has a GPU", out)
+        self.introduce("h2")
+        self.assertNotIn("no enabled host", self.penumbra("status")[1])
+
+
 class RunDirectoryTest(CommandTestCase):
     """Each task's run directory decides whether it is queued."""
 
     def test_the_run_directory_rule(self):
         """Each task's run directory decides whether the task is queued.
 
-        Of four tasks, the completed one is not queued. The one with a
-        checkpoint resumes, and the empty and missing ones start.
+        Of four tasks, the completed one is not queued. The one with the
+        checkpoint of a frame resumes, and the empty and missing ones start.
         """
         self.podman.time_codes = [1, 2, 3, 4]
         completed = self.run_directory("1-1")
@@ -273,7 +418,7 @@ class RunDirectoryTest(CommandTestCase):
         (completed / "beauty.0001.exr").write_text("")
         resumes = self.run_directory("2-2")
         resumes.mkdir()
-        (resumes / "checkpoint").write_text("")
+        (resumes / "checkpoint.0002").write_text("")
         (resumes / "beauty.0002.exr").write_text("")
         self.run_directory("3-3").mkdir()
         status, out, err = self.render()
@@ -283,6 +428,31 @@ class RunDirectoryTest(CommandTestCase):
             [t.name for t in self.farm.job(1).task_list],
             ["2-2", "3-3", "4-4"],
         )
+
+    def test_the_checkpoint_of_any_time_code_resumes(self):
+        """The default time and any time code may have a checkpoint."""
+        for name in ("checkpoint", "checkpoint.12.5", "checkpoint.-0003"):
+            with self.subTest(name):
+                directory = self.run_directory(name)
+                directory.mkdir(parents=True)
+                (directory / name).write_text("")
+                self.assertEqual(
+                    run_directory.classify(directory, [1]),
+                    run_directory.TaskStart.RESUMES,
+                )
+
+    def test_a_checkpoint_not_yet_whole_does_not_resume(self):
+        """A checkpoint that umbra had not finished writing is none.
+
+        The run was killed while it wrote its first one, so its directory holds
+        files and no checkpoint, and refuses the job.
+        """
+        directory = self.run_directory("1-1")
+        directory.mkdir(parents=True)
+        (directory / "checkpoint.0001.tmp").write_text("")
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn(str(directory), err)
 
     def test_a_directory_it_cannot_tell_refuses_the_job_naming_each(self):
         """A run directory that refuses its task refuses the job.
@@ -301,10 +471,10 @@ class RunDirectoryTest(CommandTestCase):
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_frame_without_its_stats_file_is_not_completed(self):
-        """A task completes only when every frame has its stats file.
+        """A task is completed only if every frame of it has its stats file.
 
-        The stats file of frame 1 completes a task of frame 1. It refuses a task
-        of frames 1 and 2.
+        A run directory holds the stats file of frame 1 alone. A task of frame
+        1 is completed. A task of frames 1 and 2 is refused.
         """
         directory = self.directory / "run"
         directory.mkdir()
@@ -331,13 +501,18 @@ class RunDirectoryTest(CommandTestCase):
 
 
 class WaitTest(CommandTestCase):
-    """--wait exits as umbra render would."""
+    """``penumbra render --wait`` exits as ``umbra render`` would."""
 
     def wait_for(self, status: int | None, stop: bool = False) -> int:
-        """Renders a job of one task with --wait.
+        """Renders a job of one task with --wait, and returns its exit status.
 
-        Meanwhile a host runs the task to an exit status, or the job is
-        stopped.
+        As the command first asks for the job's state, a host takes the task
+        and ends it.
+
+        Args:
+            status: The exit status that the task ends with.
+            stop: Whether someone stops the job instead. The task then ends
+                with 75.
         """
         self.podman.time_codes = [1]
         self.introduce()
@@ -365,7 +540,7 @@ class WaitTest(CommandTestCase):
     def test_a_failed_task_exits_with_one(self):
         """--wait exits with 1 when a task failed.
 
-        The task fails with a usage error, 2.
+        It does so for every failure. Here the task's umbra exits with 2.
         """
         self.assertEqual(self.wait_for(2), 1)
 

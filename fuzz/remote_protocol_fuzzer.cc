@@ -24,9 +24,8 @@
 // - A decoder gives a message or fails with kInvalidArgument.
 // - A message of a kind that the protocol has an encoder for makes a round
 //   trip. Encoded, it decodes again, and encodes into the same bytes.
-// - The first encoding need not equal the payload's bytes. A decoder merges
-//   the pass ranges that a payload lists apart. So the check is that the
-//   encoding is stable, not that it gives the input back.
+// - The check is that the encoding is stable, not that it gives the input
+//   back: the first encoding need not equal the payload's bytes.
 // - A film chunk's bytes are whole floats, the payload's last bytes.
 //
 // 1. Pick the decoder of the first byte's kind, and decode the rest.
@@ -43,6 +42,7 @@
 #include "fuzz.h"
 #include "replay_connection.h"
 #include "umbra/base/core/error.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
@@ -131,17 +131,19 @@ constexpr std::array kDecoders = {
                                        network::protocol::ReadFrame>},
     Decoder{MessageKind::kCommitted, Check<network::protocol::CommittedFrame,
                                            network::protocol::ReadCommitted>},
-    Decoder{MessageKind::kBlockRequest,
-            Check<network::protocol::PassRequest,
-                  network::protocol::ReadPassRequest>},
-    Decoder{MessageKind::kBlock,
-            Check<network::protocol::PassBlock, network::protocol::ReadBlock>},
+    Decoder{MessageKind::kZoneRequest,
+            Check<network::protocol::ZoneRequest,
+                  network::protocol::ReadZoneRequest>},
+    Decoder{MessageKind::kZone, Check<network::protocol::HandedZone,
+                                      network::protocol::ReadHandedZone>},
     Decoder{
         MessageKind::kFilmReady,
         Check<network::protocol::FilmReady, network::protocol::ReadFilmReady>},
     Decoder{
         MessageKind::kFilmSend,
         Check<network::protocol::FilmGrant, network::protocol::ReadFilmGrant>},
+    Decoder{MessageKind::kPassesLost, Check<network::protocol::PassesLost,
+                                            network::protocol::ReadPassesLost>},
     Decoder{MessageKind::kBye,
             Check<network::protocol::NodeBye, network::protocol::ReadBye>},
     Decoder{MessageKind::kHeartbeat, Check<network::protocol::NodeHeartbeat,
@@ -152,6 +154,15 @@ constexpr std::array kDecoders = {
         MessageKind::kFilmHeader,
         Check<network::protocol::FilmHead, network::protocol::ReadFilmHead>},
     Decoder{MessageKind::kFilmChunk, CheckChunk},
+    Decoder{MessageKind::kLearn,
+            Check<network::protocol::LearnRound, network::protocol::ReadLearn>},
+    Decoder{MessageKind::kField,
+            Check<network::protocol::FieldChunk, network::protocol::ReadField>},
+    Decoder{
+        MessageKind::kSamples,
+        Check<network::protocol::SampleChunk, network::protocol::ReadSamples>},
+    Decoder{MessageKind::kSmallImage, Check<network::protocol::SmallImageChunk,
+                                            network::protocol::ReadSmallImage>},
 };
 
 }  // namespace

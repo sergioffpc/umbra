@@ -3,11 +3,11 @@
 //
 // How the OptiX bridge calls OptiX's host API.
 //
-// 1. Each call hands OptiX its arguments. Check turns OptiX's result into
-//    a message.
-// 2. A call that compiles also hands OptiX a buffer for the compiler's
-//    messages, warnings and statistics. The call logs what OptiX wrote
-//    there at debug level, whether the call succeeded or not.
+// 1. Each call hands OptiX its arguments. Check turns OptiX's result into a
+//    message.
+// 2. A call that compiles also hands OptiX a buffer, into which OptiX writes
+//    the compiler's messages, warnings and statistics. The call logs them at
+//    debug level, whether it succeeded or not.
 // 3. What a failed call made is still owned, so its owner destroys it.
 
 #include "umbra/base/bridge/optix/host.h"

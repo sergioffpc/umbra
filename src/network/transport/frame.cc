@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a frame's header is written, and how a FrameReader rebuilds messages
-// from a stream. include/umbra/network/transport/frame.h owns the format.
+// How the header of a frame is written, and how a FrameReader puts messages
+// together again from a stream of bytes.
+// include/umbra/network/transport/frame.h explains frames.
 //
-// 1. Space() hands out the rest of the header until its 12 bytes are in.
-// 2. Advance decodes the length and the kind as the header completes. It
-//    checks them against the kind's MaxPayload, so a bad header goes no
-//    further. Advance allocates nothing either way.
-// 3. Space() then hands out the rest of the payload's buffer, until the
-//    payload is whole. A message with no payload is complete with its
+// The reader works in turns with its caller. Space() says where the next bytes
+// go, the caller puts some there, and Advance says how many it put:
+//
+// 1. Until the 12 bytes of the header are in, Space() gives the rest of the
 //    header.
-// 4. When the bytes fill the buffer, Space() grows it. The new size is the
-//    largest of 64 KiB, twice the size and the capacity, but never beyond
-//    the length. So the bytes a peer claims are allocated only as they
-//    come, a doubling at a time. A buffer as large as an earlier message's
-//    is reused whole.
-// 5. Next forgets the message and keeps the payload's capacity.
+// 2. When the header is whole, Advance reads the length and the kind from it,
+//    and checks them against the kind's MaxPayload. A bad header fails here,
+//    before anything is allocated.
+// 3. Space() then gives the rest of the payload's buffer, until the payload is
+//    whole. A message with no payload is whole with its header.
+// 4. When the buffer is full and the payload is not whole, Space() grows the
+//    buffer. The new size is the largest of three: 64 KiB, twice the size, and
+//    the capacity that the buffer has from an earlier message. It is never more
+//    than the payload's length. A payload of 200 KiB, for example, goes into a
+//    new buffer of 64 KiB, then 128 KiB, then 200 KiB. So a peer that claims a
+//    long payload gets the memory only as it sends the bytes.
+// 5. Next forgets the message, and keeps the memory of the payload's buffer.
 
 #include "umbra/network/transport/frame.h"
 

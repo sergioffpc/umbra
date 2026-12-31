@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file builds the host copy of a mesh that asks for subdivision. The
-// host copy is the mesh's limit surface, refined into triangles for the
-// dicing view. Subdivision is explained in
-// include/umbra/render/frontend/subdivision/subdivision.h, and dicing in
-// include/umbra/render/frontend/subdivision/dicing.h.
+// Builds the host copy of a mesh that stands for a smooth surface. Such a mesh
+// gives only a coarse cage of points, and asks for the smooth surface that
+// follows from it, its limit surface. The host copy holds that surface, cut
+// into triangles small enough for the view.
+//
+// include/umbra/render/frontend/subdivision/subdivision.h explains the surface,
+// and include/umbra/render/frontend/subdivision/dicing.h how small the
+// triangles are.
 
 #pragma once
 
@@ -26,8 +29,8 @@ namespace umbra::render::frontend::delegate {
 // Its lengths are scaled by `meters_per_unit`. The host copy is the mesh's
 // limit surface, refined through OpenSubdiv (subdivision::Refine). The
 // triangles' edges look shorter than the dicing rate of `view`, on the
-// closest of `instances`. The refinement honors the creases, corners, holes
-// and interpolation rules. In the host copy:
+// one of `instances` that looks largest. The refinement honors the creases,
+// corners, holes and interpolation rules. In the host copy:
 // - the points are one array per motion sample;
 // - the normals are the limit surface's, at the frame, at each corner of a
 //   face's tessellation;

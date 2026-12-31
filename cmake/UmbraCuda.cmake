@@ -5,8 +5,9 @@
 #
 # UMBRA_GPU selects whether the GPU module is built:
 #
-#   AUTO  (default) when nvcc and the OptiX headers are found: in the
-#         devcontainer and CI, whose image carries them under /opt/cuda;
+#   AUTO  (default) when nvcc, the OptiX headers and the OptiX Toolkit's
+#         ShaderUtil headers are found: in the devcontainer and CI, whose
+#         image carries them under /opt/cuda;
 #   ON    always, failing when they are missing;
 #   OFF   never: umbra then builds with permissive dependencies only.
 #
@@ -22,7 +23,10 @@
 # -allow-unsupported-compiler for clang 23. Host code, the module's included,
 # stays clang + libc++ + lld, and calls the CUDA runtime API, linked
 # statically (CUDA::cudart_static), and OptiX through their bridges,
-# umbra::base::bridge::cuda and umbra::base::bridge::optix.
+# umbra::base::bridge::cuda and umbra::base::bridge::optix. The OptiX
+# programs also include the OptiX Toolkit's ShaderUtil headers
+# (docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md), through
+# umbra::optix. UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR is where they are.
 #
 #   umbra_add_optix_programs(<target> SOURCES <file.cu>... FUNCTION <name>
 #                            NAMESPACE <namespace>)
@@ -53,15 +57,20 @@ if(NOT UMBRA_GPU STREQUAL "OFF")
                HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin)
   find_path(UMBRA_OPTIX_INCLUDE_DIR NAMES optix.h
             HINTS "$ENV{OptiX_INSTALL_DIR}/include" /opt/cuda/optix/include)
-  if(UMBRA_NVCC AND UMBRA_OPTIX_INCLUDE_DIR)
+  find_path(UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR
+            NAMES OptiXToolkit/ShaderUtil/OptixSelfIntersectionAvoidance.h
+            HINTS /opt/cuda/optix-toolkit/include)
+  if(UMBRA_NVCC AND UMBRA_OPTIX_INCLUDE_DIR AND UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR)
     set(UMBRA_GPU_ENABLED ON)
   elseif(UMBRA_GPU STREQUAL "ON")
     message(FATAL_ERROR
-            "UMBRA_GPU is ON but nvcc (${UMBRA_NVCC}) or the OptiX headers "
-            "(${UMBRA_OPTIX_INCLUDE_DIR}) are missing; build in the "
+            "UMBRA_GPU is ON but nvcc (${UMBRA_NVCC}), the OptiX headers "
+            "(${UMBRA_OPTIX_INCLUDE_DIR}) or the OptiX Toolkit's headers "
+            "(${UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR}) are missing; build in the "
             "devcontainer")
   else()
-    message(STATUS "GPU module: off (no nvcc or OptiX headers)")
+    message(STATUS
+            "GPU module: off (no nvcc, OptiX headers or OptiX Toolkit)")
   endif()
 endif()
 
@@ -101,10 +110,12 @@ if(UMBRA_GPU_ENABLED)
   add_library(umbra_optix INTERFACE)
   add_library(umbra::optix ALIAS umbra_optix)
   target_include_directories(umbra_optix SYSTEM INTERFACE
-                             "${UMBRA_OPTIX_INCLUDE_DIR}")
+                             "${UMBRA_OPTIX_INCLUDE_DIR}"
+                             "${UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR}")
 
   message(STATUS "GPU module: on (nvcc ${CMAKE_CUDA_COMPILER_VERSION}, "
-                 "OptiX headers in ${UMBRA_OPTIX_INCLUDE_DIR})")
+                 "OptiX headers in ${UMBRA_OPTIX_INCLUDE_DIR}, "
+                 "OptiX Toolkit in ${UMBRA_OPTIX_TOOLKIT_INCLUDE_DIR})")
 endif()
 
 set(UMBRA_EMBED_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/GenerateEmbeddedData.cmake")

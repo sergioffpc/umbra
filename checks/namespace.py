@@ -2,9 +2,14 @@
 # Copyright The Umbra Authors
 """The namespace matches the directory.
 
-The C++ files of a module declare their code in the module's namespace. A
-module's directory is its group's and its own, under include/umbra/, src/,
-tests/ and benchmarks/:
+A reader who sees ``umbra::base::core::Build`` should know where to find it.
+So the C++ files of a module declare their code in the module's namespace, and
+the namespace spells the module's directory:
+
+  src/base/core/build.cc   declares   umbra::base::core
+
+A module's directory is its group's and its own, under include/umbra/, src/,
+tests/ and bench/:
 
 - <group>/<module>/: umbra::<group>::<module>, as umbra::base::core for
   src/base/core/;
@@ -14,11 +19,13 @@ tests/ and benchmarks/:
 - a directory outside the groups, as movie/ or tests/end_to_end/:
   umbra::<directory>.
 
-Every named namespace opened at file scope is that namespace or one nested in
-it. Anonymous namespaces are allowed. Files outside a module directory (apps/,
-fuzz/, tests/main.cc, benchmarks/main.cc) are not checked.
+The validator looks at the named namespaces that a file opens at file scope,
+which are inside no other named namespace. Each must be the module's, or one
+nested in it. Anonymous namespaces are allowed. Files outside a module
+directory (apps/, fuzz/, tests/main.cc, bench/main.cc) are not checked.
 
-Usage: python3 -m checks.namespace [--staged] [--json FILE] [PATH...]
+Usage: python3 -m checks.namespace [--staged] [--kind KIND] [--json FILE]
+                                   [PATH...]
 """
 
 from collections.abc import Sequence
@@ -32,7 +39,7 @@ from checks import sources
 # The rule that names this validator's failures.
 RULE = "namespace"
 
-MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("benchmarks",))
+MODULE_TREES = (("include", "umbra"), ("src",), ("tests",), ("bench",))
 # The groups of modules, by the directories that lead to them. A group's
 # modules are the directories right under it. The longest match holds:
 # base/bridge/usd is a module of the bridges, not of base.
@@ -41,10 +48,10 @@ GROUPS = (
     ("render", "backend"),
     ("render", "frontend"),
     ("base",),
-    ("contract",),
     ("coordinator",),
     ("device",),
     ("network",),
+    ("shared",),
 )
 # Comments, string and character literals, and preprocessor lines. The
 # validator blanks them out before it reads the namespaces and braces.

@@ -37,6 +37,7 @@
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 #include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/shared/film/zone_passes.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -54,13 +55,12 @@ bool HoldsItsOwnPasses(const StoredCheckpoint& stored) {
   return std::ranges::all_of(
       stored.frame.products,
       [](const coordinator::checkpoint::CheckpointProduct& product) {
-        const auto ranges = product.ranges.ranges();
-        // A range's end is one past its last pass, so it is at most the
-        // number of the product's passes.
-        return ranges.empty() ||
-               ranges.back().end <=
-                   base::quantity::PassIndex() +
-                       base::quantity::PassesOf(product.samples_per_pixel);
+        return std::ranges::all_of(
+            product.passes.zones(),
+            [&product](const shared::film::ZoneCount& held) {
+              return held.passes <=
+                     base::quantity::PassesOf(product.samples_per_pixel);
+            });
       });
 }
 

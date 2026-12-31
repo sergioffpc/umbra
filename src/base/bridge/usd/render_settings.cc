@@ -5,29 +5,36 @@
 // include/umbra/base/bridge/usd/render_settings.h says what they hold, and how
 // a render product inherits from its render settings.
 //
+// A prim names other prims through a relationship, such as `products`. A target
+// of a relationship may be another relationship. OpenUSD follows it to the
+// prims at its end, the forwarded targets.
+//
 // 1. The reader finds the settings prim at the path. The prim must be a
 //    RenderSettings.
-// 2. The reader reads the settings' framing attribute by attribute. Each
-//    unauthored attribute takes the schema's fallback. The settings' camera
-//    is the first forwarded target of their camera relationship.
-// 3. Each forwarded target of the settings' products that is a
-//    RenderProduct gives a product. Each framing attribute the product
-//    authors wins, else the settings' value applies. An attribute with only
-//    time samples counts as authored (HasAuthoredValue). The product's
-//    camera follows the same rule. These are the rules of usdImaging's
-//    render settings flattening, which Hydra hands the render delegate.
-// 4. Each forwarded target of a product's orderedVars that is a RenderVar
-//    gives a var.
+// 2. The reader reads the settings' framing attribute by attribute. An
+//    attribute that the prim does not author takes the schema's fallback. The
+//    settings' camera is the first forwarded target of their camera
+//    relationship.
+// 3. Each forwarded target of the settings' products that is a RenderProduct
+//    gives a product. Each framing attribute that the product authors wins,
+//    else the settings' value applies. An attribute with only time samples
+//    counts as authored (HasAuthoredValue). The product's camera follows the
+//    same rule. These are the rules by which usdImaging fills in the render
+//    settings that Hydra hands the render delegate.
+// 4. Each forwarded target of a product's orderedVars that is a RenderVar gives
+//    a var.
 // 5. The reader reads the samples per pixel, of the settings and of each
-//    product, from the attribute the caller names. It reads the VtValue the
-//    prim holds at the time code. An empty VtValue means unauthored.
+//    product, from the attribute the caller names. The attribute may hold a
+//    value of any type, so the reader takes it as a VtValue, OpenUSD's value of
+//    any type, and then looks at the type. An empty VtValue means unauthored.
 //
-// A RenderSettings prim chosen by name is found by a traversal of the stage.
-// The name must be its own: no other RenderSettings prim may have it.
+// A RenderSettings prim chosen by name is found by a walk over the stage. The
+// name must be its own: no other RenderSettings prim may have it.
 //
-// Every attribute is read at the given time code, or at the default time.
-// UsdRender's attributes are uniform, but a stage may still author time
-// samples for them. Hydra reads those samples at the frame too.
+// Every attribute is read at the given time code, or at the default time, the
+// value that an attribute has apart from its time samples. UsdRender declares
+// its attributes as unchanging, but a stage may still author time samples for
+// them. Hydra reads those samples at the frame too.
 
 #include "umbra/base/bridge/usd/render_settings.h"
 
@@ -185,6 +192,57 @@ AuthoredValue<std::int32_t> SamplesOf(const pxr::UsdPrim& prim,
   return {.authored = Authored::kValue, .value = value.UncheckedGet<int>()};
 }
 
+// The switch of `prim` at `time`, from its attribute `name`. A bool value is
+// kValue, a value of another type kOtherType. An empty name reads nothing.
+AuthoredValue<Toggle> ToggleOf(const pxr::UsdPrim& prim, std::string_view name,
+                               pxr::UsdTimeCode time) {
+  if (name.empty()) {
+    return {};
+  }
+  const pxr::UsdAttribute attribute =
+      prim.GetAttribute(pxr::TfToken(std::string(name)));
+  pxr::VtValue value;
+  if (!attribute || !attribute.Get(&value, time) || value.IsEmpty()) {
+    return {};
+  }
+  if (!value.IsHolding<bool>()) {
+    return {.authored = Authored::kOtherType, .value = Toggle::kOff};
+  }
+  return {
+      .authored = Authored::kValue,
+      .value = value.UncheckedGet<bool>() ? Toggle::kOn : Toggle::kOff,
+  };
+}
+
+// The word of `prim`'s attribute `name` at `time`, a token or a string. Not
+// authored when `name` is empty.
+AuthoredValue<std::string> WordOf(const pxr::UsdPrim& prim,
+                                  std::string_view name,
+                                  pxr::UsdTimeCode time) {
+  if (name.empty()) {
+    return {};
+  }
+  const pxr::UsdAttribute attribute =
+      prim.GetAttribute(pxr::TfToken(std::string(name)));
+  pxr::VtValue value;
+  if (!attribute || !attribute.Get(&value, time) || value.IsEmpty()) {
+    return {};
+  }
+  if (value.IsHolding<pxr::TfToken>()) {
+    return {
+        .authored = Authored::kValue,
+        .value = value.UncheckedGet<pxr::TfToken>().GetString(),
+    };
+  }
+  if (value.IsHolding<std::string>()) {
+    return {
+        .authored = Authored::kValue,
+        .value = value.UncheckedGet<std::string>(),
+    };
+  }
+  return {.authored = Authored::kOtherType, .value = {}};
+}
+
 // The var read from the RenderVar `var` at `time`.
 SettingsVar VarOf(const pxr::UsdRenderVar& var, pxr::UsdTimeCode time) {
   const pxr::UsdAttribute data_type = var.GetDataTypeAttr();
@@ -331,8 +389,7 @@ std::expected<std::optional<std::string>, Error> SettingsPathNamed(
 
 std::expected<SettingsPrim, Error> ReadRenderSettings(
     const pxr::UsdStage& stage, std::string_view path,
-    std::optional<quantity::TimeCode> time_code,
-    std::string_view samples_name) {
+    std::optional<quantity::TimeCode> time_code, const SettingNames& names) {
   const pxr::SdfPath prim_path = PrimPathOf(path);
   if (prim_path.IsEmpty()) {
     return std::unexpected(Error(
@@ -353,12 +410,14 @@ std::expected<SettingsPrim, Error> ReadRenderSettings(
                                     ? pxr::UsdTimeCode(time_code->Value())
                                     : pxr::UsdTimeCode::Default();
   const pxr::UsdRenderSettings settings(prim);
-  const pxr::TfToken samples{std::string(samples_name)};
+  const pxr::TfToken samples{std::string(names.samples)};
   SettingsPrim read{
       .path = prim_path.GetString(),
       .camera = FirstTarget(settings.GetCameraRel()),
       .framing = FramingOf(settings, time, Framing{}, Unauthored::kFallback),
       .samples_per_pixel = SamplesOf(prim, samples, time),
+      .path_guiding = ToggleOf(prim, names.guiding, time),
+      .image_tile_order = WordOf(prim, names.image_tile_order, time),
       .products = {},
   };
   for (const pxr::SdfPath& target : Targets(settings.GetProductsRel())) {

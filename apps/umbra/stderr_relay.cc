@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra relays another process's stderr. See apps/umbra/stderr_relay.h
-// for what the relay writes.
+// How umbra relays another process's stderr. See apps/umbra/stderr_relay.h for
+// what the relay writes.
 //
-// The relay's thread waits on the pipe with poll(2), then reads what the
-// pipe holds. Each chunk it reads may complete lines. The thread writes
-// them with one write, above the progress line (stderr_output.h).
+// The relay's thread waits on the pipe with poll(2), then reads what the pipe
+// holds. Each chunk it reads may complete lines. The thread writes them with
+// one write, above the progress line (stderr_output.h).
 //
 // The thread ends in one of two ways:
+//
 // - The pipe ends. Every process that held the write end has closed it or
 //   ended, and a read returns no byte.
 // - Finish asks it to stop. The thread then reads until the pipe is empty,
-//   without waiting. A process may still hold the write end, such as one
-//   that the writing process started. So the thread does not wait for the
-//   pipe's end. Its wait on the pipe is bounded, for it to see the request.
+//   without waiting. It does not wait for the pipe's end, because a process may
+//   still hold the write end, such as one that the writing process started. The
+//   thread waits on the pipe at most 50 ms at a time, so it soon sees the
+//   request.
 //
 // Either way, the thread then writes the bytes left as a last line.
 

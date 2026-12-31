@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The steps of the cluster token's challenge-response, which follow the
-// greetings. The steps compute and check each end's proof. The exchange
-// itself is in include/umbra/network/transport/token.h, which owns it.
+// The steps with which each end proves that it holds the cluster token, and
+// checks the proof of the other. They follow the greetings.
+// include/umbra/network/transport/token.h explains the exchange, and what a
+// challenge, a nonce and a proof are.
 //
-// Each step is a function of its own, as the greetings' steps are
-// (src/network/transport/handshake.h). The tests' transport in memory
-// (tests/network/transport/in_memory_transport.h) then runs the steps of both
-// ends in turn, in one thread. The steps run in this order:
+// Each step is a function of its own, and the two ends take turns:
 //
-//   coordinator node: SendTokenChallenge     after its welcome
-//   render node:      AnswerTokenChallenge   after the welcome
-//   coordinator node: JudgeTokenAnswer
-//   render node:      AwaitTokenVerdict
+//   coordinator node                 render node
+//   1. SendTokenChallenge  ───────▶
+//                          ◀───────  2. AnswerTokenChallenge
+//   3. JudgeTokenAnswer    ───────▶
+//                                    4. AwaitTokenVerdict
 //
-// A refusal fails with kFailedPrecondition and names why. Every retry is
-// refused the same way, as for an end of another build.
+// Over TCP, each end runs its two steps in its own process. Because the steps
+// are separate, the tests can also run all four in turn in one thread, over the
+// transport in memory (tests/network/transport/in_memory_transport.h).
+//
+// A refusal fails with kFailedPrecondition, and the error says why. Trying
+// again gives the same refusal, as with an end of another build.
 
 #pragma once
 

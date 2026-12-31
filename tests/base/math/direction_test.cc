@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the directions of include/umbra/base/math/direction.h. A direction is
-// a vector of unit length.
+// Checks directions, which are vectors of unit length, that is, of length 1
+// (include/umbra/base/math/direction.h).
 //
 // At compile time:
 //
@@ -15,10 +15,13 @@
 // At run time, on values worked by hand:
 //
 // - The normalization gives the length that the vector had.
-// - The cosine is the cosine of the angle.
+// - The cosine, computed as a dot product, is that of the angle between the
+//   two directions.
 // - A value of unit length is told from the zero and the NaN that a
 //   normalization may give.
-// - AboutAxis turns +Z to the axis, and keeps right angles and lengths.
+// - AboutAxis turns +Z to the axis. It keeps the length of what it turns, and
+//   its angle to the axis.
+// - AboutAxis turns alike about an axis whose z is +0 or −0.
 // - The checked construction aborts on a vector not of unit length in a
 //   debug build. It checks nothing in Release.
 
@@ -170,14 +173,10 @@ TEST(DirectionTest, TellsAValueOfUnitLength) {
       IsUnitLength(Normalized(WorldVector(kInfinity, 0.0F, 0.0F)).direction));
 }
 
-#ifdef NDEBUG
-
-// The checked construction checks nothing in Release. A vector of length 2
-// comes through as it is.
 // AboutAxis turns +Z to the axis, and keeps a vector's length and its angle
-// to the axis. The axes tried point up, down and along each other axis, so
-// both branches of the sign are taken. A vector at 60° from +Z lands at 60°
-// from each axis.
+// to the axis. The axes tried are +Z, −Z, +X and a slanted one, so both signs
+// of the axis's z are taken. The vector's cosine with +Z is its z. The turned
+// vector has that same cosine with each axis.
 TEST(DirectionTest, TurnsZToAnAxis) {
   const Vectorf<World> slanted(0.75F, 0.0F, 0.5F);
   const Vectorf<World> local = (1.0F / std::sqrt(0.8125F)) * slanted;
@@ -195,6 +194,23 @@ TEST(DirectionTest, TurnsZToAnAxis) {
   }
 }
 
+// An axis whose z is zero turns a vector to the same place whichever the sign
+// of that zero. The axis is the normal of a cube's −x face, (−1, 0, ±0). By
+// hand, with s = 1: f = −1 / (1 + 0) = −1, and across = (1 + 1·1·(−1), 0,
+// −1·(−1)) = (0, 0, 1). So the local +X turns to (0, 0, 1), from either zero.
+TEST(DirectionTest, TurnsAboutAnAxisAlikeForEitherSignOfAZeroZ) {
+  for (const float zero : {0.0F, -0.0F}) {
+    const Directionf<World> turned =
+        AboutAxis(Vectorf<World>(-1.0F, 0.0F, zero), {1.0F, 0.0F, 0.0F});
+    EXPECT_EQ(turned.AsVector(), Vectorf<World>(0.0F, 0.0F, 1.0F))
+        << "z = " << (std::signbit(zero) ? "-0" : "+0");
+  }
+}
+
+#ifdef NDEBUG
+
+// The checked construction checks nothing in Release. A vector of length 2
+// comes through as it is.
 TEST(DirectionTest, ChecksNothingInRelease) {
   const WorldDirection unchecked = WorldDirection::FromUnit({0.0F, 0.0F, 2.0F});
   EXPECT_EQ(unchecked.AsVector(), WorldVector(0.0F, 0.0F, 2.0F));

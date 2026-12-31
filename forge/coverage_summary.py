@@ -2,18 +2,27 @@
 # Copyright The Umbra Authors
 """Writes the coverage of each module, from the reports of forge coverage.
 
-The command reads the per-file summaries that the coverage-report target
-writes (cmake/GenerateCoverageReport.cmake):
+Coverage says how much of the code the tests run. The coverage build counts
+each line, function and branch that a test reaches. A branch is one way out
+of a decision, such as the true side of an if. For example, a module with
+200 lines, of which the tests run 150, has 75% of its lines covered. The
+code that no test runs is where a fault can hide.
+
+The command reads the summaries that the coverage-report target writes, one
+entry per file (cmake/GenerateCoverageReport.cmake):
 
 - build/coverage/report/summary.json;
 - gpu-summary.json, when the GPU module is built.
 
-It writes a Markdown table of the lines, functions and branches covered in
-each module, with the totals. A file's module is the deepest directory of
-src/ with a CMakeLists.txt that holds the file. A header in include/umbra/
-belongs to the module of the matching directory of src/. The table
-informs, and never fails for a percentage. Under GitHub Actions, the table
-goes to the job's summary (GITHUB_STEP_SUMMARY). Elsewhere, it is printed.
+It adds the files of each module together, and writes a Markdown table of the
+lines, functions and branches covered in each, with the totals. A file's
+module is the deepest directory of src/ with a CMakeLists.txt that holds the
+file. A header in include/umbra/ belongs to the module of the matching
+directory of src/.
+
+The table informs, and never fails for a percentage. Under GitHub Actions, it
+goes to the job's summary, the page of Markdown that GitHub shows for a job
+(forge/github.py). Elsewhere, it is printed.
 
 Usage: python3 -m forge coverage --summary
 """
@@ -78,7 +87,8 @@ def module_of(path: pathlib.PurePosixPath) -> str:
             include/umbra/base/diagnostic/log.h.
 
     Returns:
-        The module, such as device/cpu or base/core.
+        The module: device/cpu and base/diagnostic for the examples. A file
+        outside src/ and include/umbra/ gives its directory.
     """
     if path.is_relative_to(HEADERS):
         path = SOURCES / path.relative_to(HEADERS)

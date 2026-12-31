@@ -18,9 +18,9 @@ umbra_add_test_support(
   base::colorimetry
   base::core
   base::math
-  contract::prim
   render::backend::density
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::prim)
 find_package(GTest CONFIG REQUIRED)
 target_link_libraries(umbra_render_backend_integrator_test_support PUBLIC
                       GTest::gtest)
@@ -31,7 +31,9 @@ umbra_add_test(
   chi_square_test.cc
   device_agreement_test.cc
   direct_light_test.cc
+  guided_bsdf_test.cc
   indirect_light_test.cc
+  light_samples_test.cc
   path_throughput_test.cc
   pixel_sums_test.cc
   reciprocity_test.cc
@@ -41,15 +43,17 @@ umbra_add_test(
   base::core
   base::math
   base::quantity
-  contract::film
-  contract::prim
   render::backend::camera
   render::backend::density
+  render::backend::guiding
   render::backend::integrator
   render::backend::light
   render::backend::material
   render::backend::pixel
   render::backend::sampler
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::film
+  shared::pass
+  shared::prim)
 target_link_libraries(umbra_render_backend_integrator_tests PRIVATE
                       umbra_render_backend_integrator_test_support)

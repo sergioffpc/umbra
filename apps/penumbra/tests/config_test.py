@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the engine's configuration and of the farm token."""
+"""Tests of the engine's configuration, and of the farm token's sources."""
 
 import os
 import pathlib
@@ -13,7 +13,7 @@ from penumbra import token
 
 
 class ConfigTest(unittest.TestCase):
-    """The engine's TOML configuration."""
+    """The engine's TOML file: its defaults, and what it refuses."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -41,10 +41,10 @@ class ConfigTest(unittest.TestCase):
     def test_a_loss_not_longer_than_fencing_heartbeat_and_grace_is_refused(
         self,
     ):
-        """A loss L not longer than F, H and grace together is refused.
+        """A loss L that is not longer than F, H and grace together is refused.
 
-        With F 60, H 10 and grace 300, a loss of 370 is refused and 371 is
-        accepted.
+        F is 60, H is 10 and the grace period is 300, which makes 370. An L of
+        370 is refused, and one of 371 is accepted.
         """
         with self.assertRaises(config.ConfigError) as refused:
             self.load("fence = 60\nheartbeat = 10\ngrace = 300\nloss = 370\n")
@@ -54,7 +54,7 @@ class ConfigTest(unittest.TestCase):
     def test_an_unknown_key_is_refused_by_name(self):
         """An unknown key is refused, and the error names it.
 
-        The misspelt key ``retires`` is named.
+        So a misspelt key, here ``retires`` for ``retries``, is not ignored.
         """
         with self.assertRaises(config.ConfigError) as refused:
             self.load("retires = 3\n")
@@ -67,10 +67,7 @@ class ConfigTest(unittest.TestCase):
 
 
 class TokenTest(unittest.TestCase):
-    """The farm token, from the environment or a file only its owner reads.
-
-    The file's group and others have no access.
-    """
+    """The farm token, from the environment or from a file."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -94,7 +91,8 @@ class TokenTest(unittest.TestCase):
     def test_a_file_others_can_read_is_refused(self):
         """A token file that others can read is refused.
 
-        A file of mode 644 is refused, and the error says to run chmod 600.
+        A file of mode 644, which anyone may read, is refused. The error says
+        to run chmod 600.
         """
         self.file.chmod(0o644)
         with self.assertRaises(token.TokenError) as refused:

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render names the channels of a render var's layer.
+// How the names of a render var's channels are chosen.
 //
-// 1. ChannelNames picks the name set of the var's source. The color-like
-//    sources take RGBA, depth takes Z, and every other source takes XYZW
-//    (normal, primvar).
-// 2. ChannelNames keeps the set's first names, one per channel of the var.
-//    A normal's 3 channels give X, Y, Z. A primvar of 2 components gives
-//    X, Y.
+// 1. The var's source, what the var holds, picks a set of names: R, G, B, A for
+//    colors, Z for the depth, and X, Y, Z, W for the rest.
+// 2. The var takes the first names of the set, one per channel. A normal has 3
+//    channels, so it takes X, Y and Z. A primvar of 2 numbers takes X and Y.
 
 #include "umbra/coordinator/image/channels.h"
 
@@ -19,12 +17,12 @@
 #include <string_view>
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::image {
 
 std::span<const std::string_view> ChannelNames(
-    contract::product::RenderVarSource source,
+    shared::product::RenderVarSource source,
     base::quantity::ChannelCount channels) {
   static constexpr std::array<std::string_view, 4> kColor{"R", "G", "B", "A"};
   static constexpr std::array<std::string_view, 1> kDepth{"Z"};
@@ -32,21 +30,21 @@ std::span<const std::string_view> ChannelNames(
   // A source without a case of its own below takes the vector names.
   std::span<const std::string_view> names = kVector;
   switch (source) {
-    case contract::product::RenderVarSource::kColor:
-    case contract::product::RenderVarSource::kDenoisedColor:
-    case contract::product::RenderVarSource::kAlbedo:
-    case contract::product::RenderVarSource::kLpe:
+    case shared::product::RenderVarSource::kColor:
+    case shared::product::RenderVarSource::kAlbedo:
+    case shared::product::RenderVarSource::kLpe:
       names = kColor;
       break;
-    case contract::product::RenderVarSource::kDepth:
+    case shared::product::RenderVarSource::kDepth:
       names = kDepth;
       break;
-    case contract::product::RenderVarSource::kNormal:
-    case contract::product::RenderVarSource::kPrimvar:
+    case shared::product::RenderVarSource::kNormal:
+    case shared::product::RenderVarSource::kGuiding:
+    case shared::product::RenderVarSource::kPrimvar:
       break;
   }
-  // A layer may have fewer channels than its set has names: a normal has 3
-  // of XYZW. The result never holds more names than the set.
+  // A var may have fewer channels than its set has names: a normal has 3, of
+  // the 4 names XYZW. The result never holds more names than the set.
   return names.first(std::min<std::size_t>(channels.Value(), names.size()));
 }
 

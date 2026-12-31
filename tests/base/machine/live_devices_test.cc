@@ -55,6 +55,9 @@ std::vector<LiveDevice> DevicesOf(identity::RenderNodeId render_node) {
   return devices;
 }
 
+// A second post replaces a device's figures, and keeps its earlier wait as
+// `before`, from which the share is measured. A device that the first post did
+// not have has no `before`.
 TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
   const Clock::time_point first = Clock::time_point(std::chrono::hours(1));
   const Clock::time_point second = first + std::chrono::seconds(1);
@@ -78,6 +81,8 @@ TEST(LiveDevicesTest, ASecondPostKeepsTheWaitOfTheFirst) {
   ForgetLiveDevices(RenderNode(901));
 }
 
+// Forgetting a render node takes off its devices alone. The case posts two
+// render nodes and forgets one.
 TEST(LiveDevicesTest, ForgettingARenderNodeLeavesTheOthers) {
   const std::vector<NamedFigures> devices = {Cpu("cpu0", nanoseconds(0))};
   PostLiveDevices(RenderNode(902), base::identity::HostName("render-02"),

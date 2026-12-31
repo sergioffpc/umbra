@@ -3,11 +3,13 @@
 //
 // How NoiseOf computes the noise of a color (spectral_noise.h):
 //
-// 1. Take hero wavelengths evenly over the visible range. Uplift the color
-//    at each hero's four wavelengths. Light a reflectance with the white, as
-//    the placeholder integrator does.
-// 2. Sum the XYZ of each hero, and the square of that XYZ. The variance is
-//    the mean of the squares minus the square of the mean.
+// 1. Go through hero wavelengths spread evenly over the visible range. For
+//    each, take the color at the hero's four wavelengths, as a path does. The
+//    color of a surface shows only under a light, so it is multiplied by the
+//    white light.
+// 2. Turn each into X, Y and Z, and average these values and their squares. The
+//    variance is the mean of the squares, minus the square of the mean. The
+//    standard deviation is its root.
 
 #include "spectral_noise.h"
 
@@ -20,6 +22,7 @@
 
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/colorimetry/colorimetry.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
@@ -29,7 +32,9 @@
 namespace umbra::render::backend::integrator::testing {
 namespace {
 
-// What the observer sees of `color`, of `kind`, at `wavelengths`.
+// What the eye sees, in X, Y and Z, of `color` at `wavelengths`. `kind` says
+// whether it is the color of a surface or of a light. A surface is seen under
+// the white light.
 base::colorimetry::Xyz SeenAt(const base::colorimetry::Color& color,
                               spectrum::SpectralKind kind,
                               const spectrum::PathWavelengths& wavelengths,
@@ -52,8 +57,8 @@ SpectralNoise NoiseOf(const base::colorimetry::Color& color,
   std::array<double, 3> means{};
   std::array<double, 3> squares{};
   for (int point = 0; point < kPoints; ++point) {
-    const float hero =
-        (static_cast<float>(point) + 0.5F) / static_cast<float>(kPoints);
+    const base::quantity::UniformNumber hero(
+        (static_cast<float>(point) + 0.5F) / static_cast<float>(kPoints));
     const base::colorimetry::Xyz seen =
         SeenAt(color, kind, spectrum::SampleWavelengths(hero), tables.front());
     for (std::size_t channel = 0; channel < means.size(); ++channel) {

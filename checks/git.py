@@ -2,9 +2,14 @@
 # Copyright The Umbra Authors
 """Thin helpers to run git and the other tools from the repository root.
 
-The root is the working tree git runs in. A hook run from a git worktree
-then checks that worktree, even when ``core.hooksPath`` names the hooks of
-another checkout.
+Every check names a file by its path from the repository root. So every tool
+runs from the root, wherever the user stands.
+
+Which root. git can check one repository out in several directories at once,
+its worktrees, each with its own branch. The hooks of .githooks/ may lie in
+one worktree while git commits in another (``core.hooksPath``). The files to
+check are those of the commit. So the root is that of the working tree where
+git runs, REPO_ROOT, and not that of the hook's own files, PACKAGE_ROOT.
 """
 
 from collections.abc import Mapping, Sequence

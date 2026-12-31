@@ -215,7 +215,8 @@ RUN --mount=type=bind,source=docker/python-tools.txt,target=/tmp/python-tools.tx
 # The NVIDIA development stack: prebuilt downloads only, each pinned by version
 # and SHA-256, nothing compiled. The CUDA components are NVIDIA's redist
 # archives (versions and hashes from redistrib_<CUDA_VERSION>.json); the OptiX
-# headers are the release archive of NVIDIA/optix-dev. Layout:
+# headers are the release archive of NVIDIA/optix-dev, and the OptiX Toolkit's
+# shader utilities that of NVIDIA/optix-toolkit. Layout:
 #
 #   /opt/cuda                  nvcc, crt, libnvvm, cudart and CCCL (bin/,
 #                              include/, lib/, nvvm/); CUDAToolkit_ROOT
@@ -231,6 +232,10 @@ RUN --mount=type=bind,source=docker/python-tools.txt,target=/tmp/python-tools.tx
 #                              curand_mtgp32_kernel.h, so OSL's shadeops, which
 #                              clang compiles to NVPTX, need them
 #   /opt/cuda/optix/include    the OptiX headers; OptiX_INSTALL_DIR
+#   /opt/cuda/optix-toolkit    the OptiX Toolkit's ShaderUtil: its headers
+#                              (include/OptiXToolkit/ShaderUtil/), which GPU
+#                              code calls (ADR 0091), and its license
+#                              (LICENSE.txt), which the install of umbra ships
 #
 # The debugger and the sanitizer need a GPU, so only a GPU host uses them. The
 # Nsight profilers are developer-only tools, so they stay out of this image,
@@ -244,8 +249,8 @@ RUN --mount=type=bind,source=docker/python-tools.txt,target=/tmp/python-tools.tx
 # names them: linux-x86_64 on amd64, and linux-sbsa on arm64, the build for
 # Arm servers (Server Base System Architecture), which takes a PCIe GPU. A
 # component has one version on both, and an ARG <COMPONENT>_SHA256_<ARCH>
-# per architecture, as the tools above. The OptiX headers are the same on
-# both.
+# per architecture, as the tools above. The OptiX headers and the OptiX
+# Toolkit are the same on both.
 FROM base AS nvidia
 ARG TARGETARCH
 ARG CUDA_VERSION=13.5.1
@@ -281,6 +286,8 @@ ARG CCCL_SHA256_AMD64=5139f641e72df6b0c64ee9e68cabaeafa9a5e36a4b1f7d370a1dc0dac6
 ARG CCCL_SHA256_ARM64=c308969d8ad6de704c3f8be9ccf5ff2c9b40dd6e23b43b6e4057d255779d5ada
 ARG OPTIX_VERSION=9.1.0
 ARG OPTIX_SHA256=3a29b2254107fdfbb5e6bbad3ec154dd682149121f61e9c406607ac7b52a6ba6
+ARG OPTIX_TOOLKIT_VERSION=1.3.0
+ARG OPTIX_TOOLKIT_SHA256=ffd28eeb8db13610957f1eb37e335a9ef356b8d6dea98023dc5c605638203308
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 RUN apt-get update \
@@ -298,6 +305,7 @@ WORKDIR /tmp/nvidia
 # owned outside it. --no-same-owner makes every extracted file root's.
 RUN readonly REDIST=https://developer.download.nvidia.com/compute/cuda/redist; \
   readonly OPTIX=https://github.com/NVIDIA/optix-dev/archive/refs/tags; \
+  readonly OPTIX_TOOLKIT=https://github.com/NVIDIA/optix-toolkit/archive/refs/tags; \
   case "${TARGETARCH}" in \
     amd64) readonly PLATFORM=linux-x86_64 ;; \
     arm64) readonly PLATFORM=linux-sbsa ;; \
@@ -323,7 +331,10 @@ RUN readonly REDIST=https://developer.download.nvidia.com/compute/cuda/redist; \
   fetch libcurand "${LIBCURAND_VERSION}" LIBCURAND; \
   curl -fsSLo optix.tar.gz "${OPTIX}/v${OPTIX_VERSION}.tar.gz"; \
   echo "${OPTIX_SHA256}  optix.tar.gz" | sha256sum -c -; \
-  install -d /opt/cuda/optix; \
+  curl -fsSLo optix-toolkit.tar.gz \
+    "${OPTIX_TOOLKIT}/v${OPTIX_TOOLKIT_VERSION}.tar.gz"; \
+  echo "${OPTIX_TOOLKIT_SHA256}  optix-toolkit.tar.gz" | sha256sum -c -; \
+  install -d /opt/cuda/optix /opt/cuda/optix-toolkit; \
   for component in cuda_nvcc cuda_crt libnvvm cuda_cudart cccl \
     cuda_cuobjdump cuda_nvdisasm cuda_sanitizer_api cuda_gdb; do \
     tar -xJf "${component}.tar.xz" -C /opt/cuda --strip-components=1 \
@@ -333,11 +344,16 @@ RUN readonly REDIST=https://developer.download.nvidia.com/compute/cuda/redist; \
     --no-same-owner --wildcards '*/include/*'; \
   tar -xzf optix.tar.gz -C /opt/cuda/optix --strip-components=1 \
     --no-same-owner; \
+  tar -xzf optix-toolkit.tar.gz -C /opt/cuda/optix-toolkit \
+    --strip-components=2 --no-same-owner \
+    "optix-toolkit-${OPTIX_TOOLKIT_VERSION}/ShaderUtil/include" \
+    "optix-toolkit-${OPTIX_TOOLKIT_VERSION}/ShaderUtil/LICENSE.txt"; \
   rm -rf /tmp/nvidia
 WORKDIR /
 # nvcc links from lib64/, as in the toolkit installers; the archives use lib/.
 RUN ln -s lib /opt/cuda/lib64 \
-  && printf '%s\n' "CUDA ${CUDA_VERSION}, OptiX ${OPTIX_VERSION}" \
+  && printf 'CUDA %s, OptiX %s, OptiX Toolkit %s\n' "${CUDA_VERSION}" \
+    "${OPTIX_VERSION}" "${OPTIX_TOOLKIT_VERSION}" \
     >/opt/cuda/version.txt
 
 # The image of every architecture.
@@ -355,13 +371,17 @@ SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # git-lfs fetches the files a submodule keeps in Git LFS (Open Image Denoise's
 # weights); its filters are set up for every repository, so that git checks
 # them out and git status works in such a submodule.
+# pkgconf provides pkg-config, which finds a library through its .pc file.
+# FFmpeg's configure finds libaom with it, and umbra FFmpeg and libsodium.
 # ccache is the compiler launcher of every build made on this image: the
 # dependency build of the deps image, and umbra's own builds in CI and in the
 # devcontainer, which use it when they find it.
+# curl downloads the developer tools that the devcontainer installs when it is
+# created (.devcontainer/post_create.py).
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates cmake ninja-build python3 python3-yaml python3-pygments \
-    git git-lfs openssh-client ccache \
+    git git-lfs openssh-client ccache pkgconf curl \
     libc6-dev zlib1g libzstd1 libedit2 libncursesw6 libncurses6 liblzma5 \
     libxml2-16 linux-perf \
   && rm -rf /var/lib/apt/lists/* \

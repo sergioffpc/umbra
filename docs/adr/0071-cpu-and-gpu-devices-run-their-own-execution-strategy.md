@@ -6,6 +6,24 @@ A batch gains a third limit: the device must finish it before the others
 finish the rest. Once every device shows a time, the share of the passes
 at hand follows each device's rate. A device's time lasts the run.
 
+Revised by
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: a thread of a CPU
+device keeps its image tile for all of its passes, in steps of 16.
+
+Revised by
+docs/adr/0092-the-cpus-path-buffer-grows-with-its-data.md: a thread's
+buffer of paths holds what its paths need, and is not sized to stay in the
+core's L2.
+
+Revised by
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md: the section
+"A batch lasts about 100 ms on every device" no longer holds. A device takes
+zones of image tiles, sized by its share by rate of the work at hand.
+
+Revised by
+docs/adr/0096-a-run-uses-one-kind-of-device.md: no frame is shared by a CPU
+device and a GPU, and the `device-share` hint goes.
+
 Built since this record: the lights of the sky. A ray that leaves the scene
 adds the light of the domes and distant lights it sees, weighed by MIS
 (`include/umbra/render/backend/integrator/light_met.h`).
@@ -29,9 +47,9 @@ This decision revises four records:
 Some of this decision is built:
 
 - A batch lasts about 100 ms on every device.
-- A CPU device renders its batches in tiles. Each thread carries a tile's
-  paths through the stages of the path tracer, in a buffer of its own (#883,
-  #884).
+- A CPU device renders its batches in image tiles. Each thread carries an image
+  tile's paths through the stages of the path tracer, in a buffer of its own
+  (#883, #884).
 - A GPU device runs the path tracer as a wavefront over paths of a fixed
   capacity (#103). A render uses every CPU node and every usable GPU, and
   they share each frame.
@@ -178,35 +196,49 @@ that fails does to the others.
   renders the plane at 512², 16 passes, in 2 batches of 5 waves in all:
   140 launches, and 842 allocations. With 100 more launches a wave, it
   counts 3,000 more.
-- A launch hands a stage's paths to the GPU's threads. Like oneTBB's
-  hand-out of a CPU's tiles, it is the scheduler's work, outside the hot
-  path of docs/adr/0003-no-allocations-on-the-hot-path.md. No sample
-  allocates.
+- A launch hands a stage's paths to the GPU's threads. Like oneTBB's hand-out of
+  a CPU's image tiles, it is the scheduler's work, outside the hot path of
+  docs/adr/0003-no-allocations-on-the-hot-path.md. No sample allocates.
 - A CUDA graph would launch a wave's stages in one call. But `optixLaunch`
   cannot be captured into one: the capture fails with
   `OPTIX_ERROR_CUDA_ERROR`.
 
-### A CPU device renders tiles, each through a wavefront of its own
+### A CPU device renders image tiles, each through a wavefront of its own
 
-- A batch's data window is cut into square tiles, 16×16 pixels to start.
-  oneTBB's `parallel_for` hands the tiles to the threads of the device's
-  arena, balanced by its work stealing. Each thread renders every pass of
-  the batch in its tile. The tile's size is a constant, tuned by a benchmark
-  that sweeps 8 to 64. No option on the command line sets it.
-- Each thread of the arena holds a buffer of paths, as a structure of
-  arrays. The buffer is allocated on the thread's NUMA node as the product
-  starts
+- A batch's data window is cut into square image tiles, 16×16 pixels to start.
+  oneTBB's `parallel_for` hands the image tiles to the threads of the device's
+  arena, balanced by its work stealing. Each thread renders every pass of the
+  batch in its image tile. The image tile's size is a constant, tuned by a
+  benchmark that sweeps 8 to 64. No option on the command line sets it.
+- Each thread of the arena holds a buffer of paths, as a structure of arrays.
+  The buffer is allocated on the thread's NUMA node as the product starts
   (docs/adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md).
-  A tile's paths run through the stages over that buffer until none is
-  left. The buffer is sized to stay in the core's L2. No path crosses a
-  thread, and no queue is shared.
-- The intersection is `rtcIntersect1` in a loop over the buffer. Embree's
-  packets of 4, 8 or 16 rays enter only where a benchmark shows they gain.
-  That would be for the coherent camera rays, if anywhere.
+  An image tile's paths run through the stages over that buffer until none is
+  left. The buffer is sized to stay in the core's L2. No path crosses a thread,
+  and no queue is shared.
+- The camera rays are intersected in packets of 8, by `rtcIntersect8` with
+  `RTC_RAY_QUERY_FLAG_COHERENT`. A packet holds the rays of a block of 4 × 2
+  pixels, so an image tile's paths start in that order. The flag selects
+  Embree's traversal by frustum, which only BVHs without motion blur have.
+  Without the flag, packets gain on `forest` alone, and half as much.
+- The bounce rays are intersected by `rtcIntersect1`, and the shadow rays by
+  `rtcOccluded1`, in a loop over the buffer. They are not coherent.
+- Prototypes were measured on a Threadripper PRO 3975WX (AVX2, 64 threads),
+  in the release build (#1208). Each figure is the median time of a render,
+  in milliseconds. `BM_Render` renders 512² pixels in 16 passes, 30 times.
+  `forest` is the render phase of the macro scene, 20 times. The runs of the
+  four alternated.
+
+  | camera rays                    | plane | cloud | forest |
+  | ------------------------------ | ----- | ----- | ------ |
+  | `rtcIntersect1`                | 62.6  | 158.4 | 258.5  |
+  | `rtcIntersect8`, no flag       | 61.8  | 158.1 | 234.8  |
+  | coherent, 8 × 1 pixels         | 59.6  | 156.7 | 212.7  |
+  | coherent, 4 × 2 pixels, chosen | 59.6  | 153.7 | 210.9  |
 - The SIMD is the compiler's, over the four wavelengths of a path and the
   buffer's arrays, plus Embree's and OSL's own. Explicit SIMD is evaluated
   apart, against this baseline, once the path tracer renders.
-- The tile's buffer is the batch that OSL's batched shading needs
+- The image tile's buffer is the batch that OSL's batched shading needs
   (docs/adr/0008-materials-cross-as-neutral-networks.md).
 
 ### A batch lasts about 100 ms on every device
@@ -274,9 +306,9 @@ that fails does to the others.
 
 ## Considered options
 
-- **Keep ADR 0011's single-source stages and queues on every device.** It is
-  one code. But a CPU would stream every stage's paths through main memory,
-  and its tiles could not stay in its caches.
+- **Keep ADR 0011's single-source stages and queues on every device.** It is one
+  code. But a CPU would stream every stage's paths through main memory, and its
+  image tiles could not stay in its caches.
 - **A megakernel on the CPU, one path at a time per thread.** It keeps a
   path in registers. But it forms no batches for OSL. It leaves Embree's
   streams and the compiler's SIMD nothing to work on.
@@ -291,8 +323,8 @@ that fails does to the others.
   shown. ADR 0021 rejected it. It comes back only with a benchmark.
 - **A core reserved for each GPU's host thread.** It is a guess at a cost
   that the blocking wait removes. The benchmarks will say if it is needed.
-- **A configurable tile size or batch duration.** A user cannot know a good
-  value (ADR 0040). So both are measured and fixed.
+- **A configurable image tile size or batch duration.** A user cannot know a
+  good value (ADR 0040). So both are measured and fixed.
 
 ## Consequences
 

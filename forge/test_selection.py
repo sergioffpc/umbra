@@ -2,38 +2,52 @@
 # Copyright The Umbra Authors
 """The tests that a narrowed check runs: selected, built and listed.
 
-``check --filter REGEX`` and ``check --since BASE`` run only some of a
-preset's tests, after its configure. This step does three things:
+The problem. Building and running every test takes long. A developer who
+changes one file wants the answer of the tests that the file can affect.
 
-1. It chooses the test executables.
+The solution. ``check --filter REGEX`` and ``check --since BASE`` run only
+some tests of a preset, a named way to build umbra such as debug. This step
+runs after the preset's configure, and does three things:
+
+1. It chooses the test executables. A test executable is a program that
+   holds tests, most often those of one module.
 2. It builds those executables and no more.
 3. It writes the names of the tests to run, one per line, to a file. The
-   ctest step after it reads the file (``--tests-from-file``).
+   step after it runs ctest, CMake's test runner, which reads the file
+   (``--tests-from-file``).
 
-The test executables are those that ctest knows under the preset and the
-label. With --since, only the executables that the files changed since the
-commit BASE can affect are chosen. Every change of the working tree counts,
-committed or not, and so do the new files that git does not ignore.
+Without --since, the step chooses every test executable that ctest knows
+under the preset and the label. With --since, it chooses only those that the
+files changed since the commit BASE can affect. Every change of the working
+tree counts, committed or not. So do the new files, unless git ignores them.
 
-A change spreads in three steps:
+How a change reaches a test. The step follows a changed file in three hops:
 
-1. A changed C++ file affects the translation units that include it
+  changed file ──▶ translation units ──▶ targets ──▶ dependent targets
+
+1. A translation unit is a C++ source with all the files it includes. A
+   changed file affects every translation unit that includes it
    (checks.affected).
-2. A translation unit affects the targets that compile it.
-3. A target affects every target that depends on it in the graph that the
-   configure writes with --graphviz. Such a target links it, or is built
-   after it.
+2. A target is what CMake builds from sources: a library or an executable.
+   A translation unit affects the targets that compile it.
+3. A target affects every target that depends on it, because that one links
+   it or is built after it. The configure writes these dependencies as a
+   graph, with CMake's option --graphviz (forge/modules.py).
 
-The graphs cannot place some changes, such as the build configuration,
-the image, or a data file that a test reads. Such a change selects every
-test executable. Running more tests is safe, and running
-fewer is not. Files that no C++ test reads select none: the documentation,
-forge, the checks, penumbra and the workflows.
+The test executables among those targets are the ones to run. For example, a
+header of module a changes. A source of module b includes the header. So the
+libraries of a and b are affected, and so are the tests that link either.
 
-With --filter, the step selects the tests whose name matches REGEX, among
-those of the chosen executables. A filter that matches no test is an
-error. A change that reaches no test executable selects none, and that is
-no error: nothing is built or run.
+When the step cannot tell. Nothing records which tests read some files, such
+as the build configuration, the image, or a data file. A change to one of
+them selects every test executable. Running more tests than needed is safe,
+and running fewer is not. No C++ test reads the documentation, forge, the
+checks, penumbra or the workflows, so a change to those selects no test.
+
+With --filter, the step keeps, of the chosen executables, the tests whose
+name matches REGEX. A filter that matches no test is an error, since it is
+most likely a typing mistake. A change that reaches no test executable is no
+error: nothing is built or run.
 
 Usage: python3 -m forge check [--filter REGEX] [--since BASE]
 """
@@ -82,10 +96,14 @@ UNTESTED_PATHS = (
     ".pylintrc",
 )
 UNTESTED_SUFFIXES = (".md",)
-# The directories of umbra's own code. The tests reach their every target.
+# The directories of umbra's own code. Each target of theirs is a test
+# executable, or has another target that depends on it. When one is neither,
+# the graph misses a dependency.
 UMBRA_CODE = ("src/", "include/", "apps/umbra/")
-# A CTest name that gtest_discover_tests registers for an executable not
-# built yet, after the executable's name.
+# How the name ends that CTest gives a test executable before it is built.
+# Only a built executable can list its tests. Until then, CMake's
+# gtest_discover_tests registers one test in their place, named after the
+# executable, with this ending.
 NOT_BUILT = "_NOT_BUILT"
 
 

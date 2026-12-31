@@ -3,14 +3,21 @@
 //
 // How the observer's table is made. See observer_table.h.
 //
-// 1. Integrate ȳ, and divide the three responses by the integral. Every curve
-//    is linear between its samples. So its integral over a step is the mean
-//    of its ends times the step.
-// 2. Reduce each component of daylight to XYZ. Take two lines over a step h,
-//    one from a to b and one from c to d. The integral of their product is
-//    exactly h (2ac + 2bd + ad + bc) / 6.
-// 3. Solve for the three weights that give the sum of components the XYZ of
-//    ACEScg's white. Sum the components with those weights.
+// 1. Find the area under ȳ, and divide the three responses by it. A curve is a
+//    straight line between two of its samples. So the area over one step is the
+//    average of its two ends times the width of the step. For ends of 2 and 4
+//    and a step of 5 nm, that is 3 × 5 = 15.
+// 2. Find what each of the three components of daylight adds to X, to Y and to
+//    Z. That is the integral of a response times a component. Over one step h,
+//    both factors are straight lines. The response goes from a to b, and the
+//    component from c to d. The integral of their product is then exactly
+//
+//   h (2ac + 2bd + ad + bc) / 6
+//
+// 3. Find how much of each component white holds. The X, Y and Z of the three
+//    amounts together have to be those of ACEScg's white. That is three
+//    equations with three unknowns (linear_solve.h).
+// 4. Add up the components in those amounts, wavelength by wavelength.
 
 #include "observer_table.h"
 
@@ -25,7 +32,7 @@
 namespace umbra::render::backend::spectrum::build {
 namespace {
 
-// The integral of `curve` over the visible range.
+// The area under `curve` over the visible range, in nanometers times its unit.
 double IntegralOf(const Curve& curve) {
   double sum = 0.0;
   for (std::size_t end = 1; end < curve.size(); ++end) {
@@ -34,7 +41,9 @@ double IntegralOf(const Curve& curve) {
   return sum * static_cast<double>(kObserverStep.Value());
 }
 
-// The integral of the product of `left` and `right` over the visible range.
+// The area under the product of `left` and `right` over the visible range. It
+// is exact, since both are straight lines between samples (step 2 at the top of
+// this file).
 double IntegralOfProduct(const Curve& left, const Curve& right) {
   double sum = 0.0;
   for (std::size_t end = 1; end < left.size(); ++end) {
@@ -71,7 +80,8 @@ std::array<ObserverSample, kObserverSamples> MakeObserver() {
       kDaylightBlueYellow,
       kDaylightPinkGreen,
   };
-  // Row by response, column by component.
+  // What each component adds to X, Y and Z: a row per response, and a column
+  // per component.
   Matrix reduced{};
   Triple white{};
   for (std::size_t row = 0; row < reduced.size(); ++row) {

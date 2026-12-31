@@ -1,20 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The display that shows the render products in tev, the HDR image viewer,
-// while they render. Each product has one image per frame in tev. The image
-// is named after the product's file and sized to its data window. It has
-// the channels of the product's OpenEXR file. The display sends the image
-// whole over tev's TCP protocol, each time it holds more passes. So the
-// image's noise clears as the frame renders.
+// The display that shows the images of a render in tev, while they render. tev
+// is an image viewer, a program of its own that runs beside umbra
+// (https://github.com/Tom94/tev).
 //
-// A display is umbra's interface for showing render products while they
-// render (include/umbra/coordinator/image/display.h). The coordinator node
-// calls the display each time it folds a partial film of the product it shows
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// include/umbra/contract/pass/pass_counter.h describes sample passes, and
-// include/umbra/contract/product/image.h the data window.
-// include/umbra/contract/product/render_vars.h describes render vars.
+// A display is umbra's interface for showing a render while it runs
+// (include/umbra/coordinator/image/display.h). An image is noisy at first, and
+// the noise fades as more samples of each pixel come in. The coordinator node,
+// the process that directs the render, adds up the samples. Each time it has
+// added some, it calls the display.
+//
+// What tev shows. Each render product, one image file of the render, has an
+// image in tev per frame. That image has:
+//
+// - the name of the product's file;
+// - the size of its data window, the rectangle of pixels that is rendered
+//   (include/umbra/shared/product/image.h);
+// - the channels of the product's OpenEXR file. A channel is one number per
+//   pixel, such as the red of the color
+//   (include/umbra/coordinator/image/channels.h).
+//
+// How it gets there. tev listens for other programs on a TCP port. The display
+// connects to it and sends packets:
+//
+//   umbra                                  tev
+//     ─── create an image: name, size ───▶  opens an empty image
+//     ─── update it: all its pixels ─────▶  shows a noisy image
+//     ─── update it: all its pixels ─────▶  shows a cleaner one
+//
+// A viewer is an extra, and must not make a render fail. So a display that
+// cannot reach tev, or loses it, warns once and shows nothing more. The render
+// goes on.
 
 #pragma once
 
@@ -31,15 +48,16 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/network.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/display.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
 
-// The longest a display waits on tev, to connect or for room to send.
+// The longest that one wait on tev lasts: for a connection to one address, or
+// for tev to take more bytes.
 inline constexpr std::chrono::milliseconds kTevTimeout{1000};
 
 // The address where tev listens.
@@ -71,9 +89,10 @@ struct TevAddress {
 enum class PacketType : std::uint8_t {
   // Creates an image with a name, a size and channel names.
   kCreateImage = 4,
-  // Sets a rectangle of an image's channels. Each channel has an offset and
-  // a stride into the packet's float values, so interleaved channels go as
-  // they are.
+  // Sets a rectangle of an image's channels. For each channel, the packet says
+  // where its first value is, and how far apart its values are: its offset and
+  // its stride. So channels that lie mixed in memory, as R G B A R G B A, go
+  // as they are.
   kUpdateImageV3 = 6,
 };
 
@@ -95,13 +114,15 @@ class Packet {
   // packet at most once. The next Start keeps the room. So a packet no
   // larger than an earlier one is built without growing. The packet grows at
   // least twofold, so packets that grow a little each time seldom grow.
-  // NOLINTNEXTLINE(umbra-unit-parameter): a count of the vector's elements.
+  // NOLINTNEXTLINE(custom-umbra-unit-parameter): a count of the elements.
   void Reserve(std::size_t bytes);
   // Appends the bytes of `values`.
   void PutFloats(std::span<const float> values);
   // Appends the bytes of `values`, each rounded to the nearest half and
-  // stored as a float. Ties round to even. So tev shows what an OpenEXR file
-  // of half channels holds. The cost is about a copy of the bytes.
+  // stored as a float. A half is a floating-point number of 16 bits, with
+  // fewer digits than a float. Ties round to even. So tev shows what an
+  // OpenEXR file of half channels holds. The cost is about a copy of the
+  // bytes.
   void PutHalves(std::span<const float> values);
   // Appends `text` and a NUL.
   void PutString(std::string_view text);
@@ -124,8 +145,12 @@ class Packet {
 
 // Shows the products in the tev at an address. The display connects as the
 // first product begins. It warns once and shows nothing more when it cannot
-// connect, or when the connection drops or stalls for kTevTimeout. It
-// never waits longer than kTevTimeout on tev.
+// connect, or when the connection drops or stalls for kTevTimeout.
+//
+// The coordinator node waits for each call to return. Each wait on tev lasts
+// at most kTevTimeout, but one call may wait several times. Connecting tries
+// each address of the host in turn. Sending goes on for as long as tev keeps
+// taking bytes.
 class TevDisplay final : public coordinator::image::Display {
  public:
   // A display for the tev at `address`. It connects only at the first Begin.
@@ -139,10 +164,10 @@ class TevDisplay final : public coordinator::image::Display {
 
   // Creates the product's image in tev, sized to its data window, with a
   // channel "<var>.<channel>" for every named channel of every var.
-  void Begin(const contract::product::RenderProduct& product,
-             std::span<const contract::product::RenderedVar> vars) override;
+  void Begin(const shared::product::RenderProduct& product,
+             std::span<const shared::product::RenderedVar> vars) override;
   // Sends the pixels of `region` of every var to the product's image.
-  void Update(const contract::product::PixelWindow& region) override;
+  void Update(const shared::product::PixelWindow& region) override;
   // Forgets the product, whose pixels are no longer valid. Keeps the
   // connection for the next product.
   void End() override;
@@ -158,10 +183,10 @@ class TevDisplay final : public coordinator::image::Display {
   // Closes the connection, for good.
   void Close();
   // Appends to the packet where the values of each channel in `region` are.
-  void PutLayout(const contract::product::PixelWindow& region);
+  void PutLayout(const shared::product::PixelWindow& region);
   // Appends to the packet the values of `var` over `region`.
-  void PutPixels(const contract::product::RenderedVar& var,
-                 const contract::product::PixelWindow& region);
+  void PutPixels(const shared::product::RenderedVar& var,
+                 const shared::product::PixelWindow& region);
 
   // Where tev listens. Warnings name it too.
   TevAddress address_;
@@ -171,10 +196,10 @@ class TevDisplay final : public coordinator::image::Display {
   // The socket, while the connection is open.
   int socket_ = -1;
   // The product shown, between Begin and End; null outside them.
-  const contract::product::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
+  const shared::product::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   // The product's vars. The render owns their pixels and keeps them valid
   // until End.
-  std::span<const contract::product::RenderedVar> vars_;
+  std::span<const shared::product::RenderedVar> vars_;
   // The names of the channels shown, "<var>.<channel>", in the order of the
   // vars and of their channels.
   std::vector<std::string> channels_;

@@ -34,12 +34,17 @@
 // 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
 //    it, behind the number of its kind:
 //    - the run, a kReady, a refusal and a frame;
-//    - a commit with a product's view, a request and a block;
+//    - a commit with a product's view, a request and a zone;
 //    - a film's readiness and grant, its header and a chunk;
 //    - a heartbeat with its sampled waits, one without them, and one of a
 //      render node not ready yet, with its sampled waits alone;
+//    - the figures of a frame under a CPU limit;
 //    - the figures of a frame;
-//    - a kBye with those figures, and a kBye without them.
+//    - a kBye of a render node that was asked to leave, with those figures,
+//      and a kBye of one with a problem, without them;
+//    - a round to learn for a display, a field for the next round and an
+//      empty field for the render, a round's last chunk of light samples,
+//      one of them from infinitely far, and a chunk of a small image.
 // 4. ies_profile_fuzzer: an IES profile of each photometric type that umbra
 //    reads, and of each symmetry. One more profile includes TILT data.
 // 5. ies_tilt_fuzzer: a profile of each form of the TILT line, and a TILT
@@ -59,6 +64,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <print>
 #include <span>
@@ -78,20 +84,28 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/machine/file_system.h"
 #include "umbra/base/machine/live_devices.h"
+#include "umbra/base/machine/system_figures.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/values.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/pass_ranges.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/network/protocol/film_sender.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/film/zone_pixels.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::fuzz {
 namespace {
@@ -108,8 +122,28 @@ using network::transport::kControlRole;
 using network::transport::MessageKind;
 
 // The passes [first, end).
-contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
   return {.first = PassIndex(first), .end = PassIndex(end)};
+}
+
+// Zone passes of two zones: 4 passes of the image tiles 0 to 2, and 2 of the
+// image tiles 3 to 4.
+shared::film::ZonePasses TwoZones() {
+  shared::film::ZonePasses passes({.first = base::quantity::ImageTileIndex(0),
+                                   .end = base::quantity::ImageTileIndex(3)},
+                                  PassCount(4));
+  passes.Add({.first = base::quantity::ImageTileIndex(3),
+              .end = base::quantity::ImageTileIndex(5)},
+             PassCount(2));
+  return passes;
+}
+
+// `passes` passes in the one image tile of an image of at most 16 × 16 pixels,
+// as every product of the checkpoints is.
+shared::film::ZonePasses InOneImageTile(std::uint32_t passes) {
+  return {{.first = base::quantity::ImageTileIndex(0),
+           .end = base::quantity::ImageTileIndex(1)},
+          PassCount(passes)};
 }
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
@@ -269,7 +303,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   sent(network::transport::SendAnswer(run, answer));
   Send(run, MessageKind::kReady, small);
   Send(run, MessageKind::kHeartbeat);
-  Send(run, MessageKind::kBlockRequest, small);
+  Send(run, MessageKind::kZoneRequest, small);
   Send(run, MessageKind::kCommitted, small);
   Send(run, MessageKind::kFilmHeader, small);
   Send(run, MessageKind::kBye, small);
@@ -303,19 +337,32 @@ network::protocol::RenderNodeFigures FiguresOfAFrame() {
   figures.frame = FrameIndex(2);
   figures.devices.push_back({
       .name = "cpu0",
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {{.passes = PassCount(4),
                     .batches = base::quantity::BatchCount(1),
                     .batch_time = {},
                     .time = {},
-                    .waiting = {}}},
+                    .waiting = {},
+                    .dropped_samples = base::quantity::SampleTotal(0),
+                    .rays = {}}},
       .waiting = {},
   });
   figures.scene_file_system = {
       .kind = base::machine::FileSystemKind::kLocalDisk,
       .type = "ext4",
   };
+  return figures;
+}
+
+// The figures of a frame under a CPU limit of 2.5 CPUs, which stopped the
+// render node in 3 of 12 periods.
+network::protocol::RenderNodeFigures FiguresUnderACpuLimit() {
+  network::protocol::RenderNodeFigures figures = FiguresOfAFrame();
+  figures.system.cpu_limit = 2.5;
+  figures.system.quota_periods = {
+      .passed = base::machine::QuotaPeriodCount(12),
+      .throttled = base::machine::QuotaPeriodCount(3)};
   return figures;
 }
 
@@ -332,6 +379,52 @@ base::machine::LiveFigures HeartbeatFiguresOfADevice() {
   };
 }
 
+// Writes the messages of a learning phase into `dir`.
+void WriteLearningSeeds(const std::filesystem::path& dir) {
+  WriteRemoteSeed(dir, "learn", MessageKind::kLearn,
+                  network::protocol::LearnRound{
+                      .frame = FrameIndex(2),
+                      .round = shared::pass::RoundIndex(1),
+                      .products = {ProductIndex(0), ProductIndex(2)},
+                      .images = shared::pass::ImageUse::kDisplay});
+  WriteRemoteSeed(dir, "field", MessageKind::kField,
+                  network::protocol::FieldChunk{
+                      .frame = FrameIndex(2),
+                      .use = network::protocol::FieldUse::kLearning,
+                      .part = network::protocol::ChunkPart::kMore,
+                      .bytes = std::vector<std::byte>(64, std::byte{0x5a})});
+  WriteRemoteSeed(dir, "field-unguided", MessageKind::kField,
+                  network::protocol::FieldChunk{
+                      .frame = FrameIndex(2),
+                      .use = network::protocol::FieldUse::kRendering,
+                      .part = network::protocol::ChunkPart::kLast,
+                      .bytes = {}});
+  const shared::pass::LightSample near{
+      .position = base::math::Pointf<base::math::World>(1.0F, 2.0F, 3.0F),
+      .direction = base::math::Vectorf<base::math::World>(0.0F, 1.0F, 0.0F),
+      .light = 0.5F,
+      .density = 0.25F,
+      .distance = base::quantity::Meters<float>(2.0F),
+  };
+  shared::pass::LightSample far = near;
+  far.distance =
+      base::quantity::Meters<float>(std::numeric_limits<float>::infinity());
+  WriteRemoteSeed(dir, "samples", MessageKind::kSamples,
+                  network::protocol::SampleChunk{
+                      .frame = FrameIndex(2),
+                      .round = shared::pass::RoundIndex(0),
+                      .traced = PassCount(8),
+                      .part = network::protocol::ChunkPart::kLast,
+                      .samples = {near, far}});
+  WriteRemoteSeed(dir, "small-image", MessageKind::kSmallImage,
+                  network::protocol::SmallImageChunk{
+                      .frame = FrameIndex(2),
+                      .round = shared::pass::RoundIndex(1),
+                      .product = ProductIndex(0),
+                      .part = network::protocol::ChunkPart::kLast,
+                      .pixels = {0.25F, 0.5F, 0.125F, 1.0F}});
+}
+
 // Writes the messages of a run into `dir`.
 void WriteRemoteSeeds(const std::filesystem::path& dir) {
   const network::protocol::ProductFrame product{.frame = FrameIndex(2),
@@ -341,39 +434,53 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
       network::protocol::RunMessage{
           .scene = "/scenes/shot.usda",
           .settings = "",
-          .time_codes = {base::quantity::TimeCode(1.0), std::nullopt},
-          .current_frame = FrameIndex(1)});
+          .kind = shared::metric::DeviceKind::kGpu,
+          .time_codes = {base::quantity::TimeCode(1.0), std::nullopt}});
   WriteRemoteSeed(
       dir, "ready", MessageKind::kReady,
       network::protocol::NodeReady{
           .devices = {{.name = "cpu0",
-                       .kind = contract::metric::DeviceKind::kCpu,
+                       .kind = shared::metric::DeviceKind::kCpu,
                        .memory_bytes = base::quantity::kKiB}},
           .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
                        .color_config = {.source = "builtin", .sha1 = "cd"}},
-          .load_time = std::chrono::nanoseconds(5)});
+          .load_time = std::chrono::nanoseconds(5),
+          .compile_time = std::nullopt,
+          .origin = network::protocol::NodeOrigin::kForked});
   WriteRemoteSeed(dir, "refusal", MessageKind::kRefused,
                   network::protocol::Refusal{.reason = "another stage"});
   WriteRemoteSeed(dir, "frame", MessageKind::kFrame,
                   network::protocol::FrameAnnouncement{
                       .frame = FrameIndex(2),
                       .time_code = base::quantity::TimeCode(24.0),
-                      .products = {"beauty.exr"}});
+                      .products = {"beauty.exr"},
+                      .guiding = network::protocol::FrameGuiding::kGuided});
   WriteRemoteSeed(dir, "committed", MessageKind::kCommitted,
                   network::protocol::CommittedFrame{
                       .frame = FrameIndex(2),
                       .devices = {{.fit = network::protocol::DeviceFit::kFits,
-                                   .held_bytes = base::quantity::Bytes(64)},
+                                   .held_bytes = base::quantity::Bytes(64),
+                                   .held_by_kind = {}},
                                   {.fit = network::protocol::DeviceFit::kSatOut,
-                                   .held_bytes = base::quantity::Bytes(0)}},
-                      .views = {{}}});
-  WriteRemoteSeed(dir, "request", MessageKind::kBlockRequest,
-                  network::protocol::PassRequest{.frame = FrameIndex(2)});
-  WriteRemoteSeed(dir, "block", MessageKind::kBlock,
-                  network::protocol::PassBlock{
+                                   .held_bytes = base::quantity::Bytes(0),
+                                   .held_by_kind = {}}},
+                      .views = {{}},
+                      .host_copies = {}});
+  WriteRemoteSeed(dir, "request", MessageKind::kZoneRequest,
+                  network::protocol::ZoneRequest{.frame = FrameIndex(2)});
+  WriteRemoteSeed(dir, "zone", MessageKind::kZone,
+                  network::protocol::HandedZone{
                       .product = product,
+                      .zone = {.first = base::quantity::ImageTileIndex(0),
+                               .end = base::quantity::ImageTileIndex(510)},
                       .passes = Passes(4, 8),
                       .film_interval = network::protocol::kFirstFilmInterval});
+  WriteRemoteSeed(dir, "passes-lost", MessageKind::kPassesLost,
+                  network::protocol::PassesLost{
+                      .product = product,
+                      .passes = TwoZones(),
+                      .finished = base::quantity::ImageTilePassTotal(1),
+                  });
   WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,
                   network::protocol::FilmReady{.product = product});
   WriteRemoteSeed(dir, "film-grant", MessageKind::kFilmSend,
@@ -381,18 +488,21 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
   WriteRemoteSeed(dir, "heartbeat", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
                       .frame = FrameIndex(2),
-                      .finished = {PassCount(4), PassCount(0)},
+                      .finished = {base::quantity::ImageTilePassTotal(4),
+                                   base::quantity::ImageTilePassTotal(0)},
                       .devices = {HeartbeatFiguresOfADevice()},
                       .sampled_disk = std::chrono::milliseconds(250),
                       .sampled_network = std::chrono::nanoseconds(0),
+                      .compiling = std::nullopt,
                   });
   WriteRemoteSeed(dir, "heartbeat-no-sampler", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
                       .frame = FrameIndex(2),
-                      .finished = {PassCount(4)},
+                      .finished = {base::quantity::ImageTilePassTotal(4)},
                       .devices = {HeartbeatFiguresOfADevice()},
                       .sampled_disk = std::nullopt,
                       .sampled_network = std::nullopt,
+                      .compiling = std::nullopt,
                   });
   WriteRemoteSeed(dir, "heartbeat-not-ready", MessageKind::kHeartbeat,
                   network::protocol::NodeHeartbeat{
@@ -401,26 +511,37 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
                       .devices = {},
                       .sampled_disk = std::chrono::milliseconds(40),
                       .sampled_network = std::chrono::milliseconds(10),
+                      .compiling = std::nullopt,
                   });
+  WriteRemoteSeed(dir, "figures-cpu-limit", MessageKind::kFigures,
+                  FiguresUnderACpuLimit());
   WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
   WriteRemoteSeed(
       dir, "bye", MessageKind::kBye,
-      network::protocol::NodeBye{
-          .reason = "suspended", .message = "", .figures = FiguresOfAFrame()});
+      network::protocol::NodeBye{.cause = network::protocol::LeaveCause::kAsked,
+                                 .reason = "suspended",
+                                 .message = "",
+                                 .figures = FiguresOfAFrame()});
   WriteRemoteSeed(dir, "bye-failed", MessageKind::kBye,
-                  network::protocol::NodeBye{.reason = "a device failed",
-                                             .message = "out of memory",
-                                             .figures = std::nullopt});
-  const std::vector<float> counts(2, 4.0F);
-  std::vector<float> means(8, 0.5F);
-  const std::array planes = {contract::product::FilmVar{
-      .source = contract::product::VarSource::kColor,
+                  network::protocol::NodeBye{
+                      .cause = network::protocol::LeaveCause::kProblem,
+                      .reason = "a device failed",
+                      .message = "out of memory",
+                      .figures = std::nullopt});
+  WriteLearningSeeds(dir);
+  // Five image tiles of one pixel each, in a row: those of TwoZones().
+  const shared::film::FilmImageTiles tiles(
+      {.first = {0, 0}, .end = {5, 1}}, {1, 1},
+      shared::product::ImageTileOrder::kScanline);
+  const std::vector<float> counts(5, 4.0F);
+  std::vector<float> means(20, 0.5F);
+  const std::array planes = {shared::product::FilmVar{
+      .source = shared::product::VarSource::kColor,
       .pixels = means,
       .channels = base::quantity::ChannelCount(4),
   }};
-  network::protocol::FilmSender film(
-      product, contract::film::PassRanges{Passes(0, 2), Passes(4, 6)}, counts,
-      planes);
+  network::protocol::FilmSender film(product, TwoZones(), tiles, counts,
+                                     planes);
   for (const auto& [name, kind] :
        {std::pair{"film-header", MessageKind::kFilmHeader},
         std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
@@ -500,8 +621,8 @@ coordinator::checkpoint::CheckpointVar CheckpointVarOf(std::string name,
                                                        std::size_t pixels) {
   coordinator::checkpoint::CheckpointVar var{
       .name = std::move(name),
-      .channels = channels,
-      .value = contract::product::FilmValue::kAsShown,
+      .channels = base::quantity::ChannelCount(channels),
+      .value = shared::product::FilmValue::kAsShown,
       .means = {}};
   for (std::size_t index = 0; index < pixels * channels; ++index) {
     var.means.push_back(0.25F * static_cast<float>(index));
@@ -517,10 +638,13 @@ void WriteCheckpointSeed(
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = shared::metric::DeviceKind::kGpu,
       .layers = {{.identifier = "/shots/shot010.usda",
                   .sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709"},
                  {.identifier = "anon:0x5634:session.usda",
                   .sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d"}},
+      .color_config = {.source = "ocio://cg-config-latest",
+                       .sha1 = "84983e441c3bd26ebaae4aa1f95129e5e54670f1"},
   };
   Require(coordinator::checkpoint::WriteCheckpoint(name, identity, frame)
               .has_value(),
@@ -536,7 +660,8 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_origin = {0, 0},
       .data_size = {4, 2},
       .samples_per_pixel = SampleCount(16),
-      .ranges = {Passes(0, 4), Passes(8, 12)},
+      .passes = InOneImageTile(8),
+      .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {CheckpointVarOf("color", 4, 8), CheckpointVarOf("albedo", 3, 8)},
   };
@@ -546,22 +671,25 @@ void WriteCheckpointSeeds(const std::filesystem::path& dir) {
       .data_origin = {1, 1},
       .data_size = {1, 2},
       .samples_per_pixel = SampleCount(8),
-      .ranges = {Passes(0, 8)},
+      .passes = InOneImageTile(8),
+      .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {CheckpointVarOf("depth", 1, 2)},
   };
   coordinator::checkpoint::CheckpointProduct waiting = depth;
   waiting.file.clear();
-  waiting.ranges = {};
-  WriteCheckpointSeed(dir, "frame",
-                      {.time_code = base::quantity::TimeCode(1001.0),
-                       .products = {beauty, depth, waiting},
-                       .files = {{.path = "/textures/wood.exr",
-                                  .bytes = base::quantity::kMiB,
-                                  .modified_ns = 1'700'000'000'123'456'789},
-                                 {.path = "/textures/<UDIM>.exr",
-                                  .bytes = base::quantity::Bytes(0),
-                                  .modified_ns = 0}}});
+  waiting.passes = {};
+  WriteCheckpointSeed(
+      dir, "frame",
+      {.time_code = base::quantity::TimeCode(1001.0),
+       .products = {beauty, depth, waiting},
+       .files = {{.path = "/textures/wood.exr",
+                  .bytes = base::quantity::kMiB,
+                  .modified = std::chrono::sys_time<std::chrono::nanoseconds>(
+                      std::chrono::nanoseconds(1'700'000'000'123'456'789))},
+                 {.path = "/textures/<UDIM>.exr",
+                  .bytes = base::quantity::Bytes(0),
+                  .modified = {}}}});
   WriteCheckpointSeed(
       dir, "default-time",
       {.time_code = std::nullopt, .products = {depth}, .files = {}});

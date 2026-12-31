@@ -2,15 +2,24 @@
 # Copyright The Umbra Authors
 """The prose of a file: the text people read, apart from the code.
 
-A C++ file's prose is its comments. A Python file's prose is its comments
-and its docstrings. A Markdown file's prose is its text, without code
-blocks, tables, headings or HTML comments. Each line of prose keeps its line
-number in the file, so a check can point at it.
+Two checks need prose and code apart. The tense check (``checks.tense``) reads
+the prose. The comment-only guard (``checks.comment_only``) reads a C++ file's
+code with the comments removed. This module cuts a file in two for them.
 
-The tense check (``checks.tense``) reads the lines. The readability report
-(``checks.readability``) joins them into paragraphs and splits those into
-sentences. The comment-only guard (``checks.comment_only``) uses the other
-half: the code of a C++ file with its comments removed.
+What is prose depends on the kind of file:
+
+- C++: its comments;
+- Python: its comments and its docstrings, the strings that open a module, a
+  class or a function;
+- Markdown: its text, headings and tables included. Code blocks, HTML
+  comments, link definitions and the front matter are left out.
+
+A search for ``//`` does not find the comments of a C++ file, because a string
+may hold one, as "https://..." does. So the module walks the text from its
+start, and knows at each place whether it is in a comment, a string or code.
+
+Each line of prose keeps its line number in the file, so a check can point at
+it.
 
 Helper module: it has no entry point.
 """
@@ -41,7 +50,9 @@ class CppSplit(NamedTuple):
 
     Attributes:
         comments: The text of each comment line, in order.
-        code: The file with every comment replaced by a space.
+        code: The file with every comment replaced by a space. The line
+            breaks of a ``/* */`` comment stay, so the lines of the code keep
+            their numbers.
     """
 
     comments: list[Line]
@@ -245,7 +256,7 @@ def markdown_prose(text: str) -> list[Line]:
 
     The lines leave out a front matter block, code blocks (fenced or
     indented), HTML comments and link reference definitions. Headings and
-    tables stay. ``is_running_text`` tells them apart.
+    tables stay.
 
     Args:
         text: The content of the file.
@@ -366,15 +377,9 @@ def _outside_html_comments(line: str, in_comment: bool) -> tuple[bool, str]:
 LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
 
-def is_running_text(line: str) -> bool:
-    """Returns whether a Markdown line is running text, not a heading or a
-    row of a table."""
-    return not line.strip().startswith(("|", "#"))
-
-
 # The files out of the writing rules' scope: dependencies, the Contributor
-# Covenant's text, and dated documents written by their own skills.
-OUT_OF_SCOPE_DIRS = ("third_party/", "docs/research/", "docs/reviews/")
+# Covenant's text, and the dated reviews written by their own skill.
+OUT_OF_SCOPE_DIRS = ("third_party/", "docs/reviews/")
 OUT_OF_SCOPE_FILES = ("CODE_OF_CONDUCT.md",)
 
 

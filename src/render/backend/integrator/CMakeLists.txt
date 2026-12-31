@@ -12,15 +12,17 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::film
-  contract::product
   render::backend::camera
   render::backend::density
+  render::backend::guiding
   render::backend::light
   render::backend::material
   render::backend::pixel
   render::backend::sampler
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::film
+  shared::pass
+  shared::product)
 
 # The single-source code that no GPU program calls, compiled by nvcc too:
 # kernels that call it, built and never linked. std::array's members are

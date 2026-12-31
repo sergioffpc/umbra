@@ -2,9 +2,15 @@
 # Copyright The Umbra Authors
 """Whether a build tree has the GPU module.
 
-The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO) builds the
-GPU module, lib/libumbra-gpu.so. The module's tests need a GPU, so they run
-on GPU hosts only.
+The GPU module, lib/libumbra-gpu.so, is the library with umbra's code for
+NVIDIA GPUs. umbra loads it as it runs. CMake's option UMBRA_GPU is AUTO by
+default, which builds the module when the tools are there and leaves it out
+otherwise. The deps image has the tools, nvcc and the OptiX headers. So a
+build without the module there is a fault, and yet it succeeds. This check
+finds it.
+
+The check looks for the file alone. The module's tests need a GPU, so they
+run on GPU hosts only.
 
 Usage: python3 -m forge audit --preset (debug | release)
 """

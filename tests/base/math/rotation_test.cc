@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the rotations of include/umbra/base/math/rotation.h on values worked
-// by hand:
+// Checks rotations, held as the four numbers of a quaternion
+// (include/umbra/base/math/rotation.h), on values worked by hand:
 //
-// - A quaternion is normalized as it is made, so q and 2q are the same
+// - A quaternion is brought to length 1 as it is made, so q and 2q are the same
 //   rotation.
 // - The zero quaternion is the identity.
 // - The quarter turn about Z carries +X to +Y, for row vectors. It does so
 //   from its quaternion and from its axis and angle.
-// - Slerp half-way between no turn and a quarter turn is the eighth turn.
-// - Slerp takes the shorter arc when the end is given as −q.
+// - Slerp, the blend of two rotations, gives the eighth turn half-way between
+//   no turn and a quarter turn.
+// - Slerp goes the shorter way round when the end is given as −q, which is the
+//   same rotation as q.
 
 #include "umbra/base/math/rotation.h"
 
@@ -34,9 +36,10 @@ using ObjectToWorld = Rotationd<Object, World>;
 // A quarter turn.
 constexpr quantity::Radians<double> kQuarterTurn(0.5 * std::numbers::pi);
 
-// Gives the rotation by `angle` about +Z. Its quaternion is:
+// Gives the rotation by `angle` about +Z. Its quaternion holds half the angle
+// θ, and the axis (0, 0, 1):
 //
-//   cos(θ/2) + sin(θ/2) k
+//   r = cos(θ/2),   (i, j, k) = (0, 0, sin(θ/2))
 ObjectToWorld AboutZ(quantity::Radians<double> angle) {
   return ObjectToWorld::OfQuaternion(Cos(0.5 * angle), 0.0, 0.0,
                                      Sin(0.5 * angle));
@@ -61,8 +64,7 @@ TEST(RotationTest, IsNormalizedAsItIsMade) {
              0.0, 1.0, 0.0);
 }
 
-// The zero quaternion, which has no direction to normalize, is the
-// identity.
+// The zero quaternion, which has no length to divide by, is the identity.
 TEST(RotationTest, TakesTheZeroQuaternionAsTheIdentity) {
   EXPECT_EQ(ObjectToWorld::OfQuaternion(0.0, 0.0, 0.0, 0.0), ObjectToWorld());
 }

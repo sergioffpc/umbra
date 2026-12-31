@@ -2,22 +2,32 @@
 # Copyright The Umbra Authors
 """The contract of the penumbra image, and that penumbra starts in it.
 
-The penumbra image (docker/penumbra.Dockerfile) runs penumbra as user and
-group 65532, from /var/lib/penumbra, with ``--help`` as its default command.
-penumbra must be of the CMake project version, for two reasons:
+penumbra is umbra's render farm manager, and is released as a container image
+of its own. The image keeps a contract, as umbra's does
+(forge/release_image.py), and this command checks it.
 
-- penumbra is released and versioned with umbra.
-- An engine refuses an agent of another version
-  (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+The contract of the penumbra image (docker/penumbra.Dockerfile):
 
-The image is chiseled
-(docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md). Its one
-program is Python, which runs penumbra. It has no shell, no package manager
-and no container engine: the agent speaks to the host's podman through its
-REST API. /var/lib/penumbra is a directory of user 65532.
+- It runs penumbra as user and group 65532, from /var/lib/penumbra, with
+  ``--help`` as its default command. /var/lib/penumbra is a directory of
+  that user.
+- penumbra is of the CMake project version, for two reasons:
+  - penumbra is released and versioned with umbra.
+  - An engine, the part of penumbra that manages the farm, refuses an agent,
+    the part on each host, of another version
+    (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+- The image is chiseled: it holds only the files of Ubuntu's packages that
+  penumbra needs
+  (docs/adr/0079-the-agent-drives-podman-through-its-rest-api.md). Its one
+  program is Python, which runs penumbra. It has no shell and no package
+  manager. It has no container engine either: the agent asks the host's
+  podman to start containers, through podman's REST API.
 
 With no network, the command then runs penumbra's ``--version``,
-``engine --help`` and ``agent --help``.
+``engine --help`` and ``agent --help``. It also loads the drivers, the
+libraries through which the engine talks to PostgreSQL and MariaDB. The
+engine loads one only when its database needs it, so penumbra starts without
+them.
 
 The command needs docker. It pulls the image when docker does not have it.
 It checks the image on the machine's own architecture.
@@ -46,6 +56,8 @@ CONFIG = {
 }
 # The image's one program, Python, which runs penumbra.
 PYTHON = "usr/bin/python3.14"
+# What Python runs to load the drivers of the engine's databases.
+DRIVERS = "import psycopg, pymysql"
 # The directory of the engine's data, which penumbra's user owns.
 DATA = "var/lib/penumbra"
 # A program of a container engine, which the agent reaches on the host.
@@ -109,13 +121,20 @@ def file_system_errors(entries: dict[str, tarfile.TarInfo]) -> list[str]:
     return errors
 
 
-def run(image: str, *args: str) -> str | None:
+def run(image: str, *args: str, entrypoint: str = "") -> str | None:
     """Runs the image with no network, and returns its standard output.
 
-    Returns None when the run fails.
+    Args:
+        image: The image.
+        *args: The arguments of the program.
+        entrypoint: The program, when it is not the image's own.
+
+    Returns:
+        The output. None when the run fails.
     """
+    program = [f"--entrypoint={entrypoint}"] if entrypoint else []
     result = subprocess.run(
-        ["docker", "run", "--rm", "--network=none", image, *args],
+        ["docker", "run", "--rm", "--network=none", *program, image, *args],
         stdout=subprocess.PIPE,
         text=True,
         check=False,
@@ -139,6 +158,9 @@ def start_errors(image: str, version: str) -> list[str]:
     for command in ("engine", "agent"):
         if run(image, command, "--help") is None:
             errors.append(f"penumbra {command} --help fails")
+    python = "/opt/penumbra/bin/python"
+    if run(image, "-c", DRIVERS, entrypoint=python) is None:
+        errors.append(f"python -c '{DRIVERS}' fails")
     return errors
 
 

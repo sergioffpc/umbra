@@ -2,16 +2,27 @@
 # Copyright The Umbra Authors
 """The contract of the release image, and that umbra starts in it.
 
-The release image (docker/umbra.Dockerfile) runs umbra as user and group
-65532, from /work, with ``--help`` as its default command. Its file system
-holds umbra's tree under /opt/umbra, its bash completion and the Ubuntu
-libraries it needs. It has no shell, no package manager and no other program.
-The image of each architecture carries the GPU module
-(docs/adr/0062-gpu-devices-on-both-architectures.md).
+Users get umbra as a container image: umbra with the libraries it needs, in a
+file system of its own (forge/layer_image.py). The image keeps a contract,
+which users and penumbra rely on. The build does not check it, so this
+command does.
 
-The command reads the contract from the image configuration. It also reads
-the file system of a container created from the image. Then it runs umbra
-with no network, four times:
+The contract of the release image (docker/umbra.Dockerfile):
+
+- It runs umbra as user and group 65532, and not as root. An error in umbra
+  then has no more rights than an ordinary user.
+- It runs umbra from /work, with ``--help`` as its default command.
+- Its file system holds umbra's tree under /opt/umbra, its bash completion
+  and the Ubuntu libraries it needs. It has no shell, no package manager and
+  no other program. What is not there needs no update, and gives an intruder
+  nothing to use.
+- The image of each architecture carries the GPU module
+  (docs/adr/0062-gpu-devices-on-both-architectures.md).
+
+The command reads the contract from the image's configuration, and from the
+file system of a container created from the image. A container is a running,
+or here only a prepared, copy of an image. Then it runs umbra with no
+network, four times:
 
 1. with no argument;
 2. ``version --build-options``;
@@ -51,6 +62,7 @@ CONFIG = {
 }
 # The directories the user owns: the working directory and its home.
 OWNED = ("work", "home/umbra")
+# The files that must be there.
 REQUIRED = (
     "opt/umbra/bin/umbra",
     "opt/umbra/share/licenses/umbra/LICENSE",
@@ -60,6 +72,7 @@ REQUIRED = (
     "etc/group",
 )
 GPU_MODULE = "opt/umbra/lib/libumbra-gpu.so"
+# A path in one of the directories of the system's programs.
 PROGRAM = re.compile(r"^(usr/)?s?bin/.")
 # A shell or package manager program, matched on files only. base-files
 # ships /etc/dpkg/origins, the vendor of the release. So the directory

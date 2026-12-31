@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of penumbra's command line, as a user runs it."""
+"""Tests of penumbra's program as a user starts it, in a process of its own."""
 
 import pathlib
 import re
@@ -15,7 +15,7 @@ CMAKE_LISTS = pathlib.Path(__file__).resolve().parents[3] / "CMakeLists.txt"
 
 
 def run(*arguments: str) -> subprocess.CompletedProcess[str]:
-    """Runs ``python3 -m penumbra`` with arguments, as its script does."""
+    """Runs ``python3 -m penumbra`` with arguments, and returns its result."""
     return subprocess.run(
         [sys.executable, "-m", "penumbra", *arguments],
         capture_output=True,
@@ -25,7 +25,7 @@ def run(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 class CommandLineTest(unittest.TestCase):
-    """penumbra's program, with no command or for help."""
+    """The program without a command: its help, usage error and version."""
 
     def test_help_names_the_program(self):
         """The help names the program and says what it is.

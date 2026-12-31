@@ -1,64 +1,136 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the light of a path becomes a color. This file reduces four
-// wavelengths to CIE XYZ through the standard observer. It also gives the
-// spectrum of the light that looks white. The code is single-source, and
-// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// How the light of a path becomes a color. This file reduces light at four
+// wavelengths to CIE XYZ, through the standard observer. It also gives the
+// spectrum of the light that looks white. It owns both concepts. The code is
+// single-source, and never allocates
+// (docs/adr/0003-no-allocations-on-the-hot-path.md).
 // include/umbra/base/colorimetry/colorimetry.h owns what X, Y, Z and ACEScg
 // are.
 //
-// The reduction. The eye sees a spectrum L(λ) as three numbers. Each is the
-// spectrum weighted by one response curve, over the visible range:
+// The observer. A path carries light at some wavelengths, and an image needs
+// colors. What lies between the two is an eye. An eye does not see all
+// wavelengths equally well. Light of 555 nm, a green, looks bright. As much
+// light at 450 nm, a blue, looks dark, and light of 300 nm cannot be seen at
+// all.
+//
+// The CIE, the international body for light and color, measured this on a
+// number of people, and averaged them into one eye: the 1931 2° standard
+// observer. The 2° say that the people looked at a small patch, 2° wide. The
+// observer is three curves, x̄, ȳ and z̄. Each says, for every wavelength, how
+// much light of that wavelength adds to X, to Y or to Z:
+//
+//   x̄ │                    ▁▃▅▆▆▅▂
+//     │     ▁▃▄▅▄▃▂▁   ▁▃▅▇███████▇▅▃▂▁
+//     └──────────────────────────────────────────────▶ λ
+//   ȳ │                ▃▄▅▅▅▄▃▁
+//     │         ▁▁▂▂▃▅██████████▆▄▃▂▁▁
+//     └──────────────────────────────────────────────▶ λ
+//   z̄ │       ▆█▇▄
+//     │      ▆████▆
+//     │    ▁▅███████▅▃▁▁
+//     └──────────────────────────────────────────────▶ λ
+//     360       450       550       650       750  830 nm
+//
+// The curve ȳ is how bright each wavelength looks. It is 0.995 at 550 nm and
+// 0.038 at 450 nm. So light of 550 nm looks about 26 times as bright as the
+// same amount of light of 450 nm. z̄ answers to blue. x̄ answers most to orange
+// and red, and a little to blue.
+//
+// From a spectrum to X, Y and Z. A spectrum L says how much light there is at
+// each wavelength (include/umbra/render/backend/spectrum/sampled_spectrum.h). Y
+// is found in three steps:
+//
+// 1. Cut the visible range into thin slices.
+// 2. For each slice, multiply three numbers: the light there, the curve ȳ
+//    there, and the width of the slice in nanometers.
+// 3. Add up the products of all slices.
+//
+// The thinner the slices, the closer the sum comes to one number. That number
+// is the integral of L times ȳ, and the sign ∫ stands for it. X and Z are found
+// in the same way, with x̄ and z̄.
+//
+// The scale. One more division makes the numbers handy. For light of 1 at every
+// wavelength, the sum for Y is the area under ȳ, which is 106.857 nm. This is
+// k. umbra divides X, Y and Z by k. So light of 1 at every wavelength has a Y
+// of 1, and in general Y has the unit of L. The CIE scaled its curves so that
+// the areas under all three are very nearly the same. So this light has an X
+// and a Z of nearly 1 too. It is called the equal-energy white.
 //
 //   X = (1/k) ∫ L(λ) x̄(λ) dλ,   k = ∫ ȳ(λ) dλ
 //
-// Y and Z are alike. The responses x̄, ȳ and z̄ are those of the CIE 1931 2°
-// standard observer. Dividing by k makes light of 1 at every wavelength have
-// Y = 1. So Y keeps the unit of L. Such light has X and Z of very nearly 1
-// too, since the CIE scaled its curves to the same area. This light is the
-// equal-energy white.
-//
-// A path knows L at four wavelengths λₖ. A density p(λₖ) drew each of them.
-// The mean of four estimates of the integral is an estimate too
-// (include/umbra/render/backend/sampler/sampler.h):
+// From a path to X, Y and Z. A path knows L at four wavelengths λₖ only. Each
+// was drawn with a density p(λₖ), which is 1/470 per nanometer
+// (include/umbra/render/backend/spectrum/wavelengths.h). So each one makes an
+// estimate as if it spoke for all 470 nanometers: the light there, times the
+// curve there, divided by k and by the density. The path gives the average of
+// its four estimates (include/umbra/render/backend/sampler/sampler.h owns why
+// that is right):
 //
 //   X ≈ (1/4) Σₖ L(λₖ) x̄(λₖ) / (k p(λₖ))
 //
-// The film adds these samples up. A single sample is a color far from the
-// right one. The mean of the samples converges to the right color.
+// For example, take light of 1 at every wavelength, so that Y should be 1. A
+// path at 440, 557.5, 675 and 792.5 nm has these four estimates of Y:
 //
-// White. The equal-energy white is not ACEScg's white. A surface has no color
-// in the dark. What the eye sees is the surface's reflectance times the light
-// that falls on it. The RGB color authored for a surface says how it looks
-// under the white of its color space. So a reflectance of 1 must reach the
-// film as ACEScg's (1, 1, 1). It does when the light that falls on the
-// surface has the XYZ of that white.
+//   0.10, 4.39, 0.10 and 0.00, whose average is 1.15
 //
-// Many spectra have that XYZ. umbra takes the one that nature shows:
-// daylight. Judd, MacAdam and Wyszecki found that daylight, at any hour and
-// under any sky, is very nearly a mean S₀(λ) and two corrections:
+// Another path, at 360, 477.5, 595 and 712.5 nm, gives 0.90. Each path is off,
+// and its color is off too. The film averages the paths of a pixel, and that
+// average comes ever closer to the right color.
 //
-//   W(λ) ∝ S₀(λ) + M₁ S₁(λ) + M₂ S₂(λ)
+// White. The second half of this file answers which light looks white. A
+// renderer has to choose one, because a surface has no color in the dark. What
+// an eye sees of a surface is its reflectance times the light that falls on it.
+// So a color that an artist gives to a surface needs a light to go with it. The
+// artist means the color that the surface has under the white of the color
+// space, which here is ACEScg. In particular, a surface that sends back all
+// light, with a reflectance of 1 at every wavelength, has to come out as
+// ACEScg's (1, 1, 1).
 //
-// The first correction shifts toward blue or yellow. The second shifts toward
-// pink or green. M₁ and M₂ give W the chromaticity of ACEScg's white. They
-// are solved against these very tables, not taken from the CIE's rounded
-// formula. So white is white to float's rounding. W is then scaled to a
-// luminance of 1.
+// The equal-energy white does not do that. Its X, Y and Z of 1 are
+// (1.08, 0.97, 0.99) in ACEScg, a faint pink. The right light is one whose X, Y
+// and Z are those of ACEScg's white.
 //
-// The tables. The curves are the CIE's, every 5 nm, linear in between. So
-// the integrals of their products are exact: the k above, and the solution
-// for W. What a path samples converges to exactly those values.
+// Many spectra have those X, Y and Z. umbra takes the one that nature shows:
+// daylight. Judd, MacAdam and Wyszecki measured daylight at many hours and
+// under many skies. They found that it is always very nearly the sum of three
+// fixed curves, and only the amounts change:
+//
+// - S₀, the mean of all daylight;
+// - S₁, a correction that shifts it toward blue or toward yellow;
+// - S₂, a correction that shifts it toward pink or toward green.
+//
+// White W needs three amounts, one per curve, and has to meet three conditions,
+// on X, on Y and on Z. So there is one answer:
+//
+//   W(λ) ∝ S₀(λ) + M₁ S₁(λ) + M₂ S₂(λ),   M₁ = −0.54, M₂ = −0.52
+//
+// The sign ∝ says that the whole is also scaled, so that the luminance Y of W
+// is 1. The result is a daylight near 6000 K, a little yellower than the mean:
+//
+//   W │   ▁▃▄▄▅▇███▇▇▇▇▇▇▇▇▆▆▆▅▅▅▅▅▄▄▄▄▃▃▃▂▂▃▃ ▁▂▂▁▁ ▁
+//     │▆▆▆████████████████████████████████████████████
+//     └────────────────────────────────────────────────▶ λ
+//     360       450       550       650       750  830 nm
+//
+// The CIE has a rounded formula for M₁ and M₂. umbra does not use it. The build
+// solves for the amounts with the same tables that a render reads. So white is
+// white to float's rounding.
+//
+// The tables. The CIE gives its curves every 5 nm. Between two of those
+// wavelengths, umbra takes a curve as a straight line. The build knows that too
+// when it computes k and W, so it finds the exact areas and not approximate
+// ones. What the paths come closer to is those same values.
 //
 // Sources:
-// - Commission Internationale de l'Éclairage, "Colorimetry", CIE 015:2018,
-//   4th edition, doi:10.25039/TR.015.2018; the observer and the daylight
+// - Commission Internationale de l'Éclairage, "Colorimetry", CIE 015:2018, 4th
+//   edition, doi:10.25039/TR.015.2018; the observer and the daylight
 //   components.
-// - Deane B. Judd, David L. MacAdam and Günter Wyszecki, "Spectral
-//   Distribution of Typical Daylight as a Function of Correlated Color
-//   Temperature", Journal of the Optical Society of America 54(8), 1964,
-//   doi:10.1364/JOSA.54.001031; S₀, S₁ and S₂.
+// - Deane B. Judd, David L. MacAdam and Günter Wyszecki, "Spectral Distribution
+//   of Typical Daylight as a Function of Correlated Color Temperature", Journal
+//   of the Optical Society of America 54(8), 1964, doi:10.1364/JOSA.54.001031;
+//   S₀, S₁ and S₂.
 
 #pragma once
 
@@ -82,8 +154,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render::backend::spectrum {
 
 // The observer's response and the white at `wavelength`, from `tables`. The
-// wavelength lies within the visible range. The values are linear between the
-// two samples around it.
+// wavelength lies within the visible range. A wavelength between two samples of
+// the table gets the values on the straight line between them.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ObserverSample ObserverAt(
     base::quantity::Nanometers<float> wavelength,
     const SpectralTables& tables) UMBRA_NONBLOCKING {
@@ -91,7 +163,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline ObserverSample ObserverAt(
       wavelength >= kShortestWavelength && wavelength <= kLongestWavelength,
       "a path's wavelengths are drawn from the visible range");
   const float position = (wavelength - kShortestWavelength) / kObserverStep;
-  // The last wavelength ends the last cell, and starts none.
+  // A cell is the stretch between two samples. The last sample ends the last
+  // cell, and starts none.
   constexpr std::size_t kLastCell = kObserverSamples - 2;
   const auto floor = static_cast<std::size_t>(position);
   const std::size_t cell = floor < kLastCell ? floor : kLastCell;
@@ -123,10 +196,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline SampledSpectrum WhiteAt(
   });
 }
 
-// What the observer sees of `radiance`, a path's light at its
-// `wavelengths`. The radiance is finite and not negative. The result is one
-// sample of the light's X, Y and Z. Its mean over paths is the light's X, Y
-// and Z. None of the three is negative.
+// What the observer sees of `radiance`, a path's light at its `wavelengths`.
+// The radiance is finite and not negative. The result is one estimate of the
+// light's X, Y and Z, and none of the three is negative. The average of the
+// estimates of many paths is the light's X, Y and Z.
 UMBRA_HOST_DEVICE [[nodiscard]] inline base::colorimetry::Xyz ToXyz(
     const SampledSpectrum& radiance, const PathWavelengths& wavelengths,
     const SpectralTables& tables) UMBRA_NONBLOCKING {

@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The sync counter sums the work of the prims and of the dicings from many
-// threads, and hands it to the frame's statistics.
-// include/umbra/render/frontend/delegate/sync_counter.h says why it sums work
-// and not wall time.
+// How the counter adds up work from many threads.
+// include/umbra/render/frontend/delegate/sync_counter.h explains work, wall
+// time and CPU time.
 //
-// 1. Begin zeroes every sum. It sets the dicings' first start to the largest
-//    tick and their last end to the smallest, so the first dicing sets both.
-// 2. SyncTally::Add and AddDicing add with relaxed atomics. No sum orders any
-//    other memory. Nothing reads a sum until the prims have synced, and
-//    Hydra's own join orders the syncs before the read.
-// 3. The first start only falls and the last end only rises. Each changes by
+// 1. Begin sets every sum to zero. It sets the first start of the dicings to
+//    the largest time there is, and their last end to the smallest. So the
+//    first dicing replaces both.
+// 2. Add and AddDicing add with relaxed atomics. Such an addition loses
+//    nothing, but says nothing about the order of other memory. None is needed:
+//    Hydra waits for its threads to finish, and only then does anything read
+//    the sums.
+// 3. The first start may only become smaller, and the last end only larger. A
+//    thread reads the value, compares, and writes its own only if no other
+//    thread has changed the value meanwhile. Otherwise it tries again. This is
 //    a compare-and-swap loop.
-// 4. DicingNow reads the process's CPU time with
-//    clock_gettime(CLOCK_PROCESS_CPUTIME_ID). That time is the sum over the
-//    process's threads.
-// 5. Read converts the ticks into seconds.
+// 4. DicingNow reads the CPU time of the process with
+//    clock_gettime(CLOCK_PROCESS_CPUTIME_ID).
+// 5. Read gives the statistics the sums. The times of the dicings become
+//    seconds.
 
 #include "umbra/render/frontend/delegate/sync_counter.h"
 
@@ -28,8 +31,8 @@
 #include <limits>
 
 #include "umbra/base/diagnostic/progress.h"
-#include "umbra/contract/metric/frame_counts.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/frame_counts.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -53,7 +56,7 @@ void StoreMax(std::atomic<std::int64_t>& most, std::int64_t value) {
 }
 
 // Converts `ticks` of the clock into seconds.
-contract::metric::PhaseTime SecondsOf(std::int64_t ticks) {
+shared::metric::PhaseTime SecondsOf(std::int64_t ticks) {
   return Clock::duration(ticks);
 }
 
@@ -104,25 +107,25 @@ void SyncCounter::AddDicing(const Dicing& dicing) {
   StoreMax(last_cpu_, dicing.end.cpu.count());
 }
 
-void SyncCounter::Read(contract::metric::SyncStatistics& sync) const {
-  for (std::size_t type = 0; type < contract::metric::kPrimTypes; ++type) {
+void SyncCounter::Read(shared::metric::SyncStatistics& sync) const {
+  for (std::size_t type = 0; type < shared::metric::kPrimTypes; ++type) {
     sync.prim_types.at(type) = types_.at(type).Read();
   }
   const std::uint64_t diced = diced_.load(std::memory_order_relaxed);
   sync.dicing = {
-      .meshes = contract::metric::DicedMeshCount(diced),
+      .meshes = shared::metric::DicedMeshCount(diced),
       .work = SecondsOf(dicing_work_.load(std::memory_order_relaxed)),
       .wall = diced == 0
-                  ? contract::metric::PhaseTime()
+                  ? shared::metric::PhaseTime()
                   : SecondsOf(last_end_.load(std::memory_order_relaxed) -
                               first_start_.load(std::memory_order_relaxed)),
-      .cpu = diced == 0 ? contract::metric::PhaseTime()
+      .cpu = diced == 0 ? shared::metric::PhaseTime()
                         : std::chrono::nanoseconds(
                               last_cpu_.load(std::memory_order_relaxed) -
                               first_cpu_.load(std::memory_order_relaxed)),
-      .cage_triangles = contract::metric::TriangleCount(
+      .cage_triangles = shared::metric::TriangleCount(
           cage_triangles_.load(std::memory_order_relaxed)),
-      .triangles = contract::metric::TriangleCount(
+      .triangles = shared::metric::TriangleCount(
           diced_triangles_.load(std::memory_order_relaxed)),
   };
 }

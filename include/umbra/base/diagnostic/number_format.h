@@ -1,23 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The numbers umbra shows on stderr, in its progress lines and its
-// summaries (docs/adr/0023-phases-are-timed-and-reported.md). ADR 0023
-// keeps the rates of docs/adr/0002-cli-diagnostics-on-stderr.md:
+// How umbra writes a duration, a rate and a count for a person to read, in its
+// progress lines and its messages:
 //
 //   845 ms   2.31 s   1 min 12 s   2 h 5 min    durations
 //   3.1 Gsamples/s   850.0 rays/s               rates, SI prefixes
 //   9,876   2,073,600   18.4M   1.2G            counts, shortened from 10M
 //
-// A size in bytes writes itself, with a binary prefix: "6.21 GiB"
-// (include/umbra/base/quantity/quantity_format.h).
+// The rules are those of docs/adr/0023-phases-are-timed-and-reported.md, which
+// keeps the rates of docs/adr/0002-cli-diagnostics-on-stderr.md.
 //
-// The units of time let a reader take in a phase of any length, from
-// milliseconds to hours, at a glance. The two decimals of seconds show the
-// changes measured between runs. A count stays exact up to the sizes a
-// user checks it against, such as the pixels of an image or the prims of a
-// stage. Every number uses a decimal point and a comma between thousands,
-// whatever the locale.
+// Durations. A phase of umbra's work may take milliseconds or hours. "7500 s"
+// is hard to picture, and "2 h 5 min" is not. So a duration changes its unit as
+// it grows. Seconds have two decimals, which show the changes between one run
+// and the next.
+//
+// Rates. A rate says how much work is done in one second. Rates get large, so a
+// letter before the unit, an SI prefix, stands for a power of 1000: k for a
+// thousand, M for a million, G for a billion. "3.1 Gsamples/s" is 3.1 billion
+// samples per second.
+//
+// Counts. A user checks a count against a number they know, such as the pixels
+// of an image or the prims, the objects, of a scene. So a count is exact below
+// 10 million, with a comma between thousands. A larger count is shortened, with
+// the letters of the rates: "18.4M" is 18.4 million, and "1.2G" is 1.2 billion.
+//
+// Every number has a decimal point, whatever the locale. So a message reads the
+// same on every machine.
+//
+// A size in bytes is not written here. It is a quantity, which writes itself:
+// "6.21 GiB" (include/umbra/base/quantity/quantity_format.h).
 
 #pragma once
 
@@ -52,8 +65,8 @@ namespace umbra::base::diagnostic {
 
 // Writes a count. Below 10 million, it is in full, with a comma between
 // thousands ("2,073,600"). From 10 million, it is in millions with one
-// decimal ("18.4M"). From the count that rounds to 1000.0M, it is in
-// billions ("1.2G").
+// decimal ("18.4M"). From 999.95 million, which would read "1000.0M", it is
+// in billions ("1.2G").
 [[nodiscard]] std::string FormatCount(std::uint64_t count);
 
 // Writes `count` as the count above, whatever it counts.

@@ -2,17 +2,36 @@
 # Copyright The Umbra Authors
 """The forge command line, parsed and helped from the table of commands.
 
-Each command of ``commands.COMMANDS`` is a subcommand. The flavors that a
-flag selects sit in a mutually exclusive group. So two flavors, or a flavor
-and an option it does not take, are a usage error that names both. A usage
-error exits 2.
+``commands.COMMANDS`` is a table: it holds each command with its flavors,
+their options and their help. A flavor is one way to run a command
+(forge/commands.py). This module turns the table into a command line, so that
+a new entry in the table is all that a new command needs:
 
-The same table writes these:
+  COMMANDS ──┬──> the parser of the command line
+             ├──> the help: the listing, and a page for each command
+             └──> the shell completion (forge.completion)
+
+From a command line to its steps:
+
+1. argparse, Python's parser of command lines, reads the command and its
+   options, and refuses what the table does not have. Each command is a
+   subcommand of argparse. The flags that select a flavor exclude one another,
+   so ``check --all --penumbra`` is a usage error.
+2. The flag given selects the flavor, or the command's default flavor runs
+   (selected_flavor).
+3. argparse knows the options of a command, and not which flavor takes which.
+   So check_flavor refuses an option that the flavor does not take, as in
+   ``check --all --preset asan``. The error names both.
+4. The values given fill an Options (options_of), from which the flavor
+   writes its steps. ``main`` runs them.
+
+A usage error exits 2.
+
+The help is written here too:
 
 - the listing of the commands: ``python3 -m forge``, ``--help`` or
   ``help``;
-- the help of each command: ``help COMMAND`` or ``COMMAND --help``;
-- the shell completion (forge.completion).
+- the help of each command: ``help COMMAND`` or ``COMMAND --help``.
 """
 
 import argparse
@@ -47,7 +66,12 @@ FIELDS = frozenset(field.name for field in dataclasses.fields(commands.Options))
 
 
 def key(arg: commands.Arg) -> str:
-    """Returns the attribute of the parsed namespace that holds an argument."""
+    """Returns the attribute of the parsed namespace that holds an argument.
+
+    The namespace is the object where argparse puts the values it read. The
+    attribute is the argument's field of Options. A flavor's flag that names
+    no field has an attribute of its own, such as ``flavor_all`` for --all.
+    """
     if arg.dest:
         return arg.dest
     return "flavor_" + arg.flags[-1].lstrip("-").replace("-", "_")
@@ -250,9 +274,10 @@ def left_out_or(
     The type refuses a value outside the choices, as argparse's choices do.
     It converts the other values with parse.
 
-    argparse before Python 3.12 also runs the type of a positional left out
-    on its default. That default is SUPPRESS, a string. The type passes it
-    through, neither checked nor converted.
+    In argparse, a type is a function that turns the text of a value into the
+    value. argparse before Python 3.12 calls it even for a positional left
+    out, on the default. That default is SUPPRESS, a string that means "store
+    nothing". The type returns it as it is, neither checked nor converted.
     """
 
     def checked(value: str) -> object:
@@ -272,8 +297,8 @@ def left_out_or(
 def add_argument(target, arg: commands.Arg) -> None:
     """Adds an argument of the table to a parser or a group.
 
-    The argument's value is left out of the namespace when it is not given.
-    So what was given can be told from what was not.
+    An argument that is not given is absent from the namespace, rather than
+    there with a default. So check_flavor can tell what the user gave.
     """
     kwargs: dict = {"default": argparse.SUPPRESS, "help": arg.help}
     if arg.switch:
@@ -352,8 +377,9 @@ def check_flavor(
 ) -> None:
     """Fails with a usage error when the options given do not fit the flavor.
 
-    An option does not fit when the flavor does not take it. The options
-    also do not fit when one that the flavor needs is missing.
+    There are three such errors: an option that the flavor does not take, a
+    required option that is missing, and none or several of the options of
+    which the flavor needs exactly one.
     """
     taken = {key(arg) for arg in flavor.args}
     if flavor.flag is not None:

@@ -2,12 +2,21 @@
 # Copyright The Umbra Authors
 """The deps image pinned in the devcontainer configuration.
 
-The ``"image"`` line of .devcontainer/devcontainer.json pins the deps image by
-content hash. This command resolves the image for the jobs that run in it. It
-fails when the image is not published. It writes the image to the step output
-``ref``. It writes the digest of the image's manifest in the registry to
-``sha256``, by which the release image's Dockerfile pins it. The command needs
-docker, logged in to the registry.
+umbra is built inside the deps image, a container image with its compilers
+and libraries (forge/layer_image.py). Developers work in it, as the
+devcontainer, and so do the jobs of CI. All must use the same one. So the
+``"image"`` line of .devcontainer/devcontainer.json names it, by a tag that
+changes with its content. That line is the pin.
+
+This command reads the pin for the jobs that run in the image. It fails when
+the image is not published. It writes two step outputs:
+
+- ``ref``, the image;
+- ``sha256``, the digest of the image's manifest in the registry
+  (forge/published.py). The release image's Dockerfile pins the image by it,
+  since a tag can be moved to another image, and a digest cannot.
+
+The command needs docker, logged in to the registry.
 
 Usage: python3 -m forge image --resolve
 """

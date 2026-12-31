@@ -1,20 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to OpenVDB, the library that stores volumes. The bridge only
-// initializes the library. Nothing in umbra reads a volume.
+// The bridge to OpenVDB, the library that stores volumes. Nothing in umbra
+// reads a volume. The bridge only sets the library up at startup and logs its
+// version. Every release then builds, links and starts the library.
 //
-// OpenVDB stores a volume, such as a density or a temperature, as a sparse
-// grid of voxels. The grid is a shallow tree. In OpenVDB's standard
-// configuration, each leaf is a block of 8 × 8 × 8 voxels. The tree keeps a
-// leaf only where the volume has values. A cloud then costs memory in
-// proportion to where it is, rather than to its bounds.
+// What a volume is. A volume fills space, as smoke or a cloud does. At each
+// point it has a value, such as a density or a temperature. A computer stores
+// the values in a grid of voxels, small cubes that each hold one value. A grid
+// of 1000 voxels a side has a billion of them, and most hold nothing but empty
+// air.
+//
+// What OpenVDB does. OpenVDB stores a sparse grid, which leaves the empty parts
+// out. It groups the voxels into blocks, of 8 × 8 × 8 voxels in its standard
+// configuration. It keeps a block only where the volume has values, and finds
+// the blocks through a shallow tree. Seen from the side, a cloud is a few
+// blocks of a large grid:
+//
+//   ┌───┬───┬───┬───┬───┬───┐
+//   │   │   │   │   │   │   │
+//   ├───┼───┼───┼───┼───┼───┤
+//   │   │   │░▒▒│▓▓░│   │   │   the marked blocks are stored,
+//   ├───┼───┼───┼───┼───┼───┤   and the empty ones are not
+//   │   │░▒▓│███│██▓│▒░ │   │
+//   └───┴───┴───┴───┴───┴───┘
+//
+// So the memory that a cloud takes depends on the cloud, and not on the size of
+// the grid around it.
 //
 // Sources:
-// - Ken Museth, "VDB: High-Resolution Sparse Volumes with Dynamic
-//   Topology", ACM Transactions on Graphics 32(3), 2013,
-//   doi:10.1145/2487228.2487235. It gives the VDB tree of grids that
-//   OpenVDB implements.
+// - Ken Museth, "VDB: High-Resolution Sparse Volumes with Dynamic Topology",
+//   ACM Transactions on Graphics 32(3), 2013, doi:10.1145/2487228.2487235. It
+//   gives the VDB tree of grids that OpenVDB implements.
 
 #pragma once
 

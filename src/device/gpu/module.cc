@@ -1,39 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The loader of the GPU module, and the device it makes of each GPU. Every
-// call of that device goes through the module's table. See
-// include/umbra/device/gpu/module.h for the module, and
-// src/device/gpu/backend/pipeline.h for how a GPU traces rays.
+// The loader of the GPU module, and the device it makes of each GPU. Every call
+// of that device goes through the module's table. See
+// include/umbra/device/gpu/module.h for why the module is loaded, and
+// include/umbra/device/gpu/module_abi.h for the table.
 //
 // How:
 //
 // 1. Load opens the module:
 //    a. It checks that the file exists.
-//    b. It dlopens the file with every symbol bound now.
-//    c. It finds the one entry point, and checks that the table it returns
-//       has this build's ABI version. Any failure closes the module again.
+//    b. It dlopens the file with every symbol bound now, so that a module that
+//       misses one fails here and not in the middle of a render.
+//    c. It finds the one entry point, and checks that the table it returns has
+//       this build's ABI version. Any failure closes the module again.
 //    d. It hands the module umbra's log function and the gpu component's
 //       threshold.
 // 2. DescribeDevices has the module fill an inventory of every GPU. The
-//    inventory lives on the heap for its size. DescribeDevices adds what
-//    sysfs says: the kernel driver's version, and each GPU's NUMA node from
-//    its PCI address.
-// 3. CreateDevice has the module make a device on a GPU. It wraps that
-//    device in a pipeline::Device, which destroys it through the module. After
-//    each commit, the device has the module hand back the commit's figures.
-//    It keeps them for the render delegate to read. It has the module read
-//    the GPU's live figures from NVML when the live progress asks.
-// 4. The device renders a product:
+//    inventory lives on the heap for its size. DescribeDevices adds what sysfs
+//    says, the files in which Linux describes the hardware: the driver's
+//    version, and each GPU's NUMA node from its PCI address.
+// 3. CreateDevice has the module make a device on a GPU. It wraps that device
+//    in a pipeline::Device, which destroys it through the module. After each
+//    commit, the device has the module hand back the commit's figures. It keeps
+//    them for the render delegate to read. It has the module read the GPU's
+//    live figures from NVML when the live progress asks.
+// 4. CompilePrograms has the module make the GPU's programs ready, and gives
+//    their time only when OptiX compiled them, not when its disk cache held
+//    them.
+// 5. The device renders a product:
 //    a. It prepares the product once.
-//    b. It takes batches of about contract::pass::kBatchTarget from the
-//       counter.
-//    c. It renders each batch over the whole data window, in waves of paths.
-//    d. It has the module copy the device film into the host's copy after a
-//       batch when a copy request asks, and once after the last batch.
-//    e. When a launch or a copy fails, it tells the counter the passes lost
-//       with its film. The GPU then sits out the rest of the run
-//       (include/umbra/device/pipeline/frame_render.h).
+//    b. It takes zones from the counter, and has the module render each a step
+//       of passes at a time, waiting for each step
+//       (src/device/gpu/zone_steps.h).
+//    c. It has the module copy the device film into the host's copy between two
+//       steps when a copy request asks, and once after the last step. It has
+//       the module set the film to zero after each hand-over by swap and zero.
+//    d. When a step or a copy fails, it tells the counter the passes lost with
+//       its film, so that other devices render them. The GPU then sits out the
+//       rest of the run (include/umbra/device/pipeline/frame_render.h).
+// 6. Guide has the module copy the frame's guiding field into the GPU's
+//    memory, or drop it, and hand back the figures that count it.
+// 7. Learn has the module prepare the small image of a learning phase, trace
+//    its passes, and copy their light samples into an array that the loader
+//    keeps from one learning render to the next, with room for all of them. It
+//    copies the GPU's film when the small image has vars.
 
 #include "umbra/device/gpu/module.h"
 
@@ -43,6 +54,7 @@
 #include <array>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -54,6 +66,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
@@ -63,16 +76,24 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/host_film.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/batch_size.h"
-#include "umbra/contract/pass/pass_counter.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/device/pipeline/memory_estimate.h"
+#include "umbra/render/backend/guiding/field_arrays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/render/backend/integrator/light_samples.h"
+#include "umbra/shared/film/host_film.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/batch_log.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image.h"
+#include "zone_steps.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -191,6 +212,35 @@ base::machine::LiveFigures LiveFiguresOf(const ModuleLiveFigures& read) {
   };
 }
 
+// The steps of a product's zones, as the module renders them on the device
+// `held` through `api`.
+class Steps final : public internal::GpuSteps {
+ public:
+  Steps(const ModuleApi& api UMBRA_LIFETIMEBOUND,
+        ModuleDevice& held UMBRA_LIFETIMEBOUND)
+      : api_(&api), held_(&held) {}
+
+  [[nodiscard]] std::expected<RenderedStep, Error> RenderStep(
+      const shared::pass::TakenZone& step) override {
+    RenderedStep counted;
+    return ResultOf(api_->render_step(held_, step.zone, step.passes, &counted))
+        .transform([&counted] { return counted; });
+  }
+
+  [[nodiscard]] std::expected<void, Error> CopyFilm(
+      std::span<float> film) override {
+    return ResultOf(api_->copy_film(held_, film));
+  }
+
+  [[nodiscard]] std::expected<void, Error> ClearFilm() override {
+    return ResultOf(api_->clear_film(held_));
+  }
+
+ private:
+  const ModuleApi* api_;
+  ModuleDevice* held_;
+};
+
 // A device on a GPU that the module holds. Each call goes through the
 // module's functions.
 class ModuleBackedDevice final : public pipeline::Device {
@@ -199,9 +249,7 @@ class ModuleBackedDevice final : public pipeline::Device {
   // CUDA ordinal `ordinal`. It takes `held`, and destroys it.
   ModuleBackedDevice(const ModuleApi& api UMBRA_LIFETIMEBOUND,
                      ModuleDevice& held, base::identity::CudaOrdinal ordinal)
-      : api_(&api),
-        held_(&held),
-        name_(contract::metric::DeviceName(ordinal)) {}
+      : api_(&api), held_(&held), name_(shared::metric::DeviceName(ordinal)) {}
   ModuleBackedDevice(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice& operator=(const ModuleBackedDevice&) = delete;
   ModuleBackedDevice(ModuleBackedDevice&&) = delete;
@@ -210,74 +258,133 @@ class ModuleBackedDevice final : public pipeline::Device {
 
   [[nodiscard]] std::string_view name() const override { return name_; }
 
+  // Has the module make the GPU's programs ready. Gives their time only when
+  // OptiX compiled them.
+  [[nodiscard]] std::expected<std::optional<shared::metric::PhaseTime>, Error>
+  CompilePrograms() override {
+    ReadiedPrograms readied;
+    if (auto compiled = ResultOf(api_->compile_programs(held_, &readied));
+        !compiled.has_value()) {
+      return std::unexpected(compiled.error());
+    }
+    if (readied.source == ProgramSource::kCache) {
+      return std::nullopt;
+    }
+    return shared::metric::PhaseTime(readied.time);
+  }
+
   // Commits through the module. Then it has the module hand back the
   // commit's figures, the bytes held among them, whether the commit failed
   // or not.
   [[nodiscard]] std::expected<void, Error> Commit(
-      const contract::prim::ChangeSet& changes) override {
+      const shared::prim::ChangeSet& changes) override {
     auto committed = ResultOf(api_->commit(held_, &changes));
     api_->commit_figures(held_, &last_commit_);
     return committed;
   }
 
-  [[nodiscard]] contract::metric::CommitFigures last_commit() const override {
+  [[nodiscard]] shared::metric::CommitFigures last_commit() const override {
     return last_commit_;
+  }
+
+  // Lists the prims, has the module estimate the bytes of each and of no
+  // prim, and gives the GPU's VRAM as the capacity.
+  [[nodiscard]] std::expected<pipeline::MemoryEstimate, Error> EstimateMemory(
+      const shared::prim::ChangeSet& changes,
+      std::span<const shared::product::FrameParameters> products) override {
+    auto estimate = pipeline::ListPrims(changes);
+    if (!estimate.has_value()) {
+      return estimate;
+    }
+    std::vector<shared::metric::RangeByKind> prims(estimate->prims.size());
+    if (auto estimated = ResultOf(api_->estimate_memory(
+            held_, &changes, products, prims, &estimate->unowned));
+        !estimated.has_value()) {
+      return std::unexpected(estimated.error());
+    }
+    for (std::size_t index = 0; index < prims.size(); ++index) {
+      estimate->prims.at(index).bytes = prims.at(index);
+    }
+    estimate->capacity = HardwareFigures().memory_total;
+    return estimate;
+  }
+
+  // Has the module copy the field's arrays into the GPU's memory, or drop
+  // the field the GPU holds. Then it has the module hand back the last
+  // commit's figures again, which count the field under its own kind. Fails
+  // when the module cannot copy the field, and the GPU then holds none.
+  [[nodiscard]] std::expected<void, Error> Guide(
+      const render::backend::guiding::FieldArrays* UMBRA_NULLABLE
+          field) override {
+    const std::optional<render::backend::guiding::GuidingField> view =
+        field == nullptr ? std::nullopt : std::optional(field->View());
+    auto guided =
+        ResultOf(api_->guide(held_, view.has_value() ? &*view : nullptr));
+    api_->commit_figures(held_, &last_commit_);
+    return guided;
+  }
+
+  // Has the module prepare the small image that `frame` describes, and trace
+  // `passes` of it, into the device's array of light samples, which it makes
+  // larger when it has less room than the passes may keep. Then it copies the
+  // GPU's film into `film`, when `frame` has vars. Returns a copy of the
+  // samples kept.
+  [[nodiscard]] std::expected<std::vector<shared::pass::LightSample>, Error>
+  Learn(const shared::product::FrameParameters& frame,
+        const shared::film::PassBatch& passes, std::span<float> film) override {
+    if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
+        !prepared.has_value()) {
+      return std::unexpected(prepared.error());
+    }
+    const shared::product::PixelWindow& window = frame.image.window;
+    const auto room = static_cast<std::size_t>(
+        render::backend::integrator::LightSampleRoom(
+            base::quantity::SampleTotal(
+                static_cast<std::uint64_t>(std::max(window.width(), 0)) *
+                static_cast<std::uint64_t>(std::max(window.height(), 0)) *
+                passes.size().Value()))
+            .Value());
+    if (learned_.size() < room) {
+      learned_ = std::vector<shared::pass::LightSample>(room);
+    }
+    LearnedBatch learned;
+    if (auto traced = ResultOf(api_->learn(
+            held_, passes, std::span(learned_).first(room), &learned));
+        !traced.has_value()) {
+      return std::unexpected(traced.error());
+    }
+    if (!frame.vars.empty()) {
+      if (auto copied = ResultOf(api_->copy_film(held_, film));
+          !copied.has_value()) {
+        return std::unexpected(copied.error());
+      }
+    }
+    const std::span<const shared::pass::LightSample> kept =
+        std::span(learned_).first(
+            static_cast<std::size_t>(learned.kept.Value()));
+    return std::vector(kept.begin(), kept.end());
   }
 
   // A GPU that fails as it renders sits out the rest of the run. CUDA or
   // OptiX may fail on one GPU while the other devices render on.
   [[nodiscard]] bool CanSitOut() const override { return true; }
 
-  // Takes batches of about kBatchTarget. It renders each in waves of paths,
-  // and waits for the batch before it takes the next one. It has the module
-  // copy the film into `film` as a FilmHandOff decides:
-  // - after the batch that follows a copy request;
-  // - before the feed waits for passes, on a render node;
-  // - once after the last batch, when no copy holds it yet.
-  // The loop runs here, on the host thread that drives the GPU. Each batch
-  // is thus recorded into `batches` on this side of the module, and no
-  // record crosses the boundary. A render that fails tells `passes` the
-  // passes lost with the GPU's film.
+  // Prepares the product, then renders the blocks it takes, a zone at a
+  // time and a step at a time, through the module (internal::RenderZones).
+  // The loop runs here, on the host thread that drives the GPU. So the render
+  // is recorded into `batches` on this side of the module, and no record
+  // crosses the boundary. A render that fails tells `passes` the passes lost
+  // with the GPU's film.
   [[nodiscard]] std::expected<void, Error> Render(
-      const contract::product::FrameParameters& frame,
-      contract::pass::PassCounter& passes, contract::film::HostFilm& film,
-      contract::pass::BatchLog& batches) override {
+      const shared::product::FrameParameters& frame,
+      shared::pass::ImageTileCounter& passes, shared::film::HostFilm& film,
+      shared::pass::BatchLog& batches) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return prepared;
     }
-    // The module planned the same layout. prepare_render fails without one.
-    const contract::film::FilmLayout layout =
-        contract::film::PlanFilm(frame).value_or(contract::film::FilmLayout());
-    contract::film::FilmHandOff hand_off(frame, layout, film);
-    // Has the module copy its film into the span it is given.
-    const auto copy = [this](std::span<float> into) {
-      return ResultOf(api_->copy_film(held_, into));
-    };
-    batch_size_.ForProduct(layout.pixels);
-    auto result = passes.ForEachBatch(
-        batch_size_, batches,
-        [&](const contract::film::PassBatch& batch)
-            -> std::expected<void, Error> {
-          hand_off.Rendering(batch);
-          RenderedBatch counted;
-          if (auto launched = ResultOf(api_->render_passes(
-                  held_, batch, hand_off.passes(), &counted));
-              !launched.has_value()) {
-            return launched;
-          }
-          batches.Dropped(counted.dropped);
-          batches.Traced(counted.rays);
-          return hand_off.AfterBatch(batch, copy);
-        },
-        [&] { return hand_off.BeforeWait(copy); });
-    if (result.has_value()) {
-      result = hand_off.AtTheEnd(copy);
-    }
-    if (!result.has_value()) {
-      passes.Lose(hand_off.Lost());
-    }
-    return result;
+    Steps steps(*api_, *held_);
+    return internal::RenderZones(steps, frame, passes, film, batches);
   }
 
  protected:
@@ -296,10 +403,11 @@ class ModuleBackedDevice final : public pipeline::Device {
   // "gpu<ordinal>".
   std::string name_;
   // What the module counted of the last commit.
-  contract::metric::CommitFigures last_commit_;
-  // The size of the GPU's batches. It keeps the GPU's time per sample from
-  // one product to the next, for the whole run.
-  contract::pass::BatchSize batch_size_;
+  shared::metric::CommitFigures last_commit_;
+  // The light samples that a learning render copies out of the GPU, with room
+  // for every sample of the largest one so far. Learn makes it, and makes it
+  // again only for a larger render.
+  std::vector<shared::pass::LightSample> learned_;
 };
 
 }  // namespace
@@ -418,7 +526,7 @@ std::expected<std::unique_ptr<pipeline::Device>, Error> Module::CreateDevice(
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
               std::format("{}: the module created no device",
-                          contract::metric::DeviceName(ordinal))));
+                          shared::metric::DeviceName(ordinal))));
   }
   return std::make_unique<ModuleBackedDevice>(*api_, *held, ordinal);
 }

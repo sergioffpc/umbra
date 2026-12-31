@@ -2,15 +2,25 @@
 # Copyright The Umbra Authors
 """Checks out the submodules that a layer image is built from.
 
-The command checks out only the submodules among the layer's inputs (see
-``layer_image``), at depth 1. It adds the nested submodules a layer needs
-(``NESTED``). It pulls the Git LFS files of the submodules that keep files
-there (``LFS``), which needs git-lfs.
+A submodule is another repository at a place inside this one, at a given
+commit. umbra has its dependencies so. All of them together are large, and a
+layer image (forge/layer_image.py) needs only some. So the command checks out
+only the submodules among the layer's inputs, and of each the one commit, not
+its history (depth 1).
 
-With --touch, every file of each checked-out submodule then gets the time of
-the submodule's commit as its modification time. A build tree restored from
-a cache is then newer than the sources, so ninja resumes instead of
-rebuilding everything. The command needs git.
+It adds the nested submodules that a build needs, submodules of a submodule
+(``NESTED``). It also pulls the files that some submodules keep in Git LFS
+(``LFS``). Git LFS stores large files on a server of their own, and leaves a
+short text in the repository in their place. This needs git-lfs.
+
+Times. ninja, the program that runs the build, compiles a source again when
+the source is newer than its result. A checkout gives every file the time of
+the checkout, so ninja would compile everything again, also in a build tree
+that a cache restored. With --touch, every file of each checked-out submodule
+gets the time of the submodule's commit instead. That is before the build
+tree was made, so ninja goes on where the last build stopped.
+
+The command needs git.
 
 Usage: python3 -m forge deps --checkout-submodules LAYER [--touch]
 """
@@ -67,8 +77,8 @@ def checked_out() -> list[pathlib.Path]:
 def touch(submodule: pathlib.Path) -> None:
     """Sets the times of a submodule's files to its commit time.
 
-    The function leaves the submodule's .git alone. A symbolic link gets the
-    time itself, and its target keeps its own.
+    The function leaves the submodule's .git alone. Of a symbolic link, the
+    link gets the time, and the file that it points to keeps its own.
     """
     commit_time = int(
         git.run("-C", str(submodule), "log", "-1", "--format=%ct")

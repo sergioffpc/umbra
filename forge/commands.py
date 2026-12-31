@@ -2,33 +2,43 @@
 # Copyright The Umbra Authors
 """The table of forge's commands, the steps of each, and how they run.
 
-forge has one command per domain: build, check, bench, image and so on.
-Each way to run a command is one of its flavors. The default flavor runs with
-no flag, and the others each have a flag, such as ``check --all`` or
-``bench --compare``.
+Commands and flavors. forge has one command per domain: build, check, bench,
+image and so on. Each way to run a command is one of its flavors. The default
+flavor runs with no flag, and the others each have a flag. So ``check`` tests
+one preset, and ``check --all`` runs everything to run before a pull request.
+A preset is a named set of build options, from CMakePresets.json.
 
-The table, COMMANDS, holds each command's flavors with their options, help
-and an example. forge.cli writes the command line and its help from the
-table, and forge.completion writes the shell completion. The options select
-the steps too:
+The table. COMMANDS holds each command (Command) with its flavors (Flavor).
+A flavor has its options (Arg), its help, an example and a function that
+writes its steps. forge.cli writes the command line and its help from the
+table, and forge.completion writes the shell completion.
 
-- ``check --preset asan --label gpu`` runs the labeled tests under
-  compute-sanitizer;
-- ``check --since BASE`` runs only the tests a change needs (see check).
+Steps. A step is one program to run, or one module to call. The function of a
+flavor runs nothing: it takes the options of the command line (Options), and
+returns a list of steps. For example, ``check --preset asan`` gives three:
 
-A flavor's command line is a list of steps. forge runs them in order and
-stops at the first that fails. A step is one of two kinds:
+  + cmake --preset asan                          write the build files
+  + ... cmake --build --preset asan              compile
+  + ctest --preset asan --parallel 16            run the tests
+
+forge then runs the steps in order, and stops at the first that fails. It
+prints each one to stderr before it runs, after the prefix ``+ ``, so a
+developer can copy the line and run it alone. A step is one of three kinds:
 
 - a Program: a program that runs as a subprocess from the repository root,
-  such as cmake, ctest, compute-sanitizer or a script;
+  such as cmake, ctest or a script. It shows as its command line, after the
+  environment variables it sets.
 - a Call: a module of ``checks`` or ``forge`` that forge imports and calls
-  with an explicit argv.
+  with an explicit argv. It shows as its module and arguments.
+- a Findings: steps whose failures also go to a file as JSON records (see
+  ``checks.report``). ``lint --json FILE`` uses it. Only the steps inside it
+  show.
 
-forge echoes each step to stderr before it runs, after the prefix ``+ ``.
-A Program shows as its command line, after the environment variables it
-sets. A Call shows as its module and arguments. ``lint --json FILE`` runs
-its steps inside a Findings, which writes their failures as JSON records
-(see ``checks.report``).
+The options select the steps too:
+
+- ``check --preset asan --label gpu`` runs the labeled tests under
+  compute-sanitizer, NVIDIA's checker of GPU code;
+- ``check --since BASE`` runs only the tests a change needs (see check).
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -43,7 +53,6 @@ import sys
 
 from checks import git
 from checks import report as failures
-from checks import sentence_limit
 from forge import bench as bench_module
 from forge import github
 from forge import layer_image as layer_image_module
@@ -52,7 +61,8 @@ from forge import release_assets as release_assets_module
 BUILD_DIR = git.REPO_ROOT / "build"
 # The exit status of a program that cannot start.
 NOT_FOUND_STATUS = 127
-# ccache's variable that names the file it logs each compile's result in.
+# ccache's variable that names the file where it logs the result of each
+# compile (see Compile).
 CCACHE_STATSLOG = "CCACHE_STATSLOG"
 
 
@@ -73,7 +83,14 @@ class Preset(enum.StrEnum):
 # The presets that build accepts: debug, or release (LTO).
 BUILD_PRESETS = (Preset.DEBUG, Preset.RELEASE)
 # The presets that check tests, in the order check --all runs them, and the
-# build trees that audit accepts.
+# build trees that audit accepts. The last three each build umbra with
+# sanitizers: checks that the compiler adds to the program, which stop it at a
+# mistake while the tests run (cmake/UmbraSanitizers.cmake).
+# - asan: reads and writes outside the memory that the code owns, memory never
+#   freed, and undefined behavior.
+# - tsan: two threads that touch the same data at once with no lock.
+# - rtsan: a function declared nonblocking that allocates memory, takes a lock
+#   or waits.
 CHECK_PRESETS = (
     Preset.DEBUG,
     Preset.RELEASE,
@@ -85,10 +102,13 @@ CHECK_PRESETS = (
 # sanitizer presets leave it out.
 GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
+# An ELF file is a program or a library in the format of Linux.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
-# The fuzz targets of umbra's own parsers (fuzz/). Each target has its seed
-# corpus in fuzz/corpus/<target>/.
+# The fuzz targets of umbra's own parsers (fuzz/). To fuzz a parser is to give
+# it a great many inputs made by chance, and see whether one crashes it. A
+# target is the program that does so for one parser. It makes its inputs by
+# changing those of its seed corpus, the files of fuzz/corpus/<target>/.
 FUZZ_TARGETS = (
     "mdns_records_fuzzer",
     "cluster_connection_fuzzer",
@@ -149,11 +169,13 @@ REFERENCES_PROGRAM = (
 UMBRA_ENV = {"USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY": "1"}
 
 # The CTest labels of the tests that the test presets leave out: those that
-# need a GPU.
+# need a GPU. CTest is CMake's runner of tests, and a label is a word that a
+# test carries, by which CTest selects it.
 CTEST_LABELS = ("gpu",)
 
-# The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
-# under.
+# The issuer of the OIDC tokens of GitHub Actions jobs. Such a token is a
+# short-lived proof that GitHub gives a job of which workflow it runs. cosign
+# signs an image under that identity (see sign).
 OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 
 
@@ -180,9 +202,7 @@ class Options:
             whose changes since select the tests to run; None runs every
             test.
         only: The one check of lint that runs: descriptions, modules, tense,
-            readability or comment-only; None for every check.
-        long: Whether lint --only readability also lists every sentence over
-            the limit, with its file and line.
+            visibility or comment-only; None for every check.
         json: The file that lint also writes its failures to as JSON
             records, ``-`` for standard output; None for none.
         junit: The file that check has ctest write its JUnit report to;
@@ -295,7 +315,6 @@ class Options:
     verbose: bool = False
     since: str | None = None
     only: str | None = None
-    long: bool = False
     json: str | None = None
     junit: str | None = None
     summary: str = ""
@@ -437,11 +456,16 @@ def report_compiles(log: pathlib.Path) -> None:
 class Compile(Program):
     """A program that compiles, followed by ccache's report of its compiles.
 
-    ccache keeps its counters in the cache directory, which every worktree
-    shares. They also count the builds of the other worktrees. So ccache
-    logs this program's compiles in a file of the program's own, the one
-    that ``CCACHE_STATSLOG`` of ``env`` names. The report counts that file
-    alone. It is printed whether the program passes or fails.
+    ccache keeps the result of each compile. When the same source comes again
+    with the same flags and compiler, it gives back the kept result, a hit,
+    and the compiler does not run. The report says how many compiles were
+    hits.
+
+    ccache's own counters cannot tell. They lie in the cache directory, which
+    every worktree shares, so they also count the builds of the others. So
+    ccache logs this program's compiles in a file of the program's own, the
+    one that ``CCACHE_STATSLOG`` of ``env`` names. The report counts that
+    file alone. It is printed whether the program passes or fails.
     """
 
     def run(self) -> int:
@@ -582,7 +606,7 @@ class SanitizerRun:
     """A run of the selected tests under NVIDIA's compute-sanitizer.
 
     Attributes:
-        tool: The compute-sanitizer tool and its options.
+        tool: The options of compute-sanitizer that select the tool.
         env: Environment variables that the tests need under the tool.
     """
 
@@ -599,17 +623,22 @@ GPU_SANITIZER = (
     "--target-processes",
     "all",
 )
-# protect_shadow_gap=0 lets the CUDA driver map device memory in the shadow
-# gap. AddressSanitizer otherwise keeps that part of the address space
-# unmapped, and cudaMalloc fails with out of memory.
+# AddressSanitizer keeps a part of the program's addresses, the shadow gap,
+# closed to everyone. The CUDA driver needs addresses there for the memory of
+# the GPU. Without them, cudaMalloc fails with out of memory.
+# protect_shadow_gap=0 leaves the gap open.
 ASAN_GPU_ENV = {"ASAN_OPTIONS": "protect_shadow_gap=0"}
 # The compute-sanitizer runs of the labeled tests of each sanitizer preset.
-# They check the kernels that the tests launch.
-# - ASan + UBSan: memcheck finds out-of-bounds and misaligned device
-#   accesses and device memory leaks. initcheck finds reads of uninitialized
-#   device memory.
-# - TSan + UBSan: racecheck finds shared-memory races. synccheck finds
-#   misused barriers.
+# The sanitizers of a preset see only the code that runs on the CPU. The tests
+# also launch kernels, functions that run on the GPU, and compute-sanitizer
+# checks those. Each of its tools looks for one kind of mistake, so the tests
+# run once per tool.
+# - asan: memcheck finds accesses outside the GPU's allocated memory,
+#   misaligned accesses, and GPU memory never freed. initcheck finds reads of
+#   GPU memory that nothing has written.
+# - tsan: racecheck finds threads of the GPU that touch the same shared memory
+#   at once. synccheck finds misused barriers, the points where threads wait
+#   for one another.
 GPU_SANITIZER_RUNS = {
     Preset.ASAN: (
         SanitizerRun(
@@ -624,9 +653,11 @@ GPU_SANITIZER_RUNS = {
 }
 
 
-# A label regex that matches no label. A run that a label selects passes it
-# as the label exclusion. It replaces the test preset's exclusion of the
-# CTEST_LABELS, so the labeled tests run.
+# A label regex that matches no label: it asks for an "a" before the start of
+# the text. The test preset excludes the tests with a label of CTEST_LABELS. A
+# run that --label selects has to undo that. ctest cannot drop an exclusion, but
+# another one on the command line replaces it. So such a run excludes the tests
+# whose label matches this, which are none.
 MATCHES_NO_LABEL = "a^"
 
 
@@ -634,8 +665,8 @@ def processors() -> int:
     """Returns how many CPUs the process may run on.
 
     A container or taskset may limit them below the machine's. ctest runs
-    this many tests at once. A test preset cannot give the count: its
-    execution.jobs is a fixed number.
+    this many tests at once. A test preset cannot give the count, which
+    differs from machine to machine: its execution.jobs is a fixed number.
     """
     return len(os.sched_getaffinity(0))
 
@@ -713,9 +744,11 @@ def build(options: Options) -> list[Step]:
 
 
 def target_graph(preset: Preset) -> pathlib.Path:
-    """Returns the Graphviz file of the target graph.
+    """Returns the file of the target graph.
 
-    The configure of a narrowed check writes this file.
+    A target is a library or a program of the build. The graph says which
+    targets each one needs. The configure of a narrowed check writes it, in
+    the text format of the program Graphviz.
     """
     return BUILD_DIR / preset / "graph" / "umbra.dot"
 
@@ -731,9 +764,9 @@ def selected_tests(preset: Preset) -> pathlib.Path:
 def narrowed_build(options: Options) -> list[Step]:
     """Returns the steps that build only what a narrowed check runs.
 
-    The configure writes the preset's target graph. forge.test_selection then
-    builds only the test executables that the check needs, and lists the
-    tests to run.
+    1. The configure writes the preset's target graph (target_graph).
+    2. forge.test_selection builds only the test executables that the check
+       needs, and lists the tests to run (selected_tests).
     """
     flags = {
         "--preset": options.preset,
@@ -769,17 +802,19 @@ def narrowed_build(options: Options) -> list[Step]:
 def check(options: Options = Options()) -> list[Step]:
     """Returns the steps that build a preset and run its tests.
 
-    What runs follows from the preset and the label. The label is a regular
-    expression that ctest matches against each test's labels.
+    ctest runs the tests. The label is a regular expression that ctest matches
+    against each test's labels. What runs follows from the preset and the
+    label:
 
     - A label with a sanitizer preset of GPU_SANITIZER_RUNS runs the labeled
       tests under each compute-sanitizer run of the preset.
     - A label with any other preset runs the labeled tests under ctest.
     - With no label, ctest runs the test preset.
 
-    A filter or a commit to compare with narrows the run. check then builds
-    only the test executables the run needs. ctest runs only the tests that
-    forge.test_selection lists.
+    To build and run every test takes long. While writing, a developer needs
+    only a few of them. So a filter or a commit to compare with narrows the
+    run. check then builds only the test executables that the run needs, and
+    ctest runs only the tests that forge.test_selection lists.
     """
     if options.test_filter is None and options.since is None:
         steps = build(options)
@@ -864,7 +899,7 @@ def lint(options: Options) -> list[Step]:
        file, CLAUDE.md against what it copies, the current branch name, and
        the commit messages since develop.
     2. The formatting check.
-    3. clang-tidy, the clang-query rules, pylint, actionlint and the Python
+    3. clang-tidy with umbra's rules, pylint, actionlint and the Python
        embedded in the workflows (checks/lint.py). They lint every file, or
        with --since the files changed since that commit and what they
        affect.
@@ -884,9 +919,8 @@ def lint_cpp(options: Options) -> list[Step]:
     1. The file validators, on every tracked file of the kind cpp (see
        checks.sources.kind_of).
     2. clang-format's check.
-    3. clang-tidy and the clang-query rules, on every translation unit, or
-       with --since on those that the files changed since that commit
-       affect.
+    3. clang-tidy with umbra's rules, on every translation unit, or with
+       --since on those that the files changed since that commit affect.
     4. The check that every C++ file opens with a description block.
 
     With --json, the steps run inside a Findings.
@@ -979,9 +1013,11 @@ def tense(options: Options) -> list[Step]:
     return [Call("checks.tense")]
 
 
-def readability(options: Options) -> list[Step]:
-    """Returns the step that reports the length of the prose's sentences."""
-    return [Call("checks.readability", ["--long"] if options.long else [])]
+def visibility(options: Options) -> list[Step]:
+    """Returns the step that checks which files keep the default
+    visibility."""
+    del options  # Unused: the check takes no options.
+    return [Call("checks.default_visibility")]
 
 
 def comment_only(options: Options) -> list[Step]:
@@ -1004,7 +1040,7 @@ ONLY: dict[str, Callable[[Options], list[Step]]] = {
     "descriptions": descriptions,
     "modules": modules,
     "tense": tense,
-    "readability": readability,
+    "visibility": visibility,
     "comment-only": comment_only,
 }
 
@@ -1038,9 +1074,12 @@ def coverage_summary(options: Options) -> list[Step]:
 def fuzz(options: Options) -> list[Step]:
     """Returns the steps that build the fuzz targets and run each in turn.
 
-    A target starts from its seed corpus and from build/fuzz/corpus/<target>.
-    The target keeps there the inputs that reach new code, for later runs.
-    libFuzzer writes the input of a crash to build/fuzz/<target>-crash-*.
+    libFuzzer, the engine in each target, makes new inputs by changing those
+    it has. It starts from the seed corpus and from
+    build/fuzz/corpus/<target>. When an input makes the parser run code that
+    no other input reached, libFuzzer keeps it in the second, where later runs
+    start from it (forge/fuzz_code_change.py). It writes the input of a crash
+    to build/fuzz/<target>-crash-*.
     """
     targets = (
         FUZZ_TARGETS if options.fuzz_target is None else (options.fuzz_target,)
@@ -1261,10 +1300,16 @@ def clean_all(options: Options) -> list[Step]:
 def audit(options: Options) -> list[Step]:
     """Returns the steps that check the build tree of a preset.
 
-    - The debug and release trees must have the GPU module.
-    - No ELF file of the tree may need a GCC runtime.
-    - No ELF file of the tree may need the CUDA driver, except a module
-      that umbra loads at run time.
+    A build can pass and still give files that do not start on a user's
+    machine, for want of a library. The steps look for that:
+
+    - The debug and release trees must have the GPU module, the library that
+      renders on GPUs.
+    - No ELF file of the tree may need a GCC runtime, since umbra ships the
+      LLVM ones (forge/no_gcc_runtime.py).
+    - No ELF file of the tree may need the CUDA driver, which a machine
+      without an NVIDIA GPU lacks. A module that umbra loads at run time may
+      (forge/no_libcuda.py).
     """
     tree = f"build/{options.preset}"
     gpu_module = [Call("forge.gpu_module", [tree])]
@@ -1284,10 +1329,18 @@ REPEATABLE_TARGETS = ("umbra", "umbra_device_gpu_backend")
 def repeatable(options: Options) -> list[Step]:
     """Returns the steps that build the release preset twice and compare.
 
-    Each build configures a new tree, without ccache, which would hand the
-    second build the first one's objects. Each installs into its own tree,
-    and forge.repeatable compares the two. The install takes an absolute
-    prefix: the install scripts run some commands from other directories.
+    The two builds have to give the same bytes (forge/repeatable.py). For
+    each:
+
+    1. CMake configures a new tree, without ccache. ccache would hand the
+       second build the objects of the first, and the two would be equal
+       whatever the compiler does.
+    2. CMake builds REPEATABLE_TARGETS.
+    3. CMake installs them into a tree of their own. The install takes an
+       absolute prefix: the install scripts run some commands from other
+       directories.
+
+    forge.repeatable then compares the two installed trees.
     """
     root = relative(REPEATABLE_DIR)
     steps: list[Step] = [Program(["rm", "-rf", root])]
@@ -1557,12 +1610,15 @@ def verify_toolchain(options: Options) -> list[Step]:
 def tag_image(options: Options) -> list[Step]:
     """Returns the step that tags a pushed image in its registry.
 
-    Each tag points to the pushed manifest or image index itself. The tags
-    then name the image that is signed and attested by digest. Without
-    --prefer-index=false, imagetools wraps a single image manifest in a new,
-    unsigned image index. With it, imagetools copies the manifest as it is.
-    imagetools copies an image index, such as the release's, as it is
-    either way.
+    A registry finds an image by its digest, a code computed from its bytes. A
+    tag is a name, such as 0.6.1, that points to a digest. The image was signed
+    by its digest, so each tag has to point to that very digest.
+
+    docker's imagetools would not always do so. It takes an image manifest,
+    the file that lists the parts of one image, and wraps it in a new image
+    index, a list of images. The index has a digest of its own, which nobody
+    signed. With --prefer-index=false, imagetools copies the manifest as it
+    is. It copies an image index, such as the release's, as it is either way.
     """
     pushed, references = options.tag_image
     tags = [tag for tag in references.split(",") if tag]
@@ -1585,10 +1641,16 @@ def tag_image(options: Options) -> list[Step]:
 def sign(options: Options) -> list[Step]:
     """Returns the step that signs a pushed image with cosign, keyless.
 
-    cosign signs under the identity of the GitHub Actions job's OIDC token.
-    cosign records the signature in Sigstore's transparency log, and stores
-    its Sigstore bundle next to the image. With --bundle, cosign also writes
-    the bundle to a file.
+    A signature lets a user check who made an image. It usually needs a secret
+    key, which can leak. A keyless signature needs none. The GitHub Actions
+    job has a token from GitHub that says which workflow it runs, an OIDC
+    token. cosign signs under that identity:
+
+    1. It signs the image, and records the signature in the transparency log
+       of Sigstore, a public list of signatures.
+    2. It stores the Sigstore bundle next to the image. The bundle holds what
+       a user needs to verify the signature.
+    3. With --bundle, it also writes the bundle to a file.
     """
     bundle = [] if options.bundle is None else ["--bundle", options.bundle]
     return [Program(["cosign", "sign", "--yes", *bundle, options.sign])]
@@ -1598,8 +1660,8 @@ def verify_image(options: Options) -> list[Step]:
     """Returns the steps that verify the signature of each tag of an image.
 
     cosign verifies each tag as users verify it, by tag. A tag that names
-    anything but the signed manifest then fails. The certificate must carry
-    two things:
+    anything but the signed manifest then fails. The certificate of the
+    signature says who signed. It must carry two things:
 
     - the identity of the GitHub Actions workflow run at its ref;
     - the issuer of GitHub Actions' OIDC tokens.
@@ -1623,8 +1685,9 @@ def sbom(options: Options) -> list[Step]:
 
 
 # The README's showcase image: the denoised color of the showcase scene's
-# product, rendered by the release preset into its own run directory root,
-# through OCIO's ACES 2.0 SDR view for an sRGB display.
+# product, rendered by the release preset into its own run directory root and
+# denoised by umbra denoise, through OCIO's ACES 2.0 SDR view for an sRGB
+# display.
 SHOWCASE_SCENE = "examples/showcase.usda"
 SHOWCASE_ROOT = BUILD_DIR / "showcase"
 SHOWCASE_PRODUCT = "showcase/final/default/showcase.exr"
@@ -1636,8 +1699,9 @@ def showcase(options: Options) -> list[Step]:
     """Returns the steps that render the README's showcase image.
 
     The release preset builds umbra, which renders the showcase scene into
-    build/showcase. oiiotool then takes the product's denoised color, from
-    ACEScg to sRGB, into an 8-bit PNG.
+    build/showcase and denoises its frame, as the layer umbraDenoise.
+    oiiotool then takes that denoised color, from ACEScg to sRGB, into an
+    8-bit PNG.
     """
     umbra = BUILD_DIR / Preset.RELEASE / "bin" / "umbra"
     root = relative(SHOWCASE_ROOT)
@@ -1662,11 +1726,15 @@ def showcase(options: Options) -> list[Step]:
             UMBRA_ENV,
         ),
         Program(
+            [relative(umbra), "denoise", f"--root={root}", SHOWCASE_SCENE],
+            UMBRA_ENV,
+        ),
+        Program(
             [
                 "oiiotool",
                 f"{root}/{SHOWCASE_PRODUCT}",
                 "--ch",
-                "R=denoised.R,G=denoised.G,B=denoised.B",
+                "R=umbraDenoise.R,G=umbraDenoise.G,B=umbraDenoise.B",
                 "--iscolorspace",
                 "ACEScg",
                 "--ociodisplay",
@@ -1750,6 +1818,9 @@ ASSET_FIELDS = {
 @dataclasses.dataclass(frozen=True)
 class Arg:
     """An option or positional argument of the command line.
+
+    A positional argument is a value with no flag before it, known by its
+    place, such as the ``bash`` of ``completion bash``.
 
     Attributes:
         flags: Its flags, such as ``("-v", "--verbose")``; none for a
@@ -1926,8 +1997,9 @@ def switch(flag: str, dest: str, help_text: str) -> Arg:
 def output_file(given: str) -> str:
     """Returns a file to write, given on the command line, as an absolute path.
 
-    The steps run from the repository root, so a relative path would change
-    its meaning. ``-``, standard output, stays as it is.
+    The steps run from the repository root, and not from where the user
+    stands. A relative path would then name another file. ``-``, standard
+    output, stays as it is.
     """
     if given == failures.STDOUT:
         return given
@@ -1942,14 +2014,6 @@ LINT_SINCE = value(
     "analyse only the files changed since the commit BASE, and what they"
     " affect. With --only comment-only, check the change since BASE.",
     "BASE",
-)
-
-# The flag of lint --only readability that lists the long sentences.
-LONG = switch(
-    "--long",
-    "long",
-    "with --only readability, also list every sentence over"
-    f" {sentence_limit.LIMIT} words, with its file and line",
 )
 
 JSON = Arg(
@@ -2079,7 +2143,9 @@ CHECK = Command(
                 "Installs apps/penumbra/requirements.txt, by hash, into"
                 " build/penumbra/site-packages when it changed since the last"
                 " install, then runs the unittest modules *_test.py of"
-                " apps/penumbra/tests."
+                " apps/penumbra/tests. They run on SQLite;"
+                " PENUMBRA_TEST_DATABASE names a test database of PostgreSQL"
+                " or MariaDB instead, whose tables they delete."
             ),
         ),
         Flavor(
@@ -2275,7 +2341,7 @@ LINT = Command(
                 "The validators are the file validators on every tracked file,"
                 " CLAUDE.md against what it copies, the current branch name"
                 " and the commit messages since develop; the static analysis is"
-                " clang-tidy, the clang-query rules, pylint, actionlint and the"
+                " clang-tidy with umbra's rules, pylint, actionlint and the"
                 " embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
@@ -2290,8 +2356,8 @@ LINT = Command(
             " with a description block; modules, that the target graph is"
             " acyclic and keeps the layers, and that each module includes"
             " only the modules it depends on; tense, that comments and"
-            " documents say what the code is; readability, a report of their"
-            " sentences' length;"
+            " documents say what the code is; visibility, that the files"
+            " which reach oneTBB keep the default visibility in Release;"
             " comment-only, that a change since --since changes no code.",
             lint,
             "--only descriptions",
@@ -2301,11 +2367,11 @@ LINT = Command(
                 "run only that check",
                 choices=tuple(ONLY),
             ),
-            args=(LINT_SINCE, LONG, JSON),
+            args=(LINT_SINCE, JSON),
             details=(
                 "The description block continues the SPDX header's comment"
                 " after a bare '//' line, in src/, include/, apps/umbra/,"
-                " tests/ and benchmarks/; only its presence is checked, review"
+                " tests/ and bench/; only its presence is checked, review"
                 " judges what it says. The target graph is the one CMake"
                 " writes, modules, executables and tests: CMake accepts cycles"
                 " between static libraries. A loadable module's edges are the"
@@ -2313,27 +2379,31 @@ LINT = Command(
                 " tense fails on issue numbers in"
                 " code and on phrases about the past or the future. The ADRs,"
                 " CHANGELOG.md and ROADMAP.md are exempt, and the default lint"
-                " runs it too. readability never fails; with --long it also"
-                f" lists each sentence over {sentence_limit.LIMIT} words, by"
-                " file and line. comment-only reads"
+                " runs it too. visibility fails a C++ source that includes"
+                " oneTBB, directly or through umbra's headers or OpenUSD's,"
+                " and that its"
+                " CMakeLists.txt does not mark with"
+                " umbra_keep_default_visibility, and a mark that is not"
+                " needed; the default lint runs it too. comment-only reads"
                 " --since, origin/develop by default, and compares HEAD with"
                 " its merge base. It fails when a C++ file's tokens change, or"
-                " a Python file's syntax tree without its docstrings. A change"
-                " to any file but Markdown fails it too. The other checks"
+                " a Python file's syntax tree without its docstrings, or a"
+                " CMake file's code without its comments. A change to any"
+                " other file but Markdown fails it too. The other checks"
                 " ignore --since."
             ),
         ),
         Flavor(
             "Lint the C++ code: the file validators on the C++ sources and"
-            " what builds them, clang-format, clang-tidy, the clang-query"
-            " rules and the description blocks.",
+            " what builds them, clang-format, clang-tidy with umbra's rules"
+            " and the description blocks.",
             lint_cpp,
             "--cpp --since HEAD^1",
             flag=switch("--cpp", "", "lint the C++ code"),
             args=(LINT_SINCE, JSON),
             details=(
-                "With --since BASE, clang-tidy and the clang-query rules"
-                " analyze only the translation units that the files changed"
+                "With --since BASE, clang-tidy and umbra's rules analyze"
+                " only the translation units that the files changed"
                 " since BASE affect, or every one when the change reaches them"
                 " all. The validators and clang-format check every file of the"
                 " kind. CI's lint-cpp job runs it."
@@ -2551,8 +2621,8 @@ AUDIT = Command(
                 ),
             ),
             details=(
-                "The debug and release trees have the GPU module, except on"
-                " arm64, which does not build it; no ELF file needs a GCC"
+                "The debug and release trees have the GPU module; no ELF"
+                " file needs a GCC"
                 " runtime; none needs the CUDA driver unless it is a module"
                 " loaded at run time."
             ),
@@ -2913,8 +2983,9 @@ DEPS = Command(
                 ),
             ),
             details="The downloads are those that docker/toolchain.Dockerfile"
-            " and docker/deps.Dockerfile pin by version and SHA-256: CUDA, its"
-            " components, OptiX, ISPC and the prebuilt tools. It only"
+            " pins by version and SHA-256: CUDA, its components, OptiX, the"
+            " OptiX Toolkit, ISPC and the toolchain image's prebuilt tools."
+            " It only"
             " reports, and exits 0 whether or not one is behind; 1 when an"
             " upstream cannot be read. --issue-label needs"
             " GITHUB_REPOSITORY and gh.",
@@ -3213,9 +3284,10 @@ RELEASE = Command(
             ),
             details=(
                 "Builds umbra with the release preset and renders the scene"
-                " into build/showcase on every device of the machine. The"
-                " image is the denoised color of its product, converted from"
-                " ACEScg to sRGB through OCIO's ACES 2.0 SDR view."
+                " into build/showcase on the CPUs of the machine, then"
+                " denoises it with umbra denoise. The image is the layer"
+                " umbraDenoise of its product, converted from ACEScg to sRGB"
+                " through OCIO's ACES 2.0 SDR view."
             ),
             args=(VERBOSE,),
         ),

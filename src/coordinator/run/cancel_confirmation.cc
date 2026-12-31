@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a second Ctrl-C confirms a cancel. The rule and its prompt are in
-// include/umbra/coordinator/run/cancel_confirmation.h.
+// How a second Ctrl-C confirms a cancel. The rule is in
+// include/umbra/coordinator/run/cancel_confirmation.h. One look takes these
+// steps:
 //
-// 1. Read the interrupts counted since the last look. They are the
-//    difference of two counts, which wraps around safely.
-// 2. A run that already stops has no cancel pending. Take the prompt away.
-// 3. A pending cancel whose deadline has passed lapses first.
-// 4. Then a new interrupt confirms a pending cancel, or starts one. Two new
-//    interrupts at once confirm each other.
-// 5. A pending cancel sets its prompt as the progress notice. It sets the
-//    notice again only when the text changes.
+// 1. Take the count of interrupts less the count of the last look. The count
+//    wraps around at 2³², and the difference of two unsigned counts is right
+//    all the same.
+// 2. If the run already stops, no cancel is pending. Take the prompt away.
+// 3. If a cancel is pending and its deadline has passed, drop it.
+// 4. If an interrupt is new, it confirms the pending cancel, or starts one. Two
+//    new ones cancel by themselves.
+// 5. While a cancel is pending, show the seconds left.
 
 #include "umbra/coordinator/run/cancel_confirmation.h"
 

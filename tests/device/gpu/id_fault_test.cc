@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks that a GPU device fails a commit whose ids do not apply with the
-// message a CPU device gives (include/umbra/device/memory/held_prims.h). The
-// GPU device is loaded through the GPU module. Each change set of
-// tests/device/validation/faulty_change_sets.h must fail a fresh device of each
-// kind with the message written out there. Both kinds apply the ids of every
-// kind of prim, textures included, by the rules of
-// include/umbra/device/memory/id_table.h. Both word the first id that does not
-// apply alike. Only the message crosses the module's ABI
-// (include/umbra/device/gpu/module_abi.h), so the two errors' codes are
-// not compared.
+// Checks that a GPU device refuses a faulty commit with the message that a CPU
+// device gives (include/umbra/device/memory/held_prims.h).
+//
+// A commit names each prim by an id. An id may be wrong: it may remove a prim
+// that the device does not hold, or add one whose place is taken. A device that
+// went on would render the wrong prim, so it fails the commit. Every device has
+// to fail it in the same words, or the message would depend on the hardware.
+//
+// Each change set of tests/device/validation/faulty_change_sets.h must fail a
+// fresh device of each kind with the message written out there. Both kinds
+// apply the ids of every kind of prim, textures included, by the rules of
+// include/umbra/device/memory/id_table.h. Only the message crosses from the GPU
+// module to the loader (include/umbra/device/gpu/module_abi.h), so the two
+// errors' codes are not compared.
 
 #include <gtest/gtest.h>
 

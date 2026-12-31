@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats --against` lays out the comparison of two runs. See
-// apps/umbra/stats_compare.h.
+// How `umbra stats --compare` lays out the comparison of two runs. What a
+// comparison is, and what it marks, is in apps/umbra/stats_compare.h.
 //
-// 1. Read each frame's figures from its report: its time, its phases, and
-//    each device's rate and waiting, summed by the device's name.
-// 2. Pair the frames of the two runs by their names.
-// 3. Lay out each pair's figures, the new value first.
+// 1. Pair the frames of the two runs by their names. Runs that share no frame
+//    are an error.
+// 2. Read the figures of each frame from its report: its time, its phases, its
+//    rays and its IO.
+// 3. Write the figures, the new value first:
+//    a. For one pair, write its phases. Then read each device's rate, wait,
+//       slowdown and rays, add them up by the device's name, and write them.
+//    b. For several pairs, add up the figures of each run, and write the
+//       totals. Then write one line per pair.
+// 4. Name the frames that one run alone holds.
+//
+// The JSON takes steps 1 and 2, and always holds both the totals and the pairs.
 
 #include "stats_compare.h"
 
@@ -16,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -25,16 +34,17 @@
 #include <utility>
 #include <vector>
 
+#include "stats_change.h"
 #include "stats_fields.h"
 #include "stats_files.h"
 #include "stats_io.h"
+#include "stats_marks.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 
 namespace umbra::stats {
 namespace {
@@ -46,7 +56,7 @@ using ::umbra::base::bridge::json::Value;
 // The share of a change beyond which a phase is marked: 5%.
 constexpr base::quantity::Fraction kMarkedShare(0.05F);
 
-// The time a phase must take in either run, a frame, for its mark to count.
+// The time that a phase must take in either run, per frame, to be marked.
 constexpr Seconds kMarkedTime{1.0};
 
 // The figures of one frame that a comparison shows, or their totals over
@@ -56,16 +66,41 @@ struct FrameFigures {
   Seconds whole{};
   // The render's time.
   Seconds render{};
-  // The products' denoise and write.
+  // The products' write.
   ProductTimes products;
-  // The sync's time of the slowest render node.
+  // The time of the frame's sync on the render node that took longest.
   Seconds sync{};
-  // The commit's time of the slowest render node.
+  // The time of the frame's commit on the render node that took longest.
   Seconds commit{};
   // The coordinator node's peak memory; over several frames, the largest.
   std::optional<base::quantity::Bytes> peak_rss_bytes;
   // The IO of the frame's loads, writes and films.
   FrameIo io;
+  // The rays of the frame's devices, over its render time. Empty when no
+  // device holds rays.
+  std::optional<Rays> rays;
+};
+
+// The rays that a line shows.
+struct RayFigures {
+  // The rays of every kind.
+  std::uint64_t total = 0;
+  // The samples they were traced for.
+  std::uint64_t samples = 0;
+  // The rays per second.
+  double rate = 0.0;
+
+  // Adds the rays of a device that traced at the same time. Each rate is over
+  // its own device's busy time, so the sum is what the devices trace together
+  // in a second. Rays::operator+= adds the times too. That suits frames, which
+  // render one after another. For devices that trace together, it would give
+  // the rate of an average device.
+  RayFigures& operator+=(const RayFigures& other) {
+    total += other.total;
+    samples += other.samples;
+    rate += other.rate;
+    return *this;
+  }
 };
 
 // One device's figures over a frame, summed over the render nodes that
@@ -73,10 +108,16 @@ struct FrameFigures {
 struct DeviceFigures {
   // The device's name, such as "cpu0".
   std::string name;
-  // Its passes a second.
+  // Its passes per second, over a time that includes its waits.
   double rate = 0.0;
   // Its time waiting for passes.
   Seconds waiting{};
+  // Whether that time is marked: the wait of one of the devices is.
+  Attention waiting_attention = Attention::kNormal;
+  // The time that heat or a power cap slowed it down.
+  Throttle throttle;
+  // Its rays, with the rate over its busy time. Empty when it holds none.
+  std::optional<RayFigures> rays;
 };
 
 // The figures of the frame that `report` reports.
@@ -87,6 +128,7 @@ FrameFigures FiguresOf(const Value& report) {
       .products = ProductTimesOf(report),
       .peak_rss_bytes = Size(report, "peak_rss_bytes"),
       .io = FrameIoOf(report),
+      .rays = FrameRaysOf(report),
   };
   for (const Value& node : Elements(report, "render_nodes")) {
     if (const Value* const sync = Child(node, "sync")) {
@@ -99,25 +141,53 @@ FrameFigures FiguresOf(const Value& report) {
   return figures;
 }
 
-// The passes a second of `device`: its passes over the time it rendered
-// them, summed over its products.
+// The passes per second of `device`: its passes over the time it spent on its
+// products, its waits for passes included. It is 0 when it spent no time.
 double RateOf(const Value& device) {
   Seconds rendering{};
   for (const Value& product : Elements(device, "products")) {
     rendering += TimeOf(product, "seconds").value_or(Seconds());
   }
   const double passes = Number(device, "passes").value_or(0.0);
-  // A rate is passes a second.
+  // The passes and the seconds are both summed over the products.
   return rendering > Seconds::zero() ? passes / rendering.count() : 0.0;
 }
 
-// The figures of `device` on one render node.
-DeviceFigures DeviceOf(const Value& device) {
+// The figures of `rays`. The rate is 0 when they took no time.
+RayFigures RayFiguresOf(const Rays& rays) {
+  return {
+      .total = rays.Total(),
+      .samples = rays.samples,
+      .rate = rays.time > Seconds::zero()
+                  ? static_cast<double>(rays.Total()) / rays.time.count()
+                  : 0.0,
+  };
+}
+
+// The figures of `device` on one render node, in the frame that `report`
+// reports.
+DeviceFigures DeviceOf(const Value& device, const Value& report) {
+  const std::optional<Seconds> waiting = TimeOf(device, "waiting_seconds");
   return {
       .name = std::string(Text(device, "name")),
       .rate = RateOf(device),
-      .waiting = TimeOf(device, "waiting_seconds").value_or(Seconds()),
+      .waiting = waiting.value_or(Seconds()),
+      .waiting_attention = WaitingOf(waiting, TimeOf(report, "render_seconds")),
+      .throttle = ThrottleOf(device),
+      .rays = DeviceRaysOf(device, Elements(report, "products"))
+                  .transform(RayFiguresOf),
   };
+}
+
+// `sum` with `rays` added, or `sum` alone without them. `Figures` is Rays over
+// frames, and RayFigures over devices.
+template <typename Figures>
+std::optional<Figures> Summed(std::optional<Figures> sum,
+                              const std::optional<Figures>& rays) {
+  if (rays.has_value()) {
+    sum = sum.value_or(Figures()) += *rays;
+  }
+  return sum;
 }
 
 // The devices of every render node of the frame that `report` reports.
@@ -125,7 +195,7 @@ std::vector<DeviceFigures> EveryDeviceOf(const Value& report) {
   std::vector<DeviceFigures> devices;
   for (const Value& node : Elements(report, "render_nodes")) {
     for (const Value& device : Elements(node, "devices")) {
-      devices.push_back(DeviceOf(device));
+      devices.push_back(DeviceOf(device, report));
     }
   }
   return devices;
@@ -144,51 +214,66 @@ std::vector<DeviceFigures> DevicesOf(const Value& report) {
     }
     found->rate += figures.rate;
     found->waiting += figures.waiting;
+    found->waiting_attention =
+        Either(found->waiting_attention, figures.waiting_attention);
+    found->throttle += figures.throttle;
+    found->rays = Summed(found->rays, figures.rays);
   }
   return devices;
 }
 
-// The change from `was` to `now`, as a whole percentage with its sign:
-// "+10%", "−11%", or "0%". Empty when `was` is zero.
-std::string Change(double now, double was) {
-  if (was == 0.0) {
+// The slowdowns of a device compared, each with its mark as `lines` draws it:
+// "5.00 s, thermal (was 2.00 s, power, +150%)". A time that is not known
+// is "unknown". Empty when neither run's device was slowed down.
+std::string ThrottlesCompared(const Lines& lines, const Throttle& now,
+                              const Throttle& was) {
+  if (!now.IsThrottled() && !was.IsThrottled()) {
     return {};
   }
-  // A change is signed, and may be several times the old value. So it is
-  // no share of a whole, and it is written here.
-  const double hundredths =
-      std::round(base::quantity::kHundredths * (now - was) / was);
-  if (hundredths > 0.0) {
-    return std::format("+{:.0f}%", hundredths);
-  }
-  return hundredths < 0.0 ? std::format("−{:.0f}%", -hundredths) : "0%";
+  const auto marked = [&lines](const Throttle& throttle) {
+    return throttle.time.has_value()
+               ? lines.Mark(ThrottleText(throttle), AttentionOf(throttle))
+               : std::string("unknown");
+  };
+  const bool known = now.time.has_value() && was.time.has_value();
+  return Was(
+      marked(now), marked(was),
+      known ? Change(now.time->count(), was.time->count()) : std::string());
 }
 
-// "<now> (was <was>, <change>)". The change is left out when there is none,
-// or when both values show alike: "0 ms (was 0 ms)".
-std::string Was(std::string_view now, std::string_view was,
-                std::string_view change) {
-  return change.empty() || now == was
-             ? std::format("{} (was {})", now, was)
-             : std::format("{} (was {}, {})", now, was, change);
+// Rays compared: their total, their rays per sample and their rays per second,
+// each "<now> (was <was>, <change>)". A figure that either run cannot give is
+// left out. There is no mark. More rays per sample mean longer paths, and
+// fewer rays per second slower or fewer devices. A mark would not tell them
+// apart.
+std::string RaysCompared(const RayFigures& now, const RayFigures& was) {
+  const auto per_sample = [](const RayFigures& rays) {
+    return rays.samples > 0 ? static_cast<double>(rays.total) /
+                                  static_cast<double>(rays.samples)
+                            : 0.0;
+  };
+  const double now_per_sample = per_sample(now);
+  const double was_per_sample = per_sample(was);
+  return Joined({
+      Was(base::diagnostic::FormatCount(now.total),
+          base::diagnostic::FormatCount(was.total),
+          Change(static_cast<double>(now.total),
+                 static_cast<double>(was.total))),
+      now_per_sample > 0.0 && was_per_sample > 0.0
+          ? Was(std::format("{:.1f} per sample", now_per_sample),
+                std::format("{:.1f}", was_per_sample),
+                Change(now_per_sample, was_per_sample))
+          : std::string(),
+      now.rate > 0.0 && was.rate > 0.0
+          ? Was(base::diagnostic::FormatRate(now.rate, "rays"),
+                base::diagnostic::FormatRate(was.rate, "rays"),
+                Change(now.rate, was.rate))
+          : std::string(),
+  });
 }
 
-// Two times compared: "26.70 s (was 30.10 s, −11%)".
-std::string DurationsCompared(Seconds now, Seconds was) {
-  // The change is a ratio of the two times, whatever their unit.
-  return Was(Duration(now), Duration(was), Change(now.count(), was.count()));
-}
-
-// Two sizes compared: "1.1 GiB (was 1 GiB, +10%)".
-std::string SizesCompared(base::quantity::Bytes now,
-                          base::quantity::Bytes was) {
-  return Was(std::format("{}", now), std::format("{}", was),
-             Change(static_cast<double>(now.Value()),
-                    static_cast<double>(was.Value())));
-}
-
-// Whether a phase that took `was`, then `now`, changed beyond the noise: by
-// more than kMarkedShare, over kMarkedTime in either run.
+// Whether a phase that took `was`, then `now`, is marked: its time changed by
+// more than kMarkedShare of `was`, and is kMarkedTime or more in either run.
 bool IsMarked(Seconds now, Seconds was) {
   return std::max(now, was) >= kMarkedTime && was > Seconds::zero() &&
          std::chrono::abs(now - was) > double{kMarkedShare.Value()} * was;
@@ -199,8 +284,23 @@ std::string PhaseText(Seconds now, Seconds was) {
   return DurationsCompared(now, was) + (IsMarked(now, was) ? " *" : "");
 }
 
+// Adds a warning when the two runs come from builds of different types. A Debug
+// build renders many times slower than a Release one, so the change between
+// them says nothing of the scene. There is none when a report lacks its type.
+void AddBuildTypes(Lines& lines, const Value& base, const Value& current) {
+  const std::string_view was = BuildTypeOf(base);
+  const std::string_view now = BuildTypeOf(current);
+  if (!was.empty() && !now.empty() && was != now) {
+    lines.Add(1, "warning",
+              std::format("the build types differ: the base is {}, and the new "
+                          "run {}",
+                          was, now));
+  }
+}
+
 // Adds the runs' heading: the new run's scene, and each run's build. The
-// base's scene follows its build, with a warning, when it differs.
+// base's scene follows its build, with a warning, when it differs. Another
+// warning follows when the build types differ.
 void AddRuns(Lines& lines, const Value& base, const Value& current) {
   const std::string scene = SceneOf(current);
   const std::string base_scene = SceneOf(base);
@@ -208,11 +308,13 @@ void AddRuns(Lines& lines, const Value& base, const Value& current) {
   if (base_scene == scene) {
     lines.Add(1, "base", BuildOf(base));
     lines.Add(1, "new", BuildOf(current));
+    AddBuildTypes(lines, base, current);
     return;
   }
   lines.Add(1, "base", std::format("{}, {}", BuildOf(base), base_scene));
   lines.Add(1, "new", BuildOf(current));
   lines.Add(1, "warning", "the base rendered another scene or other settings");
+  AddBuildTypes(lines, base, current);
 }
 
 // Adds the peak memory of the coordinator node, compared, when both runs have
@@ -229,15 +331,18 @@ void AddPeakRss(Lines& lines, const FrameFigures& was,
 
 // One IO figure, compared, or empty when either run lacks it or both
 // hold zero.
-std::string IoFigureText(const IoFigure& was, const IoFigure& now) {
+std::string IoFigureText(const Lines& lines, const IoFigure& was,
+                         const IoFigure& now) {
   if (now.bytes.has_value() && was.bytes.has_value() &&
       (*now.bytes > base::quantity::Bytes() ||
        *was.bytes > base::quantity::Bytes())) {
     return SizesCompared(*now.bytes, *was.bytes);
   }
-  if (now.time.has_value() && was.time.has_value() &&
-      (*now.time > Seconds::zero() || *was.time > Seconds::zero())) {
-    return DurationsCompared(*now.time, *was.time);
+  if (now.text_time.has_value() && was.text_time.has_value() &&
+      (*now.text_time > Seconds::zero() || *was.text_time > Seconds::zero())) {
+    return WaitsCompared(lines,
+                         {.time = *now.text_time, .attention = now.attention},
+                         {.time = *was.text_time, .attention = was.attention});
   }
   return {};
 }
@@ -248,17 +353,13 @@ void AddIo(Lines& lines, const FrameIo& was, const FrameIo& now) {
   const std::array<IoFigure, kIoFigures> after = IoFiguresOf(now);
   for (std::size_t figure = 0; figure < kIoFigures; ++figure) {
     lines.Add(1, after.at(figure).label,
-              IoFigureText(before.at(figure), after.at(figure)));
+              IoFigureText(lines, before.at(figure), after.at(figure)));
   }
 }
 
 // Adds the phases of a frame, compared.
 void AddPhases(Lines& lines, const FrameFigures& was, const FrameFigures& now) {
   lines.Add(1, "render", PhaseText(now.render, was.render));
-  if (now.products.denoised > 0 || was.products.denoised > 0) {
-    lines.Add(1, "denoise",
-              PhaseText(now.products.denoise, was.products.denoise));
-  }
   lines.Add(1, "write", PhaseText(now.products.write, was.products.write));
   lines.Add(1, "sync", PhaseText(now.sync, was.sync));
   lines.Add(1, "commit", PhaseText(now.commit, was.commit));
@@ -293,7 +394,17 @@ void AddDevices(Lines& lines, const Value& base, const Value& current) {
               Was(base::diagnostic::FormatRate(device.rate, "passes"),
                   base::diagnostic::FormatRate(before->rate, "passes"),
                   Change(device.rate, before->rate)));
-    lines.Add(1, "waiting", DurationsCompared(device.waiting, before->waiting));
+    if (device.rays.has_value() && before->rays.has_value()) {
+      lines.Add(1, "rays", RaysCompared(*device.rays, *before->rays));
+    }
+    lines.Add(
+        1, "waiting",
+        WaitsCompared(
+            lines,
+            {.time = device.waiting, .attention = device.waiting_attention},
+            {.time = before->waiting, .attention = before->waiting_attention}));
+    lines.Add(1, "throttled",
+              ThrottlesCompared(lines, device.throttle, before->throttle));
   }
   AddDevicesOnlyIn(lines, now, was, "the new run");
   AddDevicesOnlyIn(lines, was, now, "the base");
@@ -351,8 +462,8 @@ std::vector<const Value*> FramesOnlyIn(std::span<const FrameFile> frames,
   return only;
 }
 
-// Whether the frame of `next` follows the frame of `report`, one time code
-// later.
+// Whether the frame of `next` follows the frame of `report`: both have a time
+// code, the first is a whole number, and the second is one more.
 bool IsNextFrame(const Value& report, const Value& next) {
   const std::optional<double> frame = Number(report, "frame");
   const std::optional<double> following = Number(next, "frame");
@@ -419,8 +530,6 @@ struct PairTotals {
 void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
   sum.whole += frame.whole;
   sum.render += frame.render;
-  sum.products.denoise += frame.products.denoise;
-  sum.products.denoised += frame.products.denoised;
   sum.products.write += frame.products.write;
   sum.sync += frame.sync;
   sum.commit += frame.commit;
@@ -430,6 +539,7 @@ void Accumulate(FrameFigures& sum, const FrameFigures& frame) {
                  *frame.peak_rss_bytes);
   }
   Accumulate(sum.io, frame.io);
+  sum.rays = Summed(sum.rays, frame.rays);
 }
 
 // The totals of `pairs`.
@@ -448,11 +558,12 @@ PairTotals TotalsOf(std::span<const FramePair> pairs) {
   return totals;
 }
 
-// A phase's total time over `frames` frames, compared, with its mean a
-// frame. Its mark goes by the mean, as a frame's would.
+// A phase's total time over `frames` frames, compared, with its mean time per
+// frame. The mean decides the mark, so a phase has the same limit of a second
+// here as in the comparison of one frame.
 std::string TotalText(Seconds now, Seconds was, std::size_t frames) {
   const double count = static_cast<double>(std::max<std::size_t>(frames, 1));
-  return std::format("{}, {} a frame (was {}){}", DurationsCompared(now, was),
+  return std::format("{}, {} per frame (was {}){}", DurationsCompared(now, was),
                      Duration(now / count), Duration(was / count),
                      IsMarked(now / count, was / count) ? " *" : "");
 }
@@ -463,14 +574,14 @@ void AddTotalPhases(Lines& lines, const PairTotals& totals,
   const FrameFigures& now = totals.now;
   const FrameFigures& was = totals.was;
   lines.Add(1, "render", TotalText(now.render, was.render, frames));
-  if (now.products.denoised > 0 || was.products.denoised > 0) {
-    lines.Add(1, "denoise",
-              TotalText(now.products.denoise, was.products.denoise, frames));
-  }
   lines.Add(1, "write",
             TotalText(now.products.write, was.products.write, frames));
   lines.Add(1, "sync", TotalText(now.sync, was.sync, frames));
   lines.Add(1, "commit", TotalText(now.commit, was.commit, frames));
+  if (now.rays.has_value() && was.rays.has_value()) {
+    lines.Add(1, "rays",
+              RaysCompared(RayFiguresOf(*now.rays), RayFiguresOf(*was.rays)));
+  }
 }
 
 // Adds the totals of the frames that both runs hold, their slowest, and
@@ -521,12 +632,16 @@ Object FiguresJson(const FrameFigures& figures) {
   Object members{
       {.name = "seconds", .value = figures.whole.count()},
       {.name = "render_seconds", .value = figures.render.count()},
-      {.name = "denoise_seconds", .value = figures.products.denoise.count()},
       {.name = "write_seconds", .value = figures.products.write.count()},
       {.name = "sync_seconds", .value = figures.sync.count()},
       {.name = "commit_seconds", .value = figures.commit.count()},
       {.name = "peak_rss_bytes", .value = BytesJson(figures.peak_rss_bytes)},
   };
+  if (figures.rays.has_value()) {
+    members.push_back({.name = "rays_camera", .value = figures.rays->camera});
+    members.push_back({.name = "rays_bounce", .value = figures.rays->bounce});
+    members.push_back({.name = "rays_shadow", .value = figures.rays->shadow});
+  }
   for (base::bridge::json::Member& member : IoMembers(figures.io)) {
     members.push_back(std::move(member));
   }
@@ -579,12 +694,13 @@ base::core::Error NoFrameShared(std::span<const FrameFile> base,
 }  // namespace
 
 std::expected<std::string, base::core::Error> CompareText(
-    std::span<const FrameFile> base, std::span<const FrameFile> current) {
+    std::span<const FrameFile> base, std::span<const FrameFile> current,
+    MarkStyle marks) {
   const std::vector<FramePair> pairs = PairsOf(base, current);
   if (pairs.empty()) {
     return std::unexpected(NoFrameShared(base, current));
   }
-  Lines lines;
+  Lines lines(marks);
   AddRuns(lines, *pairs.front().base, *pairs.front().current);
   if (pairs.size() == 1) {
     AddFrame(lines, *pairs.front().base, *pairs.front().current);

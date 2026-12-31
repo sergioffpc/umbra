@@ -1,30 +1,69 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A quantity of light at the four wavelengths of a path
-// (include/umbra/render/backend/spectrum/wavelengths.h). A path holds two such
-// quantities:
-//
-// - Its throughput: the fraction of light that its bounces let through.
-// - Its radiance: the flux that a ray carries per unit projected area and
-//   solid angle (see include/umbra/render/frontend/delegate/light.h).
-//
-// The code is single-source, and never allocates
+// A quantity of light at the four wavelengths of a path. This file owns what a
+// spectrum is. The code is single-source, and never allocates
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
-// A spectrum has infinitely many values, one per wavelength. A path knows
-// four of them, each at a wavelength that the path drew. Four are enough,
-// because light of one wavelength stays at that wavelength when it meets a
-// surface. The surface reflects the light's spectrum times the surface's
-// reflectance, wavelength by wavelength. So two sampled spectra of one path
-// multiply and add lane by lane.
+// A spectrum. Light is a mixture of wavelengths, and each wavelength has a
+// color of its own (include/umbra/render/backend/spectrum/wavelengths.h). A
+// spectrum says how much light the mixture holds at each wavelength. Drawn over
+// the wavelengths, it is a curve. As an example, take a surface of the yellow
+// (0.6, 0.5, 0.1) in ACEScg, and let light of 1 at every wavelength fall on it.
+// This is the light that umbra has it send back:
 //
-// A color does not work this way. Its three numbers are integrals over all
-// wavelengths. The product of two colors only approximates the color of the
-// product of two spectra.
+//   1 ▲
+//     │                   ▁▁▂▂▂▂▂▂▁▁
+//     │      ▁▁▁▁▂▂▃▄▄▅▆▇████████████▇▆▅▄▃▃▂▂▁▁▁▁
+//   0 └────────●──────────●───────────●───────────●───▶ λ
+//      360     440        557.5       675         792.5 nm
 //
-// The four numbers mean nothing without the wavelengths they were taken at.
-// The path holds those wavelengths once, beside the spectra.
+// There is little blue on the left, and much green, yellow and orange in the
+// middle. An eye that sees that mixture sees yellow.
+//
+// What a surface sends back at each wavelength, as a share of what falls on it,
+// is a spectrum too. It is the surface's reflectance. The yellow surface has a
+// reflectance of 0.57 at 557.5 nm, so it sends back 57 % of the light there,
+// and 0.05 at 440 nm.
+//
+// The sampled spectrum. The curve has a value at each of infinitely many
+// wavelengths. A path knows four of them, at the wavelengths that it drew, the
+// four marks ● above. The four numbers are all that the path holds of the
+// curve:
+//
+//   440 nm   557.5 nm   675 nm   792.5 nm
+//   0.05     0.57       0.39     0.03
+//
+// Four numbers are enough to carry light through a scene. Light that meets a
+// surface stays at its wavelength. So the surface multiplies the light at
+// 440 nm by its reflectance at 440 nm, and asks nothing of the wavelengths
+// around it. The same goes for the other three. Two sampled spectra of one path
+// therefore multiply and add number by number. For example, light of 1, 2, 3
+// and 4 that meets reflectances of 0.5, 0.25, 0 and 1 leaves with 0.5, 0.5, 0
+// and 4.
+//
+// Why not a color. An RGB color also has three numbers, and it is tempting to
+// multiply those. But each of the three sums up many wavelengths, and a sum
+// forgets how the light was spread. Take two wavelengths, A and B:
+//
+//   - a light has 2 at A and 0 at B, which is 1 on average;
+//   - a surface reflects 0 at A and 1 at B, which is 1/2 on average.
+//
+// The surface sends back nothing: 2 × 0 at A, and 0 × 1 at B. The product of
+// the two averages says 1/2. So the product of two colors is only close to the
+// color of the product, and umbra multiplies spectra.
+//
+// What a path holds. It holds two quantities of this type:
+//
+// - its throughput: the share of the light it finds that reaches the camera,
+//   after every bounce in between
+//   (include/umbra/render/backend/integrator/path_throughput.h);
+// - its radiance: the light that one ray carries
+//   (include/umbra/render/frontend/delegate/light.h).
+//
+// The four numbers mean nothing without the wavelengths they were taken at. The
+// path holds those wavelengths once, beside the spectra, and not in each of
+// them.
 
 #pragma once
 
@@ -82,7 +121,8 @@ class SampledSpectrum {
     });
   }
 
-  // The product at each wavelength: light through a throughput.
+  // The product at each wavelength: light after a bounce that lets through a
+  // share of it.
   UMBRA_HOST_DEVICE [[nodiscard]] friend constexpr SampledSpectrum operator*(
       const SampledSpectrum& lhs, const SampledSpectrum& rhs) {
     return SampledSpectrum({

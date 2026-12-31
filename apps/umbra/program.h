@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's command-line tables as a whole: the program with its global
-// options, and its commands. Each command is declared in its own file of
-// apps/umbra/commands/. The parser, the help and the shell completion read
-// these same tables. So a command or an option added to them is parsed,
-// shown and completed alike.
+// All the options and commands of umbra, in tables.
+//
+// The problem. The parser has to know which commands and options exist. So do
+// the help, and the script with which bash completes a command line. With a
+// list in each, someone who adds an option may forget one of them.
+//
+// The solution. Each command declares itself once, as a constant in its own
+// file of apps/umbra/commands/. This file puts the constants together: umbra
+// with its global options, and the list of its commands. The parser
+// (command_line.h), the help and the completion (bash_completion.h) all read
+// these tables. So a command added here is parsed, shown and completed alike.
 
 #pragma once
 
 #include <array>
 
 #include "command_line.h"
+#include "commands/check.h"
 #include "commands/command.h"
 #include "commands/completion.h"
+#include "commands/denoise.h"
 #include "commands/encode.h"
 #include "commands/help.h"
 #include "commands/join.h"
@@ -45,9 +53,10 @@ inline constexpr cli::CommandSpec kProgram = {
 };
 
 // umbra's commands, in the order its help lists them.
-inline constexpr std::array<cli::CommandSpec, 8> kCommands = {
-    kDevicesCommand, kRenderCommand,  kStatsCommand, kEncodeCommand,
-    kJoinCommand,    kVersionCommand, kHelpCommand,  kCompletionCommand,
+inline constexpr std::array<cli::CommandSpec, 10> kCommands = {
+    kDevicesCommand, kRenderCommand,     kCheckCommand, kStatsCommand,
+    kDenoiseCommand, kEncodeCommand,     kJoinCommand,  kVersionCommand,
+    kHelpCommand,    kCompletionCommand,
 };
 
 }  // namespace umbra::commands

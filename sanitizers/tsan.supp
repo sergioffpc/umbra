@@ -18,11 +18,11 @@
 #   # <library>: <report and why it is a false positive>.
 #   called_from_lib:<library file name>   (or race:<its namespace>::)
 #
-# oneTBB and Embree are the exception: oneTBB's synchronization is in libtbb
-# while the code that relies on it is inlined into umbra and into Embree's
-# builds, so the tsan preset links a libtbb and a libembree4 instrumented with
-# ThreadSanitizer (see cmake/UmbraSanitizers.cmake) instead of suppressing
-# anything.
+# oneTBB, Embree and Open PGL are the exception: oneTBB's synchronization is
+# in libtbb while the code that relies on it is inlined into umbra, into
+# Embree's builds and into Open PGL's training, so the tsan preset links a
+# libtbb, a libembree4 and a libopenpgl instrumented with ThreadSanitizer (see
+# cmake/UmbraSanitizers.cmake) instead of suppressing anything.
 
 # compute-sanitizer: `python3 -m forge check --preset tsan --label REGEX` runs
 # the tests under NVIDIA's compute-sanitizer, which injects this library into
@@ -31,9 +31,34 @@
 # memory.
 called_from_lib:libsanitizer-collection.so
 
-# OpenImageIO: its thread pool, which ImageInput::read_image decodes on,
-# keeps a map of its threads' ids (a tsl::robin_map) under a lock taken in
-# libOpenImageIO_Util, which is not instrumented: TSan does not see the
-# lock, and reports the pool's threads registering themselves as a race.
+# OpenImageIO: its thread pool has threads only in an executable that does
+# not initialize the OpenImageIO bridge, which gives OpenImageIO one thread,
+# the caller (include/umbra/base/bridge/oiio/oiio.h). There the pool, which
+# ImageInput::read_image decodes on, keeps a map of its threads' ids (a
+# tsl::robin_map) under a lock taken in libOpenImageIO_Util, which is not
+# instrumented: TSan does not see the lock, and reports the pool's threads
+# registering themselves as a race.
 # umbra uses no tsl::robin_map of its own.
 race:tsl::detail_robin_hash::robin_hash<std::__1::pair<std::__1::__thread_id
+
+# OpenImageIO: ImageInput::read_image, inlined into umbra from OpenImageIO's
+# header, hands the scanlines of an image to that pool as tasks, each with a
+# std::promise it makes, and waits on their futures. The pool's threads take
+# the tasks, run them and destroy the promises in libOpenImageIO_Util, which
+# is not instrumented: TSan does not see the queue that hands a promise from
+# one thread to the other, and reports the promise's shared state, made by
+# one thread and locked or freed by the other, as a race. The match is on
+# OpenImageIO's own function, which every such report holds on the thread
+# that reads; umbra's code only calls it.
+race:OpenImageIO::*::ImageInput::read_image
+
+# OpenImageIO: a ustring is a string that OpenImageIO keeps once, in a table of
+# its own, for the whole process. Opening a file makes ustrings of the names in
+# its header, so two threads that read headers at once, as umbra denoise's
+# denoisers do, both use the table. OpenImageIO guards it with a lock of its
+# own, in libOpenImageIO_Util, which is not instrumented: TSan does not see the
+# lock, and reports one thread writing a new entry while another compares its
+# characters as a race. The match is on the constructor of an entry, which
+# every such report holds on the thread that writes; umbra's code only calls
+# OpenImageIO.
+race:OpenImageIO::*::ustring::TableRep::TableRep

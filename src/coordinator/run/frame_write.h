@@ -1,22 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node writes a frame once every product of it holds every
-// pass. The write runs on a thread of its own while the next frame renders
-// (docs/adr/0036-frames-render-one-after-another.md). One write runs at a
-// time.
+// How the coordinator node writes a frame while the next one renders
+// (docs/adr/0036-frames-render-one-after-another.md). This file owns that
+// overlap, and what happens to the frame when a write fails.
 //
-// The write takes each product in turn:
-// 1. When the product has a denoised var, the host denoises it from the
-//    color, albedo and normal planes of its film
-//    (include/umbra/coordinator/image/denoiser.h).
-// 2. The write writes the product's file from its film's planes, where they
-//    lie (include/umbra/coordinator/image/product_file.h).
-// 3. The write frees the product film for the next frame's folds
-//    (FilmRelease).
-// A product that cannot be written ends the write. Its product film, and
-// those of the products after it, stay held. So the frame is in its files
-// or in the run's checkpoint, never lost between them.
+// The problem. When every pass of a frame is folded, the frame still has to be
+// written to its files. If the render nodes had to wait for that, all their
+// devices would stand still between two frames.
+//
+// The solution. A thread of its own writes the frame, while the coordinator
+// node goes on with the next one. It takes the products in turn:
+//
+// 1. It writes the file of the product
+//    (include/umbra/coordinator/image/product_file.h).
+// 2. It frees the product film.
+//
+// The product film. Both frames need it: the write reads frame N from it, and
+// the films of frame N+1 fold into it. So the write holds each product film
+// until the file of that product is written. Until then, the films of N+1 for
+// that product wait. FilmRelease says which product films are free. For a frame
+// with two products:
+//
+//   write        │ write 0   │ write 1   │
+//   film of 0      held by N │ free for N+1 …
+//   film of 1      held by N             │ free for N+1 …
+//
+// When a write fails, as on a full disk, the write ends there. The film of that
+// product, and those after it, stay held. So the frame is still in memory, and
+// the run, if it has checkpoints, writes one of it before it fails
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). A resumed run writes
+// the frame from there. It renders again only the products that were already
+// written, since their films were free for frame N+1.
+//
+// An unfinished frame. With --to-pass, a run stops each frame at an earlier
+// pass (include/umbra/coordinator/run/coordinator_node.h). The write then saves
+// the frame in its checkpoint before it writes the first image. So an image of
+// an unfinished frame never lies on the disk without the checkpoint that says
+// that it is unfinished.
+//
+// A crash is another matter. It takes the memory with it. The run then goes on
+// from the last checkpoint on the disk, and renders again what came after that.
 
 #pragma once
 
@@ -32,13 +56,13 @@
 #include <thread>
 #include <vector>
 
+#include "checkpoints.h"
 #include "product_frame_state.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
-#include "umbra/coordinator/image/denoiser.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/frame_report.h"
 
@@ -46,13 +70,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator::run {
 
-// Which product films the write of a frame still holds. A product film is
-// free for the next frame's folds once the frame's film is in its file. A
-// write that fails frees no film it did not write. So the frame stays in
-// the run's product films, for its checkpoint. Thread-safe.
+// Which product films the write of a frame still holds. One that is free takes
+// the films of the next frame. A write that fails frees none that it did not
+// write. Thread-safe: the write's thread frees them, and the coordinator node's
+// thread asks.
 class FilmRelease {
  public:
-  // Nothing held.
+  // Holds none.
   FilmRelease() = default;
   // The product films of `products` products, held until freed.
   explicit FilmRelease(base::quantity::ProductCount products)
@@ -74,8 +98,7 @@ class FilmRelease {
         held_, [](Films films) { return films == Films::kFree; });
   }
 
-  // Frees the product film of the `index`th product of the frame, which
-  // must be held.
+  // Frees the product film of the `index`th product, once. It must be held.
   void Free(base::quantity::ProductIndex index) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     UMBRA_ASSERT(index.Position() < held_.size(),
@@ -95,7 +118,15 @@ class FilmRelease {
   std::vector<Films> held_ UMBRA_GUARDED_BY(mutex_);
 };
 
-// Which frame a write writes, and how its files are stamped.
+// Whether the disk holds a checkpoint with every pass that a frame rendered.
+enum class Kept : std::uint8_t {
+  // It holds none, or one that lacks passes.
+  kNo,
+  // It does. The images can be written from it again.
+  kYes,
+};
+
+// Which frame is written, and the times that its files record.
 struct WrittenFrame {
   // The frame's number in the run.
   base::quantity::FrameIndex frame;
@@ -103,45 +134,29 @@ struct WrittenFrame {
   std::optional<base::quantity::TimeCode> time_code;
   // The stage's timeCodesPerSecond.
   base::quantity::TimeCodesPerSecond time_codes_per_second{0.0};
+  // Whether the disk holds its passes already, as for a frame that is written
+  // from its checkpoint.
+  Kept kept = Kept::kNo;
+  // Where the write first saves the frame, when it is left unfinished. Null
+  // for a frame that needs no checkpoint of its own. It outlives the write.
+  Checkpoints* UMBRA_NULLABLE save_in = nullptr;
 };
 
-// The denoiser of a run. It is created on the host's CPU the first time a
-// product needs it, and kept for the run. One write at a time uses it.
-class RunDenoiser {
- public:
-  // The denoiser. Fails as image::Denoiser::Create does.
-  [[nodiscard]] std::expected<image::Denoiser*, base::core::Error> Get() {
-    if (denoiser_ == nullptr) {
-      auto created = image::Denoiser::Create(image::DenoiseDeviceOf({}));
-      if (!created.has_value()) {
-        return std::unexpected(created.error());
-      }
-      denoiser_ = *std::move(created);
-    }
-    return denoiser_.get();
-  }
+// Writes the file of the product of `product_frame`, with the passes that its
+// product film holds. The file records the times of `frame`. Returns the report
+// of the product.
+[[nodiscard]] std::expected<ProductReport, base::core::Error> WriteImage(
+    ProductFrameState& product_frame, const WrittenFrame& frame);
 
- private:
-  // Null until a product with a denoised var is written.
-  std::unique_ptr<image::Denoiser> denoiser_;
-};
-
-// The write of one frame, folded whole, on a thread of its own while the
-// next frame renders. It denoises and writes each product in turn from its
-// current buffer. Then it frees the product film for the next frame. When a
-// product cannot be written, the write ends there and fails. The product
-// films of that product and of those after it stay the frame's. A
-// checkpoint then holds them (CheckpointOfFailed). So a frame is in its
-// files or in the checkpoint, never lost between them
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+// The write of one frame, on a thread of its own, as the file's description
+// says.
 class FrameWrite {
  public:
-  // Writes `product_frames`, the product frames of `frame`, with `denoiser`.
-  // First calls `writing`, if any, with the frame's number. `denoiser` outlives
-  // the object.
+  // Starts to write `product_frames`, the product frames of `frame`, with every
+  // pass folded that the run renders of them. The write calls `writing` first,
+  // if it is set, with the frame's number.
   FrameWrite(const WrittenFrame& frame,
              std::vector<std::unique_ptr<ProductFrameState>> product_frames,
-             RunDenoiser& denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
              const FrameWriting& writing);
   FrameWrite(const FrameWrite&) = delete;
   FrameWrite& operator=(const FrameWrite&) = delete;
@@ -167,12 +182,16 @@ class FrameWrite {
                : std::optional<base::core::Error>(result_.error());
   }
 
-  // The frame at `time_code` as a checkpoint holds it, once the write has
-  // ended and failed. The products written before the failure hold no
-  // pass. Their product films belong to the next frame by now, and a
-  // resumed run renders them again. The product that failed, and those
-  // after it, hold their films folded whole. A resumed run only writes
-  // them.
+  // Whether the disk holds a checkpoint with every pass of the frame, once the
+  // write has ended.
+  [[nodiscard]] Kept kept() const { return kept_; }
+
+  // The frame at `time_code` as a checkpoint holds it, once its write has
+  // failed. The product that failed, and those after it, hold all their passes.
+  // A resumed run only has to write them. The product films of those written
+  // before serve the next frame already. So each of them holds only the passes
+  // of the checkpoint that it went on from, or none. A resumed run renders the
+  // others again.
   [[nodiscard]] checkpoint::CheckpointFrame CheckpointOfFailed(
       std::optional<base::quantity::TimeCode> time_code);
 
@@ -187,23 +206,24 @@ class FrameWrite {
     return reports_;
   }
 
-  // Waits for the write to end, and gives its products' figures, in order.
-  // Fails with the error of the product that failed.
+  // Waits for the write to end. Returns the figures of its products, in order,
+  // or the error of the product that failed.
   [[nodiscard]] std::expected<std::vector<ProductFrameFigures>,
                               base::core::Error>
   Join();
 
  private:
-  // Denoises and writes each product of `frame` in turn with `denoiser`.
-  // Frees each product film once its file is written. Stops at the first
-  // error and keeps it. The product films of that product, and of those
-  // after it, stay held.
-  void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser);
+  // Saves `frame` in its checkpoint first, if it asks for it. Then writes each
+  // product, and frees its product film. Stops at the first error, and keeps
+  // it.
+  void WriteAll(const WrittenFrame& frame);
 
   std::vector<std::unique_ptr<ProductFrameState>> product_frames_;
   FilmRelease release_;
   // Written by the write's thread alone, and read once the write is done.
   std::expected<void, base::core::Error> result_;
+  // See kept().
+  Kept kept_;
   std::vector<ProductFrameFigures> figures_;
   std::vector<ProductReport> reports_;
   std::chrono::steady_clock::time_point ended_;

@@ -1,5 +1,9 @@
 # Modules are grouped by component, with one responsibility each
 
+Revised by docs/adr/0105-the-contract-group-is-named-shared.md, in one name.
+The group `contract` is `shared`: its directories, its namespace and its
+targets. Its modules, its layer and what it holds stay as decided here.
+
 This decision revises four records, in the names they use and in one order:
 
 - docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md,
@@ -45,7 +49,7 @@ layout and the pass counter out of `device`. The single-source modules and
   | `render/backend` | the single-source rendering code | `sampler`, `density`, `spectrum`, `camera`, `pixel`, `light`, `material`, `integrator` |
   | `device` | what a device holds and runs | `validation`, `memory`, `pipeline`, `cpu`, `gpu` |
   | `coordinator` | a run, from its passes to its files | `run`, `checkpoint`, `directory`, `image` |
-  | `contract` | what umbra's parts agree on | `product`, `film`, `pass`, `metric`, `provenance`, `prim` |
+  | `contract` | what umbra's parts agree on | `product`, `film`, `pass`, `metric`, `stage_identity`, `stage_digest`, `prim` |
   | `base` | what every module stands on | `core`, `quantity`, `identity`, `diagnostic`, `machine`, `thread`, `math`, `colorimetry`, `bridge` |
 
   A render node runs `network`, `render` and `device`. The coordinator node
@@ -56,7 +60,7 @@ layout and the pass counter out of `device`. The single-source modules and
   paragraph. A file that keeps a module from one responsibility moves, or
   divides.
 - **`contract` holds two kinds of agreement.** The two processes agree on
-  `product`, `film`, `pass`, `metric` and `provenance`. Inside a render
+  `product`, `film`, `pass`, `metric` and `stage_identity`. Inside a render
   node, the render frontend, the render backend and the devices agree on
   `prim`: the render data and the change sets.
 - **`base` stands on nothing of umbra.** Its bridges depend on modules of

@@ -19,10 +19,10 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/camera.h"
-#include "umbra/contract/product/image.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/backend/pixel/pixel_filter.h"
+#include "umbra/shared/prim/camera.h"
+#include "umbra/shared/product/image.h"
 
 namespace umbra::render::backend::camera::testing {
 namespace {
@@ -32,15 +32,14 @@ using base::math::testing::Uniforms;
 // How the camera projects, and the camera's lens.
 struct OpticalSetup {
   // Perspective or orthographic.
-  contract::prim::Projection projection =
-      contract::prim::Projection::kPerspective;
+  shared::prim::Projection projection = shared::prim::Projection::kPerspective;
   // The lens's radius. 0, a pinhole, is among the values drawn.
   base::quantity::Meters<float> lens_radius{0.0F};
   // The distance from the lens to the plane in focus.
   base::quantity::Meters<float> focus_distance{1.0F};
 };
 
-// The image, and the screen window it covers.
+// The image, and the screen window that the camera sees it through.
 struct Screen {
   // The image's pixels across and down.
   base::math::Vector2f<base::math::Raster> resolution{1.0F, 1.0F};
@@ -73,9 +72,9 @@ struct Motion {
 // time.
 struct Shutter {
   // Whether motion blur is enabled or disabled.
-  contract::product::MotionBlur motion_blur =
-      contract::product::MotionBlur::kEnabled;
-  // Where the frame is within the shutter, a uniform in [0, 1).
+  shared::product::MotionBlur motion_blur =
+      shared::product::MotionBlur::kEnabled;
+  // How far through the shutter the frame lies, in [0, 1).
   float uniform = 0.0F;
 };
 
@@ -90,8 +89,8 @@ fuzztest::Domain<base::quantity::Meters<float>> Lengths(float min, float max) {
 // focus from 10 cm to 100 m away.
 fuzztest::Domain<OpticalSetup> OpticalSetups() {
   return fuzztest::StructOf<OpticalSetup>(
-      fuzztest::ElementOf({contract::prim::Projection::kPerspective,
-                           contract::prim::Projection::kOrthographic}),
+      fuzztest::ElementOf({shared::prim::Projection::kPerspective,
+                           shared::prim::Projection::kOrthographic}),
       fuzztest::OneOf(fuzztest::Just(base::quantity::Meters<float>()),
                       Lengths(0.0F, 0.1F)),
       Lengths(0.1F, 100.0F));
@@ -134,8 +133,8 @@ base::math::Transformd<base::math::World, base::math::World> Translation(
                                                                 offset.z());
 }
 
-// One to three motion samples. The first is an invertible transform. The
-// others are the first, translated by up to a kilometer along each axis.
+// One to three motion samples. The first is a transform that has an inverse.
+// The others are the first, moved by up to a kilometer along each axis.
 fuzztest::Domain<Motion> Motions() {
   return fuzztest::Map(
       [](const base::math::Transformd<base::math::Camera, base::math::World>&
@@ -165,8 +164,8 @@ fuzztest::Domain<Motion> Motions() {
 // Motion blur enabled or disabled, and a frame time drawn as a uniform.
 fuzztest::Domain<Shutter> Shutters() {
   return fuzztest::StructOf<Shutter>(
-      fuzztest::ElementOf({contract::product::MotionBlur::kEnabled,
-                           contract::product::MotionBlur::kDisabled}),
+      fuzztest::ElementOf({shared::product::MotionBlur::kEnabled,
+                           shared::product::MotionBlur::kDisabled}),
       Uniforms());
 }
 

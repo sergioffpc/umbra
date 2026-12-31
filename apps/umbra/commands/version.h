@@ -2,10 +2,11 @@
 // Copyright The Umbra Authors
 //
 // `umbra version [--build-options]`, or `umbra --version`, prints umbra's
-// version on stdout. With --build-options, it also prints how umbra is
-// built: the target CPU, the commit, the build type and the compiler
-// (include/umbra/base/core/build_info.h). The command touches neither the
-// hardware nor the libraries.
+// version on stdout. With --build-options, it also prints how umbra is built:
+// the target CPU, the commit, the build type and the compiler
+// (include/umbra/base/core/build_info.h). All the machines of a cluster run one
+// build, and this shows which one a machine has. The command touches neither
+// the hardware nor the libraries.
 
 #pragma once
 

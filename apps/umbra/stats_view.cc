@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How `umbra stats` lays out the figures of a run's stats files. See
-// apps/umbra/stats_view.h for what it shows, and apps/umbra/diagnostics.md
-// for what each field means. The text is laid out section by section. Each
-// line is built from the fields it needs, and is left out when they are
-// absent.
+// How `umbra stats` lays out the figures of a run's stats files. What it shows
+// is in apps/umbra/stats_view.h, and what each field means is in
+// apps/umbra/diagnostics.md.
+//
+// Each section of the text has a function that adds its lines. A line is made
+// of parts, and a figure that is missing leaves its part out
+// (apps/umbra/stats_fields.h). Lines::Mark draws the figures that
+// apps/umbra/stats_marks.h says to mark.
 
 #include "stats_view.h"
 
@@ -17,6 +20,7 @@
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,14 +29,20 @@
 
 #include "stats_fields.h"
 #include "stats_files.h"
+#include "stats_findings.h"
+#include "stats_guiding.h"
+#include "stats_hints.h"
 #include "stats_io.h"
+#include "stats_marks.h"
+#include "stats_spread.h"
 #include "umbra/base/bridge/json/json.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/number_format.h"
-#include "umbra/base/identity/network.h"
+#include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/hints.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/shared/metric/commit_figures.h"
 
 namespace umbra::stats {
 namespace {
@@ -52,20 +62,17 @@ std::string RunLine(const Value& report) {
              : std::format("Run: {}, {}", SceneOf(report), BuildOf(report));
 }
 
-// Adds the frame's heading, and its time split by phase.
-void AddFrameTimes(Lines& lines, const Value& report) {
+// Adds the frame's heading, its time split by phase, and what else the
+// coordinator node measured of itself: its peak memory and its checkpoints.
+void AddFrameFigures(Lines& lines, const Value& report) {
   const Seconds whole = TimeOf(report, "seconds").value_or(Seconds());
   const Seconds render = TimeOf(report, "render_seconds").value_or(Seconds());
   const ProductTimes times = ProductTimesOf(report);
   lines.Add(0, std::format("Frame {}: {}", FrameName(report), Duration(whole)));
+  lines.Add(1, "learning", LearningLine(report, whole));
   lines.Add(
       1, "render",
       std::format("{} ({})", Duration(render), Percentage(render, whole)));
-  if (times.denoised > 0) {
-    lines.Add(1, "denoise",
-              std::format("{} ({})", Duration(times.denoise),
-                          Percentage(times.denoise, whole)));
-  }
   lines.Add(1, "write",
             std::format("{} ({})", Duration(times.write),
                         Percentage(times.write, whole)));
@@ -75,16 +82,22 @@ void AddFrameTimes(Lines& lines, const Value& report) {
           BytesPart(Size(report, "peak_rss_bytes")),
           Count(report, "peak_rss_bytes").has_value() ? "coordinator node" : "",
       }));
+  lines.Add(1, "checkpoints", CheckpointsLine(lines, CheckpointsOf(report)));
 }
 
 // The IO of a load or a write: its time blocked on IO, its page faults
 // that read the disk, the bytes it moved, and their rate while blocked.
-std::string PhaseIoLine(const Value& phase) {
-  return IoLine(PhaseIoOf(phase), Count(phase, "major_faults"));
+// `hinted` says whether a hint is about that IO.
+std::string PhaseIoLine(const Lines& lines, const Value& phase,
+                        Attention hinted) {
+  PhaseIo figures = PhaseIoOf(phase);
+  figures.hinted = hinted;
+  return IoLine(lines, figures, Count(phase, "major_faults"));
 }
 
-// Adds the write of a product: its time, its file, and its IO.
-void AddWrite(Lines& lines, const Value& write) {
+// Adds the write of a product: its time, its file, and its IO. `hinted` says
+// whether a hint is about that IO.
+void AddWrite(Lines& lines, const Value& write, Attention hinted) {
   lines.Add(1, "write",
             Joined({
                 DurationPart(TimeOf(write, "seconds")),
@@ -93,38 +106,34 @@ void AddWrite(Lines& lines, const Value& write) {
                 CountPart(Count(write, "channels"), "channel", "channels"),
                 std::string(Text(write, "compression")),
             }));
-  lines.Add(1, "write IO", PhaseIoLine(write));
+  lines.Add(1, "write IO", PhaseIoLine(lines, write, hinted));
 }
 
-// Adds a product: its pixels, its render, its denoise and its write.
-void AddProduct(Lines& lines, const Value& product) {
+// Adds a product of the frame that `report` reports: its pixels, its render,
+// and its write.
+void AddProduct(Lines& lines, const Value& report, const Value& product) {
   lines.Add(0, std::format("Product {}", Text(product, "file")));
   lines.Add(1, "pixels", NumberPart(Count(product, "pixels")));
   if (const Value* const render = Child(product, "render")) {
     lines.Add(1, "samples per pixel",
-              NumberPart(Count(*render, "samples_per_pixel")));
+              lines.Mark(NumberPart(Count(*render, "samples_per_pixel")),
+                         HintOnSamples(report)));
     lines.Add(1, "films", NumberPart(Count(*render, "films")));
   }
-  if (const Value* const denoise = Child(product, "denoise")) {
-    lines.Add(1, "denoise",
-              Joined({
-                  DurationPart(TimeOf(*denoise, "seconds")),
-                  std::string(Text(*denoise, "device")),
-              }));
-  }
   if (const Value* const write = Child(product, "write")) {
-    AddWrite(lines, *write);
+    AddWrite(lines, *write, HintOnWrite(report, product));
   }
 }
 
 // The heading of a render node: its number and host, and why it left or
 // was lost.
-std::string RenderNodeHeading(const Value& node) {
+std::string RenderNodeHeading(const Lines& lines, const Value& node) {
   std::string heading =
       std::format("Render node {} ({})", Count(node, "number").value_or(0),
                   Text(node, "host"));
   if (Find(node, "lost") != nullptr) {
-    heading += std::format(", lost: {}", Text(node, "reason"));
+    heading += ", " + lines.Mark(std::format("lost: {}", Text(node, "reason")),
+                                 Attention::kMarked);
   }
   if (const std::string_view left = Text(node, "left"); !left.empty()) {
     heading += std::format(", left: {}", left);
@@ -132,11 +141,25 @@ std::string RenderNodeHeading(const Value& node) {
   return heading;
 }
 
+// How often a render node sent a partial film: the render's time, `render`,
+// over the count of its films. With 4 films in 26 s, it is 26 / 4 = 6.5 s. None
+// without a film, or over no time.
+std::optional<Seconds> TimePerFilm(std::optional<std::uint64_t> films,
+                                   std::optional<Seconds> render) {
+  if (!films.has_value() || *films == 0 || !render.has_value() ||
+      *render <= Seconds::zero()) {
+    return std::nullopt;
+  }
+  return *render / static_cast<double>(*films);
+}
+
 // Adds what the coordinator node measured of a render node: its passes, and its
-// partial films, sent over the render's time, `render`. A lost render
-// node has these alone, and no rate of films: it stopped sending before
-// the render ended.
-void AddRenderNodeFilms(Lines& lines, const Value& node,
+// partial films. `report` is that of its frame. The rate of the films, and how
+// often one came, are over the render's time, `render`. The caller gives no
+// time for a lost render node, which stopped sending before the render ended.
+// Its films then have neither. The target is the film interval that the
+// coordinator node chose (include/umbra/coordinator/run/film_interval.h).
+void AddRenderNodeFilms(Lines& lines, const Value& report, const Value& node,
                         std::optional<Seconds> render) {
   const std::optional<double> rate = Number(node, "rate");
   lines.Add(1, "passes",
@@ -146,21 +169,27 @@ void AddRenderNodeFilms(Lines& lines, const Value& node,
                                  : std::string(),
             }));
   if (Count(node, "passes_returned").value_or(0) > 0) {
-    lines.Add(1, "returned",
-              CountPart(Count(node, "passes_returned"), "pass", "passes"));
+    lines.Add(
+        1, "returned",
+        lines.Mark(CountPart(Count(node, "passes_returned"), "pass", "passes"),
+                   Attention::kMarked));
   }
+  const std::optional<std::uint64_t> films = Count(node, "films");
   lines.Add(1, "films",
             Joined({
-                CountPart(Count(node, "films"), "film", "films"),
+                CountPart(films, "film", "films"),
                 BytesPart(Size(node, "received_bytes"), "received"),
                 BytesRatePart(Size(node, "received_bytes"), render),
-                DurationPart(TimeOf(node, "film_interval_seconds"), "every"),
-                DurationPart(TimeOf(node, "film_seconds"), "cost"),
+                DurationPart(TimePerFilm(films, render), "every"),
+                DurationPart(TimeOf(node, "film_interval_seconds"), "target"),
+                lines.Mark(DurationPart(TimeOf(node, "film_seconds"), "cost"),
+                           HintOnNode(report, node, "film-interval")),
             }));
 }
 
-// Adds the load of the stage by a render node, with its IO.
-void AddLoad(Lines& lines, const Value& load) {
+// Adds the load of the stage by a render node, with its IO. `hinted` says
+// whether a hint is about that IO.
+void AddLoad(Lines& lines, const Value& load, Attention hinted) {
   lines.Add(1, "load",
             Joined({
                 DurationPart(TimeOf(load, "seconds")),
@@ -172,7 +201,7 @@ void AddLoad(Lines& lines, const Value& load) {
                                 "fileless layer", "fileless layers")
                     : std::string(),
             }));
-  lines.Add(1, "load IO", PhaseIoLine(load));
+  lines.Add(1, "load IO", PhaseIoLine(lines, load, hinted));
 }
 
 // Adds the dicing of a render node's subdivided meshes, when it diced any.
@@ -191,18 +220,31 @@ void AddDicing(Lines& lines, const Value& dicing) {
             }));
 }
 
-// Adds the prims that a render node synced, by type. A type with no prim
-// synced is left out.
-void AddPrimTypes(Lines& lines, const Value& types) {
+// One type of prim that a render node synced, as "<type> <prims> in
+// <time>", or empty when it synced no prim of the type.
+std::string PrimTypeText(const Member& type) {
+  const std::uint64_t prims = Count(type.value, "prims").value_or(0);
+  if (prims == 0) {
+    return {};
+  }
+  const std::optional<Seconds> work = TimeOf(type.value, "work_seconds");
+  return work.has_value()
+             ? std::format("{} {} in {}", type.name, prims, Duration(*work))
+             : std::format("{} {}", type.name, prims);
+}
+
+// The prims that a render node synced, by type, joined by commas:
+// "meshes 7 in 4 ms, materials 7 in 1 ms". A type with no prim synced is
+// left out.
+std::string PrimTypesText(const Value& types) {
+  std::string text;
   for (const Member& type : std::get<Object>(types.data())) {
-    if (Count(type.value, "prims").value_or(0) > 0) {
-      lines.Add(2, type.name,
-                Joined({
-                    CountPart(Count(type.value, "prims"), "prim", "prims"),
-                    DurationPart(TimeOf(type.value, "work_seconds")),
-                }));
+    const std::string part = PrimTypeText(type);
+    if (!part.empty()) {
+      text += text.empty() ? part : ", " + part;
     }
   }
+  return text;
 }
 
 // Adds the sync of a render node, its prims by type, and its dicing.
@@ -215,34 +257,47 @@ void AddSync(Lines& lines, const Value& sync) {
                 BytesPart(Size(sync, "host_copy_bytes"), "copied"),
             }));
   if (const Value* const types = Child(sync, "prim_types")) {
-    AddPrimTypes(lines, *types);
+    lines.Add(2, "prims", PrimTypesText(*types));
   }
   if (const Value* const dicing = Child(sync, "dicing")) {
     AddDicing(lines, *dicing);
   }
 }
 
-// The machine of a render node over the frame: its CPUs and limits, and
-// what held it back.
-std::string SystemLine(const Value& system) {
+// The machine of the render node `node` over the frame that `report` reports,
+// from `system`: its CPUs and limits, and what held it back. The time that its
+// memory stalled, and that it was throttled, are shares of its time on the
+// frame.
+std::string SystemLine(const Lines& lines, const Value& report,
+                       const Value& node, const Value& system) {
   const std::optional<double> cpu_limit = Number(system, "cpu_limit");
+  const std::optional<Seconds> time = TimeOf(node, "seconds");
+  const std::optional<Seconds> stalled =
+      TimeOf(system, "memory_stalled_seconds");
+  const std::optional<Seconds> throttled = TimeOf(system, "throttled_seconds");
   return Joined({
       CountPart(Count(system, "cpus"), "CPU", "CPUs"),
       cpu_limit.has_value() ? std::format("CPU limit {:.1f}", *cpu_limit)
                             : std::string(),
       BytesPart(Size(system, "memory_limit_bytes"), "memory limit"),
       Count(system, "memory_limit_reached").value_or(0) > 0
-          ? CountPart(Count(system, "memory_limit_reached"),
-                      "memory limit reached", "memory limits reached")
+          ? lines.Mark(
+                CountPart(Count(system, "memory_limit_reached"),
+                          "memory limit reached", "memory limits reached"),
+                HintOnNode(report, node, "memory-limit"))
           : std::string(),
       CountPart(Count(system, "major_faults"), "major fault", "major faults"),
-      DurationPart(TimeOf(system, "memory_stalled_seconds"), "memory stalled"),
-      DurationPart(TimeOf(system, "throttled_seconds"), "throttled"),
+      lines.Mark(DurationPart(stalled, "memory stalled"),
+                 Either(WaitingOf(stalled, time),
+                        HintOnNode(report, node, "memory-stall"))),
+      lines.Mark(DurationPart(throttled, "throttled"),
+                 Either(WaitingOf(throttled, time),
+                        HintOnNode(report, node, "cpu-limit"))),
   });
 }
 
-// The time of a device's batches, as "<passes> in <batches> batches, <time>
-// each". The mean time of a batch is over all of the device's products.
+// The passes of a device, and the batches it took them in: "256 passes in 126
+// batches, each 67 ms". The time is the mean over the batches of every product.
 std::string BatchesLine(const Value& device) {
   std::uint64_t batches = 0;
   Seconds batching{};
@@ -262,16 +317,35 @@ std::string BatchesLine(const Value& device) {
   });
 }
 
-// Adds a device's commit: its time and memory, its acceleration
-// structures, and its TLAS.
-void AddDeviceCommit(Lines& lines, const Value& commit) {
+// The bytes of each kind that `kinds` holds, as "<bytes> <kind>", joined by
+// commas: "4 MiB points, 1.2 MiB structures". `kinds` holds each as
+// "<kind>_bytes". A kind of no bytes is left out. Empty without `kinds`.
+std::string KindsText(const Value* UMBRA_NULLABLE kinds) {
+  if (kinds == nullptr) {
+    return {};
+  }
+  std::string text;
+  for (const std::string_view kind : shared::metric::kMemoryKindNames) {
+    const std::optional<base::quantity::Bytes> bytes =
+        Size(*kinds, std::format("{}_bytes", kind));
+    if (bytes.has_value() && *bytes > base::quantity::Bytes()) {
+      text += std::format("{}{} {}", text.empty() ? "" : ", ", *bytes, kind);
+    }
+  }
+  return text;
+}
+
+// Adds a device's commit: its time and memory, its acceleration structures,
+// and its TLAS. `held` marks the bytes held, as for a device that sat out.
+void AddDeviceCommit(Lines& lines, const Value& commit, Attention held) {
   lines.Add(2, "commit",
             Joined({
                 DurationPart(TimeOf(commit, "seconds")),
-                BytesPart(Size(commit, "held_bytes"), "held"),
+                lines.Mark(BytesPart(Size(commit, "held_bytes"), "held"), held),
                 BytesPart(Size(commit, "copied_bytes"), "copied"),
                 DurationPart(TimeOf(commit, "copy_seconds"), "copy"),
             }));
+  lines.Add(2, "held", KindsText(Child(commit, "held_by_kind")));
   lines.Add(
       2, "structures",
       Joined({
@@ -288,24 +362,42 @@ void AddDeviceCommit(Lines& lines, const Value& commit) {
       }));
 }
 
-// Adds a device of a render node whose time on the frame is `node_time`.
-void AddDevice(Lines& lines, const Value& device, Seconds node_time) {
+// Adds the device `device` of the render node `node`, in the frame that
+// `report` reports. The line of its wait gives the share of the render node's
+// time on the frame. The mark goes by the share of the frame's render, the only
+// time in which a device waits.
+void AddDevice(Lines& lines, const Value& report, const Value& node,
+               const Value& device) {
   const std::string_view fit = Text(device, "fit");
+  const Attention sat_out =
+      fit == "fits" ? Attention::kNormal : Attention::kMarked;
   lines.Add(
       1, std::format("Device {} ({}): {}", Text(device, "name"),
-                     Text(device, "kind"), fit == "sat_out" ? "sat out" : fit));
+                     Text(device, "kind"),
+                     lines.Mark(std::string(fit == "sat_out" ? "sat out" : fit),
+                                sat_out)));
   if (const Value* const commit = Child(device, "commit")) {
-    AddDeviceCommit(lines, *commit);
+    AddDeviceCommit(lines, *commit, sat_out);
   }
   lines.Add(2, "passes", BatchesLine(device));
+  if (const auto rays = DeviceRaysOf(device, Elements(report, "products"))) {
+    lines.Add(2, "rays",
+              std::format("{} ({})", RaysText(*rays), RaySharesText(*rays)));
+  }
   if (Count(device, "dropped_samples").value_or(0) > 0) {
     lines.Add(2, "dropped samples",
               NumberPart(Count(device, "dropped_samples")));
   }
   if (const auto waiting = TimeOf(device, "waiting_seconds")) {
+    const Seconds node_time = TimeOf(node, "seconds").value_or(Seconds());
     lines.Add(2, "waiting",
-              std::format("{} ({})", Duration(*waiting),
-                          Percentage(*waiting, node_time)));
+              lines.Mark(std::format("{} ({})", Duration(*waiting),
+                                     Percentage(*waiting, node_time)),
+                         WaitingOf(waiting, TimeOf(report, "render_seconds"))));
+  }
+  if (const Throttle throttle = ThrottleOf(device); throttle.IsThrottled()) {
+    lines.Add(2, "throttled",
+              lines.Mark(ThrottleText(throttle), AttentionOf(throttle)));
   }
 }
 
@@ -318,72 +410,69 @@ std::string SceneFileSystemText(const Value& node) {
                                       : std::format("{}, {} mount", type, kind);
 }
 
-// Adds what a render node measured of its own work on the frame.
-void AddRenderNodeWork(Lines& lines, const Value& node) {
-  lines.Add(1, "film wait", DurationPart(TimeOf(node, "film_wait_seconds")));
-  lines.Add(1, "aside wait", DurationPart(TimeOf(node, "aside_wait_seconds")));
+// Adds a render node's memory as its devices commit: its RSS, its host
+// copies, and the part of the RSS that no figure counts. Then the host
+// copies by kind. Left out of a report that has no RSS.
+void AddRenderNodeMemory(Lines& lines, const Value& node) {
+  const std::optional<base::quantity::Bytes> rss = Size(node, "rss_bytes");
+  if (!rss.has_value() || *rss == base::quantity::Bytes()) {
+    return;
+  }
+  const Value* const UMBRA_NULLABLE sync = Child(node, "sync");
+  const base::quantity::Bytes uncounted =
+      Size(node, "uncounted_bytes").value_or(base::quantity::Bytes());
+  lines.Add(
+      1, "memory",
+      Joined({
+          BytesPart(rss, "RSS"),
+          sync == nullptr
+              ? std::string()
+              : BytesPart(Size(*sync, "host_copy_bytes"), "host copies"),
+          std::format("{} uncounted ({:.0})", uncounted,
+                      base::quantity::ShareOf(uncounted.Value(), rss->Value())),
+      }));
+  if (sync != nullptr) {
+    lines.Add(2, "host copies", KindsText(Child(*sync, "host_copies")));
+  }
+}
+
+// Adds what a render node measured of its own work on the frame that `report`
+// reports.
+void AddRenderNodeWork(Lines& lines, const Value& report, const Value& node) {
+  lines.Add(1, "film wait",
+            lines.Mark(DurationPart(TimeOf(node, "film_wait_seconds")),
+                       HintOnNode(report, node, "network-buffer")));
   lines.Add(1, "time", DurationPart(TimeOf(node, "seconds")));
   if (const Value* const load = Child(node, "load")) {
-    AddLoad(lines, *load);
+    AddLoad(lines, *load, HintOnNode(report, node, "load-io"));
+  }
+  if (const auto compile = TimeOf(node, "compile_seconds")) {
+    lines.Add(1, "compile",
+              std::format("{}, before the first frame", Duration(*compile)));
   }
   if (const Value* const sync = Child(node, "sync")) {
     AddSync(lines, *sync);
   }
   lines.Add(1, "commit", DurationPart(TimeOf(node, "commit_seconds")));
   lines.Add(1, "peak RSS", BytesPart(Size(node, "peak_rss_bytes")));
+  AddRenderNodeMemory(lines, node);
   if (const Value* const system = Child(node, "system")) {
-    lines.Add(1, "system", SystemLine(*system));
+    lines.Add(1, "system", SystemLine(lines, report, node, *system));
   }
   lines.Add(1, "scene file system", SceneFileSystemText(node));
-  const Seconds node_time = TimeOf(node, "seconds").value_or(Seconds());
   for (const Value& device : Elements(node, "devices")) {
-    AddDevice(lines, device, node_time);
+    AddDevice(lines, report, node, device);
   }
 }
 
-// Adds a render node and its devices, over a render that took `render`.
-void AddRenderNode(Lines& lines, const Value& node,
-                   std::optional<Seconds> render) {
-  lines.Add(0, RenderNodeHeading(node));
+// Adds a render node and its devices, in the frame that `report` reports.
+void AddRenderNode(Lines& lines, const Value& report, const Value& node) {
+  lines.Add(0, RenderNodeHeading(lines, node));
   const bool lost = Find(node, "lost") != nullptr;
-  AddRenderNodeFilms(lines, node, lost ? std::nullopt : render);
+  AddRenderNodeFilms(lines, report, node,
+                     lost ? std::nullopt : TimeOf(report, "render_seconds"));
   if (!lost) {
-    AddRenderNodeWork(lines, node);
-  }
-}
-
-// The hint of a report's `hints` entry, as the log writes it.
-std::string HintText(const Value& hint) {
-  return contract::metric::HintLine({
-      .rule = std::string(Text(hint, "rule")),
-      .render_node =
-          base::identity::HostName(std::string(Text(hint, "render_node"))),
-      .device = std::string(Text(hint, "device")),
-      .figures = {},
-      .finding = std::string(Text(hint, "finding")),
-      .remedy = std::string(Text(hint, "remedy")),
-  });
-}
-
-// The hints of `reports`, as the log writes them, in the order they fired.
-std::vector<std::string> HintTexts(std::span<const Value* const> reports) {
-  std::vector<std::string> texts;
-  for (const Value* const report : reports) {
-    for (const Value& hint : Elements(*report, "hints")) {
-      texts.push_back(HintText(hint));
-    }
-  }
-  return texts;
-}
-
-// Adds the hints of `reports`, each once, in the order they first fired.
-void AddHints(Lines& lines, std::span<const Value* const> reports) {
-  std::vector<std::string> shown;
-  for (std::string& text : HintTexts(reports)) {
-    if (!std::ranges::contains(shown, text)) {
-      lines.Add(0, text);
-      shown.push_back(std::move(text));
-    }
+    AddRenderNodeWork(lines, report, node);
   }
 }
 
@@ -410,7 +499,7 @@ std::expected<const Value*, Error> RenderNodeOf(const Value& report,
 struct Totals {
   // The frames.
   std::uint64_t frames = 0;
-  // Their times, summed: whole, render, denoise and write.
+  // Their times, summed: whole, render and write.
   Seconds whole{};
   // See whole.
   Seconds render{};
@@ -423,7 +512,27 @@ struct Totals {
   const Value* UMBRA_NULLABLE largest = nullptr;
   // The IO of the frames, summed.
   FrameIo io;
+  // The checkpoints of the frames, summed.
+  Checkpoints checkpoints;
+  // The rays of the frames, summed over their render times. Empty when no
+  // frame holds rays.
+  std::optional<Rays> rays;
+  // The compiles of the render nodes' programs before their first frames,
+  // summed, and how many render nodes compiled.
+  Seconds compile{};
+  std::uint64_t compiled = 0;
 };
+
+// Adds to `totals` the compiles of the render nodes of the frame that `report`
+// reports.
+void AddCompiles(Totals& totals, const Value& report) {
+  for (const Value& node : Elements(report, "render_nodes")) {
+    if (const auto compile = TimeOf(node, "compile_seconds")) {
+      totals.compile += *compile;
+      ++totals.compiled;
+    }
+  }
+}
 
 // Sums the times of `frames`, and finds their slowest and largest.
 Totals TotalsOf(std::span<const FrameFile> frames) {
@@ -435,10 +544,13 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
     ++totals.frames;
     totals.whole += whole;
     totals.render += TimeOf(report, "render_seconds").value_or(Seconds());
-    totals.products.denoise += times.denoise;
-    totals.products.denoised += times.denoised;
     totals.products.write += times.write;
     Accumulate(totals.io, FrameIoOf(report));
+    Accumulate(totals.checkpoints, CheckpointsOf(report));
+    if (const auto rays = FrameRaysOf(report)) {
+      totals.rays = totals.rays.value_or(Rays()) += *rays;
+    }
+    AddCompiles(totals, report);
     if (totals.slowest == nullptr ||
         whole > TimeOf(*totals.slowest, "seconds").value_or(Seconds())) {
       totals.slowest = &report;
@@ -453,11 +565,12 @@ Totals TotalsOf(std::span<const FrameFile> frames) {
   return totals;
 }
 
-// Adds the run's IO: its loads', its writes', and its films' over the
-// render's time.
+// Adds the run's IO: its loads', its writes', its checkpoints', and its films'
+// over the render's time.
 void AddTotalIo(Lines& lines, const Totals& totals) {
-  lines.Add(1, "load IO", IoLine(totals.io.load, std::nullopt));
-  lines.Add(1, "write IO", IoLine(totals.io.write, std::nullopt));
+  lines.Add(1, "load IO", IoLine(lines, totals.io.load, std::nullopt));
+  lines.Add(1, "write IO", IoLine(lines, totals.io.write, std::nullopt));
+  lines.Add(1, "checkpoints", CheckpointsLine(lines, totals.checkpoints));
   lines.Add(1, "films",
             Joined({
                 BytesPart(totals.io.received_bytes, "received"),
@@ -465,28 +578,107 @@ void AddTotalIo(Lines& lines, const Totals& totals) {
             }));
 }
 
-// A phase's total time, its share of the run, and its mean a frame.
+// A phase's total time, its share of the run, and its mean per frame.
 std::string PhaseTotal(Seconds phase, const Totals& totals) {
   return std::format(
-      "{} ({}), {} a frame", Duration(phase), Percentage(phase, totals.whole),
+      "{} ({}), {} per frame", Duration(phase), Percentage(phase, totals.whole),
       Duration(phase /
                static_cast<double>(std::max<std::uint64_t>(totals.frames, 1))));
 }
 
-// Adds the run's totals: its time by phase, its slowest frame and its
-// largest peak memory.
-void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
+// A frame over this many times the median frame time is an outlier.
+constexpr double kOutlierRatio = 1.5;
+
+// The most outliers named. The rest are counted.
+constexpr std::size_t kOutliersNamed = 8;
+
+// The time `name` of each frame of `frames`, in their order. A frame
+// without it counts no time.
+std::vector<Seconds> TimesOf(std::span<const FrameFile> frames,
+                             std::string_view name) {
+  std::vector<Seconds> times;
+  times.reserve(frames.size());
+  for (const FrameFile& frame : frames) {
+    times.push_back(TimeOf(frame.report, name).value_or(Seconds()));
+  }
+  return times;
+}
+
+// The frames of `frames` whose time, in `times`, is over kOutlierRatio
+// times the median: "12, 31", "none", or the first kOutliersNamed and how
+// many more.
+std::string OutliersText(std::span<const FrameFile> frames,
+                         std::span<const Seconds> times) {
+  const Seconds limit = kOutlierRatio * SpreadOf(times).median;
+  std::vector<std::string> names;
+  for (const auto& [frame, time] : std::views::zip(frames, times)) {
+    if (time > limit) {
+      names.emplace_back(FrameName(frame.report));
+    }
+  }
+  std::string text = names.empty() ? std::string("none") : std::string();
+  for (std::size_t name = 0; name < std::min(names.size(), kOutliersNamed);
+       ++name) {
+    text += name == 0 ? names.at(name) : ", " + names.at(name);
+  }
+  if (names.size() > kOutliersNamed) {
+    text += std::format(" and {} more", names.size() - kOutliersNamed);
+  }
+  return text;
+}
+
+// Adds the spread of the frames' times and of their render times, the frames
+// whose time stands out, and the frames to look at.
+void AddFrameSpreads(Lines& lines, std::span<const FrameFile> frames) {
+  const std::vector<Seconds> wholes = TimesOf(frames, "seconds");
+  AddSpread(lines, "frame time", wholes);
+  AddSpread(lines, "render time", TimesOf(frames, "render_seconds"));
+  lines.Add(1, std::format("frames over {}× the median", kOutlierRatio),
+            OutliersText(frames, wholes));
+  AddFramesToLookAt(lines, frames);
+}
+
+// The runs of `not_completed`, each with the frames it has written:
+// "25-48 (12 of 24 frames)", separated by commas.
+std::string NotCompletedText(std::span<const RunNotCompleted> not_completed) {
+  std::string text;
+  for (const RunNotCompleted& run : not_completed) {
+    text += std::format("{}{} ({} of {})", text.empty() ? "" : ", ", run.name,
+                        run.written.Value(),
+                        Counted(run.frames.Value(), "frame", "frames"));
+  }
+  return text;
+}
+
+// Adds the run's totals: its time by phase, the spread of its frames'
+// times, its slowest frame and its largest peak memory. A line under the
+// frames' heading names the runs of `not_completed`.
+void AddTotals(Lines& lines, std::span<const FrameFile> frames,
+               std::span<const RunNotCompleted> not_completed) {
   const Totals totals = TotalsOf(frames);
   lines.Add(0, std::format("Frames {} to {}: {} in {}",
                            FrameName(frames.front().report),
                            FrameName(frames.back().report),
                            Counted(totals.frames, "frame", "frames"),
                            Duration(totals.whole)));
-  lines.Add(1, "render", PhaseTotal(totals.render, totals));
-  if (totals.products.denoised > 0) {
-    lines.Add(1, "denoise", PhaseTotal(totals.products.denoise, totals));
+  lines.Add(1, "runs not completed", NotCompletedText(not_completed));
+  const std::string guided = GuidedFramesText(frames);
+  if (!guided.empty()) {
+    lines.Add(1, "learning", PhaseTotal(LearningOf(frames), totals));
   }
+  lines.Add(1, "render", PhaseTotal(totals.render, totals));
+  lines.Add(1, "guided", guided);
   lines.Add(1, "write", PhaseTotal(totals.products.write, totals));
+  if (totals.compiled > 0) {
+    lines.Add(
+        1, "compile",
+        std::format("{}, {} before their first frame", Duration(totals.compile),
+                    Counted(totals.compiled, "render node", "render nodes")));
+  }
+  if (totals.rays.has_value()) {
+    lines.Add(1, "rays", RaysText(*totals.rays));
+  }
+  AddFrameSpreads(lines, frames);
   if (totals.slowest != nullptr) {
     lines.Add(1, "slowest frame",
               std::format("{}, {}", FrameName(*totals.slowest),
@@ -504,8 +696,9 @@ void AddTotals(Lines& lines, std::span<const FrameFile> frames) {
 }  // namespace
 
 std::expected<std::string, Error> FrameText(const Value& report,
-                                            std::optional<std::uint64_t> node) {
-  Lines lines;
+                                            std::optional<std::uint64_t> node,
+                                            MarkStyle marks) {
+  Lines lines(marks);
   lines.Add(0, RunLine(report));
   if (node.has_value()) {
     const auto chosen = RenderNodeOf(report, *node);
@@ -514,35 +707,32 @@ std::expected<std::string, Error> FrameText(const Value& report,
     }
     lines.Add(0, std::format("Frame {}: {}", FrameName(report),
                              DurationPart(TimeOf(report, "seconds"))));
-    AddRenderNode(lines, **chosen, TimeOf(report, "render_seconds"));
+    AddRenderNode(lines, report, **chosen);
     return lines.Take();
   }
-  AddFrameTimes(lines, report);
+  AddFrameFigures(lines, report);
+  lines.Add(1, "look at", FindingsText(report, Surroundings{}));
+  AddGuiding(lines, report);
   for (const Value& product : Elements(report, "products")) {
-    AddProduct(lines, product);
+    AddProduct(lines, report, product);
   }
   for (const Value& render_node : Elements(report, "render_nodes")) {
-    AddRenderNode(lines, render_node, TimeOf(report, "render_seconds"));
+    AddRenderNode(lines, report, render_node);
   }
   const std::array<const Value*, 1> reports = {&report};
   AddHints(lines, reports);
   return lines.Take();
 }
 
-std::string RunText(std::span<const FrameFile> frames) {
-  Lines lines;
+std::string RunText(std::span<const FrameFile> frames,
+                    std::span<const RunNotCompleted> not_completed,
+                    MarkStyle marks) {
+  Lines lines(marks);
   lines.Add(0, RunLine(frames.front().report));
-  AddTotals(lines, frames);
+  AddTotals(lines, frames, not_completed);
   std::vector<const Value*> reports;
+  reports.reserve(frames.size());
   for (const FrameFile& frame : frames) {
-    lines.Add(
-        0,
-        std::format(
-            "Frame {}: {}", FrameName(frame.report),
-            Joined({
-                DurationPart(TimeOf(frame.report, "seconds")),
-                DurationPart(TimeOf(frame.report, "render_seconds"), "render"),
-            })));
     reports.push_back(&frame.report);
   }
   AddHints(lines, reports);
@@ -551,10 +741,13 @@ std::string RunText(std::span<const FrameFile> frames) {
 
 Value JoinedReport(std::span<const FrameFile> frames) {
   const Totals totals = TotalsOf(frames);
+  const RunFigures run = RunFiguresOf(frames);
   Array reports;
   reports.reserve(frames.size());
-  for (const FrameFile& frame : frames) {
-    reports.push_back(frame.report);
+  for (const auto& [index, frame] : std::views::enumerate(frames)) {
+    reports.push_back(WithFindings(
+        frame.report,
+        SurroundingsOf(frames, static_cast<std::size_t>(index), run)));
   }
   const Value peak = totals.largest == nullptr
                          ? Value()
@@ -564,13 +757,19 @@ Value JoinedReport(std::span<const FrameFile> frames) {
       {.name = "frames", .value = totals.frames},
       {.name = "seconds", .value = totals.whole.count()},
       {.name = "render_seconds", .value = totals.render.count()},
-      {.name = "denoise_seconds", .value = totals.products.denoise.count()},
       {.name = "write_seconds", .value = totals.products.write.count()},
-      {.name = "peak_rss_bytes", .value = peak},
   };
+  if (totals.rays.has_value()) {
+    sums.push_back({.name = "rays_camera", .value = totals.rays->camera});
+    sums.push_back({.name = "rays_bounce", .value = totals.rays->bounce});
+    sums.push_back({.name = "rays_shadow", .value = totals.rays->shadow});
+  }
+  sums.push_back({.name = "peak_rss_bytes", .value = peak});
   for (Member& member : IoMembers(totals.io)) {
     sums.push_back(std::move(member));
   }
+  sums.push_back(
+      {.name = "dropped_samples_median", .value = run.dropped_median});
   return Object{
       {.name = "frames", .value = std::move(reports)},
       {.name = "totals", .value = std::move(sums)},

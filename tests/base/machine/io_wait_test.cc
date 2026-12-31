@@ -53,10 +53,14 @@ IoFigures Figures() {
   return figures;
 }
 
+// A wait on virtiofs counts toward the disk. So a phase whose file is there
+// takes the disk's sampled time, 4 s, which is more than PSI's 1 s.
 TEST(BlockedOn, TakesTheSampledDiskTimeForAFileOnVirtiofs) {
   EXPECT_EQ(BlockedOn(Figures(), kVirtiofs), Seconds(4.0));
 }
 
+// A wait on a FUSE network mount counts toward the network. So the phase takes
+// the network's sampled time, 3 s, and not the disk's.
 TEST(BlockedOn, TakesTheSampledNetworkTimeForAFileOnAFuseNetworkMount) {
   EXPECT_EQ(BlockedOn(Figures(), kSshfs), Seconds(3.0));
 }
@@ -76,6 +80,9 @@ TEST(BlockedOn, KeepsThePsiTimeWhenItIsTheLarger) {
   EXPECT_EQ(BlockedOn(figures, kVirtiofs), Seconds(5.0));
 }
 
+// A time without a source leaves the other one. The cases are a system with no
+// PSI, on virtiofs and on a local disk, where no time is left, and one where
+// the sampler has no source.
 TEST(BlockedOn, TakesTheTimeThatHasASource) {
   IoFigures without_psi = Figures();
   without_psi.blocked = std::nullopt;

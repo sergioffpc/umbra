@@ -2,23 +2,35 @@
 # Copyright The Umbra Authors
 """Opens a pull request per submodule with a newer upstream release tag.
 
-Each pull request moves a submodule and its third_party/versions.md row
-together (see ``third_party``). A release tag is shaped like the pinned tag:
-the same prefix, then X.Y.Z. The shape leaves pre-releases out. A pinned tag
-of another shape is skipped with a warning. The branch is
-``feature/bump-<dependency>-<tag>``. A dependency whose branch exists is
-skipped.
+umbra pins each of its libraries to a release of the project it comes from
+(forge/third_party.py). When that project makes a newer release, umbra
+learns of it here: the command opens a pull request that moves the library to
+it. To move a pin so is to bump it. Whether the bump is good is for CI and
+the maintainer to say.
 
-The module creates the commit on the checked-out base through the REST Git
-database API, which can record a submodule commit. The commit has no author
-or committer, so GitHub signs it. The pull requests carry a label, which the
-module creates when it is missing.
+Which tags count. A release tag is shaped like the pinned tag: the same
+prefix, then X.Y.Z. With v3.12.0 pinned, v3.13.0 has the shape. A
+pre-release such as v3.13.0-rc1 has not, and is left out. A pinned tag of
+another shape is skipped with a warning.
 
-Branches and pull requests that the workflow's token creates start no
-workflow runs. Someone dispatches the deps workflow on the branch by hand. That
-workflow builds and pins the image. It then dispatches the ci and
-pull-request workflows on the branch. The module needs git, access to the
-upstream repositories, and gh authenticated with ``GH_TOKEN``.
+Each pull request moves one submodule and its row of third_party/versions.md
+together. Its branch is ``feature/bump-<dependency>-<tag>``. A dependency
+whose branch exists is skipped, so a second run opens nothing twice.
+
+How it commits. Every commit of umbra is signed, and the workflow has no key
+to sign with. So the command asks GitHub to create the commit, on the
+checked-out base, through the Git database API. That API can record the
+commit of a submodule. The request names no author and no committer, so
+GitHub signs the commit. The pull requests carry a label, which the command
+creates when it is missing.
+
+What comes after. Branches and pull requests that the workflow's token
+creates start no workflow runs. Someone starts the deps workflow on the branch
+by hand. That workflow builds the image with the new version, and pins it.
+It then starts the ci and pull-request workflows on the branch.
+
+The command needs git, access to the upstream repositories, and gh
+authenticated with ``GH_TOKEN``.
 
 Usage: python3 -m forge deps --bump-submodules --base BRANCH --label NAME
 """

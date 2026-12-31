@@ -123,6 +123,7 @@ component("^lib(Iex|IlmThread|OpenEXR)" openexr)
 component("^libMaterialX" MaterialX)
 component("^libOpenColorIO" OpenColorIO)
 component("^libOpenImageDenoise" oidn)
+component("^libopenpgl" openpgl)
 component("^libOpenImageIO" OpenImageIO robin-map)
 component("^libosl" OpenShadingLanguage robin-map)
 component("^libosd" OpenSubdiv)
@@ -141,8 +142,12 @@ component("^libAlembic\\." alembic)
 component("^libsodium\\." libsodium)
 
 # nlohmann/json and mjansson/mdns are components without a library:
-# header-only, they are compiled into umbra itself.
+# header-only, they are compiled into umbra itself. So is the OptiX Toolkit
+# into the GPU module, whose root is optix-toolkit/.
 set(components OpenUSD json mdns)
+if(GPU_MODULE)
+  list(APPEND components optix-toolkit)
+endif()
 foreach(library IN LISTS libraries)
   cmake_path(GET library FILENAME name)
   set(found)

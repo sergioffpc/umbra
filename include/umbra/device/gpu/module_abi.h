@@ -1,35 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The interface between umbra and its GPU module, libumbra-gpu.so. umbra
-// loads the module at run time with dlopen (see module.h). The module exports
-// one C symbol, kModuleEntryPoint. It is a function that returns the module's
-// ModuleApi, a table of functions.
+// The interface between umbra and its GPU module, libumbra-gpu.so, which umbra
+// loads as it runs (module.h). This file owns what the module's ABI is, and its
+// version.
 //
-// The loader and the module come from the same build, so the table may use
-// C++ types. abi_version guards only against a module left over from another
-// build, whose types may have another layout. The version is a hash of this
-// header and of every umbra header it includes, directly or not. The build
-// computes it (cmake/UmbraModuleAbi.cmake), so a change to any of them changes
-// the version.
+// The table. The module exports one C symbol, kModuleEntryPoint. It is a
+// function that returns the module's ModuleApi, a table of pointers to the
+// functions of the module. umbra calls a GPU only through this table.
 //
-// Every call is synchronous. The module reads what it is given only during
-// the call. The change set and the frame parameters cross as views of plain
-// data, which include/umbra/contract/prim/change_set.h and
-// include/umbra/contract/product/frame_parameters.h describe. The module hands
-// back plain data of a fixed size: a status, or a commit's figures
-// (include/umbra/contract/metric/commit_figures.h). The loader's memory holds
-// that data, so nothing is allocated across the boundary.
+// The problem. When a program is built whole, the compiler and the linker see
+// that its parts agree. Here they see only one side at a time. The two sides
+// have to agree on every byte that crosses: where each member of a struct lies,
+// and which function has which place in the table. That is the ABI, the
+// application binary interface. Say this build puts the major number of a
+// compute capability at byte 0 and the minor at byte 4, and another build adds
+// a member before them. A loader of one build would then read the wrong numbers
+// from the module of the other, and nothing would say so.
 //
-// The GPU renders a batch of sample passes over the whole data window, in
-// waves of paths. include/umbra/contract/pass/pass_counter.h defines sample
-// passes. src/device/gpu/backend/pipeline.h says how the GPU traces rays with
-// OptiX.
+// The solution. The loader takes only a module of its own build. Both sides
+// hold a version of the ABI, and the loader compares them before it calls
+// anything else. Nobody has to remember to raise the version. It is a hash of
+// this header and of every umbra header that it includes, directly or not. The
+// build computes it (cmake/UmbraModuleAbi.cmake), so a change to any of them
+// changes the version. Since both sides are of one build, the table may use C++
+// types.
+//
+// What crosses. Every call returns only once its work is done, and the module
+// reads what it is given only during the call. The change set, the frame
+// parameters and the guiding field cross as views of plain data, which
+// include/umbra/shared/prim/change_set.h,
+// include/umbra/shared/product/frame_parameters.h and
+// include/umbra/render/backend/guiding/guiding_field.h describe. The module
+// hands back plain data of a fixed size: a status, or a commit's figures
+// (include/umbra/shared/metric/commit_figures.h). It writes them, and the
+// light samples of a learning phase, into memory that the loader owns. So
+// neither side ever frees memory that the other allocated.
+//
+// What the calls do to the GPU is in src/device/gpu/backend/paths.h, which
+// follows a sample through it, and in src/device/gpu/backend/pipeline.h.
+// include/umbra/shared/pass/image_tile_counter.h defines sample passes.
 
 #pragma once
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -45,12 +61,16 @@
 #include "umbra/base/quantity/index.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/pass/ray_counts.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi_version.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/pass/ray_counts.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -60,7 +80,8 @@ namespace umbra::device::gpu {
 // computes. The hash covers the headers that define the ABI: this one and
 // those it includes. The version changes whenever one of them changes, such
 // as a type of the change set, of the frame parameters or of the commit's
-// figures. Two versions only compare. It is written as its number.
+// figures. Two versions are equal or not, and neither is the later one. It is
+// written as its number.
 enum class ModuleAbiVersion : std::uint32_t {};
 
 // The version of the ABI of this build. The loader and the module of one
@@ -126,9 +147,9 @@ inline ModuleStatus FailedStatus(
   return status;
 }
 
-// umbra's diagnostics, as the loader hands them to the module. The module
-// keeps no logging state of its own. It logs through this function, as the
-// gpu component, from the source line that `origin` names.
+// The function of umbra's log, as the loader hands it to the module. The module
+// writes no log itself. Each message goes through this function, and shows as
+// one of the gpu component, from the source line that `origin` names.
 using ModuleLogFunction = void (*)(base::diagnostic::LogLevel level,
                                    std::string_view message,
                                    base::diagnostic::LogOrigin origin);
@@ -234,13 +255,40 @@ struct ModuleLiveFigures {
   ModuleShare others;
 };
 
-// What a GPU counted as it rendered a batch.
-struct RenderedBatch {
-  // The samples the batch dropped as not finite
+// What a GPU counted as it rendered a step of a zone.
+struct RenderedStep {
+  // The samples the step dropped as not finite
   // (include/umbra/render/backend/integrator/pixel_sums.h).
   base::quantity::SampleTotal dropped;
-  // The rays the batch traced, by kind.
-  contract::pass::RayCounts rays;
+  // The rays the step traced, by kind.
+  shared::pass::RayCounts rays;
+};
+
+// What a GPU counted as it traced a batch of a learning phase
+// (include/umbra/shared/pass/learning.h).
+struct LearnedBatch {
+  // What it counted as a step of the batch's passes would.
+  RenderedStep rendered;
+  // The light samples it kept.
+  shared::pass::LightSampleCount kept;
+};
+
+// Where the programs of a GPU came from, once compile_programs made them
+// ready.
+enum class ProgramSource : std::uint8_t {
+  // OptiX's disk cache held them, compiled by an earlier run for the same GPU
+  // and driver.
+  kCache,
+  // OptiX compiled them.
+  kCompiled,
+};
+
+// What a GPU did to make its programs ready.
+struct ReadiedPrograms {
+  // Whether OptiX compiled them.
+  ProgramSource source = ProgramSource::kCache;
+  // The time it took, from the cache or compiled.
+  std::chrono::nanoseconds time{};
 };
 
 // A device the module created on a GPU, which only the module reads.
@@ -277,33 +325,70 @@ struct ModuleApi {
   // GPU. The loader calls it before the module is unloaded.
   void (*destroy_device)(ModuleDevice* device);
 
+  // Makes the programs of `gpu` ready before its first render: OptiX
+  // compiles them, unless its disk cache holds them. It also uploads the
+  // tables that they read, and allocates the paths. prepare_render then does
+  // none of it again. It writes into *readied whether OptiX compiled the
+  // programs, and the time it took. Fails with the cause when it cannot.
+  ModuleStatus (*compile_programs)(ModuleDevice* gpu, ReadiedPrograms* readied);
+
   // Commits `changes` to `gpu`. It uploads what the changes give into the
   // GPU's memory, and builds or updates the acceleration structures from
   // them. It waits for both, so it reads the change set only during the
   // call. Fails with the cause when it cannot. The device must then not
   // render.
   ModuleStatus (*commit)(ModuleDevice* gpu,
-                         const contract::prim::ChangeSet* changes);
+                         const shared::prim::ChangeSet* changes);
 
   // Prepares `gpu` to render the render product that `frame` describes,
   // from what it committed. It sets the camera model. It makes a device film
-  // in the GPU's memory for the product's vars. The device keeps the device
-  // film across products while it is large enough. At the first render, it
-  // uploads the sampler's cache. It reads `frame` only during the call. Fails
+  // in the GPU's memory for the product's vars, with every float at 0. It
+  // numbers the image tiles of the data window in the frame's image tile
+  // order, and uploads where each lies. The device keeps the device film and
+  // the image tiles' table across products while they are large enough. At
+  // the first render, it does what compile_programs does, unless
+  // compile_programs did it. It reads `frame` only during the call. Fails
   // with the cause when it cannot.
-  ModuleStatus (*prepare_render)(
-      ModuleDevice* gpu, const contract::product::FrameParameters* frame);
+  ModuleStatus (*prepare_render)(ModuleDevice* gpu,
+                                 const shared::product::FrameParameters* frame);
 
-  // Renders the passes of `batch` over every pixel of the data window, in
-  // waves of paths, into the device film of the prepared product. The device
-  // film holds a running mean over the `rendered` passes. Each pixel folds
-  // its mean of the batch into that running mean. The call waits for the
-  // batch. It writes into *counted the samples the batch dropped as not
-  // finite, and the rays it traced.
-  ModuleStatus (*render_passes)(ModuleDevice* gpu,
-                                contract::film::PassBatch batch,
-                                base::quantity::PassCount rendered,
-                                RenderedBatch* counted);
+  // Renders the passes `passes` of every pixel of the image tiles of `zone`,
+  // in waves of paths, into the device film of the prepared product. Each
+  // pixel's samples join the mean that the pixel's count in the film says it
+  // holds. The call waits for the step. It writes into *counted the samples
+  // the step dropped as not finite, and the rays it traced.
+  ModuleStatus (*render_step)(ModuleDevice* gpu, shared::product::Zone zone,
+                              shared::film::PassBatch passes,
+                              RenderedStep* counted);
+
+  // Sets every float of the device film of the prepared product to 0, so
+  // that no pixel holds a sample. The call waits for it.
+  ModuleStatus (*clear_film)(ModuleDevice* gpu);
+
+  // Holds `field`, the guiding field of the frame that `gpu` committed last,
+  // or no field when `field` is null. It copies the field's arrays into the
+  // GPU's memory, and waits for the copies, so it reads `field` only during
+  // the call. Every product prepared after it, until the next commit, renders
+  // guided by the field (include/umbra/device/pipeline/device.h). The next
+  // commit drops it. It counts the field's bytes under their own kind, in the
+  // figures of the last commit. Fails with the cause when it cannot copy the
+  // field: the device then holds none.
+  ModuleStatus (*guide)(
+      ModuleDevice* gpu,
+      const render::backend::guiding::GuidingField* UMBRA_NULLABLE field);
+
+  // Traces the passes of `batch` of the prepared product, the small image of
+  // a learning phase, over every pixel of its data window, guided by the field
+  // that `gpu` holds, if any. It sets the device film to zero first, so the
+  // film then holds the mean of the batch's passes alone. It keeps a light
+  // sample of each of the first shared::pass::kMostSampledBounces bounces of
+  // each path, and copies them into `samples`, which has room for that many of
+  // every sample of the batch. The call waits for the batch and the copy. It
+  // writes into *learned how many samples it kept, and what render_step would
+  // count.
+  ModuleStatus (*learn)(ModuleDevice* gpu, shared::film::PassBatch batch,
+                        std::span<shared::pass::LightSample> samples,
+                        LearnedBatch* learned);
 
   // Copies the device film of the prepared product into `film`, in host
   // memory, plane after plane. `film` holds at least as many floats as the
@@ -315,12 +400,26 @@ struct ModuleApi {
   // commit. After a failed commit, they count as far as it went. It reads
   // only what the device counted.
   void (*commit_figures)(const ModuleDevice* gpu,
-                         contract::metric::CommitFigures* figures);
+                         shared::metric::CommitFigures* figures);
 
   // Writes into *figures the VRAM, the slowdown and the load of `gpu`, as
   // NVML says them now. Any thread calls it, even while the device renders.
   // The share throttled spans the time since the call before.
   void (*live_figures)(const ModuleDevice* gpu, ModuleLiveFigures* figures);
+
+  // Estimates the bytes that a commit of `changes`, a whole change set, would
+  // hold on `gpu`, and a render of `products` after it, without a commit
+  // (include/umbra/device/pipeline/memory_estimate.h). It writes the bytes of
+  // each prim the change set adds into `prims`, which has an entry per prim,
+  // in the order of device::pipeline::ListPrims, and the bytes of no prim
+  // into *unowned. It allocates and uploads nothing, and changes nothing that
+  // `gpu` holds. It reads `changes` and `products` only during the call.
+  // Fails with the cause when it cannot.
+  ModuleStatus (*estimate_memory)(
+      ModuleDevice* gpu, const shared::prim::ChangeSet* changes,
+      std::span<const shared::product::FrameParameters> products,
+      std::span<shared::metric::RangeByKind> prims,
+      shared::metric::RangeByKind* unowned);
 };
 
 // The type of the module's entry point. It returns the module's table, or

@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the choice among a finite set (see
-// include/umbra/render/backend/density/discrete_choice.h).
+// Checks the random choice among a finite set
+// (include/umbra/render/backend/density/discrete_choice.h).
 //
-// An estimator divides by the probability that a choice returns. So that
-// probability must be the one the element is really drawn with. The tests check
-// it in three ways:
+// Choose returns an element, and the probability of choosing it. An estimate
+// divides by that probability, so it must be the one with which the element
+// really comes out. If the two differ, the image is wrong, however many samples
+// it takes. The tests check this in three ways:
 //
 // - The probabilities of all the elements add up to 1. The sets go from one
-//   element to thousands of weights of very different sizes.
-// - The elements drawn follow their probabilities, by the chi-square test of
-//   tests/render/backend/integrator/chi_square.h. Element i is the interval [i,
-//   i + 1) of its chart.
-// - The ends hold: a uniform of 0 and one of 1 choose an element with a weight.
-//   An element of weight 0 never comes out. A set without weight has no table.
+//   element to thousands, with weights of very different sizes.
+// - The elements that come out follow their probabilities. A million choices
+//   are made and counted, and the chi-square test of
+//   tests/render/backend/integrator/chi_square.h compares the counts with what
+//   the probabilities predict.
+// - The ends hold. The numbers 0 and 1 choose an element that has a weight. An
+//   element of weight 0 never comes out. A set without weight has no table.
 
 #include "umbra/render/backend/density/discrete_choice.h"
 
@@ -32,6 +34,7 @@
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/quantity/index.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/density/density.h"
 
 namespace umbra::render::backend::density {
@@ -51,20 +54,24 @@ std::vector<float> ProbabilitiesOf(std::span<const float> cumulative) {
   std::vector<float> probabilities(cumulative.size() - 1, 0.0F);
   for (const float start : cumulative.first(cumulative.size() - 1)) {
     if (start < 1.0F) {
-      const Choice<Element> choice = Choose<Element>(cumulative, start);
+      const Choice<Element> choice =
+          Choose<Element>(cumulative, base::quantity::UniformNumber(start));
       probabilities.at(choice.index.Position()) = choice.probability.Value();
     }
   }
   return probabilities;
 }
 
+// Every choice returns one element, so the probabilities of all of them add up
+// to 1. The weights here range from 10⁻⁶ to 10⁶.
 TEST(DiscreteChoiceTest, ProbabilitiesAddUpToOne) {
   integrator::testing::SeededUniforms uniforms;
   for (const std::size_t elements : {1U, 2U, 3U, 7U, 64U, 5000U}) {
     std::vector<double> weights(elements);
     // Over twelve orders of magnitude.
     std::ranges::generate(weights, [&] {
-      return std::pow(10.0, (12.0 * static_cast<double>(uniforms.Next())) - 6);
+      return std::pow(
+          10.0, (12.0 * static_cast<double>(uniforms.Next().Value())) - 6);
     });
     double sum = 0.0;
     for (const float probability : ProbabilitiesOf(CumulativeOf(weights))) {
@@ -87,6 +94,8 @@ TEST(DiscreteChoiceTest, GivesTheProbabilityOfEachElement) {
   EXPECT_EQ(ProbabilityOf({}, ElementIndex(0)), Probability());
 }
 
+// An element's probability is its share of the total weight. The weights 3, 0,
+// 1 and 4 add up to 8, so the first has 3/8 = 0.375.
 TEST(DiscreteChoiceTest, ProbabilitiesAreProportionalToTheWeights) {
   const std::vector<float> probabilities =
       ProbabilitiesOf(CumulativeOf(std::vector<double>{3.0, 0.0, 1.0, 4.0}));
@@ -97,7 +106,10 @@ TEST(DiscreteChoiceTest, ProbabilitiesAreProportionalToTheWeights) {
   EXPECT_FLOAT_EQ(probabilities.at(3), 0.5F);
 }
 
-// Element i is charted as [i, i + 1), where its density is its probability.
+// Each element comes out as often as its probability says. The chi-square test
+// takes points of a plane, so element i becomes the points whose x is in
+// [i, i + 1). That strip has an area of 1, so its density is the element's
+// probability.
 TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
   const std::vector<float> cumulative = CumulativeOf(
       std::vector<double>{0.0, 5.0, 1.0, 0.25, 0.0, 2.0, 8.0, 0.0});
@@ -106,7 +118,8 @@ TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
       [&](const base::math::Point2f<base::math::UnitSquare>& uniform) {
         return integrator::testing::ChartPoint(
             static_cast<double>(
-                Choose<Element>(cumulative, uniform.x()).index.Value()) +
+                Choose<Element>(cumulative, base::math::UniformX(uniform))
+                    .index.Value()) +
                 static_cast<double>(uniform.y()),
             0.5);
       };
@@ -125,17 +138,24 @@ TEST(DiscreteChoiceTest, FollowsItsProbabilities) {
                                                   1000000));
 }
 
-// The ends of [0, 1], 1 included, which a uniform's rounding may reach, choose
-// the first and the last element with a weight.
+// An element of weight 0 never comes out, not even at the ends of the range. 0
+// chooses the first element with a weight, and the largest uniform number,
+// the float just below 1, chooses the last one.
 TEST(DiscreteChoiceTest, NeverChoosesAnElementOfNoWeight) {
   const std::vector<float> cumulative =
       CumulativeOf(std::vector<double>{0.0, 0.0, 2.0, 0.0, 6.0, 0.0});
-  EXPECT_EQ(Choose<Element>(cumulative, 0.0F).index, ElementIndex(2));
-  EXPECT_EQ(Choose<Element>(cumulative, 0.25F).index, ElementIndex(4));
-  EXPECT_EQ(Choose<Element>(cumulative, 1.0F).index, ElementIndex(4));
-  EXPECT_FLOAT_EQ(Choose<Element>(cumulative, 1.0F).probability.Value(), 0.75F);
+  using base::quantity::UniformNumber;
+  constexpr UniformNumber kLargest = base::quantity::kLargestUniformNumber;
+  EXPECT_EQ(Choose<Element>(cumulative, UniformNumber(0.0F)).index,
+            ElementIndex(2));
+  EXPECT_EQ(Choose<Element>(cumulative, UniformNumber(0.25F)).index,
+            ElementIndex(4));
+  EXPECT_EQ(Choose<Element>(cumulative, kLargest).index, ElementIndex(4));
+  EXPECT_FLOAT_EQ(Choose<Element>(cumulative, kLargest).probability.Value(),
+                  0.75F);
 }
 
+// A set with no element, or whose weights are all 0, gives an empty table.
 TEST(DiscreteChoiceTest, HasNothingToChooseWithoutAWeight) {
   EXPECT_TRUE(CumulativeOf({}).empty());
   EXPECT_TRUE(CumulativeOf(std::vector<double>{0.0, 0.0}).empty());

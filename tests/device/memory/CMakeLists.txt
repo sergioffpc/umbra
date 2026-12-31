@@ -9,8 +9,8 @@ umbra_add_test(
   id_table_test.cc
   DEPENDS
   base::quantity
-  contract::prim
-  contract::product
   device::memory
   device::pipeline
-  render::backend::camera)
+  render::backend::camera
+  shared::prim
+  shared::product)

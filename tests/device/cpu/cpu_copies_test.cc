@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a CPU device counts its copies of the prims a change set
-// gives (src/device/cpu/copies.h). The counts go into the figures of its
-// commit (include/umbra/contract/metric/commit_figures.h).
+// Tests of how a CPU device counts its copies of the prims that it receives
+// (src/device/cpu/copies.h). The counts go into the figures of its commit,
+// which a run reports (include/umbra/shared/metric/commit_figures.h).
 //
-// The copies live in arenas, one per group of members that an update
-// replaces together. An arena allocates chunks and hands out arrays from
-// them. Small arrays share a chunk. An array larger than a chunk gets one of
-// its own. The counts are right in three cases:
+// The copies of small arrays share larger pieces of memory, called chunks. An
+// array larger than a chunk gets one of its own. So the tests use a mesh whose
+// largest arrays are larger than any shared chunk, and check three things:
 //
-// - Every array a commit copies is in copied_bytes and in held_bytes,
-//   whatever its size;
-// - An update copies only the groups its flags name;
-// - A removed prototype's copies leave held_bytes.
+// - a commit counts every array that it copies, whatever its size, in
+//   copied_bytes and in held_bytes;
+// - an update copies only the groups of arrays that its flags name;
+// - the copies of a prototype that is removed leave held_bytes.
 
 #include <gtest/gtest.h>
 
@@ -28,10 +27,10 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -58,7 +57,7 @@ class Mesh {
       source_faces_.push_back(triangle);
     }
     samples_.at(0) = points_;
-    prototype_.id = contract::prim::PrototypeId{0};
+    prototype_.id = shared::prim::PrototypeId{0};
     prototype_.path = "/Mesh";
     prototype_.points = samples_;
     prototype_.triangles = triangles_;
@@ -73,29 +72,28 @@ class Mesh {
   ~Mesh() = default;
 
   // The mesh as a prototype. It is valid while the mesh lives.
-  [[nodiscard]] const contract::prim::Prototype& prototype() const {
+  [[nodiscard]] const shared::prim::Prototype& prototype() const {
     return prototype_;
   }
 
   // The bytes of the mesh's points, and of its topology: its triangles,
   // source faces and face vertex counts.
   [[nodiscard]] base::quantity::Bytes point_bytes() const {
-    return base::quantity::BytesOf<contract::prim::Float3>(points_.size());
+    return base::quantity::BytesOf<shared::prim::Float3>(points_.size());
   }
   [[nodiscard]] base::quantity::Bytes topology_bytes() const {
-    return base::quantity::BytesOf<contract::prim::Triangle>(
-               triangles_.size()) +
+    return base::quantity::BytesOf<shared::prim::Triangle>(triangles_.size()) +
            base::quantity::BytesOf<std::uint32_t>(source_faces_.size() +
                                                   face_vertex_counts_.size());
   }
 
  private:
   // Three points per triangle, shared with no other triangle.
-  std::vector<contract::prim::Float3> points_;
+  std::vector<shared::prim::Float3> points_;
   // The one motion sample of the points, a view of points_.
-  std::array<std::span<const contract::prim::Float3>, 1> samples_;
+  std::array<std::span<const shared::prim::Float3>, 1> samples_;
   // Indices into points_.
-  std::vector<contract::prim::Triangle> triangles_;
+  std::vector<shared::prim::Triangle> triangles_;
   // Each triangle is its own source face: i for triangle i.
   std::vector<std::uint32_t> source_faces_;
   // 3 for every source face.
@@ -104,18 +102,17 @@ class Mesh {
   std::array<base::math::Transformd<base::math::Object, base::math::World>, 1>
       placement_{};
   // The one instance, a view of placement_.
-  std::array<contract::prim::Instance, 1> instances_{
-      contract::prim::Instance{.to_world = placement_, .primvars = {}}};
+  std::array<shared::prim::Instance, 1> instances_{
+      shared::prim::Instance{.to_world = placement_, .primvars = {}}};
   // Views of the members above.
-  contract::prim::Prototype prototype_;
+  shared::prim::Prototype prototype_;
 };
 
 // Returns the change set that adds `prototype` to a device that holds
 // nothing.
-contract::prim::ChangeSet Added(const contract::prim::Prototype& prototype) {
-  contract::prim::ChangeSet changes;
-  changes.ids.prototypes =
-      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+shared::prim::ChangeSet Added(const shared::prim::Prototype& prototype) {
+  shared::prim::ChangeSet changes;
+  changes.ids.prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(1);
   changes.prototypes.added = std::span(&prototype, 1);
   return changes;
 }
@@ -129,7 +126,7 @@ TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
   CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
 
-  const contract::metric::CommitFigures figures = device.last_commit();
+  const shared::metric::CommitFigures figures = device.last_commit();
   const base::quantity::Bytes arrays =
       mesh.point_bytes() + mesh.topology_bytes();
   EXPECT_GE(figures.copied_bytes, arrays);
@@ -144,14 +141,13 @@ TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
   CpuDevice device(base::identity::NumaNode{0});
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
 
-  std::array<contract::prim::UpdatedPrototype, 1> updates;
-  updates.at(0).prototype.id = contract::prim::PrototypeId{0};
+  std::array<shared::prim::UpdatedPrototype, 1> updates;
+  updates.at(0).prototype.id = shared::prim::PrototypeId{0};
   updates.at(0).prototype.path = mesh.prototype().path;
   updates.at(0).prototype.points = mesh.prototype().points;
-  updates.at(0).changes = contract::prim::ChangeFlags::kPoints;
-  contract::prim::ChangeSet update;
-  update.ids.prototypes =
-      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+  updates.at(0).changes = shared::prim::ChangeFlags::kPoints;
+  shared::prim::ChangeSet update;
+  update.ids.prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(1);
   update.prototypes.updated = updates;
   ASSERT_TRUE(device.Commit(update).has_value());
 
@@ -169,11 +165,10 @@ TEST(CpuCopiesTest, ReleasesTheCopiesOfARemovedPrototype) {
   ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
   const base::quantity::Bytes held = device.last_commit().held_bytes;
 
-  const std::array<contract::prim::PrototypeId, 1> removed = {
-      contract::prim::PrototypeId{0}};
-  contract::prim::ChangeSet removal;
-  removal.ids.prototypes =
-      contract::prim::IdCount<contract::prim::PrototypeId>(1);
+  const std::array<shared::prim::PrototypeId, 1> removed = {
+      shared::prim::PrototypeId{0}};
+  shared::prim::ChangeSet removal;
+  removal.ids.prototypes = shared::prim::IdCount<shared::prim::PrototypeId>(1);
   removal.prototypes.removed = removed;
   ASSERT_TRUE(device.Commit(removal).has_value());
 

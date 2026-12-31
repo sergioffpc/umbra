@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The reference counts of the textures the devices hold.
+// How the readers of the textures are counted, and when a texture is added and
+// removed. src/render/frontend/commit/commit_textures.h says what a texture is.
 //
-// How a reader changes its textures:
-// 1. Count one more reader of each texture it now reads. Add to the change
-//    set each texture that no one read before.
-// 2. Count one reader less of each texture it read before. Remove each
-//    texture that no one reads any more.
+// When a material or a light changes the textures it reads:
 //
-// Counting the new textures first matters for a texture in both lists. It
-// is never removed and added again.
+// 1. Count one more reader of each texture it now reads. Add to the change set
+//    each texture that no one read before.
+// 2. Count one reader less of each texture it read before. Remove each texture
+//    that no one reads any more.
+//
+// The order matters for a texture that is in both lists. Say a material is the
+// only reader of wood.exr, and still reads it after the change. Its count goes
+// from 1 to 2, and back to 1. The other way round, it would fall to 0, and
+// every device would drop the texture and take it again.
 
 #include "commit_textures.h"
 

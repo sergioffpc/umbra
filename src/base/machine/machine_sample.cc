@@ -35,6 +35,7 @@
 #include "cgroup.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/machine/network_mounts.h"
+#include "umbra/base/machine/system_figures.h"
 #include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/quantity.h"
 
@@ -225,6 +226,20 @@ std::optional<quantity::Bytes> ParseMemoryMax(std::string_view text) {
                            : std::nullopt;
 }
 
+std::optional<QuotaPeriods> ParseQuotaPeriods(std::string_view text) {
+  const std::optional<std::uint64_t> passed =
+      ParseKeyedValue(text, "nr_periods");
+  const std::optional<std::uint64_t> throttled =
+      ParseKeyedValue(text, "nr_throttled");
+  if (!passed.has_value() || !throttled.has_value()) {
+    return std::nullopt;
+  }
+  return QuotaPeriods{
+      .passed = QuotaPeriodCount(*passed),
+      .throttled = QuotaPeriodCount(*throttled),
+  };
+}
+
 std::optional<quantity::Bytes> ParseMemTotal(std::string_view text) {
   // "MemTotal:       32768000 kB": the size is in KiB, whatever the unit's
   // name says.
@@ -283,10 +298,10 @@ CpuCounters MachineSampler::Cpu() const {
       CgroupText(cgroup_, "cpu.max").and_then(ParseCpuMax);
   if (const auto stat = CgroupText(cgroup_, "cpu.stat"); stat.has_value()) {
     cpu.usage = Microseconds(ParseKeyedValue(*stat, "usage_usec"));
-    // The quota is what throttles. Without one, throttled_usec stays 0
-    // and says nothing.
+    // The quota is what throttles. Without one, its periods stay 0 and say
+    // nothing.
     if (quota.has_value()) {
-      cpu.throttled = Microseconds(ParseKeyedValue(*stat, "throttled_usec"));
+      cpu.quota_periods = ParseQuotaPeriods(*stat);
     }
   }
   if (const std::uint64_t affinity = internal::AffinityCpus(); affinity > 0) {

@@ -1,31 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The board of the render nodes' sampled waits: the time each render node's
-// wait sampler caught its threads waiting on FUSE mounts
-// (include/umbra/base/machine/wait_sampler.h,
-// docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md).
+// Holds how long each render node waited on files that the kernel's own
+// counters miss, so that the live progress can count those waits
+// (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
 //
-// A process's wait sampler samples that process's threads alone. `umbra
-// render` is two processes: the coordinator node draws the live progress,
-// and the render node it forks loads the stage and reads the textures
-// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). So
-// a render node's heartbeat carries its sampled waits, and the coordinator
-// node posts them here as each heartbeat arrives. It forgets a render node
-// that leaves, is lost or is turned away. A render node beats from the
-// run on, so its waits come while it still opens its stage.
+// The problem. umbra looks at its own threads to find those that wait on a FUSE
+// mount, a file system served from outside the kernel
+// (include/umbra/base/machine/wait_sampler.h). A process sees only its own
+// threads this way. But `umbra render` is two processes
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md):
 //
-// The board holds a render node's waits at its last heartbeat and at the
-// one before. The app's IO line takes, for each resource, the share of
-// the time between the two that a render node of its own machine waited.
-// It compares that share with its own, and never adds them up. A render
-// node of another machine waits on that machine's disk, which the line does
-// not show.
+// - the coordinator node, which draws the live progress;
+// - the render node that it starts, which loads the stage and reads the
+//   textures.
 //
-// The waits are a render node's, not a device's: the board of
-// include/umbra/base/machine/live_devices.h holds the devices'. Core only
-// holds the figures; the app presents them (docs/adr/0061-core-reports-
-// diagnostics-the-app-presents-them.md).
+// So the process that waits is not the one that shows the waits. A render node
+// therefore sends its waits with its heartbeat, the small message that it sends
+// each second (include/umbra/network/protocol/liveness.h). The coordinator node
+// posts them on this board as each heartbeat arrives. It takes a render node
+// off when that one leaves, is lost or is turned away. Heartbeats start when
+// the render node gets the run, before it opens the stage. So the waits of the
+// load show too.
+//
+// From totals to a share. What a heartbeat carries is a total since the render
+// node's sampler started. So the board keeps two: the total of the last
+// heartbeat, and that of the one before. Their difference over the time between
+// them is the share of the time that the render node waited
+// (include/umbra/base/machine/machine_sample.h).
+//
+// The IO line of the progress is about one machine. So it counts only the
+// render nodes of its own machine. A render node elsewhere waits on that
+// machine's disk, which the line does not show. The line shows the largest of
+// the shares, and never adds them up, because the waits may overlap.
+//
+// The waits are of a whole render node, not of one device. The figures of the
+// devices are on the board of include/umbra/base/machine/live_devices.h. The
+// app decides how the figures look. This module only holds them
+// (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md).
 
 #pragma once
 

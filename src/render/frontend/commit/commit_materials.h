@@ -1,12 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The materials a commit gives the devices. They are every material prim,
-// and umbra's two materials while a prototype reads them.
+// The materials that a commit gives the devices: every material of the scene,
+// and two of umbra's own.
 //
-// A material reaches the devices as its neutral material network
-// (include/umbra/render/frontend/delegate/material.h). A prim whose network
-// does not translate reaches the devices as the fallback material.
+// A material says how a surface scatters light. It reaches the devices as a
+// material network, a graph of small shading steps
+// (include/umbra/render/frontend/delegate/material.h). When umbra cannot
+// translate the network of a material prim, the devices get the fallback
+// material in its place.
+//
+// Which material a mesh reads. Every surface needs one, and a mesh may name
+// none. umbra has two materials for that case
+// (include/umbra/render/frontend/delegate/own_materials.h). Each material has a
+// key, which names it in the ledger:
+//
+//   what the mesh has               the key of its material
+//   a material prim of the scene    the prim's path, "/World/Looks/Skin"
+//   none, but a displayColor        "displayColor", the display color material
+//   neither                         "fallback", the fallback material
+//
+// A path starts with '/', so no path is ever one of umbra's two keys.
+//
+// When a material goes. The ledger counts the prototypes that read each
+// material (include/umbra/render/frontend/commit/ledger.h). umbra's two
+// materials exist only while a prototype reads them. The material of a prim
+// that is gone stays until no prototype reads it.
 
 #pragma once
 
@@ -21,22 +40,21 @@
 #include "commit_textures.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/commit/views.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/material_prim.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::frontend::commit {
 
-// The materials of a commit. Each material prim is committed from its
-// first sync to its destruction. umbra's two materials are committed while
-// a prototype reads them. A material that a prototype still reads outlives
-// its prim, until no prototype reads it.
+// The materials of a commit, added, updated and removed as the file's
+// description says. The commit uses it in this order: CommitPrims, then Read
+// and Unread as the prototypes commit, then RemoveUnread.
 class Materials {
  public:
   // Commits the materials of `prims` against what `ledger` holds. Counts
@@ -70,7 +88,7 @@ class Materials {
 
   // Counts one more prototype reading each material of `keys`, and gives
   // their ids. umbra's materials are added on their first read.
-  std::vector<contract::prim::MaterialId> Read(
+  std::vector<shared::prim::MaterialId> Read(
       const std::vector<std::string>& keys);
   // Counts one prototype less reading each material of `keys`.
   void Unread(const std::vector<std::string>& keys);
@@ -80,8 +98,7 @@ class Materials {
   void RemoveUnread();
 
   // The id of the display color material, when it is held.
-  [[nodiscard]] std::optional<contract::prim::MaterialId> DisplayColorId()
-      const;
+  [[nodiscard]] std::optional<shared::prim::MaterialId> DisplayColorId() const;
 
   // The error that stops the render. It is the first error of the material
   // prims committed.
@@ -118,8 +135,8 @@ class Materials {
   // The textures the devices hold, which the materials read.
   Textures* textures_;
   // The networks the commit makes: umbra's two, and the fallback material
-  // of each material prim that does not translate. A deque keeps them in
-  // place, since the change set views them.
+  // of each material prim that does not translate. The change set points to
+  // them, and a deque never moves what it holds as it grows.
   std::deque<scene::MaterialNetwork> made_;
   // See fatal().
   std::optional<base::core::Error> fatal_;

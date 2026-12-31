@@ -69,12 +69,13 @@ ADR 0016 measures that projection in pixels per meter.
   most magnified region of the image needs.
 - A camera may magnify unevenly, such as a fisheye's center against its
   rim. The regions it magnifies less are then diced finer than they need.
-  The farther instances of a mesh are already diced finer in the same way.
+  The instances of a mesh that look smaller are already diced finer in the
+  same way.
 - A mesh is refined again when the camera's lens or its magnification
   changes, as when its view does (ADR 0016).
-- ADR 0016 dices for the instance closest to the camera over the shutter.
-  A rolling shutter samples motion over a longer interval. That makes the
-  same instance the closest over the readout too.
+- ADR 0016 dices for the instance that looks largest over the shutter. A
+  rolling shutter samples motion over a longer interval. The instance is
+  then the one that looks largest over the readout too.
 - An equirectangular image stretches toward its poles. There, one radian
   of the scene spans more pixels across than at the horizon. The dicing
   follows the angular resolution and not that stretch. The extra pixels at

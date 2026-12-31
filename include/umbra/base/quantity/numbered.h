@@ -1,40 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a run numbers: its frames, a frame's render products, a product's
-// sample passes and a pixel's samples, and the devices of a render node. It
-// also numbers what more than one component counts: the motion samples of a
-// moving thing.
-// This file owns their tags, and so the width each is counted in
-// (docs/adr/0069-quantities-carry-their-unit.md, rule 3).
-// include/umbra/base/quantity/index.h owns what an index and a count are.
+// What a run numbers: its frames, and the parts that each frame is rendered in.
+// This file owns their tags, the types that say what an index or a count
+// numbers (docs/adr/0069-quantities-carry-their-unit.md, rule 3).
+// include/umbra/base/quantity/index.h owns what an index, a count and a tag
+// are.
 //
-// A run renders its frames one after another, and frame 0 is its first. A
-// frame has one or more render products, in the order of the render
-// settings. A product renders in sample passes: pass s draws sample s of
-// every pixel (include/umbra/contract/pass/pass_counter.h). So the four nest:
+// The parts of a run. A run is one render, from its start to its end. Its work
+// splits step by step:
 //
-//   run ─► frames ─► render products ─► sample passes ─► one sample a pixel
+// - A run renders frames, one after another. A frame is one image of an
+//   animation, or the only one.
+// - A frame has one or more render products. A render product is an image file
+//   that the frame writes.
+// - A render product is rendered in sample passes. A sample is one try at the
+//   light that a pixel receives. One try is rough, so a pixel averages many.
+// - A sample pass takes one sample of every pixel: pass s takes sample s
+//   (include/umbra/shared/pass/image_tile_counter.h).
 //
-// Each is numbered from 0, and each number is 32 bits wide. The wire and
-// the files hold them in 32 bits too
-// (include/umbra/network/protocol/protocol.h). A film counts at most 2²⁴
-// samples per pixel (include/umbra/contract/film/film_layout.h), so 32 bits
-// hold every pass of a product.
+//   run ─► frames ─► render products ─► sample passes ─► one sample per pixel
 //
-// A sum of passes over several products, frames or render nodes is a total.
-// A total may outgrow 32 bits, so it has a tag of its own, 64 bits wide. A
-// count of one product's passes becomes a term of a total through TotalOf,
-// and a total never becomes a count of one product's passes.
+// Numbers and widths. Each part is numbered from 0. The render products are in
+// the order of the render settings, the part of the scene that asks for them.
+// Each number is 32 bits wide, in memory, in the files and between machines
+// (include/umbra/network/protocol/protocol.h). That is wide enough: umbra
+// counts at most 2²⁴ samples per pixel
+// (include/umbra/shared/film/film_layout.h), and a product has one pass for
+// each of them.
 //
-// A few other things are counted by several components, which share no
-// module below this one: a product's pixels and its channels, a device's
-// batches, the samples it dropped, a run's render nodes, a connection's TCP
-// segments, and the motion samples of a moving thing. This file owns their
-// tags too.
+// Totals. A total sums the passes of several products, frames or render nodes.
+// Such a sum may outgrow 32 bits, so it has a tag of its own, 64 bits wide.
+// TotalOf turns a count of one product's passes into a part of a total. A total
+// never becomes a count of one product's passes.
 //
-// The tags are single-source (include/umbra/base/core/single_source.h): a
-// device reads a batch of passes as the host wrote it.
+// Other tags. Several modules also count a product's pixels and channels, a
+// device's batches and dropped samples, a run's render nodes, a connection's
+// TCP segments, and the motion samples of a moving thing. Those modules share
+// no module below this one that could hold the tags, so they are here.
+//
+// The tags are single-source, for CPUs and GPUs
+// (include/umbra/base/core/single_source.h): a device reads a batch of passes
+// as the host wrote it.
 
 #pragma once
 
@@ -100,8 +107,8 @@ struct SummedPass {
   using Rep = std::uint64_t;
 };
 
-// Is the tag of the batches a device takes its passes in
-// (include/umbra/contract/pass/batch_size.h). A batch holds at least one
+// Is the tag of the batches that a device's log records
+// (include/umbra/shared/pass/batch_log.h). A batch holds at least one
 // pass, so 32 bits hold every batch of a product.
 struct Batch {
   using Rep = std::uint32_t;
@@ -119,9 +126,25 @@ struct Pixel {
   using Rep = std::uint64_t;
 };
 
+// Is the tag of the image tiles of a data window: the squares of pixels that
+// a CPU thread renders, numbered along the product's image tile order
+// (include/umbra/shared/product/image_tiles.h). Image tile 0 is the first of
+// the path.
+struct ImageTile {
+  using Rep = std::uint32_t;
+};
+
+// Is the tag of the passes of image tiles, summed over the image tiles: one
+// pass of one image tile each. A pass of an image of 1000 image tiles is 1000
+// of them. A sum over a large image and many passes may outgrow 32 bits, so it
+// is 64 bits wide.
+struct ImageTilePass {
+  using Rep = std::uint64_t;
+};
+
 // Is the tag of the channels of a render var: the floats of its value at
 // one pixel. A depth has 1, a color 3 and a color with its alpha 4
-// (include/umbra/contract/product/render_vars.h).
+// (include/umbra/shared/product/render_vars.h).
 struct Channel {
   using Rep = std::uint32_t;
 };
@@ -161,6 +184,12 @@ using SampleTotal = Count<SummedSample>;
 using PixelIndex = Index<Pixel>;
 // How many pixels there are.
 using PixelCount = Count<Pixel>;
+// An image tile's number in its product's image tile order.
+using ImageTileIndex = Index<ImageTile>;
+// How many image tiles there are.
+using ImageTileCount = Count<ImageTile>;
+// How many passes of image tiles there are, over several image tiles.
+using ImageTilePassTotal = Count<ImageTilePass>;
 // How many channels there are.
 using ChannelCount = Count<Channel>;
 // How many TCP segments there are.
@@ -178,7 +207,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] constexpr PassCount PassesOf(
   return PassCount(samples_per_pixel.Value());
 }
 
-// Gives the samples that `passes` add to each pixel: one a pass.
+// Gives the samples that `passes` add to each pixel: one per pass.
 UMBRA_HOST_DEVICE [[nodiscard]] constexpr SampleCount SamplesIn(
     PassCount passes) UMBRA_NONBLOCKING {
   return SampleCount(passes.Value());

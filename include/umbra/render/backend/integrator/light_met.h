@@ -1,21 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The light that a path's ray meets on its way: the shape of an emitter, or
-// the infinite emitters once the ray leaves the scene. Either adds to the
-// path's light, and ends the path. The code is single-source, on the hot
-// path, and does not allocate
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). Each kind of device
-// traces the ray its own way, and hands the hit to these functions
-// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
+// The light that a path's own ray meets on its way. A path that leaves a
+// surface goes on along a ray, and that ray may end at light in two ways:
 //
-// A camera ray sees a light whole: no other way of drawing it exists. A ray
-// that a BSDF drew could also have been drawn by next event estimation from
-// the vertex it left. So its light is weighed against that estimate by
-// multiple importance sampling (LightMet of
-// include/umbra/render/backend/integrator/path_throughput.h). The weight
-// needs the density with which next event estimation draws the same point
-// or direction (include/umbra/render/backend/light/light_sampling.h).
+// - it meets the shape of a light, such as a glowing sphere;
+// - it meets nothing, and leaves the scene. It then sees the lights that
+//   surround the scene from far away, such as a dome that holds the sky. These
+//   are the infinite emitters
+//   (include/umbra/render/backend/light/infinite_lights.h).
+//
+// Either way, the light adds to the path, and the path ends.
+//
+// How much the light counts depends on where the ray comes from. A ray from the
+// camera sees the light whole, since no other way of finding that light exists.
+// A ray that leaves a surface finds a light that the path also looks for in
+// another way: at that same surface, next event estimation draws a point on a
+// light. So the two share the light by multiple importance sampling (LightMet
+// of include/umbra/render/backend/integrator/path_throughput.h). The share
+// needs one number that this file finds: how likely next event estimation was
+// to draw the same direction
+// (include/umbra/render/backend/light/light_sampling.h).
+//
+// The code is single-source (include/umbra/base/core/single_source.h), on the
+// hot path, and does not allocate
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). Each kind of device traces
+// the ray its own way, and hands what the ray met to these functions
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
 
 #pragma once
 
@@ -44,9 +55,11 @@ namespace umbra::render::backend::integrator {
 
 // A path as its ray reaches a light.
 struct ArrivingPath {
-  // What the path carries along the ray, β.
+  // β, the path throughput along the ray: how much of the light that the ray
+  // meets reaches the camera.
   spectrum::SampledSpectrum throughput{1.0F};
-  // How the ray was drawn. The path's ratios follow from it (RatiosAfter).
+  // How the ray was drawn. The path's hero ratios follow from it
+  // (RatiosAfter).
   Scattering scattering;
   // The wavelengths the path carries.
   spectrum::PathWavelengths wavelengths;
@@ -56,8 +69,8 @@ struct ArrivingPath {
 
 namespace light_met_internal {
 
-// The weight of `path`: its throughput, and the ratios its scattering
-// leaves.
+// What `path` carries along its ray: its throughput, and the hero ratios that
+// its scattering gives.
 UMBRA_HOST_DEVICE [[nodiscard]] inline PathWeight WeightOf(
     const ArrivingPath& path) UMBRA_NONBLOCKING {
   return {
@@ -68,9 +81,10 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PathWeight WeightOf(
 
 }  // namespace light_met_internal
 
-// The light that the infinite emitters of `table` send back along a ray that
-// leaves the scene as `escape` says, weighed for `path`. It is black when
-// no infinite emitter sees the ray.
+// What the infinite emitters of `table` add to `path`, when its ray leaves the
+// scene as `escape` says. Each emitter that shines from the ray's direction
+// adds its light, shared with next event estimation. The result is black when
+// none does.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EscapedLight(
     const light::EmitterTable& table, const ArrivingPath& path,
     const light::Escape& escape,
@@ -85,6 +99,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EscapedLight(
     if (IsBlack(radiance)) {
       continue;
     }
+    // Next event estimation cannot draw a camera ray, so its density is 0.
     const density::SpectralDensity<DirectionDensity> density =
         path.bounces == BounceCount()
             ? density::SpectralDensity(DirectionDensity())
@@ -110,13 +125,15 @@ struct EmitterMet {
   base::math::Directionf<base::math::World> direction;
   // The ray's time, within the shutter.
   base::quantity::ShutterFraction time{0.0F};
-  // The t of the hit along the ray.
+  // How far along the ray the hit lies: t of the ray
+  // (include/umbra/base/math/ray.h).
   base::math::RayParameter<float> parameter{0.0F};
 };
 
-// The light that the emitter of `met`, of `table`, sends back along the ray
-// that meets it, weighed for `path`. It is black from the side that does not
-// emit.
+// What the emitter of `met`, one of `table`, adds to `path`, when the path's
+// ray meets its shape. The light is shared with next event estimation. The
+// result is black when the ray meets the back of the shape, which gives off no
+// light.
 UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EmitterLight(
     const light::EmitterTable& table, const ArrivingPath& path,
     const EmitterMet& met,
@@ -135,6 +152,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline spectrum::SampledSpectrum EmitterLight(
   if (IsBlack(radiance)) {
     return {};
   }
+  // Next event estimation cannot draw a camera ray, so its density is 0.
   const density::SpectralDensity<DirectionDensity> density =
       path.bounces == BounceCount()
           ? density::SpectralDensity(DirectionDensity())

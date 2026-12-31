@@ -9,5 +9,5 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::film
-  contract::product)
+  shared::film
+  shared::product)

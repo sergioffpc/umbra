@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a RenderSettings prim reads what it keeps from the terminal scene
-// index. There, usdImaging's UsdRender schemas expose every attribute the
-// scene delegate API does not (see src/render/frontend/delegate/scene_index.h).
+// How a RenderSettings prim reads the settings.
+// include/umbra/render/frontend/delegate/render_settings_prim.h says what it
+// reads beside Hydra. It finds those values in the terminal scene index, which
+// holds every attribute of the prim
+// (src/render/frontend/delegate/scene_index.h).
 //
-// 1. The settings' framing, from their UsdRender data source. An attribute
-//    with no value stays at UsdRender's fallback.
-// 2. umbra:dicingRate, from their namespaced settings. It is a float or a
-//    double, finite and above 0. Otherwise the rate is 1, with the reason it
-//    is invalid.
-// 3. umbra:samplesPerPixel, from their namespaced settings and from each
-//    product's, unchecked. It is an int, a value of another type, or none
-//    when not authored.
-// 4. Each var's description, from Hydra's flattened var. Hydra gives the
-//    dataType with its fallback filled in. So whether the dataType is
-//    authored is read from the stage, and an unauthored color3f stays half.
-// 5. DescriptionOf gathers them with Hydra's flattened products, for
-//    `render` to convert.
+// 1. The framing of the settings. An attribute that the scene does not give
+//    keeps UsdRender's default.
+// 2. umbra:dicingRate. It is a float or a double, finite and above 0. For
+//    anything else, the rate is 1, with the reason.
+// 3. umbra:samplesPerPixel, of the settings and of each product. It is not
+//    checked here. The scene may give an int, a value of another type, or none.
+// 4. The description of each var, as Hydra gives it. Hydra fills in the default
+//    for a dataType that the scene does not give, so the two cases look alike.
+//    The stage itself tells them apart. A color3f that the scene does not give
+//    stays half, 16-bit floats.
+// 5. DescriptionOf gathers all of it for `product`, which converts it into
+//    render products (include/umbra/shared/product/settings_products.h).
 //
-// Every value is read at time 0 of the data source, the frame the scene
-// index is set to.
+// Every value is read at the frame that the scene index is set to, time 0 of
+// its data source.
 
 #include "umbra/render/frontend/delegate/render_settings_prim.h"
 
@@ -51,14 +52,14 @@
 
 #include "scene_index.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/product/settings_products.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/product/settings_products.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -77,11 +78,11 @@ T ValueOr(const Handle<T>& source, T fallback) {
 
 // The settings' attributes that their products inherit, from the prim's
 // UsdRender data source in the terminal scene index.
-contract::product::SettingsFraming ReadSettingsFraming(
+shared::product::SettingsFraming ReadSettingsFraming(
     const pxr::HdContainerDataSourceHandle& prim) {
   const pxr::UsdImagingUsdRenderSettingsSchema schema =
       pxr::UsdImagingUsdRenderSettingsSchema::GetFromParent(prim);
-  contract::product::SettingsFraming base;
+  shared::product::SettingsFraming base;
   if (const auto resolution = schema.GetResolution(); resolution != nullptr) {
     base.resolution =
         Components<std::int32_t, 2>(resolution->GetTypedValue(0.0F));
@@ -111,10 +112,10 @@ const pxr::TfToken& DicingRateName() {
 }
 
 // The name of the samples per pixel on a RenderSettings or RenderProduct
-// prim: contract::product::kSamplesPerPixelName, as a token.
+// prim: shared::product::kSamplesPerPixelName, as a token.
 const pxr::TfToken& SamplesPerPixelName() {
   static const pxr::TfToken kName{
-      std::string(contract::product::kSamplesPerPixelName)};
+      std::string(shared::product::kSamplesPerPixelName)};
   return kName;
 }
 
@@ -164,20 +165,20 @@ std::array<float, 4> DataWindow(const pxr::GfRange2f& window) {
 
 // The image of a product of `framing`, before its data window is resolved
 // into pixels.
-contract::product::Image FramedImage(
-    const contract::product::SettingsFraming& framing) {
+shared::product::Image FramedImage(
+    const shared::product::SettingsFraming& framing) {
   return {
       .resolution = framing.resolution,
       .window = {},
       .pixel_aspect_ratio = framing.pixel_aspect_ratio,
-      .aspect_ratio_conform_policy = contract::product::ConformPolicyOf(
-          framing.aspect_ratio_conform_policy),
+      .aspect_ratio_conform_policy =
+          shared::product::ConformPolicyOf(framing.aspect_ratio_conform_policy),
   };
 }
 
 // umbra:samplesPerPixel from `settings`, at the frame. `settings` is a
 // prim's namespacedSettings in the terminal scene index.
-contract::product::AuthoredSamples ReadSamplesPerPixel(
+shared::product::AuthoredSamples ReadSamplesPerPixel(
     const pxr::HdContainerDataSourceHandle& settings) {
   const auto source = Namespaced(settings, SamplesPerPixelName());
   if (source == nullptr) {
@@ -190,19 +191,19 @@ contract::product::AuthoredSamples ReadSamplesPerPixel(
   }
   if (!value.IsHolding<int>()) {
     return {
-        .authored = contract::product::SamplesAuthored::kOtherType,
+        .authored = shared::product::SamplesAuthored::kOtherType,
         .value = 0,
     };
   }
   return {
-      .authored = contract::product::SamplesAuthored::kInt,
+      .authored = shared::product::SamplesAuthored::kInt,
       .value = value.UncheckedGet<int>(),
   };
 }
 
 // The description of `var`, as Hydra flattened it. Whether its prim authors
 // its dataType is read from `stage`, as Hydra does not tell.
-contract::product::VarDescription DescriptionOf(
+shared::product::VarDescription DescriptionOf(
     const pxr::HdRenderSettings::RenderProduct::RenderVar& var,
     const pxr::UsdStage* UMBRA_NULLABLE stage) {
   const bool authored =
@@ -214,8 +215,8 @@ contract::product::VarDescription DescriptionOf(
       .source_type = var.sourceType.GetString(),
       .source_name = var.sourceName,
       .data_type = var.dataType.GetString(),
-      .data_type_authored = authored ? contract::product::DataTypeAuthored::kYes
-                                     : contract::product::DataTypeAuthored::kNo,
+      .data_type_authored = authored ? shared::product::DataTypeAuthored::kYes
+                                     : shared::product::DataTypeAuthored::kNo,
   };
 }
 
@@ -241,7 +242,7 @@ ProductAttributes ReadProductAttributes(
 
 }  // namespace
 
-contract::product::SettingsFraming FramingOf(
+shared::product::SettingsFraming FramingOf(
     const pxr::HdRenderSettings::RenderProduct& product) {
   return {
       .resolution = Components<std::int32_t, 2>(product.resolution),
@@ -265,7 +266,7 @@ void RenderSettingsPrim::_Sync(
     pxr::HdSceneDelegate* scene_delegate,
     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
     const pxr::HdDirtyBits* /*dirty_bits*/) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kSettings);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kSettings);
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
   framing_ = ReadSettingsFraming(prim);
@@ -289,9 +290,9 @@ pxr::SdfPath RenderSettingsPrim::CameraPath() const {
                                           : pxr::SdfPath();
 }
 
-contract::product::SettingsDescription DescriptionOf(
+shared::product::SettingsDescription DescriptionOf(
     const RenderSettingsPrim& settings) {
-  contract::product::SettingsDescription description{
+  shared::product::SettingsDescription description{
       .path = settings.GetId().GetString(),
       .camera = settings.CameraPath().GetString(),
       .framing = settings.framing(),
@@ -313,9 +314,9 @@ contract::product::SettingsDescription DescriptionOf(
   return description;
 }
 
-std::vector<contract::product::Image> ImagesOf(
+std::vector<shared::product::Image> ImagesOf(
     const RenderSettingsPrim& settings) {
-  std::vector<contract::product::Image> images;
+  std::vector<shared::product::Image> images;
   for (const pxr::HdRenderSettings::RenderProduct& product :
        settings.GetRenderProducts()) {
     if (product.cameraPath == settings.CameraPath()) {

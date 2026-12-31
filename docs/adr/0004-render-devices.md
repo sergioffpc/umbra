@@ -1,5 +1,18 @@
 # Render devices are CPU NUMA nodes and GPUs, chosen per render
 
+Revised by
+docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md: a render uses
+CPU devices or GPU devices, never both, and CPU devices by default.
+
+Revised by
+docs/adr/0096-a-run-uses-one-kind-of-device.md, which holds that decision
+since ADR 0088 is superseded. `--devices` always says the kind of device. So
+two things below no longer hold. "Without `--devices`, a render uses every
+device": such a run uses every CPU device. And `--devices=cpu0,gpu0` names
+both kinds, and is refused.
+docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md settles how the
+work is split between devices, where the text below names ADR 0021.
+
 Revised by docs/adr/0012-umbra-is-a-hydra-renderer.md and
 docs/adr/0013-devices-render-from-their-own-memory.md: each device keeps its
 own copy of the geometry, a CPU device on its node. Each device renders from

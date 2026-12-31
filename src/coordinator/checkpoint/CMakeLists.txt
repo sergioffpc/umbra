@@ -9,7 +9,9 @@ umbra_add_module(
   DEPENDS
   base::bridge::oiio
   base::core
+  base::math
   base::quantity
-  contract::film
-  contract::product
-  contract::provenance)
+  shared::film
+  shared::metric
+  shared::product
+  shared::stage_identity)

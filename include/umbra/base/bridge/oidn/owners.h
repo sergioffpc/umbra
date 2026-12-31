@@ -1,30 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Owners of Open Image Denoise's handles: its devices, the buffers in their
-// memory, and the filters that run on them. The owners also make the calls
-// that umbra::coordinator::image's denoiser makes through these handles. OIDN
-// records the errors of an OIDN device, and of what was made through it.
-// Device::Check returns them.
+// Owners of what Open Image Denoise (OIDN) hands out, and the calls that
+// umbra's denoiser makes through them.
+// include/umbra/denoise/denoiser.h says what denoising is, and what
+// its images and parameters mean.
 //
-// OIDN's model has three objects:
-// - An OIDN device is where filters run: the CPU, or a GPU. It owns the
-//   filters' memory. It is OIDN's device, not one of umbra's devices.
-// - A buffer is memory on an OIDN device.
-// - A filter is a trained network, such as RT for ray traced images. It is
-//   bound to named images in buffers ("color", "albedo", "normal",
-//   "output"). It is bound to parameters too ("hdr", "cleanAux",
-//   "quality").
+// The three objects. OIDN works with three kinds of object:
+// - An OIDN device is where the denoising runs: the CPU, or a GPU. It is OIDN's
+//   own idea of a device, and not one of umbra's devices.
+// - A buffer is memory on an OIDN device. An image is copied into a buffer
+//   before it is denoised, and out of one after.
+// - A filter does the work. It is a trained neural network, such as "RT", the
+//   one for ray traced images.
 //
-// The images and parameters take effect when OIDN commits the filter. They
-// are used when the filter executes. include/umbra/coordinator/image/denoiser.h
-// says what those images and parameters mean for a render.
+// For example, the filter of the color takes three images and gives one:
+//
+//   color ──────▶ buffer ─┐
+//   albedo ─────▶ buffer ─┼─▶ filter ──▶ buffer ──▶ denoised color
+//   normals ────▶ buffer ─┘
+//                  (all on one OIDN device)
+//
+// A filter has named places for its images ("color", "albedo", "normal",
+// "output") and for its parameters ("hdr", "cleanAux", "quality"). Setting one
+// has no effect by itself. The filter takes all of them at once when it is
+// committed, and uses them when it executes.
+//
+// Errors. A call to OIDN does not say whether it failed. OIDN records the first
+// error on the OIDN device, for the device and for all that was made through
+// it. Device::Check returns that error and clears it. So the caller makes a few
+// calls, then checks once.
 
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -32,6 +44,7 @@
 #include "umbra/base/core/handle_owner.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/identity/identity.h"
+#include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -42,11 +55,12 @@ namespace umbra::base::bridge::oidn {
 // returns its errors, and OIDN never prints them.
 class UMBRA_OWNER Device {
  public:
-  // Creates and commits OIDN's CPU device. Its threads are left unpinned,
-  // so its arena takes the process's oneTBB threads
-  // (docs/adr/0001-onetbb-thread-pool.md). Fails with kUnavailable when OIDN
-  // cannot create it, with OIDN's cause.
-  [[nodiscard]] static std::expected<Device, core::Error> CreateCpu();
+  // Creates and commits OIDN's CPU device, with `threads` threads, or as many
+  // as oneTBB has when none. Its threads are left unpinned, so its arena takes
+  // the process's oneTBB threads (docs/adr/0001-onetbb-thread-pool.md). Fails
+  // with kUnavailable when OIDN cannot create it, with OIDN's cause.
+  [[nodiscard]] static std::expected<Device, core::Error> CreateCpu(
+      std::optional<machine::CpuCount> threads);
 
   // Creates and commits OIDN's CUDA device on the GPU of CUDA ordinal
   // `ordinal`. OIDN takes the ordinal as an int. The device runs on the

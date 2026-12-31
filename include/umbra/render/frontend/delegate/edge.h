@@ -1,32 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The edge of the render delegate is where the exceptions of OpenUSD, and of
-// the standard library under it, stop. The render delegate derives from
-// Hydra's classes, so it is built with exceptions, as the bridges are. The
-// modules that call it are built without exceptions. The render node's
-// service and the umbra program are among them. An exception that reached
-// one of them would end the process in std::terminate. The caller could not
-// report it once as an error
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md,
-// docs/adr/0032-a-bridge-is-not-a-gateway.md, rule 2).
+// The edge of the render delegate: the place where the exceptions of OpenUSD
+// stop.
 //
-// So every public function of the render delegate that reaches OpenUSD runs
-// its body through AtEdge. AtEdge turns what the body throws into a
-// base::core::Error. A public function that skips AtEdge cannot throw:
+// The problem. OpenUSD, and the standard library under it, may throw
+// exceptions. Most of umbra is built without them, and returns its errors
+// instead (include/umbra/base/core/error.h). An exception that reached code
+// built without exceptions would end the whole process on the spot, by
+// std::terminate. A render of many hours would stop, and the caller could not
+// report why.
 //
-// - an accessor that gives a reference to what the session holds;
-// - a function that reaches OpenUSD only through another public function,
-//   which catches.
+// The solution. The render delegate derives from Hydra's classes, so it is
+// built with exceptions, as the bridges are
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). Every public
+// function that reaches OpenUSD runs its body through AtEdge. AtEdge catches
+// what the body throws, and returns it as a base::core::Error. The caller then
+// reports it once, like any other error
+// (docs/adr/0032-a-bridge-is-not-a-gateway.md, rule 2).
 //
-// The session's destructor is the one exception to the rule. It cannot
-// return an error. It destroys OpenUSD's objects, whose destructors are
-// noexcept, as every C++ destructor is unless declared otherwise. A throw
-// there would end in std::terminate wherever it were caught.
+// A public function that does without AtEdge cannot throw:
 //
-// The error names the library a function drives. The frame's functions run
-// the render index and its task, and name "Hydra". The functions that only
-// read the stage name "OpenUSD".
+// - an accessor, which returns a reference to what the session holds;
+// - a function that reaches OpenUSD only through another public function, which
+//   catches.
+//
+// The session's destructor also does without it, since a destructor has no way
+// to return an error. It destroys OpenUSD's objects. Their destructors are
+// noexcept, as every C++ destructor is unless it is declared otherwise. A throw
+// there would end the process before anything could catch it.
+//
+// The error names the library. A function that renders a frame runs Hydra, and
+// names "Hydra". A function that only reads the stage names "OpenUSD".
 
 #pragma once
 

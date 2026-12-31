@@ -1,31 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render delegate creates its prims, chooses what the rprims of a
-// frame depend on, and commits. Hydra and the sync, then commit, are in
-// include/umbra/render/frontend/delegate/hydra.h.
+// How the render delegate creates its prims, chooses what the meshes of a frame
+// depend on, and commits. include/umbra/render/frontend/delegate/hydra.h
+// explains Hydra, and the sync and the commit of a frame.
 //
-// 1. Create*. Each prim of a type umbra takes gets what it needs to convert
-//    its sync. That is the counter, the stage's meters per unit and up
-//    axis, the shutter and the dicing view. The prim reads the shutter and
-//    the view by reference, so a later choice reaches it. The render
-//    delegate records the prim by path in prims_ and releases it to Hydra.
-//    Hydra owns the prim until Destroy*, where the render delegate forgets
-//    it.
-// 2. ChooseShutter, from the render task's Sync. The shutter is the
-//    settings' camera's, unless motion blur is off or the shutter is empty.
-// 3. ChooseDicing. The view is the settings' camera over that shutter. When
-//    the view changed, every refined mesh is refined again in parallel.
-//    Hydra takes no invalidation during its sync, so it cannot do this.
+// 1. Create*. Hydra asks for a prim. The prim gets what it needs to convert its
+//    data: the counter, the stage's scale and up axis, the shutter and the
+//    dicing view. It holds the shutter and the view by reference, so it sees
+//    what is chosen later. The render delegate notes the prim by its path in
+//    prims_, and hands it to Hydra. Hydra owns it until Destroy*, where the
+//    render delegate forgets it.
+// 2. ChooseShutter runs once the cameras have synced, from the render task's
+//    Sync. The shutter is that of the settings' camera, unless motion blur is
+//    off or the shutter spans no time.
+// 3. ChooseDicing. The view is the settings' camera over that shutter. When the
+//    view changed, the smooth surfaces need other triangles, so every refined
+//    mesh is refined again, in parallel. Hydra cannot do this: while it syncs,
+//    it accepts no request to sync a prim again.
 // 4. Place. Each light that changed is placed over the shutter. Then Place
-//    finds the portals that the placed domes target. A portal may become
-//    guided or stop being guided. Then the lights whose host copy the commit
-//    needs anew are read again.
-// 5. CommitResources. On the first frame, it counts every rprim Hydra did
-//    not sync, so the phase's count reaches its total. Then the committer
-//    runs. The host copies are freed only when the frame in progress that
-//    owns their change set asks. It asks once every device has committed
-//    the change set.
+//    finds the portals that the placed domes target. From one frame to the
+//    next, a portal may become a target, or stop being one. The commit then
+//    needs lights that did not change, and whose host copies are gone. Place
+//    reads those again.
+// 5. CommitResources. On the first frame, it counts every rprim that Hydra did
+//    not sync, so that the progress reaches its total. Then the committer runs.
+//    The host copies stay, since the change set points into them. The frame in
+//    progress that owns the change set has them freed, once every device has
+//    committed it.
 
 #include "umbra/render/frontend/delegate/hydra.h"
 
@@ -318,7 +320,8 @@ const pxr::TfTokenVector& RenderDelegate::GetSupportedBprimTypes() const {
 }
 
 pxr::TfToken RenderDelegate::GetMaterialBindingPurpose() const {
-  // umbra renders the final image: the full purpose, then allPurpose.
+  // umbra renders final images. A mesh takes the material for "full", or else
+  // the one for all purposes.
   return pxr::HdTokens->full;
 }
 

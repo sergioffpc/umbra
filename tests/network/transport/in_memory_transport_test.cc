@@ -5,16 +5,12 @@
 // (tests/network/transport/in_memory_transport.h).
 // include/umbra/network/transport/transport.h owns the handshake.
 //
-// Two ends of a protocol must agree on it before either reads the other's
-// messages. Two builds of umbra may lay out the messages differently. They
-// may also compute a sample pass differently. So a cluster runs one build,
-// and the protocol has no version of its own
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md,
-// docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
-//
-// Each greeting carries the sender's build: its version and its commit. Both
-// ends check the build. Two builds refuse each other with an error that names
-// both. So a person knows which machine to upgrade.
+// The handshake is the first few messages of a connection. In it, each end
+// tells the other its build: the version and the commit of its umbra. Two
+// different builds may compute a sample in two different ways, so they refuse
+// each other. Most of these tests check that refusal: that both ends refuse,
+// and that each error names both builds. So a person knows which machine to
+// upgrade. include/umbra/network/transport/transport.h explains the handshake.
 //
 // The transport in memory runs the handshake of both ends in one call, from
 // one thread. So these tests are deterministic. A peer that closes or sends

@@ -9,13 +9,18 @@ a GPU device that fails as it renders sits out the rest of the run. It
 does as a device that runs out of memory at its commit does. The passes
 lost with its film go back to the coordinator.
 
+Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md:
+with `--to-pass`, a frame stops before its last pass, and the next one starts.
+Several frames of a run may then have a checkpoint.
+
 This decision revises docs/adr/0013-devices-render-from-their-own-memory.md.
 Under ADR 0013, a commit that fails on any device stops the render. Under
-this decision, a device the frame does not fit sits the frame out instead.
+this decision, a device the frame does not fit sits out the rest of the run
+instead.
 The hold that ADR 0013 names `delegate::FrameCommit::kWhenAsked` is
 `delegate::Session::StartFrame`. That function holds the frame it syncs
 from the devices until `delegate::Session::CommitFrame` hands it to them
-(`include/umbra/delegate/session.h`).
+(`include/umbra/render/frontend/session/session.h`).
 
 This decision supersedes docs/adr/0027-devices-run-one-frame-ahead.md.
 Under ADR 0027, a device that ran out of passes of frame N committed and
@@ -62,21 +67,20 @@ the same settings at the same time code. On a mismatch, it leaves
 (`kBye`) and names both lists. Otherwise the two sides would fold a
 product's passes into another's film.
 
-## A device the frame does not fit sits it out
+## A device the frame does not fit sits out the rest of the run
 
 Take a device whose memory the frame's render data does not fit. The
-device says so at its commit (`kResourceExhausted`) and sits the frame out.
-It renders none of the frame's passes, and the other devices render them.
-It is no error. `kCommitted` reports, per device, whether the frame fit and
-the memory the device holds. A render node asks for passes only for the
-devices that fit.
+device says so at its commit (`kResourceExhausted`) and sits out the frame
+and the rest of the run. It renders none of their passes, and the other
+devices render them. It is no error. `kCommitted` reports, per device,
+whether the frame fit and the memory the device holds. A render node asks
+for passes only for the devices that fit.
 
-Revised by #657: the device sits out the rest of the run, not the frame
-alone, and is given no change set again. Its commit stopped halfway, so it
-holds a part of the frame at most. The next change set gives only what
-changed since. To render again, the device would need every prim whole.
-The host no longer holds them
-(docs/adr/0013-devices-render-from-their-own-memory.md frees the host
+The device sits out the rest of the run, not the frame alone, because it is
+given no change set again. Its commit stopped halfway, so it holds a part of
+the frame at most. The next change set gives only what changed since. To
+render again, the device would need every prim whole. The host does not hold
+them (docs/adr/0013-devices-render-from-their-own-memory.md frees the host
 copies once every device has committed). A device that ran out of memory
 may drop what it holds then. When no device of any render node fits a
 frame, the coordinator fails the run and names the frame.

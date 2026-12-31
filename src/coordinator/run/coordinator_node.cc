@@ -1,46 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node prepares a distributed render before its first
-// frame, and then runs it. include/umbra/coordinator/run/coordinator_node.h
-// says what the coordinator node does. It also says why a fold of the partial
-// films is the image of every pass rendered.
-//
-// 0. Start accepting render nodes (Members, members.h) before anything
-//    slow. The coordinator node greets each render node that connects at once.
-//    The render node then waits for its run. No render node gives up on a
-//    welcome while the stage opens and is read.
-// 1. Open the stage, with every payload loaded as a render node loads it.
-//    Read all that the run needs of it (StageRead):
-//    a. the RenderSettings prim the render uses;
-//    b. the products of the settings at every frame's time code;
-//    c. the stage's timeCodesPerSecond;
-//    d. the stage identity: the digests of the layers the stage used and
-//       its value clips name, and of the color configuration. The layers
-//       are read as the render delegate of a render node reads them
-//       (base::bridge::usd::UsedLayersOf).
-//    Then close the stage. The coordinator node holds no composed scene while
-//    its render nodes hold theirs, the one on its own machine among them.
-// 2. Reserve each product's product film (ProductFilm) for its largest
-//    frame, from the products read. A film holds the floats of the planes
-//    of the render vars a device renders. The render delegate lays them out
-//    (contract::product::LayoutOf, contract::film::PlanFilm; ProductFrameState,
-//    product_frame_state.h).
-// 3. Begin the run among the render nodes. The coordinator node sends each
-//    render node that connected, or connects later, the run, with the frame
-//    in progress. It accepts the render node's join when its identity is
-//    the coordinator node's, and refuses it otherwise. A run without a cluster,
-//    with no render node in it or joining, fails once the render node it
-//    counts on has ended (RunRequest::awaited).
-//
-// Steps 4 to 7 run the render frame after frame: see
+// How the coordinator node prepares a run, and starts it.
+// include/umbra/coordinator/run/coordinator_node.h says what the coordinator
+// node does in a run. Steps 5 to 7, which render the frames, are in
 // src/coordinator/run/run.cc.
+//
+// 1. Listen for render nodes first (Members), since the steps below may take
+//    minutes. A render node that connects is greeted at once, and then waits
+//    for the run. Without that, it would give up. Look for a Ctrl-C from here
+//    on too, on another thread (cancel_watch.h).
+// 2. Open the stage, and read from it:
+//    a. the path of the RenderSettings prim, which describes the images;
+//    b. the products of every frame;
+//    c. how many time codes make a second, which the files record;
+//    d. the stage identity.
+//    Then close the stage. It is opened with everything loaded, as a render
+//    node opens it, so that both have the same layers to compare.
+// 3. Reserve the product film of each product, for its largest frame. A run
+//    that needs more memory than there is fails here, before anything renders.
+//    Then find what is left to do of each frame (run_start.h).
+// 4. Give Members the run, which goes to each render node, and begin with the
+//    frames.
 
 #include "umbra/coordinator/run/coordinator_node.h"
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -50,10 +36,13 @@
 #include <utility>
 #include <vector>
 
+#include "cancel_watch.h"
 #include "checkpoints.h"
+#include "frame_learning.h"
 #include "members.h"
 #include "product_frame_state.h"
 #include "run.h"
+#include "run_start.h"
 #include "umbra/base/bridge/usd/scene.h"
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/core/error.h"
@@ -62,16 +51,19 @@
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/film/product_film.h"
-#include "umbra/contract/product/render_product.h"
-#include "umbra/contract/provenance/stage_identity.h"
-#include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
-#include "umbra/coordinator/checkpoint/resume.h"
+#include "umbra/coordinator/run/cancel_confirmation.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/product_film.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_digest/stage_digest.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -79,10 +71,10 @@ namespace {
 using ::umbra::base::core::Error;
 using ::umbra::base::core::ErrorCode;
 
-// The path of the RenderSettings prim the run renders with: `given`, or the
-// stage's, as base::bridge::usd::SettingsPathOf finds it. Unlike
-// SettingsPathOf, it fails with kInvalidArgument and
-// contract::product::kNoSettingsMessage when neither names a prim.
+// The path of the RenderSettings prim that the run renders with: `given`, or
+// the one that the stage names when `given` is empty. Fails with
+// kInvalidArgument and shared::product::kNoSettingsMessage when neither names
+// one.
 std::expected<std::string, Error> RunSettingsPath(
     const base::bridge::usd::Scene& stage, std::string_view given) {
   return stage.SettingsPath(given).and_then(
@@ -90,42 +82,116 @@ std::expected<std::string, Error> RunSettingsPath(
         if (!path.has_value()) {
           return std::unexpected(
               Error(ErrorCode::kInvalidArgument,
-                    std::string(contract::product::kNoSettingsMessage)));
+                    std::string(shared::product::kNoSettingsMessage)));
         }
         return *std::move(path);
       });
 }
 
-// The products of frame `frame` of `request`, at that frame's time code.
-// The RenderSettings prim is at `settings` on `stage`. Fails as reading the
-// settings or ProductsOf does.
-std::expected<std::vector<contract::product::RenderProduct>, Error>
-FrameProductsOf(const base::bridge::usd::Scene& stage,
-                const std::string& settings, const RunRequest& request,
-                base::quantity::FrameIndex frame) {
+// What the settings of one frame give the run: its products, those that the
+// crop leaves out, and whether it is guided.
+struct FrameSettings {
+  // The products that the frame renders.
+  std::vector<shared::product::RenderProduct> products;
+  // The paths of the products that the crop leaves without a pixel.
+  std::vector<std::string> outside_crop;
+  // Whether the frame is guided.
+  shared::product::PathGuiding guiding = shared::product::PathGuiding::kOff;
+};
+
+// Warns once, with one line, of each product in `outside`, which the crop of
+// `request` leaves without a pixel in some frame. Says nothing when `outside`
+// is empty.
+void WarnOfOutsideCrop(const RunRequest& request,
+                       const std::vector<std::string>& outside) {
+  if (!request.crop.has_value()) {
+    return;
+  }
+  for (const std::string& path : outside) {
+    UMBRA_LOG_WARNING(kCluster,
+                      "{}: the crop {} holds no pixel of it, so it does not "
+                      "render in this run",
+                      path, shared::product::CropText(*request.crop));
+  }
+}
+
+// `outside`, with each of `paths` that it does not hold yet after it.
+std::vector<std::string> AddOnce(std::vector<std::string> outside,
+                                 std::vector<std::string> paths) {
+  for (std::string& path : paths) {
+    if (!std::ranges::contains(outside, path)) {
+      outside.push_back(std::move(path));
+    }
+  }
+  return outside;
+}
+
+// The products of frame `frame` of `request`, at that frame's time code, and
+// whether it is guided. The RenderSettings prim is at `settings` on `stage`.
+// Fails as reading the settings, ProductsOf or PathGuidingOf does.
+std::expected<FrameSettings, Error> FrameProductsOf(
+    const base::bridge::usd::Scene& stage, const std::string& settings,
+    const RunRequest& request, base::quantity::FrameIndex frame) {
   const std::optional<base::quantity::TimeCode> time_code =
       request.time_codes.at(frame.Position());
   return stage
       .ReadSettings(settings, time_code,
-                    contract::product::kSamplesPerPixelName)
-      .and_then([&](const base::bridge::usd::SettingsPrim& read) {
-        return ProductsOf(read, {
-                                    .scene = request.scene,
-                                    .directory = request.directory,
-                                    .time_code = time_code,
-                                });
+                    {
+                        .samples = shared::product::kSamplesPerPixelName,
+                        .guiding = shared::product::kPathGuidingName,
+                        .image_tile_order = {},
+                    })
+      .and_then([&](const base::bridge::usd::SettingsPrim& read)
+                    -> std::expected<FrameSettings, Error> {
+        auto products = ProductsOf(read, {
+                                             .scene = request.scene,
+                                             .directory = request.directory,
+                                             .time_code = time_code,
+                                             .crop = request.crop,
+                                         });
+        if (!products.has_value()) {
+          return std::unexpected(products.error());
+        }
+        const auto guiding = PathGuidingOf(read);
+        if (!guiding.has_value()) {
+          return std::unexpected(guiding.error());
+        }
+        return FrameSettings{
+            .products = std::move(products->products),
+            .outside_crop = std::move(products->outside_crop),
+            .guiding = *guiding,
+        };
       });
 }
 
-// Reserves the product film of each product of the run, for the product's
-// largest frame over every frame of the run. `products` holds the products
-// of each frame, as StageRead holds them, by their index. A product that
-// some frames lack is included. Logs the memory reserved at info. Fails as
+// The image tile order of the run of `request`, from the RenderSettings prim at
+// `settings` on `stage`, read at the time code of the run's first frame. Fails
+// as reading the settings or ImageTileOrderOf does.
+std::expected<shared::product::ImageTileOrder, Error> RunImageTileOrder(
+    const base::bridge::usd::Scene& stage, const std::string& settings,
+    const RunRequest& request) {
+  const std::optional<base::quantity::TimeCode> time_code =
+      request.time_codes.empty() ? std::nullopt : request.time_codes.front();
+  return stage
+      .ReadSettings(
+          settings, time_code,
+          {
+              .samples = shared::product::kSamplesPerPixelName,
+              .guiding = {},
+              .image_tile_order = shared::product::kImageTileOrderName,
+          })
+      .and_then([](const base::bridge::usd::SettingsPrim& read) {
+        return ImageTileOrderOf(read);
+      });
+}
+
+// Reserves the product film of each product of the run, for the largest frame
+// of that product. `products` holds the products of each frame. A product that
+// only some frames have counts too. Logs the memory at info. Fails as
 // ProductFramesOf does, and with kOutOfRange when the memory cannot be had.
-std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
-    const std::vector<std::vector<contract::product::RenderProduct>>&
-        products) {
-  std::vector<contract::film::FilmFloatCount> largest;
+std::expected<std::vector<shared::film::ProductFilm>, Error> ReserveFilms(
+    const std::vector<std::vector<shared::product::RenderProduct>>& products) {
+  std::vector<shared::film::FilmFloatCount> largest;
   for (base::quantity::FrameIndex frame; frame.Position() < products.size();
        ++frame) {
     const auto product_frames =
@@ -139,10 +205,10 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
           std::max(largest.at(index), product_frames->at(index)->layout.floats);
     }
   }
-  std::vector<contract::film::ProductFilm> product_films;
+  std::vector<shared::film::ProductFilm> product_films;
   base::quantity::Bytes reserved;
-  for (const contract::film::FilmFloatCount floats : largest) {
-    auto product_film = contract::film::ProductFilm::Reserve(floats);
+  for (const shared::film::FilmFloatCount floats : largest) {
+    auto product_film = shared::film::ProductFilm::Reserve(floats);
     if (!product_film.has_value()) {
       return std::unexpected(
           Error(product_film.error().code(),
@@ -158,13 +224,12 @@ std::expected<std::vector<contract::film::ProductFilm>, Error> ReserveFilms(
   return product_films;
 }
 
-// The identity of `stage`, which a render node's stage identity must match
-// (include/umbra/contract/provenance/stage_identity.h). The layers are read as
-// the render delegate of a render node reads its own
-// (base::bridge::usd::UsedLayersOf).
-std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
+// The stage identity of `stage`, which that of each render node must equal
+// (include/umbra/shared/stage_identity/stage_identity.h). The layers are read
+// as a render node reads them (base::bridge::usd::UsedLayersOf).
+std::expected<shared::stage_identity::StageIdentity, Error> IdentityOfStage(
     const base::bridge::usd::Scene& stage) {
-  std::vector<contract::provenance::LayerSource> sources;
+  std::vector<shared::stage_identity::LayerSource> sources;
   for (base::bridge::usd::UsedLayer& layer : stage.UsedLayers()) {
     sources.push_back({
         .identifier = std::move(layer.identifier),
@@ -172,13 +237,40 @@ std::expected<contract::provenance::StageIdentity, Error> IdentityOfStage(
         .text = std::move(layer.text),
     });
   }
-  return contract::provenance::IdentityOf(sources);
+  return shared::stage_digest::IdentityOf(sources);
 }
 
-// Opens the stage of `request`, reads what the run needs of it, and closes
-// it. Every payload is loaded as a render node loads it. The identity thus
-// digests the same layers as a render node's. Fails as opening the stage,
-// RunSettingsPath, FrameProductsOf and IdentityOfStage do.
+// Reads the products of every frame of `request` into `read`, and whether
+// each frame is guided, from the RenderSettings prim at `read.settings` of
+// `stage`. Warns of the products that the crop leaves out, and once of each
+// product that umbra denoise cannot denoise (DenoiseWarnings). Fails as
+// FrameProductsOf does.
+std::expected<void, Error> ReadRunProducts(
+    const base::bridge::usd::Scene& stage, const RunRequest& request,
+    StageRead& read) {
+  // The products that the crop leaves out of some frame, each once.
+  std::vector<std::string> outside;
+  for (base::quantity::FrameIndex frame;
+       frame.Position() < request.time_codes.size(); ++frame) {
+    auto products = FrameProductsOf(stage, read.settings, request, frame);
+    if (!products.has_value()) {
+      return std::unexpected(products.error());
+    }
+    read.products.push_back(std::move(products->products));
+    read.guiding.push_back(products->guiding);
+    outside = AddOnce(std::move(outside), std::move(products->outside_crop));
+  }
+  WarnOfOutsideCrop(request, outside);
+  for (const std::string& warning :
+       DenoiseWarnings(read.products, read.settings)) {
+    UMBRA_LOG_WARNING(kCluster, "{}", warning);
+  }
+  return {};
+}
+
+// Opens the stage of `request`, reads what the run needs from it, and closes
+// it. Fails as opening the stage, RunSettingsPath, ReadRunProducts,
+// CheckGuidedFramesLearn, RunImageTileOrder and IdentityOfStage do.
 std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   const auto stage = base::bridge::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
@@ -190,14 +282,20 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
     return std::unexpected(settings.error());
   }
   read.settings = *std::move(settings);
-  for (base::quantity::FrameIndex frame;
-       frame.Position() < request.time_codes.size(); ++frame) {
-    auto products = FrameProductsOf(*stage, read.settings, request, frame);
-    if (!products.has_value()) {
-      return std::unexpected(products.error());
-    }
-    read.products.push_back(*std::move(products));
+  if (auto products = ReadRunProducts(*stage, request, read);
+      !products.has_value()) {
+    return std::unexpected(products.error());
   }
+  if (auto learns =
+          CheckGuidedFramesLearn(request, read.settings, read.guiding);
+      !learns.has_value()) {
+    return std::unexpected(learns.error());
+  }
+  const auto order = RunImageTileOrder(*stage, read.settings, request);
+  if (!order.has_value()) {
+    return std::unexpected(order.error());
+  }
+  read.image_tile_order = *order;
   read.time_codes_per_second = stage->time_codes_per_second();
   auto identity = IdentityOfStage(*stage);
   if (!identity.has_value()) {
@@ -207,77 +305,47 @@ std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
   return read;
 }
 
-// Where the run of `request` starts. `checkpoints` are the run's
-// checkpoints, and `identity` is the run's identity. A new run starts at its
-// first frame. A resumed run starts at its checkpoint's frame, and takes up
-// the checkpoint's frame in progress. Fails, as NotResumable, when the
-// checkpoint cannot be read or is of another run. It also fails when the
-// checkpoint's frame is not among the run's.
-std::expected<RunStartAt, Error> StartOf(
-    const RunRequest& request, const RunCheckpoints& checkpoints,
-    const checkpoint::CheckpointIdentity& identity) {
-  if (checkpoints.start == RunStart::kNew) {
-    return RunStartAt{};
-  }
-  auto stored = checkpoint::ReadCheckpoint(checkpoints.path);
-  if (!stored.has_value()) {
-    return std::unexpected(NotResumable(stored.error().message()));
-  }
-  if (auto same = checkpoint::CheckSameRun(*stored, identity);
-      !same.has_value()) {
-    return std::unexpected(NotResumable(same.error().message()));
-  }
-  const auto first = checkpoint::FirstFrameToRender(
-      *stored,
-      base::quantity::FrameCount(
-          static_cast<std::uint32_t>(request.time_codes.size())),
-      [&request](base::quantity::FrameIndex index) {
-        return request.time_codes.at(index.Position());
-      });
-  if (!first.has_value()) {
-    return std::unexpected(NotResumable(first.error().message()));
-  }
-  const checkpoint::CheckpointFrame& in_progress = stored->frame;
-  UMBRA_LOG_INFO(kCluster,
-                 "Resuming the run in '{}' from its checkpoint, at {}, which "
-                 "holds {}",
-                 request.directory,
-                 in_progress.time_code.has_value()
-                     ? std::format("frame {}", *in_progress.time_code)
-                     : std::string("the default time"),
-                 HeldPasses(in_progress));
-  return RunStartAt{
-      .frame = *first,
-      .resumed = std::move(stored->frame),
+// Which run `request` is, as its checkpoints record it. `read` is what was read
+// of its stage.
+checkpoint::CheckpointIdentity RunIdentityOf(const RunRequest& request,
+                                             const StageRead& read) {
+  return {
+      .build = request.checkpoints.has_value() ? request.checkpoints->build
+                                               : base::core::Build{},
+      .scene = checkpoint::CanonicalScenePath(request.scene),
+      .settings = read.settings,
+      .kind = request.kind,
+      .layers = read.identity.layers,
+      .color_config = read.identity.color_config,
   };
 }
 
-// The checkpoints of the run of `request`, and where the run starts, as
-// StartOf gives it. The run's RenderSettings prim is at `settings`, its
-// stage identity is `identity`, and `clock` times its checkpoints. When the
-// request asks for no checkpoints, the run is new and has none. Fails as
-// StartOf does.
-std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
-CheckpointsOf(const RunRequest& request, const std::string& settings,
-              const contract::provenance::StageIdentity& identity,
-              const network::protocol::Clock& clock) {
+// The checkpoints of the run of `request`, which starts at `start`. `read` is
+// what was read of its stage. `clock` times them. Null when the request asks
+// for none.
+std::unique_ptr<Checkpoints> CheckpointsOf(
+    const RunRequest& request, const StageRead& read, const RunStartAt& start,
+    const network::protocol::Clock& clock) {
   if (!request.checkpoints.has_value()) {
-    return std::pair(RunStartAt{}, std::unique_ptr<Checkpoints>());
+    return nullptr;
   }
-  const RunCheckpoints& asked = *request.checkpoints;
-  checkpoint::CheckpointIdentity run{
-      .build = asked.build,
-      .scene = checkpoint::CanonicalScenePath(request.scene),
-      .settings = settings,
-      .layers = identity.layers,
+  return std::make_unique<Checkpoints>(
+      request.directory, RunIdentityOf(request, read),
+      request.checkpoints->interval, clock, start.Checkpoints());
+}
+
+// What each render node is told of the run of `request`. `read` is what was
+// read of its stage.
+network::protocol::RunMessage RunMessageOf(const RunRequest& request,
+                                           const StageRead& read) {
+  return {
+      .scene = request.scene,
+      .settings = read.settings,
+      .kind = request.kind,
+      .image_tile_order = read.image_tile_order,
+      .time_codes = request.time_codes,
+      .crop = request.crop,
   };
-  auto start = StartOf(request, asked, run);
-  if (!start.has_value()) {
-    return std::unexpected(start.error());
-  }
-  return std::pair(*std::move(start),
-                   std::make_unique<Checkpoints>(asked.path, std::move(run),
-                                                 asked.interval, clock));
 }
 
 }  // namespace
@@ -285,10 +353,16 @@ CheckpointsOf(const RunRequest& request, const std::string& settings,
 std::expected<RunFigures, Error> Coordinate(
     network::transport::Listener& listener, const RunRequest& request,
     const network::protocol::Clock& clock) {
-  // The coordinator node greets render nodes from now on, while the stage
-  // opens. Opening may take longer than a render node waits for its welcome.
-  // Each render node then waits for its run.
+  // From now on, each render node that connects is greeted, and waits for the
+  // run. Opening the stage may take longer than a render node waits for a
+  // greeting.
   Members members(listener, clock);
+  // The user may cancel from now on too. The prompt goes away as the run ends.
+  CancelConfirmation confirmation;
+  std::optional<CancelWatch> watch;
+  if (request.control != nullptr) {
+    watch.emplace(*request.control, confirmation, clock);
+  }
   // ReadStage closes the stage once read, before the run begins.
   auto read = ReadStage(request);
   if (!read.has_value()) {
@@ -298,21 +372,17 @@ std::expected<RunFigures, Error> Coordinate(
   if (!product_films.has_value()) {
     return std::unexpected(product_films.error());
   }
-  auto started = CheckpointsOf(request, read->settings, read->identity, clock);
-  if (!started.has_value()) {
-    return std::unexpected(started.error());
+  auto start = StartOf(request, read->products, RunIdentityOf(request, *read));
+  if (!start.has_value()) {
+    return std::unexpected(start.error());
   }
-  auto& [start, checkpoints] = *started;
-  members.Begin(
-      {
-          .scene = request.scene,
-          .settings = read->settings,
-          .time_codes = request.time_codes,
-          .current_frame = start.frame,
-      },
-      read->identity);
+  LogCheckpointSpace(request, read->products, *start);
+  auto checkpoints = CheckpointsOf(request, *read, *start, clock);
+  members.Begin(RunMessageOf(request, *read), read->identity);
+  // The rounds of the frames look for a cancel from here on.
+  watch.reset();
   return Run(request, *read, members, *std::move(product_films), clock,
-             std::move(start), std::move(checkpoints))
+             *std::move(start), std::move(checkpoints), confirmation)
       .Render();
 }
 

@@ -2,9 +2,11 @@
 # Copyright The Umbra Authors
 """Comments and documents say what the code is, not what it was or will be.
 
-Prose that tells the code's history, or its plans, goes stale and misleads
-(CONTRIBUTING.md, Writing). History lives in git, CHANGELOG.md and the
-ADRs. Plans live in issues and ROADMAP.md. This validator fails on:
+A comment that tells how the code used to be is of no help to a reader of the
+code as it is. One that tells a plan is false once the plan changes, and
+nothing makes its author come back to it (CONTRIBUTING.md, Writing). History
+lives in git, CHANGELOG.md and the ADRs, the records of the design decisions.
+Plans live in issues and ROADMAP.md. This validator fails on:
 
 - an issue number in a C++ or Python comment or docstring, written after
   a hash or in an issue's URL (ISSUE);
@@ -26,7 +28,8 @@ the future: ``docs/adr/``, ``CHANGELOG.md`` and ``ROADMAP.md``.
 A line that must keep its wording, such as a comment that quotes a message
 umbra prints, is listed in ALLOWED with the reason.
 
-Usage: python3 -m checks.tense [--staged] [--json FILE] [PATH...]
+Usage: python3 -m checks.tense [--staged] [--kind KIND] [--json FILE]
+                               [PATH...]
 """
 
 from collections.abc import Sequence

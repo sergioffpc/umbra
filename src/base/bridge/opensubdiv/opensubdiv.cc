@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OpenSubdiv bridge points OpenSubdiv's diagnostics at umbra's log.
-// OpenSubdiv's Far layer reports errors and warnings through two
-// process-wide C callbacks.
+// How the OpenSubdiv bridge points OpenSubdiv's messages at umbra's log. The
+// messages come from Far, the layer of OpenSubdiv that splits a mesh. Far
+// reports errors and warnings through two C callbacks that the whole process
+// shares.
 //
 // Initialize takes two steps:
 // 1. Install LogError and LogWarning as Far's callbacks.

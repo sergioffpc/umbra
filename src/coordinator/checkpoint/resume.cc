@@ -1,39 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra reads a checkpoint back, and compares a resumed run with it.
-// include/umbra/coordinator/checkpoint/resume.h says why. The file's layout is
-// in include/umbra/coordinator/checkpoint/checkpoint_file.h.
+// How umbra reads a checkpoint back, compares its run with the run that starts
+// now, and finds the frame to go on from. Why it compares them is in
+// include/umbra/coordinator/checkpoint/resume.h. The file's layout is in
+// include/umbra/coordinator/checkpoint/checkpoint_file.h.
 //
-// 1. Read every part of the file. Each part is one var of one product, or
-//    the product's counts. A part gives:
-//    - the product's index, file, resolution, samples per pixel and ranges
-//      of passes;
-//    - the var's name, or kSamplesVar for the counts;
-//    - the var's means, or each pixel's count, over the product's data
-//      window.
-//    The part's pixels keep the checkpoint's order, every channel of a pixel
-//    together. The reader groups the vars by product, in the order of their
-//    parts. Every part must give the first part's time code. A part of
-//    another frame refuses the file.
-// 2. Read the run's identity and the textures from the first part's header,
-//    which every part shares:
-//    - the version, commit, scene and settings, as they are;
-//    - the layers, one per line: "<sha1>  <identifier>";
-//    - the textures, one per line: "<bytes> <modified ns> <path>".
-// 3. Compare the identity with the run's identity now, part by part. The
-//    order is the one in which a user would look for the change: umbra, the
-//    scene, the settings, the layers, then each texture. umbra reads each
-//    texture's size and modification time again from the disk. Both scenes
-//    are canonical paths (CanonicalScenePath), so any path to the same file
-//    matches. A checkpoint may hold the scene's path as typed, not
-//    canonical. That path matches only when it is already canonical.
-// 4. Find the frame in progress among the frames to render, one index
-//    after the other.
+// 1. Read every part of the file, with its header and its pixels, through the
+//    OpenImageIO bridge.
+// 2. Take the run's identity, the textures and the frame's time code from the
+//    header of the first part. All the parts share them.
+// 3. Add each part to the frame. Its header says which product it is of, and
+//    whether it holds the counts or a var. The vars of a product keep the order
+//    of their parts. Two kinds of part refuse the file:
+//    - a part of another time code than the first, since a checkpoint holds one
+//      frame;
+//    - a part whose header lacks one of the figures of its product.
+// 4. Compare the identity with the run's identity now. The order is the one in
+//    which a user would look for the change: umbra, the scene, the settings,
+//    the kind of device, the layers, the color configuration, then each texture
+//    the file lists.
+// 5. Look for the frame in progress among the frames to render, from the first
+//    on.
+//
+// ReadCheckpointHeader leaves the pixels of step 1 out. A resumed run reads the
+// header of every checkpoint before it renders, and the pixels of one only as
+// its frame starts.
+//
+// ReadCheckpointKind takes one figure of step 2 alone, the kind of device, and
+// reads no pixel.
+//
+// The file may be damaged, or not be umbra's at all. So the code refuses a
+// header whose texts do not read as the layout says.
 
 #include "umbra/coordinator/checkpoint/resume.h"
 
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/shared/film/zone_passes.h"
 
 // stat and its struct are POSIX's.
 #include <sys/stat.h>
@@ -62,11 +65,11 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/pass_ranges.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
@@ -129,36 +132,42 @@ std::vector<std::string_view> LinesOf(std::string_view text) {
   return lines;
 }
 
-// The passes of `text`, as RangesText writes them: "[0,4) [12,16)".
-// Returns none when `text` does not read as such.
-std::optional<contract::film::PassRanges> RangesOf(std::string_view text) {
-  contract::film::PassRanges ranges;
-  for (const auto token : std::views::split(text, ' ')) {
-    const std::string_view range(token.begin(), token.end());
-    const std::size_t comma = range.find(',');
-    if (range.size() < 5 || range.front() != '[' || range.back() != ')' ||
-        comma == std::string_view::npos) {
+// The passes of `text`, as ZonePassesText writes them: one line per zone, its
+// first image tile and its end, then its count of passes: "0 510: 48".
+// Returns none when `text` does not read as such, or when its zones are empty,
+// hold no pass, are out of order or overlap.
+std::optional<shared::film::ZonePasses> ZonePassesOf(std::string_view text) {
+  shared::film::ZonePasses passes;
+  base::quantity::ImageTileIndex last_end;
+  for (const std::string_view line : LinesOf(text)) {
+    const std::size_t space = line.find(' ');
+    const std::size_t colon = line.find(": ");
+    if (space == std::string_view::npos || colon == std::string_view::npos ||
+        colon < space) {
       return std::nullopt;
     }
-    const auto first = NumberOf<std::uint32_t>(range.substr(1, comma - 1));
-    const auto end = NumberOf<std::uint32_t>(
-        range.substr(comma + 1, range.size() - comma - 2));
-    if (!first.has_value() || !end.has_value() || *end <= *first) {
+    const auto first = NumberOf<std::uint32_t>(line.substr(0, space));
+    const auto end =
+        NumberOf<std::uint32_t>(line.substr(space + 1, colon - space - 1));
+    const auto count = NumberOf<std::uint32_t>(line.substr(colon + 2));
+    if (!first.has_value() || !end.has_value() || !count.has_value() ||
+        *end <= *first || base::quantity::ImageTileIndex(*first) < last_end ||
+        *count == 0) {
       return std::nullopt;
     }
-    ranges.Add({
-        .first = base::quantity::PassIndex(*first),
-        .end = base::quantity::PassIndex(*end),
-    });
+    last_end = base::quantity::ImageTileIndex(*end);
+    passes.Add(
+        {.first = base::quantity::ImageTileIndex(*first), .end = last_end},
+        base::quantity::PassCount(*count));
   }
-  return ranges;
+  return passes;
 }
 
 // The layers of `text`, one per line: "<sha1>  <identifier>". Returns none
 // when `text` does not read as such.
-std::optional<std::vector<contract::provenance::LayerDigest>> LayersOf(
+std::optional<std::vector<shared::stage_identity::LayerDigest>> LayersOf(
     std::string_view text) {
-  std::vector<contract::provenance::LayerDigest> layers;
+  std::vector<shared::stage_identity::LayerDigest> layers;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t gap = line.find("  ");
     if (gap == std::string_view::npos) {
@@ -170,6 +179,20 @@ std::optional<std::vector<contract::provenance::LayerDigest>> LayersOf(
     });
   }
   return layers;
+}
+
+// The color configuration of `text`: "<sha1>  <source>". Returns none when
+// `text` does not read as such.
+std::optional<shared::stage_identity::ColorConfig> ColorConfigOf(
+    std::string_view text) {
+  const std::size_t gap = text.find("  ");
+  if (gap == std::string_view::npos) {
+    return std::nullopt;
+  }
+  return shared::stage_identity::ColorConfig{
+      .source = std::string(text.substr(gap + 2)),
+      .sha1 = std::string(text.substr(0, gap)),
+  };
 }
 
 // The textures of `text`, one per line: "<bytes> <modified ns> <path>".
@@ -224,6 +247,43 @@ std::optional<std::array<std::int32_t, 2>> ResolutionOf(
   return std::array<std::int32_t, 2>{*width, *height};
 }
 
+// The 16 numbers of the matrix that the attribute `name` of `part` holds, as
+// MatrixText writes them. Returns none when it is absent, or does not read as
+// such.
+std::optional<std::array<double, 16>> MatrixOf(
+    const base::bridge::oiio::ExrReadPart& part, std::string_view name) {
+  const std::string text =
+      AttributeOf<std::string>(part, name).value_or(std::string());
+  std::array<double, 16> rows{};
+  std::size_t count = 0;
+  for (const auto token : std::views::split(std::string_view(text), ' ')) {
+    const auto number =
+        NumberOf<double>(std::string_view(token.begin(), token.end()));
+    if (!number.has_value() || count == rows.size()) {
+      return std::nullopt;
+    }
+    rows.at(count) = *number;
+    ++count;
+  }
+  return count == rows.size() ? std::optional(rows) : std::nullopt;
+}
+
+// How the camera of the product of `part` sees the frame, from its header. The
+// default camera where the header does not say.
+CheckpointView ViewOf(const base::bridge::oiio::ExrReadPart& part) {
+  CheckpointView view;
+  if (const auto rows = MatrixOf(part, "umbra:worldToCamera")) {
+    view.world_to_camera =
+        decltype(CheckpointView::world_to_camera)::FromRows(*rows);
+  }
+  if (const auto rows = MatrixOf(part, "umbra:worldToNDC")) {
+    view.world_to_ndc = decltype(CheckpointView::world_to_ndc)::FromRows(*rows);
+  }
+  view.pixel_aspect_ratio =
+      AttributeOf<double>(part, "umbra:pixelAspectRatio").value_or(1.0);
+  return view;
+}
+
 // The product of `frame` at `index`. The frame grows to hold it when the
 // frame has fewer products.
 CheckpointProduct& ProductAt(CheckpointFrame& frame,
@@ -256,32 +316,32 @@ std::expected<void, std::string> AddValues(std::string var,
       .name = std::move(var),
       .channels = base::quantity::ChannelCount(
           static_cast<std::uint32_t>(part.channels.size())),
-      .value = xyz ? contract::product::FilmValue::kXyz
-                   : contract::product::FilmValue::kAsShown,
+      .value = xyz ? shared::product::FilmValue::kXyz
+                   : shared::product::FilmValue::kAsShown,
       .means = std::move(part.pixels),
   });
   return {};
 }
 
-// Adds `part` to `frame`, with the figures of its product. The part holds
-// one var of one product, or the product's counts. The file has `parts`
-// parts. Returns why it cannot:
-// - when the part lacks one of the product's figures;
-// - when the part is of a product the file cannot hold.
-// Each product has at least one part of its own, so its index is below
-// `parts`. An index beyond that must not make room for billions of
-// products.
+// Adds `part` to `frame`, with the figures of its product. The part holds one
+// var of one product, or the product's counts. Returns why it cannot, when the
+// part lacks one of the product's figures, or is of a product the file cannot
+// hold.
+//
+// The file has `parts` parts. Each product has at least one part of its own, so
+// a product's index is below `parts`. In a damaged file, the index may be any
+// number. The check keeps the frame from making room for billions of products.
 std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
                                          std::size_t parts,
                                          CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
   const auto samples = AttributeOf<std::int32_t>(part, "umbra:samplesPerPixel");
-  const auto ranges =
-      RangesOf(AttributeOf<std::string>(part, "umbra:passRanges").value_or(""));
+  const auto passes = ZonePassesOf(
+      AttributeOf<std::string>(part, "umbra:zonePasses").value_or(""));
   auto var = AttributeOf<std::string>(part, "umbra:var");
   const auto resolution = ResolutionOf(part);
   if (!index.has_value() || *index < 0 || !samples.has_value() ||
-      *samples < 0 || !ranges.has_value() || !var.has_value() ||
+      *samples < 0 || !passes.has_value() || !var.has_value() ||
       !resolution.has_value()) {
     return std::unexpected(
         std::format("its part '{}' lacks the product, resolution, samples, "
@@ -302,25 +362,50 @@ std::expected<void, std::string> AddPart(base::bridge::oiio::ExrReadPart part,
   product.data_size = part.data_size;
   product.samples_per_pixel =
       base::quantity::SampleCount(static_cast<std::uint32_t>(*samples));
-  product.ranges = *ranges;
+  product.passes = *passes;
+  product.view = ViewOf(part);
   return AddValues(*std::move(var), std::move(part), product);
+}
+
+// The kind of device of the run, from the umbra:deviceKind of `part`. It is
+// none when the attribute is absent. Returns why it cannot be read, when it
+// names no kind.
+std::expected<std::optional<shared::metric::DeviceKind>, std::string> KindOf(
+    const base::bridge::oiio::ExrReadPart& part) {
+  const auto name = AttributeOf<std::string>(part, "umbra:deviceKind");
+  if (!name.has_value()) {
+    return std::nullopt;
+  }
+  const auto kind = shared::metric::DeviceKindOfName(*name);
+  if (!kind.has_value()) {
+    return std::unexpected(
+        std::format("its header names an unknown kind of device, '{}'", *name));
+  }
+  return kind;
 }
 
 // The identity of the run and the frame's textures, from the header of
 // `part`, the first part. Returns why it cannot, when the header lacks one
-// of them.
+// of them. A header without a color configuration gives an empty one
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h).
 std::expected<StoredCheckpoint, std::string> RunOf(
     const base::bridge::oiio::ExrReadPart& part) {
   auto layers =
       LayersOf(AttributeOf<std::string>(part, "umbra:layers").value_or(""));
+  auto color_config = ColorConfigOf(
+      AttributeOf<std::string>(part, "umbra:colorConfig").value_or("  "));
   auto files =
       FilesOf(AttributeOf<std::string>(part, "umbra:files").value_or(""));
   auto version = AttributeOf<std::string>(part, "umbra:version");
   auto scene = AttributeOf<std::string>(part, "umbra:scene");
   auto settings = AttributeOf<std::string>(part, "umbra:settings");
-  if (!layers.has_value() || !files.has_value() || !version.has_value() ||
-      !scene.has_value() || !settings.has_value()) {
+  if (!layers.has_value() || !color_config.has_value() || !files.has_value() ||
+      !version.has_value() || !scene.has_value() || !settings.has_value()) {
     return std::unexpected("its header lacks the identity of its run");
+  }
+  const auto kind = KindOf(part);
+  if (!kind.has_value()) {
+    return std::unexpected(kind.error());
   }
   StoredCheckpoint stored;
   stored.identity = {
@@ -332,14 +417,16 @@ std::expected<StoredCheckpoint, std::string> RunOf(
           },
       .scene = *std::move(scene),
       .settings = *std::move(settings),
+      .kind = *kind,
       .layers = *std::move(layers),
+      .color_config = *std::move(color_config),
   };
   stored.frame.files = *std::move(files);
   return stored;
 }
 
 // The size and modification time of the file at `path` now, as the
-// checkpoint stamps a file. Both are 0 when the file cannot be read.
+// checkpoint stamps a file. Both are 0 when the system cannot reach the file.
 FileStamp StampOf(const std::string& path) {
   struct stat status{};
   if (stat(path.c_str(), &status) != 0) {
@@ -370,10 +457,10 @@ Error Changed(std::string_view what, std::string_view was,
 // digest. Fails as CheckSameRun does, naming the layer.
 std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                                        const CheckpointIdentity& now) {
-  for (const contract::provenance::LayerDigest& layer : stored.layers) {
+  for (const shared::stage_identity::LayerDigest& layer : stored.layers) {
     const auto found =
         std::ranges::find(now.layers, layer.identifier,
-                          &contract::provenance::LayerDigest::identifier);
+                          &shared::stage_identity::LayerDigest::identifier);
     if (found == now.layers.end()) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
@@ -387,10 +474,10 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                   std::format("SHA-1 {}", found->sha1)));
     }
   }
-  for (const contract::provenance::LayerDigest& layer : now.layers) {
+  for (const shared::stage_identity::LayerDigest& layer : now.layers) {
     if (!std::ranges::contains(
             stored.layers, layer.identifier,
-            &contract::provenance::LayerDigest::identifier)) {
+            &shared::stage_identity::LayerDigest::identifier)) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
                 std::format("the stage has a layer it did not have: {}",
@@ -398,6 +485,56 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
     }
   }
   return {};
+}
+
+// `config` as a refusal names it: where it was read from, and its digest. The
+// digest tells two versions of one file apart. Without a configuration, the
+// text is empty, so that Changed says "none".
+std::string NamedConfig(const shared::stage_identity::ColorConfig& config) {
+  return config.sha1.empty()
+             ? std::string()
+             : std::format("{} (SHA-1 {})", config.source, config.sha1);
+}
+
+// Checks that the color configuration of `now` is that of `stored`: the same
+// digest, read from the same place. Fails as CheckSameRun does, naming both.
+std::expected<void, Error> CheckColorConfig(const CheckpointIdentity& stored,
+                                            const CheckpointIdentity& now) {
+  if (stored.color_config != now.color_config) {
+    return std::unexpected(Changed("the color configuration",
+                                   NamedConfig(stored.color_config),
+                                   NamedConfig(now.color_config)));
+  }
+  return {};
+}
+
+// `kind` as a refusal names it: "GPU devices". Empty for none, so that Changed
+// says "none".
+std::string NamedKind(std::optional<shared::metric::DeviceKind> kind) {
+  return kind.has_value()
+             ? std::format("{} devices", shared::metric::DeviceKindLabel(*kind))
+             : std::string();
+}
+
+// Checks that `now` renders on the kind of device of `stored`. Fails as
+// CheckSameRun does, naming both kinds, and the option that asks for the kind
+// of `stored`.
+std::expected<void, Error> CheckKind(const CheckpointIdentity& stored,
+                                     const CheckpointIdentity& now) {
+  if (stored.kind == now.kind) {
+    return {};
+  }
+  Error changed = Changed("the kind of device", NamedKind(stored.kind),
+                          NamedKind(now.kind));
+  if (!stored.kind.has_value()) {
+    return std::unexpected(std::move(changed));
+  }
+  return std::unexpected(
+      Error(changed.code(),
+            std::format("{}; resume it with --devices=all,{}, or on other "
+                        "devices of that kind",
+                        changed.message(),
+                        shared::metric::DeviceKindName(*stored.kind))));
 }
 
 // Checks that each of `files` has the size and modification time it had.
@@ -418,10 +555,11 @@ std::expected<void, Error> CheckFiles(std::span<const FileStamp> files) {
   return {};
 }
 
-}  // namespace
-
-std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
-  auto parts = base::bridge::oiio::ReadMultipartExr(path);
+// The checkpoint that the file at `path` holds, from its `parts` as the bridge
+// read them, or its failure to. Fails as ReadCheckpoint does.
+std::expected<StoredCheckpoint, Error> StoredIn(
+    std::string_view path,
+    std::expected<std::vector<base::bridge::oiio::ExrReadPart>, Error> parts) {
   if (!parts.has_value()) {
     return std::unexpected(parts.error());
   }
@@ -447,6 +585,28 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
   return *std::move(stored);
 }
 
+}  // namespace
+
+std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
+  return StoredIn(path, base::bridge::oiio::ReadMultipartExr(path));
+}
+
+std::expected<StoredCheckpoint, Error> ReadCheckpointHeader(
+    std::string_view path) {
+  return StoredIn(path, base::bridge::oiio::ReadMultipartHeaders(path));
+}
+
+std::expected<std::optional<shared::metric::DeviceKind>, Error>
+ReadCheckpointKind(std::string_view path) {
+  const auto part = base::bridge::oiio::ReadFirstPartHeader(path);
+  if (!part.has_value()) {
+    return std::unexpected(part.error());
+  }
+  return KindOf(*part).transform_error([path](const std::string& reason) {
+    return NotACheckpoint(path, reason);
+  });
+}
+
 std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
                                         const CheckpointIdentity& now) {
   const CheckpointIdentity& run = stored.identity;
@@ -469,11 +629,13 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
     return std::unexpected(
         Changed("the render settings", run.settings, now.settings));
   }
-  return CheckLayers(run, now).and_then(
-      [&stored] { return CheckFiles(stored.frame.files); });
+  return CheckKind(run, now)
+      .and_then([&run, &now] { return CheckLayers(run, now); })
+      .and_then([&run, &now] { return CheckColorConfig(run, now); })
+      .and_then([&stored] { return CheckFiles(stored.frame.files); });
 }
 
-std::expected<base::quantity::FrameIndex, Error> FirstFrameToRender(
+std::expected<base::quantity::FrameIndex, Error> FrameOfCheckpoint(
     const StoredCheckpoint& stored, base::quantity::FrameCount count,
     const TimeCodeAt& time_code_at) {
   for (base::quantity::FrameIndex index; index.Position() < count.Value();

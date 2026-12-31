@@ -2,20 +2,25 @@
 # Copyright The Umbra Authors
 """Writes the failed tests of a JUnit report to the job's summary.
 
-The command reads the JUnit report that ``forge check --junit FILE`` has
-ctest write, one test case per test. It writes a Markdown table of the
-tests that failed. Each row holds these cells:
+Tests that fail in CI leave their messages deep in the job's log. This
+command shows them on the run's page instead, as a table.
+
+It reads the report that ``forge check --junit FILE`` has ctest, the test
+runner, write. JUnit is the name of its format: XML, with one test case per
+test. The command writes a Markdown table of the tests that failed. Each row
+holds these cells:
 
 - the test;
 - how it failed: ctest's message, such as Failed or Timeout;
 - the file and line of its first failure.
 
-The file and line come from the test's output, where GoogleTest prints
-``file:line: Failure``. Under GitHub Actions, the table goes to the job's
-summary (GITHUB_STEP_SUMMARY). Elsewhere, it is printed.
+The file and line come from the test's output, where GoogleTest, the library
+that the tests are written with, prints ``file:line: Failure``. Under GitHub
+Actions, the table goes to the job's summary, the page of Markdown that
+GitHub shows for a job (forge/github.py). Elsewhere, it is printed.
 
-The summary says when the report is missing, and that is not a failure.
-The build then failed before the tests ran, and the check step has failed
+When the report is missing, the summary says so, and the command passes. The
+build then failed before the tests ran, and the check step has failed
 already.
 
 Usage: python3 -m forge check --summary FILE

@@ -10,7 +10,7 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::metric
-  contract::prim
-  contract::product
-  render::frontend::ies)
+  render::frontend::ies
+  shared::metric
+  shared::prim
+  shared::product)

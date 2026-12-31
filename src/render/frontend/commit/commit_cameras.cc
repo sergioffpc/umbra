@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a commit indexes its cameras.
+// How a commit indexes its cameras, which means giving each one an id.
 // include/umbra/render/frontend/commit/commit_cameras.h says why only the
 // cameras seen through are committed, and when one is placed again.
 //
-// 1. A camera that this commit already indexed keeps its id.
-// 2. A camera the ledger does not hold takes an id. The commit places it
-//    over the shutter and adds it.
+// 1. A camera that this commit already indexed keeps its id. Several products
+//    may share one camera.
+// 2. A camera the ledger does not hold takes an id. The commit places it over
+//    the shutter and adds it.
 // 3. A camera the ledger holds is placed and updated when it synced or the
 //    shutter changed. Otherwise it stays as the devices hold it.
-// 4. Once every product has indexed its camera, the commit removes the
-//    held cameras that none indexed, and frees their ids.
-// 5. The commit warns of the cameras indexed whose exposure scale is
-//    ignored. The ledger logs each warning once a render.
+// 4. Once every product has indexed its camera, the commit removes the held
+//    cameras that none indexed, and frees their ids.
+// 5. The commit warns of the cameras indexed whose exposure scale is ignored.
+//    Each warning is logged once a render.
 
 #include "umbra/render/frontend/commit/commit_cameras.h"
 
@@ -25,12 +26,12 @@
 #include <string_view>
 
 #include "umbra/base/core/error.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/frontend/commit/commit_warnings.h"
 #include "umbra/render/frontend/commit/ledger.h"
 #include "umbra/render/frontend/delegate/hydra.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::commit {
 
@@ -43,7 +44,7 @@ using ::umbra::base::core::ErrorCode;
 static_assert(backend::camera::kMaxCameraSamples >=
               delegate::kMaxMotionSamples.Value());
 
-std::expected<contract::prim::CameraId, Error> Cameras::Index(
+std::expected<shared::prim::CameraId, Error> Cameras::Index(
     const pxr::SdfPath& path, std::string_view owner) {
   if (path.IsEmpty()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
@@ -61,7 +62,7 @@ std::expected<contract::prim::CameraId, Error> Cameras::Index(
   }
   delegate::CameraPrim& camera = *synced->second;
   const auto [held, added] = ledger_->cameras.Hold(path);
-  const contract::prim::CameraId camera_id = held.second.id;
+  const shared::prim::CameraId camera_id = held.second.id;
   // Place resamples the camera's transform over this commit's shutter. So
   // it runs only when the change set is about to view the host copy.
   if (added) {

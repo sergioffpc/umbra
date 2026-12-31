@@ -6,9 +6,9 @@ repository and that each license is on the allow-list. Update the row in the
 same commit that moves a submodule.
 
 The downloads below that the Dockerfiles pin by version and SHA-256 (the
-build-time downloads, the NVIDIA stack and the prebuilt tools, with the
-toolchain image's own tools: git-cliff, git-flow-next, actionlint, ShellCheck
-and ctcache) are watched, not bumped: the `submodules` workflow's weekly
+build-time downloads, the NVIDIA stack and the toolchain image's own tools:
+git-cliff, git-flow-next, actionlint, ShellCheck, scc and ctcache) are
+watched, not bumped: the `submodules` workflow's weekly
 `python3 -m forge deps --check-downloads` compares each Dockerfile `ARG` with
 the newest stable release upstream and reports those behind in one issue
 labelled `dependencies`. Each is bumped by hand, its version and SHA-256 in
@@ -34,16 +34,16 @@ and distribution with the notice kept, without warranty.
 
 | Name | Path | Tag | Commit | License |
 |---|---|---|---|---|
-| LLVM | `third_party/llvm-project` | `llvmorg-23.1.7` | `6532c21545b74e8dbc62183785d397da73e2442e` | `Apache-2.0 WITH LLVM-exception` |
+| LLVM | `third_party/llvm-project` | `llvmorg-23.1.8` | `8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3` | `Apache-2.0 WITH LLVM-exception` |
 | GoogleTest | `third_party/googletest` | `v1.18.0` | `063de7e9578f82b369302001269680b4b1553359` | `BSD-3-Clause` |
 | Google Benchmark | `third_party/benchmark` | `v1.10.0` | `a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c` | `Apache-2.0` |
-| oneTBB | `third_party/oneTBB` | `v2023.2.0` | `41158a44ab3fb7ac5df7f99ef82626c87607447f` | `Apache-2.0` |
+| oneTBB | `third_party/oneTBB` | `v2023.3.0` | `ffcea93a2c43897055bc98b8df296ced0a5faa45` | `Apache-2.0` |
 | Embree | `third_party/embree` | `v4.5.0` | `3b7e4ee746ce8ed25b206fb2f4d2709e9f8109ce` | `Apache-2.0` |
 | OpenQMC | `third_party/openqmc` | `v0.7.1` | `72617f52751d53a4ca49f60fd0cb4f5946236f2f` | `Apache-2.0` |
 | Imath | `third_party/Imath` | `v3.2.3` | `5f27ba266d3ea1565e912570c30b5eafc89959f1` | `BSD-3-Clause` |
 | OpenEXR | `third_party/openexr` | `v3.5.5` | `486e238dd28ba6fed22528005b05f9f15bef0cc0` | `BSD-3-Clause` |
 | OpenSubdiv | `third_party/OpenSubdiv` | `v3_8_0` | `1d90921ea32b9dcae31d30b907cbacefc0c616bf` | `LicenseRef-TOST-1.0` |
-| MaterialX | `third_party/MaterialX` | `v1.39.5` | `7b64921ef1d42f2d57871e9d2c43dc11f041f26b` | `Apache-2.0` |
+| MaterialX | `third_party/MaterialX` | `v1.39.6` | `670d0928feb760bdc7c52f86690aa0837afe35cd` | `Apache-2.0` |
 | yaml-cpp | `third_party/yaml-cpp` | `yaml-cpp-0.9.0` | `56e3bb550c91fd7005566f19c079cb7a503223cf` | `MIT` |
 | pystring | `third_party/pystring` | `v1.2.0` | `1922c8f2b48e3beb6831c27b4811b58995e986cf` | `BSD-3-Clause` |
 | OpenColorIO | `third_party/OpenColorIO` | `v2.6.0` | `10a43ec1df03d072ca9a9e2fb3f26e454b0900d8` | `BSD-3-Clause` |
@@ -59,9 +59,10 @@ and distribution with the notice kept, without warranty.
 | OpenImageIO | `third_party/OpenImageIO` | `v3.2.2.0` | `96377f681cc9e6650c8534671f4fc36b3c8acbc1` | `Apache-2.0` |
 | OpenVDB | `third_party/openvdb` | `v14.0.0` | `ecae2bda85744412b0cd47e1b8e1e4e76beb7b88` | `Apache-2.0` |
 | OSL | `third_party/OpenShadingLanguage` | `v1.15.8.0` | `b64c29cc2540c398265942edc44650aea3a8c103` | `BSD-3-Clause` |
-| Alembic | `third_party/alembic` | `1.8.12` | `6f59e4d0c9012c67e242da510b31d96504db8e01` | `BSD-3-Clause` |
+| Alembic | `third_party/alembic` | `1.8.13` | `2bcc4e59d5ca66c41badad7713786c79dc030d4e` | `BSD-3-Clause` |
 | OpenUSD | `third_party/OpenUSD` | `v26.11.1` | `96c1989167d2aaab5bd34627f32a321a6b79866b` | `LicenseRef-TOST-1.0` |
 | Open Image Denoise | `third_party/oidn` | `v2.5.1` | `6602ee2ca38a1a2a02135beed8f6e68eed630180` | `Apache-2.0` |
+| Open PGL | `third_party/openpgl` | `v0.7.1` | `5c50cd7a331647a69e28cc8a19ff204039cbe78d` | `Apache-2.0` |
 | libaom | `third_party/libaom` | `v3.15.3` | `b141d9c45db236335351c8a4b2a14b3ade27c937` | `BSD-2-Clause` |
 | FFmpeg | `third_party/FFmpeg` | `n9.1` | `74e4393595cf2b5857f0da925c4e0dd74ea306e5` | `LGPL-2.1-or-later` |
 | libsodium | `third_party/libsodium` | `1.0.22-RELEASE` | `77e1ce5d6dee871c49ef211222ba18ef0c486bda` | `ISC` |
@@ -118,14 +119,59 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | GNU Bison | OSL (their parsers), build only | `bison` | `GPL-3.0-or-later WITH Bison-exception-2.2` |
 | GNU Make | FFmpeg (its build), build only | `make` | `GPL-3.0-or-later` |
 | NASM | libaom and FFmpeg (their SIMD assembly), build only | `nasm` | `BSD-2-Clause` |
-| pkgconf | FFmpeg (finding libaom), build only | `pkgconf` | `ISC` |
-| X11 client libraries | tev (X11 window, clipboard), image only | `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libxext6`, `libxrender1` | `MIT` |
-| xkbcommon | tev (keyboard), image only | `libxkbcommon0` | `MIT` |
-| Wayland | tev (Wayland window), image only | `libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1` | `MIT` |
-| libglvnd | tev (OpenGL), image only | `libgl1`, `libegl1` | `MIT` |
-| Mesa | tev (OpenGL without the NVIDIA driver's), image only | `libgl1-mesa-dri`, `libglx-mesa0`, `libegl-mesa0` | `MIT` |
-| xauth | tev and xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
+| xauth | xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
 | xclip | the terminal's clipboard, image only | `xclip` | `GPL-2.0-or-later` |
+
+### Build tools of the toolchain image
+
+`docker/toolchain.Dockerfile` installs these Ubuntu packages, of the image's
+Ubuntu release, for every build made on the image. No release image carries
+them.
+
+| Name | Needed by | Packages | License |
+|---|---|---|---|
+| pkgconf | FFmpeg (finding libaom); umbra's FFmpeg and libsodium bridges, build only | `pkgconf` | `ISC` |
+
+## Python packages of penumbra
+
+The packages that penumbra, the render farm manager, runs on. They are in the
+penumbra image alone, not in umbra's. `apps/penumbra/requirements.txt` pins
+the version and the hash of each. The image's SBOM takes the license of each
+from here.
+
+Two packages are under the LGPL 3, for penumbra alone
+(docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md).
+`psycopg-binary` also contains libraries of others, whose license texts the
+image holds in `/opt/penumbra/share/licenses/psycopg-binary/`. libpq, OpenSSL,
+MIT Kerberos, OpenLDAP, Cyrus SASL and libcom_err have permissive licenses.
+keyutils and libcrypt are under `LGPL-2.1-or-later`.
+
+| Name | Needed by | License |
+|---|---|---|
+| alembic | the update of the database's tables | `MIT` |
+| annotated-doc | FastAPI | `MIT` |
+| annotated-types | Pydantic | `MIT` |
+| anyio | httpx, Starlette | `MIT` |
+| certifi | httpx (the certificates of the public authorities) | `MPL-2.0` |
+| click | uvicorn | `BSD-3-Clause` |
+| fastapi | the engine's API | `MIT` |
+| h11 | httpcore, uvicorn | `MIT` |
+| httpcore | httpx | `BSD-3-Clause` |
+| httpx | the calls of the engine and of podman | `BSD-3-Clause` |
+| idna | anyio, httpx | `BSD-3-Clause` |
+| mako | Alembic | `MIT` |
+| markupsafe | Mako | `BSD-3-Clause` |
+| opentelemetry-api | FastAPI | `Apache-2.0` |
+| psycopg | the driver of PostgreSQL | `LGPL-3.0-only` |
+| psycopg-binary | psycopg (its compiled part, and libpq) | `LGPL-3.0-only` |
+| pydantic | the models of the API, the configuration | `MIT` |
+| pydantic-core | Pydantic | `MIT` |
+| pymysql | the driver of MariaDB | `MIT` |
+| sqlalchemy | the engine's database | `MIT` |
+| starlette | FastAPI | `BSD-3-Clause` |
+| typing-extensions | Pydantic, SQLAlchemy | `PSF-2.0` |
+| typing-inspection | Pydantic | `MIT` |
+| uvicorn | the engine's web server | `BSD-3-Clause` |
 
 ## Open-source build-time downloads
 
@@ -148,7 +194,10 @@ They are not redistributable, which is why the `umbra-toolchain` image, and
 the `umbra-deps` image built on it, are private packages. Only the CUDA runtime ends up in what umbra ships: `libcudart_static.a`,
 linked into `libumbra-gpu.so` and into OpenSubdiv's osdGPU, is redistributable
 inside an application under the CUDA EULA (Attachment A). The shared
-`libcudart.so` is never used: it needs libstdc++ and libgcc_s.
+`libcudart.so` is never used: it needs libstdc++ and libgcc_s. The OptiX
+Toolkit's ShaderUtil is open source, under the BSD 3-Clause License. Its
+headers are compiled into `libumbra-gpu.so`, so the install of umbra ships its
+license text, in `share/licenses/optix-toolkit/`.
 
 | Name | Version | Source | License |
 |---|---|---|---|
@@ -159,16 +208,4 @@ inside an application under the CUDA EULA (Attachment A). The shared
 | CCCL | 13.3.5.0.6 | NVIDIA CUDA redist archives | CCCL EULA |
 | cuRAND headers (no libraries) | 10.4.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
 | OptiX headers | 9.1.0 | `NVIDIA/optix-dev` release archive | NVIDIA DesignWorks SDK license (BSD-3-Clause for some headers) |
-
-## Prebuilt tools
-
-Not submodules, and so not on the license allow-list: programs of the deps
-image that umbra neither links nor loads nor runs, taken prebuilt from their
-releases by `docker/deps.Dockerfile`, for the image's architecture, which
-pins each by version and by the SHA-256 of each architecture's download
-(`docs/adr/0018-prebuilt-tools-of-the-deps-image.md`). No release image
-carries them.
-
-| Name | Version | Source | License |
-|---|---|---|---|
-| tev | 2.14.0 | `Tom94/tev` release AppImage of the architecture, unpacked into `/opt/tev`, with the libraries it bundles | `GPL-3.0-only`, with its source at the `v2.14.0` tag of `Tom94/tev` |
+| OptiX Toolkit (ShaderUtil headers) | 1.3.0 | `NVIDIA/optix-toolkit` release archive | `BSD-3-Clause` |

@@ -1,43 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a render node measured of one frame, as it sends the figures to its
-// coordinator node (kFigures, include/umbra/network/protocol/protocol.h). The
-// figures are raw, phase by phase and device by device. From them the
-// coordinator node alone writes the frame's summary, its line of the report and
-// the hints (include/umbra/coordinator/run/frame_report.h,
+// The figures of a render node: what it measured of one frame. It sends them to
+// its coordinator node (kFigures, include/umbra/network/protocol/protocol.h).
+//
+// The problem. The user wants to know why a frame took as long as it did. The
+// answer lies with the render nodes, which do the work, and each knows only its
+// own part. The coordinator node writes the report, and measures none of that
+// work itself.
+//
+// The solution. Each render node sends its raw figures, phase by phase and
+// device by device, and draws no conclusion from them. The coordinator node
+// has those of all render nodes. From them, it alone writes the frame's
+// summary, the report and the hints
+// (include/umbra/coordinator/run/frame_report.h,
 // docs/adr/0023-phases-are-timed-and-reported.md).
+// include/umbra/shared/metric/frame_statistics.h says what the phases are.
 //
-// Each phase counts in the frame it belongs to. A render node syncs frame N
-// on its host while its devices render N−1. It commits N as N is announced,
-// then renders N (include/umbra/network/service/render_node.h). So the figures
-// of N carry three phases:
-//
-// - the sync of N, which ran during N−1;
-// - the commit of N;
-// - the render of N.
-//
-// The figures of N go once N is over, as N+1 is announced or the run ends.
-// The load of the stage goes with the first frame the render node renders. A
-// render node that leaves cleanly sends the figures of the frame it leaves
-// with its leave.
+// Which frame a phase belongs to. A render node works on two frames at once.
+// Its host, the CPU side that reads the scene, prepares frame N while the
+// devices still render frame N−1. That preparation is the sync. When the
+// coordinator node announces frame N, the devices copy the frame into their
+// memory, which is the commit, and render it:
 //
 //   host      sync N ──────┐                        sync N+1 ──┐
 //   devices   render N−1 ──┤ commit N, render N ───────────────┤
 //                          kFrame N                            kFrame N+1:
 //                                                              N's figures
 //
-// A device's time waiting for work is the time it had no pass to render
-// while the frame was current. The device waits in two cases:
+// A phase counts for the frame that it is for, not for the one that renders at
+// the time. So the figures of N hold the sync, the commit and the render of N,
+// although the sync of N ran during N−1.
 //
-// - its feed is empty, and it waits for a block from the coordinator node or
-//   for a product frame to end
-//   (include/umbra/coordinator/run/coordinator_node.h);
-// - it has left the frame's last product, and waits until the frame ends.
+// When they go. The figures of N go once N is over: when N+1 is announced, or
+// when the run ends. A render node that was asked to leave sends those of its
+// last frame in its kBye. The load, which opens the scene's files, happens once
+// per run, and so does the compile of the devices' programs, after it. Their
+// figures go with the first frame that the render node renders.
 //
-// The sync and the commit are not waits, nor is a frame the device sat out.
-// A device that waits much gets passes too few, or too slowly. The cluster
-// map shows it (include/umbra/coordinator/run/frame_report.h).
+// Waiting for work. A device waits for work while a frame is current and the
+// device has no pass to render. That happens in two cases:
+//
+// - The device has rendered all the passes at hand. It waits for a zone from
+//   the coordinator node, or for the product frame to end
+//   (include/umbra/coordinator/run/coordinator_node.h).
+// - The device has finished the last product of the frame, and waits for the
+//   next frame.
+//
+// The sync and the commit are not waits, and neither is a frame that the device
+// sat out because its data did not fit. A device that waits much gets too few
+// passes, or gets them too late. The cluster map in the report shows it.
 
 #pragma once
 
@@ -51,8 +63,9 @@
 #include "umbra/base/machine/system_figures.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/metric/frame_statistics.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/ray_counts.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -64,16 +77,19 @@ struct DeviceProductFigures {
   base::quantity::PassCount passes;
   // The batches the device took the passes in.
   base::quantity::BatchCount batches;
-  // The time of one batch, the mean over the batches.
-  contract::metric::PhaseTime batch_time{};
+  // The mean time of a batch.
+  shared::metric::PhaseTime batch_time{};
   // The device's time rendering the product frame. It runs from the first
   // batch taken to the device film handed over, waits for passes included.
-  contract::metric::PhaseTime time{};
+  shared::metric::PhaseTime time{};
   // The part of `time` the device spent waiting for passes.
-  contract::metric::PhaseTime waiting{};
+  shared::metric::PhaseTime waiting{};
   // The samples the device dropped of the product frame as not finite
   // (include/umbra/render/backend/integrator/pixel_sums.h).
   base::quantity::SampleTotal dropped_samples;
+  // The rays the device traced of the product frame, by kind
+  // (include/umbra/shared/pass/ray_counts.h).
+  shared::pass::RayCounts rays;
 };
 
 // One device of a render node over one frame.
@@ -82,17 +98,17 @@ struct DeviceFigures {
   std::string name;
   // Whether the frame's render data fit the device, or the device sat the
   // frame out.
-  contract::metric::CommitFit fit = contract::metric::CommitFit::kFits;
+  shared::metric::CommitFit fit = shared::metric::CommitFit::kFits;
   // The device's commit of the frame
-  // (include/umbra/contract/metric/commit_figures.h): the memory it holds, and
+  // (include/umbra/shared/metric/commit_figures.h): the memory it holds, and
   // what the commit copied and built.
-  contract::metric::CommitFigures commit;
+  shared::metric::CommitFigures commit;
   // The device's render of each product of the frame, by the product's
   // index. It is empty for a device that sat the frame out.
   std::vector<DeviceProductFigures> products;
   // The device's time waiting for work over the frame. See the file's
   // description.
-  contract::metric::PhaseTime waiting{};
+  shared::metric::PhaseTime waiting{};
 };
 
 // A render node's figures of one frame, as kFigures carries them.
@@ -101,36 +117,45 @@ struct RenderNodeFigures {
   base::quantity::FrameIndex frame;
   // The load of the stage. It comes with the first frame the render node
   // renders, and is empty with every later one.
-  std::optional<contract::metric::LoadStatistics> load;
+  std::optional<shared::metric::LoadStatistics> load;
+  // The time the devices took to compile their programs, after the load
+  // (include/umbra/device/pipeline/device.h). It comes with the first frame,
+  // as the load does, and only when a device compiled them.
+  std::optional<shared::metric::PhaseTime> compile;
   // The frame's sync on the host, which ran while the frame before
   // rendered.
-  contract::metric::SyncStatistics sync;
+  shared::metric::SyncStatistics sync;
   // The frame's commit: the change set's build, then the slowest device's
   // commit.
-  contract::metric::PhaseTime commit{};
+  shared::metric::PhaseTime commit{};
   // Each device of the render node, in the order its join gave them.
   std::vector<DeviceFigures> devices;
   // The film wait: the time the devices waited for passes, with none at
   // hand, while a partial film of theirs was still going out, summed over
-  // the devices. The network-buffer hint reads it
-  // (include/umbra/contract/metric/hints.h).
-  contract::metric::PhaseTime film_wait{};
-  // The aside wait: the time the devices waited after they stepped aside,
-  // while a partial film of theirs was still going out, summed over the
-  // devices
-  // (docs/adr/0078-a-slower-device-leaves-a-products-tail-to-the-faster-ones.md).
-  // The other devices rendered meanwhile, so no hint reads it.
-  contract::metric::PhaseTime aside_wait{};
-  // The largest size the kernel lets the connection's send buffer grow to.
-  // The send buffer carries the partial films. It is empty over a
-  // transport in memory, or when the kernel's limits cannot be read.
+  // the devices (src/network/service/film_waits.h). A long one may mean
+  // that films leave too slowly. The network-buffer hint reads it
+  // (include/umbra/shared/metric/hints.h).
+  shared::metric::PhaseTime film_wait{};
+  // The largest size the kernel lets the connection's send buffer grow to:
+  // the memory where bytes wait to leave the machine, the films' among them
+  // (include/umbra/network/transport/tcp_transport.h). None for a transport in
+  // memory, or when the kernel's limits cannot be read.
   std::optional<base::quantity::Bytes> send_buffer_ceiling;
   // The frame's time on the render node, from the start of its sync to the
   // frame's end. `system` covers the same span.
-  contract::metric::PhaseTime time{};
-  // The render node's peak resident set size since it started, read as the
-  // frame ends.
+  shared::metric::PhaseTime time{};
+  // The render node's peak resident set size (RSS) since it started: the most
+  // of the machine's memory it held at once. Read as the frame ends.
   base::quantity::Bytes peak_rss_bytes{0};
+  // The render node's resident set size once its devices commit the frame,
+  // while the host copies are still held; 0 when unknown
+  // (include/umbra/shared/metric/frame_statistics.h, CommitStatistics).
+  base::quantity::Bytes rss_bytes{0};
+  // The part of rss_bytes that no figure counts: the RSS less the host
+  // copies and the bytes the CPU devices hold, never below 0. A GPU's bytes
+  // are not in the RSS, so they are not taken out. The rest holds the USD
+  // stage, Hydra, OSL and what the libraries keep for themselves.
+  base::quantity::Bytes uncounted_bytes{0};
   // The machine's state over the frame.
   base::machine::SystemFigures system;
   // The file system the scene's file is on, as the render node sees it

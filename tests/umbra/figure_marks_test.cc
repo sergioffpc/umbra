@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the mark of the figures of waiting on the machine's lines
-// (apps/umbra/figure_marks.h). The tests redraw a figure with shares made
-// by hand, and check when its text is in reverse video:
-// - a figure is marked once it reaches 25%, and unmarked below 15%;
-// - between the two, it keeps the mark it had at the redraw before;
+// Checks when a figure of waiting on the machine's lines is marked
+// (apps/umbra/figure_marks.h). A figure is marked, in reverse video, when its
+// share of the time is high. The mark must neither miss a high share nor blink.
+// So the tests redraw a figure with shares made up for the test, and check
+// that:
+// - a figure gets its mark once its share reaches 25%, and loses it below 15%;
+// - between the two, it stays as it was at the redraw before;
 // - each figure keeps its own mark, by its key;
-// - a figure not drawn at a redraw forgets its mark;
+// - a figure that a redraw leaves out loses its mark;
 // - a figure without a share is marked whenever it shows.
 
 #include "figure_marks.h"
@@ -34,6 +36,8 @@ std::string Redrawn(FigureMarks& marks, std::uint64_t percent) {
                            "N% throttled");
 }
 
+// A figure without a mark gets one at 25%, and not below. The first share is
+// 24%, and the next 25%.
 TEST(FigureMarks, MarksAFigureOnceItReachesTheUpperShare) {
   FigureMarks marks;
 
@@ -41,7 +45,9 @@ TEST(FigureMarks, MarksAFigureOnceItReachesTheUpperShare) {
   EXPECT_EQ(Redrawn(marks, 25), "\x1b[7mN% throttled\x1b[27m");
 }
 
-// Between 15% and 25%, a figure keeps the mark it had.
+// Between 15% and 25%, a figure stays as it was. A share of 20% has no mark at
+// first. After a share of 30% the mark stays at 15%, goes at 14%, and does not
+// come back at 20%.
 TEST(FigureMarks, KeepsTheMarkBetweenTheTwoShares) {
   FigureMarks marks;
 
@@ -52,8 +58,9 @@ TEST(FigureMarks, KeepsTheMarkBetweenTheTwoShares) {
   EXPECT_EQ(Redrawn(marks, 20), "N% throttled");
 }
 
-// Two figures over the upper share are both marked, and each falls on its
-// own.
+// Each figure has a mark of its own. Two are marked at once, and at the next
+// redraw one falls to 10% and loses its mark. The other falls to 20% and keeps
+// it.
 TEST(FigureMarks, MarksEachFigureByItsKey) {
   FigureMarks marks;
   marks.BeginRedraw();
@@ -81,6 +88,8 @@ TEST(FigureMarks, ForgetsAFigureNotDrawn) {
   EXPECT_EQ(Redrawn(marks, 20), "N% throttled");
 }
 
+// A figure without a share, such as the reason a device is slowed down, has no
+// limit to reach. Its text is always between the two escape sequences.
 TEST(FigureMarks, MarksAFigureWithoutAShareWheneverItShows) {
   EXPECT_EQ(Marked("throttled: thermal"), "\x1b[7mthrottled: thermal\x1b[27m");
 }

@@ -5,6 +5,7 @@ umbra_add_module(
   base/machine
   SOURCES
   cgroup.cc
+  cpu_affinity.cc
   cpu_topology.cc
   file_system.cc
   io_wait.cc

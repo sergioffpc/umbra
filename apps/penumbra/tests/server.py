@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""An app served by uvicorn on the loopback, in a thread.
+"""A real web server for the tests, on the test's own machine.
 
-The tests that need a real server use it: those of streamed output.
+Most tests call the API without a server, through a client that hands each
+request straight to the app. That client gives an answer only once the answer
+has ended, and a stream of output never ends. So the tests of the stream use
+this server. It runs uvicorn, as the engine does, in a thread of the test's
+process.
 """
 
 from collections.abc import Iterator
@@ -15,9 +19,13 @@ import uvicorn
 
 @contextlib.contextmanager
 def serve(app) -> Iterator[str]:
-    """Serves an ASGI app on a free port of the loopback.
+    """Serves an app while the context lasts, and gives its URL.
 
-    The app is served while the context lasts. The context gives its URL.
+    The server listens on 127.0.0.1, the address by which a machine reaches
+    itself, on a port that was free.
+
+    Args:
+        app: The app, of the kind that uvicorn runs, as FastAPI makes.
     """
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")

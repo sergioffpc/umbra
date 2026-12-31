@@ -14,9 +14,16 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::metric
-  contract::prim
-  contract::product
   render::frontend::scene
+  shared::metric
+  shared::prim
+  shared::product
   LINK
   OpenSubdiv::osdCPU)
+
+# The files that include oneTBB keep the default visibility in Release (see
+# umbra_keep_default_visibility in cmake/UmbraModules.cmake).
+umbra_keep_default_visibility(
+  umbra_render_frontend_subdivision
+  subdivision.cc
+  subdivision_tessellation.cc)

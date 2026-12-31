@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The conversions between Embree's types and umbra's. See
+// The conversions between Embree's types and umbra's that no ray calls. See
 // include/umbra/base/bridge/embree/conversions.h for what each one means. The
 // CPU device uses them in src/device/cpu/trace.h.
 //
 // How:
-// 1. Each conversion copies field by field.
-// 2. The lanes of a packet are a span over Embree's valid mask.
+// 1. A box is copied corner by corner, number by number.
+// 2. The lanes of a packet are a span over Embree's valid mask, an array that
+//    says which lanes hold a ray.
 
 #include "umbra/base/bridge/embree/conversions.h"
 

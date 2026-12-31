@@ -2,22 +2,25 @@
 # Copyright The Umbra Authors
 """The SPDX 2.3 SBOM of the penumbra image.
 
-The SBOM describes the image. The image contains penumbra, the Python
+An SBOM is the list of everything in an image (forge/sbom.py). This one
+describes the penumbra image. The image contains penumbra, the Python
 packages that penumbra runs on, and the Ubuntu packages of its base.
 
 - penumbra's version is the CMake project version, and its commit is HEAD.
   Its repository is the image's org.opencontainers.image.source label, as
-  for umbra's image (forge.sbom).
+  for umbra's image.
 - Each Python package is one that apps/penumbra/requirements.txt pins, by
-  version and hash. The image installs those packages and nothing else.
+  version and hash. The image installs those packages and nothing else. It has
+  the license that the table of penumbra's packages in third_party/versions.md
+  declares.
 - Each Ubuntu package comes from Chisel's manifest in the image,
-  /var/lib/chisel/manifest.wall, as for umbra's image (forge.sbom). It has
-  the license that the Ubuntu table of third_party/versions.md declares, if
-  any.
+  /var/lib/chisel/manifest.wall, as for umbra's image. It has the license
+  that the Ubuntu table of third_party/versions.md declares, if any.
 
-The output is deterministic, as umbra's SBOM is. The image's two platform
-images hold the same packages, each of its own architecture. The SBOM reads
-the platform image of the machine's architecture.
+The same image and commit always give the same SBOM, as for umbra's. The
+image has two platform images, one per architecture. They hold the same
+packages, each of its own architecture, so one SBOM does for both. The
+command reads the platform image of the machine's architecture.
 
 The command needs docker and git. It pulls the image when docker does not
 have it.
@@ -39,9 +42,25 @@ from forge import penumbra
 from forge import release
 from forge import release_image
 from forge import sbom
+from forge import third_party
 
 # A pinned requirement: name==version.
 PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)")
+
+# The section of third_party/versions.md that lists penumbra's packages.
+PYTHON_SECTION = "## Python packages of penumbra"
+
+
+def licenses() -> dict[str, str]:
+    """Returns the license of each Python package that versions.md lists."""
+    text = (git.REPO_ROOT / third_party.MANIFEST).read_text(encoding="utf-8")
+    section = text.partition(PYTHON_SECTION)[2].partition("\n## ")[0]
+    rows = (line.split("|")[1:-1] for line in section.splitlines())
+    return {
+        cells[0].strip(): third_party.cell(cells[2])
+        for cells in rows
+        if len(cells) == 3 and "`" in cells[2]
+    }
 
 
 def requirements(text: str) -> list[tuple[str, str]]:
@@ -105,12 +124,19 @@ def document(
     penumbra_package["supplier"] = "Organization: The Umbra Authors"
     penumbra_package["primaryPackagePurpose"] = "APPLICATION"
     pinned = requirements(penumbra.REQUIREMENTS.read_text(encoding="utf-8"))
+    declared = licenses()
+    errors += [
+        f"{third_party.MANIFEST} has no license of the package {name}"
+        for name, _ in pinned
+        if name not in declared
+    ]
     python = [
         sbom.package(
             sbom.spdx_id("PyPI", name),
             name,
             pinned_version,
             download=f"https://pypi.org/project/{name}/{pinned_version}/",
+            license_=declared.get(name, sbom.NOASSERTION),
             purl=f"pkg:pypi/{name}@{pinned_version}",
         )
         for name, pinned_version in pinned

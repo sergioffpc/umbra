@@ -5,8 +5,8 @@
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
 # mjansson/mdns, Abseil, RE2, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB,
-# OSL, Alembic, OpenUSD, Open Image Denoise, libaom, FFmpeg, libsodium and
-# FuzzTest), built with the toolchain image's clang.
+# OSL, Alembic, OpenUSD, Open Image Denoise, Open PGL, libaom, FFmpeg,
+# libsodium and FuzzTest), built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for umbra's target CPU, without exceptions where the project allows it,
 # and finds the libraries next to it through RUNPATH ($ORIGIN).
@@ -106,7 +106,7 @@ endif()
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
   yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp re2 libtiff
   pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX alembic OpenUSD
-  oidn libaom)
+  oidn openpgl libaom)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_re2 abseil-cpp)
 set(umbra_deps_depends_openexr oneTBB Imath)
@@ -126,6 +126,7 @@ set(umbra_deps_args_oneTBB ${umbra_deps_hwloc_args})
 # Open Image Denoise's CPU device runs on oneTBB; its CUDA device is a build of
 # its own, to which patches/oidn hands the CUDA settings.
 set(umbra_deps_depends_oidn oneTBB)
+set(umbra_deps_depends_openpgl oneTBB)
 set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
 set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
 set(umbra_deps_args_oidn ${umbra_deps_cuda_args})
@@ -147,8 +148,8 @@ endforeach()
 
 # FFmpeg, whose build is its own configure script and make, not CMake: its
 # configure step is config/FFmpeg.cmake, which holds its options, and its
-# build and install run make (an Ubuntu package of the build stage, as are
-# nasm and pkgconf). It is built as the dependencies above are, from the
+# build and install run make (an Ubuntu package of the build stage, as is
+# nasm; pkg-config comes from the toolchain image). It is built as the dependencies above are, from the
 # source in third_party/FFmpeg patched by patches/FFmpeg, in its own build
 # tree, against the layer's libaom, but without ccache: configure tells the
 # compiler's kind from the command it is given, which a launcher in front
@@ -380,6 +381,43 @@ ExternalProject_Add_Step(embree tsan
   COMMAND ${CMAKE_COMMAND} --build "${umbra_embree_tsan_dir}"
   COMMAND ${CMAKE_COMMAND} -E env ${umbra_tsan_install_env}
           ${CMAKE_COMMAND} --install "${umbra_embree_tsan_dir}"
+  DEPENDEES install
+  USES_TERMINAL TRUE)
+
+# A second libopenpgl, instrumented with ThreadSanitizer, in the same prefix
+# <prefix>/tsan (lib/, include/openpgl/, lib/cmake/openpgl-<version>/), built
+# against the libtbb above, which RUNPATH $ORIGIN finds next to it. Open PGL
+# trains a field on oneTBB tasks, through the parallel loops of Embree's
+# tasking code that it carries, inlined into libopenpgl: uninstrumented, the
+# waits that order those tasks are invisible, and TSan reports races on the
+# task group contexts that the training keeps on the caller's stack, as it
+# does for Embree's builds. Instrumented, TSan sees those waits.
+#
+# Like the libtbb above, it leaves the ThreadSanitizer runtime to the
+# executable. It is a step of the openpgl project, and runs after oneTBB's
+# whole project, that step included.
+ExternalProject_Get_Property(openpgl BINARY_DIR)
+set(umbra_openpgl_tsan_dir "${BINARY_DIR}-tsan")
+ExternalProject_Add_Step(openpgl tsan
+  COMMENT "Building the ThreadSanitizer libopenpgl"
+  COMMAND ${CMAKE_COMMAND} -S <SOURCE_DIR> -B "${umbra_openpgl_tsan_dir}"
+          -G "${CMAKE_GENERATOR}"
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+          "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+          "-DCMAKE_AR=${CMAKE_AR}"
+          "-DCMAKE_RANLIB=${CMAKE_RANLIB}"
+          ${umbra_deps_cmake_args}
+          "-DCMAKE_PREFIX_PATH=${UMBRA_STAGING_DIR}${CMAKE_INSTALL_PREFIX}/tsan"
+          "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}/tsan"
+          "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag} -fsanitize=thread"
+          "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++ -fsanitize=thread"
+          "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags -fsanitize=thread"
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF
+          -C "${CMAKE_CURRENT_LIST_DIR}/../config/openpgl.cmake"
+  COMMAND ${CMAKE_COMMAND} --build "${umbra_openpgl_tsan_dir}"
+  COMMAND ${CMAKE_COMMAND} -E env ${umbra_tsan_install_env}
+          ${CMAKE_COMMAND} --install "${umbra_openpgl_tsan_dir}"
   DEPENDEES install
   USES_TERMINAL TRUE)
 

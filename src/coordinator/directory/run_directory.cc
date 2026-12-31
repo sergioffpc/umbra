@@ -1,36 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra finds, classifies and creates the run directory.
+// How umbra names, finds, classifies and creates run directories.
+// include/umbra/coordinator/directory/run_directory.h explains what they are.
 //
-// 1. Name the frames.
-//    a. FramesName writes each time code with std::to_chars, in fixed
-//       notation and with no precision. That gives the shortest decimal
-//       that reads back to the same double, by C++17's round-trip
-//       guarantee. So 0.1 is "0.1", and not
-//       "0.1000000000000000055511151231257827".
-//    b. ParseFramesName reads the name's pieces with std::from_chars. It
-//       takes the frames only when FramesName gives the same name back. That
-//       one test rejects every other spelling: "01", "2.0", "x1".
-// 2. RunDirectory joins the root, the scene file's stem, the settings' name
-//    and the frames' name.
-// 3. CheckFrameTokens looks for "$F" in each name. $F4 and $FF start with
-//    "$F", so one search finds all three tokens.
-// 4. ClassifyRunDirectory looks at what the directory holds: nothing, a
-//    checkpoint, or other files, whether a run's or a user's. A missing
-//    directory reads as empty. A checkpoint wins over anything beside it,
-//    including the frames written before it.
-// 5. ClassifyRunDirectory and CompletedRuns look for the checkpoint. The
-//    checkpoint is the one file that marks a run that has not completed.
-// 6. CompletedRuns lists the settings' directory. It keeps the
-//    subdirectories whose names are frames' names. It sorts them by their
-//    frames rather than their names, since "100-148" sorts before "25-99"
-//    as text.
+// How a run directory gets its name:
+// 1. FramesName writes the first and the last time code, and the step when it
+//    is not 1. Each is the text of a time code, the shortest decimal that reads
+//    back to the same number (include/umbra/base/quantity/time_code.h).
+// 2. RunDirectory joins the root, the scene file's name without its extension,
+//    the settings' name and the frames' name.
+//
+// How a name is read back. ParseFramesName reads the numbers out of the name.
+// Then it gives them to FramesName, and compares the result with the name it
+// was given. For "01-24", it reads 1 and 24. FramesName writes them as "1-24",
+// which is not "01-24", so the name is refused. That one comparison rejects
+// every other spelling, such as "2.0" or "x1".
+//
+// How a run directory is classified. ClassifyRunDirectory asks these questions
+// in turn, and stops at the first that settles it:
+// 1. Does the path exist? If not, the run starts.
+// 2. Is it a directory? If not, the run is refused.
+// 3. Is it empty? If so, the run starts.
+// 4. Does it hold a checkpoint? If so, the run resumes, whatever lies beside
+//    the checkpoint. If not, the run is refused.
+//
+// How the runs of a settings' directory are listed. RunsIn goes through the
+// directory, and keeps the subdirectories that have a run directory's name. It
+// sorts them by their time codes, and not by their names. As text, "100-148"
+// comes before "25-99", because 1 comes before 2. RunsOfFrames then leaves out
+// the run of the default time.
+//
+// How two frames with one file name are found. A run of one frame passes at
+// once. Otherwise CheckFrameTokens takes the products in turn:
+// 1. It looks for "$F" in the product's name. The tokens $F4 and $FF start with
+//    "$F" too, so one search finds all three. A name without a token is
+//    refused here, with an error that says to add one.
+// 2. It works out the file name at each frame, with the function that names the
+//    file when the frame renders. It keeps the names in a table, each with its
+//    time code. A name that is already in the table belongs to two frames, and
+//    the table gives the time code of the earlier one.
+// Without products, step 2 alone checks the image that umbra names after the
+// scene.
 
 #include "umbra/coordinator/directory/run_directory.h"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -43,14 +58,16 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/render_product.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/outputs.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::coordinator::directory {
 namespace {
@@ -65,19 +82,6 @@ Error CannotUse(const std::filesystem::path& directory,
   return {ErrorCode::kUnavailable,
           std::format("cannot use the run directory '{}': {}",
                       directory.string(), reason)};
-}
-
-// `value`, the number of a time code or of a step, as --frames takes it:
-// the shortest decimal that reads back to it, without an exponent. -0 gives
-// 0.
-std::string DecimalText(double value) {
-  // Room for the longest fixed decimal of a double, 2¹⁰²⁴ with a sign, and
-  // more.
-  std::array<char, 400> text{};
-  const auto [end, error] =
-      std::to_chars(text.begin(), text.end(), value == 0.0 ? 0.0 : value,
-                    std::chars_format::fixed);
-  return error == std::errc() ? std::string(text.begin(), end) : std::string();
 }
 
 // The number at the start of `name`, as DecimalText writes it: an optional
@@ -104,40 +108,183 @@ std::optional<double> TakeDecimal(std::string_view& name) {
   return value;
 }
 
-// A run directory of frames, and the frames its name gives.
-using RunOfFrames = std::pair<RunFrames, std::filesystem::path>;
+// The most frames held twice that HeldTwiceList names. It counts the
+// others.
+constexpr std::size_t kTwiceListed = 10;
 
-// The run directories of frames in `settings`, in the order of their first
-// frames, then of their last. The list is empty when `settings` does not
-// exist. Fails with kUnavailable when `settings` cannot be read.
-std::expected<std::vector<RunOfFrames>, Error> RunsOfFrames(
-    const std::filesystem::path& settings) {
-  std::vector<RunOfFrames> runs;
-  std::error_code error;
-  if (!std::filesystem::exists(settings, error) && error == std::error_code()) {
-    return runs;
+// What starts the name of every checkpoint.
+constexpr std::string_view kCheckpoint = "checkpoint";
+
+// Whether `name` is one that CheckpointFileName gives for some frame. As for
+// the frames of a run directory's name, it reads the number, writes it again
+// and compares. So "checkpoint.4" and "checkpoint.0004.tmp" are none.
+bool IsCheckpointFileName(std::string_view name) {
+  if (name == kCheckpoint) {
+    return true;
   }
-  for (std::filesystem::directory_iterator entry(settings, error), end;
-       error == std::error_code() && entry != end; entry.increment(error)) {
-    const auto frames = ParseFramesName(entry->path().filename().string());
-    if (frames.has_value() && entry->is_directory(error)) {
-      runs.emplace_back(*frames, entry->path());
+  std::string_view rest = name;
+  if (!rest.starts_with(kCheckpoint)) {
+    return false;
+  }
+  rest.remove_prefix(kCheckpoint.size());
+  if (!rest.starts_with('.')) {
+    return false;
+  }
+  rest.remove_prefix(1);
+  const auto number = TakeDecimal(rest);
+  return number.has_value() && rest.empty() &&
+         CheckpointFileName(base::quantity::TimeCode(*number)) == name;
+}
+
+// Whether `one` comes before `other` in the order of RunsIn: the default time
+// first, then by the first time code, then by the last.
+bool IsBefore(const FoundRun& one, const FoundRun& other) {
+  if (!one.frames.has_value() || !other.frames.has_value()) {
+    return !one.frames.has_value() && other.frames.has_value();
+  }
+  return std::pair(one.frames->first, one.frames->last) <
+         std::pair(other.frames->first, other.frames->last);
+}
+
+// The run in the entry `entry` of a settings' directory, or none when the
+// entry is not a run directory.
+std::optional<FoundRun> RunOf(const std::filesystem::directory_entry& entry,
+                              std::error_code& error) {
+  const std::string name = entry.path().filename().string();
+  const auto frames = ParseFramesName(name);
+  if ((!frames.has_value() && name != kDefaultTimeName) ||
+      !entry.is_directory(error)) {
+    return std::nullopt;
+  }
+  return FoundRun{
+      .frames = frames,
+      .directory = entry.path(),
+      .checkpoints = CheckpointsIn(entry.path())
+                         .value_or(std::vector<std::filesystem::path>()),
+  };
+}
+
+// A file name that two frames of a run give.
+struct SharedName {
+  // The file name: "beauty.0001.exr".
+  std::string file;
+  // The time code of the earlier frame.
+  base::quantity::TimeCode first;
+  // The time code of the later frame.
+  base::quantity::TimeCode second;
+};
+
+// The first file name that two of the frames at `time_codes` give, or none when
+// every frame has a name of its own. `file_at` gives the file name of the frame
+// at a time code.
+template <typename FileAt>
+std::optional<SharedName> FindSharedName(
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes,
+    const FileAt& file_at) {
+  // The names so far, each with the time code of its frame. The default time
+  // counts as 0.
+  std::unordered_map<std::string, base::quantity::TimeCode> names;
+  for (const std::optional<base::quantity::TimeCode> time_code : time_codes) {
+    const base::quantity::TimeCode second =
+        time_code.value_or(base::quantity::TimeCode());
+    const auto [named, added] = names.try_emplace(file_at(time_code), second);
+    if (!added) {
+      return SharedName{
+          .file = named->first,
+          .first = named->second,
+          .second = second,
+      };
     }
   }
-  if (error != std::error_code()) {
+  return std::nullopt;
+}
+
+// Checks that `product` has a frame token, and that the frames at `time_codes`,
+// two or more, each give it a file name of its own. CheckFrameTokens says how
+// it fails.
+std::expected<void, Error> CheckProduct(
+    const shared::product::PlannedProduct& product,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  if (!product.name.contains("$F")) {
     return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("encode: cannot read '{}': {}", settings.string(),
-                          error.message())));
+        Error(ErrorCode::kInvalidArgument,
+              std::format("render: the productName of {}, '{}', has no frame "
+                          "token ($F, $F4 or $FF), so each of the {} frames "
+                          "would write over the last; add one, or render one "
+                          "frame",
+                          product.path, product.name, time_codes.size())));
   }
-  std::ranges::sort(runs, [](const RunOfFrames& one, const RunOfFrames& other) {
-    return std::pair(one.first.first, one.first.last) <
-           std::pair(other.first.first, other.first.last);
-  });
-  return runs;
+  const auto shared = FindSharedName(
+      time_codes,
+      [&product](std::optional<base::quantity::TimeCode> time_code) {
+        return shared::product::ExpandFrame(product.name, time_code);
+      });
+  if (shared.has_value()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("render: the productName of {}, '{}', gives the frames {} "
+                    "and {} the same file, '{}', so the later would write over "
+                    "the earlier; use $FF, which keeps the fraction, or a "
+                    "larger step",
+                    product.path, product.name, shared->first, shared->second,
+                    shared->file)));
+  }
+  return {};
+}
+
+// Checks that the frames at `time_codes` each give a file name of its own to
+// the implicit product of the scene file `scene`. CheckFrameTokens says how it
+// fails.
+std::expected<void, Error> CheckImplicitProduct(
+    std::string_view scene,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  const auto shared = FindSharedName(
+      time_codes, [scene](std::optional<base::quantity::TimeCode> time_code) {
+        return shared::product::ImplicitProductFile(scene, time_code);
+      });
+  if (shared.has_value()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("render: the settings name no product, and the image that "
+                    "umbra names after the scene has the same file, '{}', at "
+                    "the frames {} and {}, so the later would write over the "
+                    "earlier; add a product whose productName has $FF, which "
+                    "keeps the fraction, or use a larger step",
+                    shared->file, shared->first, shared->second)));
+  }
+  return {};
 }
 
 }  // namespace
+
+std::string CheckpointFileName(
+    std::optional<base::quantity::TimeCode> time_code) {
+  return time_code.has_value()
+             ? std::format("{}.{}", kCheckpoint,
+                           shared::product::FrameNumber(*time_code))
+             : std::string(kCheckpoint);
+}
+
+std::expected<std::vector<std::filesystem::path>, Error> CheckpointsIn(
+    const std::filesystem::path& directory) {
+  std::vector<std::filesystem::path> found;
+  std::error_code error;
+  for (std::filesystem::directory_iterator entry(directory, error), end;
+       error == std::error_code() && entry != end; entry.increment(error)) {
+    // An entry that is gone since, or that cannot be looked at, is no
+    // checkpoint to go on from.
+    std::error_code unseen;
+    if (IsCheckpointFileName(entry->path().filename().string()) &&
+        entry->is_regular_file(unseen)) {
+      found.push_back(entry->path());
+    }
+  }
+  if (error != std::error_code()) {
+    return std::unexpected(CannotUse(directory, error.message()));
+  }
+  std::ranges::sort(found);
+  return found;
+}
 
 std::string FramesName(const std::optional<RunFrames>& frames) {
   if (!frames.has_value()) {
@@ -145,10 +292,10 @@ std::string FramesName(const std::optional<RunFrames>& frames) {
   }
   // A run directory's name holds its time codes and its step as bare
   // numbers.
-  std::string name = DecimalText(frames->first.Value()) + "-" +
-                     DecimalText(frames->last.Value());
+  std::string name = base::quantity::DecimalText(frames->first) + "-" +
+                     base::quantity::DecimalText(frames->last);
   if (frames->step != base::quantity::TimeCodeInterval(1.0)) {
-    name += "x" + DecimalText(frames->step.Value());
+    name += "x" + base::quantity::DecimalText(frames->step);
   }
   return name;
 }
@@ -190,28 +337,43 @@ std::filesystem::path SettingsDirectory(std::string_view root,
          settings;
 }
 
-std::filesystem::path RunDirectory(std::string_view root,
-                                   std::string_view scene,
-                                   std::string_view settings,
-                                   const std::optional<RunFrames>& frames) {
-  return SettingsDirectory(root, scene, settings) / FramesName(frames);
+std::filesystem::path RunDirectory(
+    std::string_view root, std::string_view scene, std::string_view settings,
+    const std::optional<RunFrames>& frames,
+    const std::optional<shared::product::Crop>& crop) {
+  std::string name = FramesName(frames);
+  if (crop.has_value()) {
+    name += std::format(".crop-{}", shared::product::CropText(*crop));
+  }
+  return SettingsDirectory(root, scene, settings) / name;
+}
+
+std::expected<void, Error> CheckProductFiles(
+    std::span<const shared::product::PlannedProduct> products) {
+  for (const shared::product::PlannedProduct& product : products) {
+    if (auto checked =
+            shared::product::CheckInRunDirectory(product.path, product.name);
+        !checked.has_value()) {
+      return checked;
+    }
+  }
+  return {};
 }
 
 std::expected<void, Error> CheckFrameTokens(
-    std::span<const contract::product::PlannedProduct> products,
-    base::quantity::FrameCount frames) {
-  if (frames < base::quantity::FrameCount(2)) {
+    std::span<const shared::product::PlannedProduct> products,
+    std::string_view scene,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  if (time_codes.size() < 2) {
     return {};
   }
-  for (const contract::product::PlannedProduct& product : products) {
-    if (!product.name.contains("$F")) {
-      return std::unexpected(
-          Error(ErrorCode::kInvalidArgument,
-                std::format("render: the productName of {}, '{}', has no frame "
-                            "token ($F, $F4 or $FF), so each of the {} frames "
-                            "would write over the last; add one, or render one "
-                            "frame",
-                            product.path, product.name, frames)));
+  if (products.empty()) {
+    return CheckImplicitProduct(scene, time_codes);
+  }
+  for (const shared::product::PlannedProduct& product : products) {
+    if (auto checked = CheckProduct(product, time_codes);
+        !checked.has_value()) {
+      return checked;
     }
   }
   return {};
@@ -219,15 +381,6 @@ std::expected<void, Error> CheckFrameTokens(
 
 std::string RemoveToRenderAgain(const std::filesystem::path& directory) {
   return std::format("remove '{}' to render again", directory.string());
-}
-
-std::string RemoveToEncodeAgain(std::span<const std::filesystem::path> movies) {
-  std::string named;
-  for (const std::filesystem::path& movie : movies) {
-    named += std::format("{}'{}'", named.empty() ? "" : ", ", movie.string());
-  }
-  return std::format("remove {} to encode {} again", named,
-                     movies.size() == 1 ? "it" : "them");
 }
 
 std::expected<RunDirectoryState, Error> ClassifyRunDirectory(
@@ -251,23 +404,19 @@ std::expected<RunDirectoryState, Error> ClassifyRunDirectory(
   if (empty) {
     return RunDirectoryState::kEmpty;
   }
-  const std::filesystem::file_status checkpoint =
-      std::filesystem::status(directory / kCheckpointFile, error);
-  if (checkpoint.type() == std::filesystem::file_type::regular) {
-    return RunDirectoryState::kResumable;
+  const auto checkpoints = CheckpointsIn(directory);
+  if (!checkpoints.has_value()) {
+    return std::unexpected(checkpoints.error());
   }
-  // A missing checkpoint sets `error` too. Any other failure is the
-  // directory's, and not a sign that the directory holds no checkpoint.
-  if (error != std::error_code() &&
-      checkpoint.type() != std::filesystem::file_type::not_found) {
-    return std::unexpected(CannotUse(directory, error.message()));
+  if (!checkpoints->empty()) {
+    return RunDirectoryState::kResumable;
   }
   return std::unexpected(Error(
       ErrorCode::kInvalidArgument,
       std::format("render: the run directory '{}' holds files but no "
                   "checkpoint, so there is no run to resume: the run there "
-                  "completed, was cancelled or ended before its first "
-                  "checkpoint, or the files are not umbra's; {}",
+                  "completed or ended before its first checkpoint, or the "
+                  "files are not umbra's; {}",
                   directory.string(), RemoveToRenderAgain(directory))));
 }
 
@@ -281,34 +430,67 @@ std::expected<void, Error> CreateRunDirectory(
   return {};
 }
 
-std::expected<std::vector<std::filesystem::path>, Error> CompletedRuns(
-    const std::filesystem::path& settings, std::string_view root) {
-  auto runs = RunsOfFrames(settings);
-  if (!runs.has_value()) {
-    return std::unexpected(runs.error());
+std::expected<std::vector<FoundRun>, Error> RunsIn(
+    const std::filesystem::path& settings) {
+  std::vector<FoundRun> runs;
+  std::error_code error;
+  if (!std::filesystem::exists(settings, error) && error == std::error_code()) {
+    return runs;
   }
+  for (std::filesystem::directory_iterator entry(settings, error), end;
+       error == std::error_code() && entry != end; entry.increment(error)) {
+    if (auto run = RunOf(*entry, error); run.has_value()) {
+      runs.push_back(std::move(*run));
+    }
+  }
+  if (error != std::error_code()) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot read '{}': {}", settings.string(),
+                          error.message())));
+  }
+  std::ranges::sort(runs, IsBefore);
+  return runs;
+}
+
+std::string RenderFirst(std::string_view render, std::string_view root) {
+  return std::format(
+      "render the scene first, with '{}', or give the --root it was rendered "
+      "under (now '{}')",
+      render, root);
+}
+
+std::string HeldTwiceList(std::span<const FrameHeldTwice> twice) {
+  std::string list;
+  for (const auto& [name, first, second] :
+       twice.first(std::min(twice.size(), kTwiceListed))) {
+    list += std::format("{}'{}' in '{}' and '{}'", list.empty() ? "" : "; ",
+                        name, first.string(), second.string());
+  }
+  if (twice.size() > kTwiceListed) {
+    list += std::format("; and {} more", twice.size() - kTwiceListed);
+  }
+  return list;
+}
+
+std::expected<std::vector<FoundRun>, Error> RunsOfFrames(
+    const std::filesystem::path& settings, std::string_view root,
+    std::string_view render) {
+  auto runs = RunsIn(settings);
+  if (!runs.has_value()) {
+    return std::unexpected(
+        Error(runs.error().code(),
+              std::format("encode: {}", runs.error().message())));
+  }
+  std::erase_if(*runs,
+                [](const FoundRun& run) { return !run.frames.has_value(); });
   if (runs->empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
-              std::format("encode: there is no run of frames in '{}'; render "
-                          "the scene first, or give the --root it was "
-                          "rendered under (now '{}')",
-                          settings.string(), root)));
+              std::format("encode: there is no run of frames in '{}'; {}",
+                          settings.string(), RenderFirst(render, root))));
   }
-  std::vector<std::filesystem::path> directories;
-  for (auto& [frames, directory] : *runs) {
-    std::error_code error;
-    if (std::filesystem::exists(directory / kCheckpointFile, error)) {
-      return std::unexpected(Error(
-          ErrorCode::kInvalidArgument,
-          std::format("encode: the run in '{}' has not completed: it holds a "
-                      "checkpoint, so it is suspended, failed or still "
-                      "rendering; continue it with 'umbra render'",
-                      directory.string())));
-    }
-    directories.push_back(std::move(directory));
-  }
-  return directories;
+  return runs;
 }
 
 }  // namespace umbra::coordinator::directory

@@ -3,24 +3,49 @@
 //
 // How the umbra app shows render products in tev. See tev.h.
 //
-// 1. At the first Begin, the display resolves tev's host. It tries each of
-//    the host's addresses with a nonblocking connect, and waits at most
-//    kTevTimeout for each.
-// 2. At each Begin, the display names the product's channels
-//    "<var>.<channel>". It sends a create-image packet sized to the data
+// 1. At the first Begin, the display resolves tev's host. It tries each of the
+//    host's addresses with a nonblocking connect, and waits at most kTevTimeout
+//    for each.
+// 2. At each Begin, the display names the product's channels "<var>.<channel>",
+//    such as "color.R". It sends a create-image packet sized to the data
 //    window.
-// 3. At each Update, the display sends an update-image packet for the
-//    region. The packet holds, in order:
-//    a. the region's offset in the data window, and its size;
-//    b. for every shown channel, the offset of its first value and its
-//       stride;
-//    c. each var's values row by row, as its render buffer holds them, with
-//       all channels of a pixel together.
-//    The display sizes the packet once for all the values. It rounds half
+// 3. At each Update, the display sends an update-image packet for the region.
+//    It sizes the packet once for all the values. It rounds the values of half
 //    vars to half first, a block at a time.
-// 4. Every send waits at most kTevTimeout for room. A timeout or an error
-//    warns once, and closes the connection for the rest of the render. So a
-//    slow or closed tev never holds the render back.
+// 4. Every send waits at most kTevTimeout for room. A timeout or an error warns
+//    once, and closes the connection for the rest of the render. So a tev that
+//    has closed or stopped holds the render back no longer than that.
+//
+// The packets. Every packet opens with its size in bytes, 4 bytes long, and its
+// type, 1 byte. The fields follow, in this order:
+//
+//   create image             update image
+//   ─────────────────────    ──────────────────────────────────────
+//   take the focus: no       take the focus: no
+//   name of the image        name of the image
+//   width, height            number of channels
+//   number of channels       name of each channel
+//   name of each channel     x, y, width, height of the region
+//                            offset of each channel
+//                            stride of each channel
+//                            the values
+//
+// The values go var after var, as the render buffers hold them, with all the
+// channels of a pixel together. The offset of a channel is the index of its
+// first value, and the stride is the step from one pixel to the next. Take a
+// region of 2 pixels, with a color of 4 channels and a depth of 1:
+//
+//   index   0  1  2  3  4  5  6  7  8  9
+//   value   R  G  B  A  R  G  B  A  Z  Z
+//           pixel 0     pixel 1     0  1
+//
+//   channel   R  G  B  A  Z
+//   offset    0  1  2  3  8
+//   stride    4  4  4  4  1
+//
+// Sources:
+// - tev, https://github.com/Tom94/tev, src/Ipc.cpp; the packets and the numbers
+//   of their types.
 
 #include "tev.h"
 
@@ -52,9 +77,9 @@
 #include "umbra/base/identity/network.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/spaces.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/image/channels.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra {
 namespace {
@@ -85,10 +110,10 @@ bool HasPrefixInAnyCase(std::string_view text, std::string_view prefix) {
 // The host and port of a tev URL's authority, unparsed.
 struct HostPort {
   // The host, never empty. An IPv6 host is without its brackets.
-  // NOLINTNEXTLINE(umbra-unit-field): the URL's text, before it is a name.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): the URL's text, unparsed.
   std::string_view host;
   // The text after the colon that ends the host, if there is one.
-  // NOLINTNEXTLINE(umbra-unit-field): the URL's text, before it is a port.
+  // NOLINTNEXTLINE(custom-umbra-unit-field): the URL's text, unparsed.
   std::optional<std::string_view> port;
 };
 
@@ -261,7 +286,7 @@ std::string Endpoint(const TevAddress& address) {
 
 // How many channels of `var` have a name and are shown. They are the var's
 // first channels.
-std::size_t ShownChannels(const contract::product::RenderedVar& var) {
+std::size_t ShownChannels(const shared::product::RenderedVar& var) {
   return coordinator::image::ChannelNames(var.var->source, var.var->channels)
       .size();
 }
@@ -308,7 +333,7 @@ void Packet::Start(PacketType type) {
   Put(type);
 }
 
-// NOLINTNEXTLINE(umbra-unit-parameter): a count of the vector's elements.
+// NOLINTNEXTLINE(custom-umbra-unit-parameter): a count of the elements.
 void Packet::Reserve(std::size_t bytes) {
   const std::size_t needed = bytes_.size() + bytes;
   if (needed > bytes_.capacity()) {
@@ -392,12 +417,12 @@ void TevDisplay::Close() {
   connection_ = Connection::kClosed;
 }
 
-void TevDisplay::Begin(const contract::product::RenderProduct& product,
-                       std::span<const contract::product::RenderedVar> vars) {
+void TevDisplay::Begin(const shared::product::RenderProduct& product,
+                       std::span<const shared::product::RenderedVar> vars) {
   product_ = &product;
   vars_ = vars;
   channels_.clear();
-  for (const contract::product::RenderedVar& var : vars) {
+  for (const shared::product::RenderedVar& var : vars) {
     for (const std::string_view channel :
          coordinator::image::ChannelNames(var.var->source, var.var->channels)) {
       channels_.push_back(std::format("{}.{}", var.var->name, channel));
@@ -419,7 +444,7 @@ void TevDisplay::Begin(const contract::product::RenderProduct& product,
   Send();
 }
 
-void TevDisplay::Update(const contract::product::PixelWindow& region) {
+void TevDisplay::Update(const shared::product::PixelWindow& region) {
   if (product_ == nullptr || connection_ != Connection::kOpen ||
       channels_.empty()) {
     return;
@@ -433,7 +458,7 @@ void TevDisplay::Update(const contract::product::PixelWindow& region) {
   }
   // tev's image is the data window, so the region goes relative to the
   // window's top left pixel.
-  const contract::product::PixelWindow& window = product_->window;
+  const shared::product::PixelWindow& window = product_->window;
   const base::math::Vector2i<base::math::Raster> offset =
       region.first - window.first;
   packet_.Put(offset.x());
@@ -445,17 +470,17 @@ void TevDisplay::Update(const contract::product::PixelWindow& region) {
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t values = 0;
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     values += count * var.var->channels.Value();
   }
   packet_.Reserve(values * sizeof(float));
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     PutPixels(var, region);
   }
   Send();
 }
 
-void TevDisplay::PutLayout(const contract::product::PixelWindow& region) {
+void TevDisplay::PutLayout(const shared::product::PixelWindow& region) {
   // Each var's pixels follow the previous var's, row by row, as its render
   // buffer holds them, with the channels interleaved. Take a var whose values
   // start at value o. Its channel c has its first value at o + c, and the
@@ -464,27 +489,27 @@ void TevDisplay::PutLayout(const contract::product::PixelWindow& region) {
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t first_value = 0;
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(first_value + channel));
     }
     first_value += count * var.var->channels.Value();
   }
-  for (const contract::product::RenderedVar& var : vars_) {
+  for (const shared::product::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(var.var->channels.Value()));
     }
   }
 }
 
-void TevDisplay::PutPixels(const contract::product::RenderedVar& var,
-                           const contract::product::PixelWindow& region) {
-  const contract::product::PixelWindow& window = product_->window;
+void TevDisplay::PutPixels(const shared::product::RenderedVar& var,
+                           const shared::product::PixelWindow& region) {
+  const shared::product::PixelWindow& window = product_->window;
   const auto window_width = static_cast<std::size_t>(window.width());
   const std::size_t channels = var.var->channels.Value();
   const std::size_t values =
       static_cast<std::size_t>(region.width()) * channels;
-  const bool is_half = var.var->type == contract::product::ChannelType::kHalf;
+  const bool is_half = var.var->type == shared::product::ChannelType::kHalf;
   // The render buffer covers the whole data window. So each row of the
   // region is a contiguous run of `values` floats. The row's and the
   // region's offsets in the window locate it.

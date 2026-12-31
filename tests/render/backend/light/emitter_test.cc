@@ -13,8 +13,8 @@
 // - A rect emits from its −Z side only, mirrored or not, and only within its
 //   cone.
 // - A moving light follows its motion samples over the shutter.
-// - A light is chosen in proportion to its power. A light that emits nothing,
-//   or has no area, is never chosen.
+// - A light is chosen in proportion to its power, which is all the light it
+//   sends out. A light that emits nothing, or has no area, is never chosen.
 // - A point holds its sphere's intensity, and a distant light and a dome their
 //   own units. Each kind has its power, an infinite one from the scene's size.
 
@@ -38,11 +38,12 @@
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/shutter_time.h"
-#include "umbra/contract/prim/emission.h"
-#include "umbra/contract/prim/light.h"
+#include "umbra/base/quantity/uniform_number.h"
 #include "umbra/render/backend/spectrum/observer.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
 #include "umbra/render/backend/spectrum/wavelengths.h"
+#include "umbra/shared/prim/emission.h"
+#include "umbra/shared/prim/light.h"
 
 namespace umbra::render::backend::light {
 namespace {
@@ -58,20 +59,20 @@ using Direction = base::math::Directionf<base::math::World>;
 constexpr double kPi = std::numbers::pi;
 
 // A rect 2 m by 3 m, of 6 m².
-const contract::prim::Light::Shape kRect = contract::prim::Light::Rect{
+const shared::prim::Light::Shape kRect = shared::prim::Light::Rect{
     .width = Meters(2.0),
     .height = Meters(3.0),
     .texture = {},
 };
 // A sphere of radius 0.5 m, of π m².
-const contract::prim::Light::Shape kSphere =
-    contract::prim::Light::Sphere{.radius = Meters(0.5)};
+const shared::prim::Light::Shape kSphere =
+    shared::prim::Light::Sphere{.radius = Meters(0.5)};
 
 // The tables of `lights`, made as a device's commit makes them.
 EmitterArrays ArraysOf(
-    std::initializer_list<const contract::prim::Light*> lights) {
+    std::initializer_list<const shared::prim::Light*> lights) {
   EmitterArrays arrays;
-  for (const contract::prim::Light* const light : lights) {
+  for (const shared::prim::Light* const light : lights) {
     AddEmitters(*light, arrays);
   }
   FinishEmitters(arrays, {});
@@ -80,21 +81,21 @@ EmitterArrays ArraysOf(
 
 // Returns the luminance, per unit of white, that the one emitter of `light`
 // holds.
-float LuminanceOf(const contract::prim::Light& light) {
+float LuminanceOf(const shared::prim::Light& light) {
   return ArraysOf({&light}).emitters.at(0).light.rgb.at(0);
 }
 
 // Returns what the one emitter of `light`, at `time`, sends along `toward`
 // from its center, over the light of white. For a white light, that is its
 // luminance there.
-float SentAlong(const contract::prim::Light& light, const Direction& toward,
+float SentAlong(const shared::prim::Light& light, const Direction& toward,
                 base::quantity::ShutterFraction time = {}) {
   const auto tables = std::make_unique<spectrum::SpectralTables>();
   spectrum::InitializeSpectralTables(*tables);
   const EmitterArrays arrays = ArraysOf({&light});
   const EmitterTable table = arrays.View();
   const spectrum::PathWavelengths wavelengths =
-      spectrum::SampleWavelengths(0.4F);
+      spectrum::SampleWavelengths(base::quantity::UniformNumber(0.4F));
   const Emitter& emitter = EmitterAt(table, EmitterIndex(0));
   const Placement to_world = PlacementAt(table, emitter, time);
   const spectrum::SampledSpectrum sent = RadianceOf(
@@ -122,11 +123,11 @@ TEST(EmitterTest, ScalesItsLightByItsTerms) {
   constexpr std::array kTilt = {0.5F};
   rect.light.tilt_factors = kTilt;
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 6.0F);
-  rect.light.ies_profile = contract::prim::IesProfile{};
+  rect.light.ies_profile = shared::prim::IesProfile{};
   rect.light.ies_profile->power = base::quantity::Candelas<float>(100.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 600.0F);
   rect.light.ies_profile->normalization =
-      contract::prim::Normalization::kNormalized;
+      shared::prim::Normalization::kNormalized;
   EXPECT_FLOAT_EQ(LuminanceOf(rect.light), 6.0F);
 }
 
@@ -147,10 +148,10 @@ TEST(EmitterTest, HoldsFiniteLight) {
 // luminance of such a light of intensity 1 is one over that area. The cases
 // are a rect, scaled or not, and a sphere, scaled evenly or stretched.
 TEST(EmitterTest, NormalizesByItsAreaInTheWorld) {
-  const auto area_of = [](const contract::prim::Light::Shape& shape,
+  const auto area_of = [](const shared::prim::Light::Shape& shape,
                           const ToWorld& to_world) {
     PlacedLight placed(shape, {to_world});
-    placed.light.normalization = contract::prim::Normalization::kNormalized;
+    placed.light.normalization = shared::prim::Normalization::kNormalized;
     return 1.0 / static_cast<double>(LuminanceOf(placed.light));
   };
   EXPECT_NEAR(area_of(kRect, ToWorld()), 6.0, 1e-5);
@@ -247,7 +248,7 @@ TEST(EmitterTest, IsChosenByItsPower) {
 TEST(EmitterTest, IsNeverChosenWithoutLightOrArea) {
   PlacedLight black(kRect, {ToWorld()});
   black.light.color = {};
-  const PlacedLight point(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+  const PlacedLight point(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                           {ToWorld()});
   const PlacedLight flat(kSphere, {ToWorld::Scaling(0.0, 0.0, 1.0)});
   PlacedLight shut(kRect, {ToWorld()});
@@ -263,13 +264,13 @@ TEST(EmitterTest, IsNeverChosenWithoutLightOrArea) {
 // above 0. A distant light of angle 0 is not, since no ray meets its one
 // direction.
 TEST(EmitterTest, ListsTheInfiniteEmittersThatRaysSee) {
-  const PlacedLight parallel(contract::prim::Light::Distant{}, {ToWorld()});
+  const PlacedLight parallel(shared::prim::Light::Distant{}, {ToWorld()});
   const PlacedLight sun(
-      contract::prim::Light::Distant{.angular_diameter =
-                                         base::quantity::Radians<double>(0.01)},
+      shared::prim::Light::Distant{.angular_diameter =
+                                       base::quantity::Radians<double>(0.01)},
       {ToWorld()});
-  const PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
-  const PlacedLight window(contract::prim::Light::Portal{}, {ToWorld()});
+  const PlacedLight sky(shared::prim::Light::Dome{}, {ToWorld()});
+  const PlacedLight window(shared::prim::Light::Portal{}, {ToWorld()});
   const PlacedLight sphere(kSphere, {ToWorld()});
   const EmitterArrays arrays = ArraysOf(
       {&parallel.light, &sun.light, &sky.light, &window.light, &sphere.light});
@@ -287,7 +288,7 @@ TEST(EmitterTest, ListsTheInfiniteEmittersThatRaysSee) {
 TEST(EmitterTest, AppendsTheEmittersOfAnotherLight) {
   const PlacedLight moving(kRect, {ToWorld::Translation(0.0, 0.0, 0.0),
                                    ToWorld::Translation(4.0, 0.0, 0.0)});
-  const PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
+  const PlacedLight sky(shared::prim::Light::Dome{}, {ToWorld()});
   const PlacedLight sphere(kSphere, {ToWorld::Translation(0.0, 2.0, 0.0)});
   EmitterArrays first;
   AddEmitters(moving.light, first);
@@ -317,21 +318,21 @@ TEST(EmitterTest, AppendsTheEmittersOfAnotherLight) {
 // sphere of radius 0 that is not normalized emits nothing.
 TEST(EmitterTest, GivesAPointTheIntensityOfItsSphere) {
   PlacedLight bulb(
-      contract::prim::Light::Sphere{.radius = Meters(0.5),
-                                    .kind = contract::prim::SphereKind::kPoint},
+      shared::prim::Light::Sphere{.radius = Meters(0.5),
+                                  .kind = shared::prim::SphereKind::kPoint},
       {ToWorld::Scaling(2.0, 2.0, 2.0)});
   bulb.light.intensity = base::quantity::Nits<float>(3.0F);
   EXPECT_EQ(ArraysOf({&bulb.light}).emitters.at(0).kind, EmitterKind::kPoint);
   EXPECT_NEAR(LuminanceOf(bulb.light), 3.0 * kPi, 1e-5);
-  bulb.light.normalization = contract::prim::Normalization::kNormalized;
+  bulb.light.normalization = shared::prim::Normalization::kNormalized;
   EXPECT_FLOAT_EQ(LuminanceOf(bulb.light), 0.75F);
 
-  PlacedLight tiny(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+  PlacedLight tiny(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                    {ToWorld()});
   tiny.light.intensity = base::quantity::Nits<float>(3.0F);
   EXPECT_EQ(ArraysOf({&tiny.light}).emitters.at(0).kind, EmitterKind::kPoint);
   EXPECT_EQ(LuminanceOf(tiny.light), 0.0F);
-  tiny.light.normalization = contract::prim::Normalization::kNormalized;
+  tiny.light.normalization = shared::prim::Normalization::kNormalized;
   EXPECT_FLOAT_EQ(LuminanceOf(tiny.light), 0.75F);
 }
 
@@ -340,23 +341,23 @@ TEST(EmitterTest, GivesAPointTheIntensityOfItsSphere) {
 // by π sin² 30° = π/4, so a surface facing it receives its intensity in lux.
 // A dome ignores normalize.
 TEST(EmitterTest, NormalizesAnInfiniteLightByItsSolidAngle) {
-  PlacedLight parallel(contract::prim::Light::Distant{}, {ToWorld()});
+  PlacedLight parallel(shared::prim::Light::Distant{}, {ToWorld()});
   parallel.light.intensity = base::quantity::Nits<float>(2.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(parallel.light), 2.0F);
-  parallel.light.normalization = contract::prim::Normalization::kNormalized;
+  parallel.light.normalization = shared::prim::Normalization::kNormalized;
   EXPECT_FLOAT_EQ(LuminanceOf(parallel.light), 2.0F);
 
   PlacedLight wide(
-      contract::prim::Light::Distant{
+      shared::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},
       {ToWorld()});
   wide.light.intensity = base::quantity::Nits<float>(2.0F);
   EXPECT_FLOAT_EQ(LuminanceOf(wide.light), 2.0F);
-  wide.light.normalization = contract::prim::Normalization::kNormalized;
+  wide.light.normalization = shared::prim::Normalization::kNormalized;
   EXPECT_NEAR(LuminanceOf(wide.light), 8.0 / kPi, 1e-5);
 
-  PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
-  sky.light.normalization = contract::prim::Normalization::kNormalized;
+  PlacedLight sky(shared::prim::Light::Dome{}, {ToWorld()});
+  sky.light.normalization = shared::prim::Normalization::kNormalized;
   EXPECT_FLOAT_EQ(LuminanceOf(sky.light), 1.0F);
 }
 
@@ -368,27 +369,27 @@ TEST(EmitterTest, NormalizesAnInfiniteLightByItsSolidAngle) {
 // - a distant light of 2 nits within 30°: π R² · π · 2 sin² 30° = 2π²;
 // - a dome of 1 nit: 4π R² · π = 16π².
 TEST(EmitterTest, CountsThePowerOfEachKind) {
-  PlacedLight bulb(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+  PlacedLight bulb(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                    {ToWorld()});
   bulb.light.intensity = base::quantity::Nits<float>(4.0F);
-  bulb.light.normalization = contract::prim::Normalization::kNormalized;
-  PlacedLight spot(contract::prim::Light::Sphere{.radius = Meters(0.0)},
+  bulb.light.normalization = shared::prim::Normalization::kNormalized;
+  PlacedLight spot(shared::prim::Light::Sphere{.radius = Meters(0.0)},
                    {ToWorld()});
   spot.light.intensity = base::quantity::Nits<float>(4.0F);
-  spot.light.normalization = contract::prim::Normalization::kNormalized;
+  spot.light.normalization = shared::prim::Normalization::kNormalized;
   spot.light.cone_angle =
       base::quantity::Radians<float>(std::numbers::pi_v<float> / 3);
-  PlacedLight parallel(contract::prim::Light::Distant{}, {ToWorld()});
+  PlacedLight parallel(shared::prim::Light::Distant{}, {ToWorld()});
   parallel.light.intensity = base::quantity::Nits<float>(2.0F);
   PlacedLight wide(
-      contract::prim::Light::Distant{
+      shared::prim::Light::Distant{
           .angular_diameter = base::quantity::Radians<double>(kPi / 3.0)},
       {ToWorld()});
   wide.light.intensity = base::quantity::Nits<float>(2.0F);
-  const PlacedLight sky(contract::prim::Light::Dome{}, {ToWorld()});
+  const PlacedLight sky(shared::prim::Light::Dome{}, {ToWorld()});
   EmitterArrays arrays;
-  for (const contract::prim::Light* const light :
-       std::initializer_list<const contract::prim::Light*>{
+  for (const shared::prim::Light* const light :
+       std::initializer_list<const shared::prim::Light*>{
            &bulb.light, &spot.light, &parallel.light, &wide.light,
            &sky.light}) {
     AddEmitters(*light, arrays);

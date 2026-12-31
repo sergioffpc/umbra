@@ -1,22 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bridge to Embree, umbra's CPU ray tracer. The process has one Embree
-// device. It runs on the oneTBB pool, since Embree's tasking system is TBB.
-// It reports its errors to umbra's log as the embree component.
+// The bridge to Embree, the library with which umbra's CPU devices trace rays.
+// Tracing a ray means finding the first surface that it meets.
 //
-// The CPU device builds its BVHs with the Embree device. It does so through
-// owners.h, errors.h, conversions.h and nonblocking.h. For the rest, it calls
-// Embree's API directly
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+// What Embree does. A scene has millions of triangles, and testing each ray
+// against each of them would take far too long. Embree builds an acceleration
+// structure over them, a tree of boxes (a bounding volume hierarchy, or BVH).
+// It works on several rays at once with the CPU's SIMD instructions. A ray that
+// misses a box cannot meet anything inside it, so it skips the whole box. See
+// include/umbra/device/memory/accel_update.h for these trees, and
+// src/device/cpu/trace.h for how a CPU device builds them and traces a ray.
 //
-// A BVH (bounding volume hierarchy) is a tree of boxes over geometry. Through
-// it, a ray finds what it hits without testing every primitive. Embree builds
-// BVHs on the CPU over triangles, user primitives and instances. It traces
-// rays through them with SIMD instructions. The CPU device traces two levels
-// of them: a TLAS over the instances, and a BLAS per prototype or shaped
-// light. See
-// src/device/cpu/trace.h.
+// What the bridge adds. Embree is a C library, and most of it needs no bridge.
+// The CPU device calls it directly
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). The bridge does
+// what would be work in each place:
+// - this file creates the Embree device, the object through which a process
+//   uses Embree, and sends its errors to umbra's log as the embree component;
+// - include/umbra/base/bridge/embree/owners.h releases Embree's objects;
+// - include/umbra/base/bridge/embree/errors.h turns Embree's errors into
+//   umbra's;
+// - include/umbra/base/bridge/embree/conversions.h converts between Embree's
+//   types and umbra's;
+// - include/umbra/base/bridge/embree/nonblocking.h says which of Embree's
+//   functions never make a thread wait.
+//
+// The process has one Embree device. Embree runs its work on oneTBB, the thread
+// pool that all of umbra shares.
 
 #pragma once
 
@@ -37,14 +48,14 @@ namespace umbra::base::bridge::embree {
 // Embree cannot create its device, on an unsupported CPU for example.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
-// The ISA Embree chose for the process's Embree device. The ISA is the set of
-// instructions the processor runs. Embree's choice shows in the widest ray
-// packet it handles natively.
-// - On amd64: "AVX-512" for 16 rays in 512-bit registers, or "AVX2" for 8
-//   rays in 256-bit ones. umbra builds Embree for these two ISAs.
-// - On arm64: "2xNEON", the one ISA umbra builds Embree for there. It runs 8
-//   rays in pairs of 128-bit NEON registers, Embree's AVX2 kernels through
-//   avx2neon.
+// The ISA Embree chose for the process's Embree device. An ISA is a set of
+// instructions that a processor runs. The wider registers it has, the more rays
+// Embree traces at once, as a packet (src/device/cpu/trace.h).
+// - On amd64: "AVX-512" for 16 rays in 512-bit registers, or "AVX2" for 8 rays
+//   in 256-bit ones. umbra builds Embree for these two ISAs.
+// - On arm64: "2xNEON", the one ISA umbra builds Embree for there. NEON's
+//   registers have 128 bits, so Embree runs 8 rays in pairs of them. It uses
+//   its code for AVX2, which avx2neon translates.
 // - Before Initialize: "none".
 [[nodiscard]] std::string_view NativeIsa();
 

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of OnEachDevice, which drives every device from a host thread of
-// its own during a commit and a render. OnEachDevice is correct when three
-// properties hold:
-// 1. Every device runs the work exactly once. So no device misses a commit
-//    or renders twice.
+// Tests of OnEachDevice, which drives every device from a host thread of its
+// own (include/umbra/device/pipeline/device_threads.h). OnEachDevice is right
+// when three properties hold:
+//
+// 1. Every device runs the work exactly once. So no device misses a commit or
+//    renders twice.
 // 2. Each device runs on its own thread, apart from the caller's. So the
-//    devices work at the same time.
-// 3. A failure is reported deterministically: the first in the devices'
-//    order, naming its device. It does not cut short the other devices,
-//    whose commits finish before the render stops.
+//    devices can work at the same time.
+// 3. When devices fail, the error is that of the first in the devices' order,
+//    and names it. So the same failures always give the same error, whichever
+//    thread ends first. A failure does not cut short the other devices.
+//
+// The devices here render nothing. Each records the thread that its commit runs
+// on.
 
 #include "umbra/device/pipeline/device_threads.h"
 
@@ -27,8 +31,8 @@
 
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/change_set.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/prim/change_set.h"
 
 namespace umbra::device::pipeline {
 namespace {
@@ -49,7 +53,7 @@ class RecordingDevice final : public Device {
   }
 
   [[nodiscard]] std::expected<void, Error> Commit(
-      const contract::prim::ChangeSet& /*changes*/) override {
+      const shared::prim::ChangeSet& /*changes*/) override {
     ++commits_;
     thread_ = std::this_thread::get_id();
     if (failure_.has_value()) {
@@ -60,10 +64,10 @@ class RecordingDevice final : public Device {
 
   // Renders nothing: these tests commit only.
   [[nodiscard]] std::expected<void, Error> Render(
-      const contract::product::FrameParameters& /*frame*/,
-      contract::pass::PassCounter& /*passes*/,
-      contract::film::HostFilm& /*film*/,
-      contract::pass::BatchLog& /*batches*/) override {
+      const shared::product::FrameParameters& /*frame*/,
+      shared::pass::ImageTileCounter& /*passes*/,
+      shared::film::HostFilm& /*film*/,
+      shared::pass::BatchLog& /*batches*/) override {
     return {};
   }
 
@@ -86,7 +90,7 @@ class RecordingDevice final : public Device {
 
 // Commits an empty change set on each of `devices`.
 std::expected<void, Error> CommitOnEach(std::span<Device* const> devices) {
-  const contract::prim::ChangeSet changes{};
+  const shared::prim::ChangeSet changes{};
   return OnEachDevice(
       devices, [&changes](Device& device) { return device.Commit(changes); });
 }

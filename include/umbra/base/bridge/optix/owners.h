@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Owners of OptiX's objects: a context, and the modules, program groups and
-// pipelines compiled on it. Each owner destroys what it holds when it is
-// destroyed. Part of the OptiX bridge
-// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). See
-// src/device/gpu/backend/pipeline.h for what the objects are.
+// Owners of OptiX's objects. A context stands for one GPU in OptiX. The
+// modules, program groups and pipelines are what is compiled for it: the
+// programs that the GPU runs for a ray. src/device/gpu/backend/pipeline.h
+// explains them. An owner destroys what it holds when it goes
+// (include/umbra/base/core/handle_owner.h). Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #pragma once
 
 #include <optix_types.h>
 
+#include <atomic>
+#include <cstdint>
 #include <format>
+#include <memory>
+#include <utility>
 
 #include "umbra/base/bridge/optix/errors.h"
 #include "umbra/base/core/handle_owner.h"
@@ -22,9 +27,28 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::bridge::optix {
 
+// What OptiX's disk cache held of the last module that a context looked up
+// in it. OptiX compiles a module from its PTX only when the cache lacks it.
+// The cache lies in the directory that OPTIX_CACHE_PATH names, and keeps the
+// result for the GPU and the driver.
+enum class CacheLookup : std::uint8_t {
+  // The context looked up no module, as when the cache is off. A module
+  // created then is compiled.
+  kNone,
+  // The cache held the module, so OptiX did not compile it.
+  kHit,
+  // The cache did not hold it, so OptiX compiled it.
+  kMiss,
+};
+
 // An OptiX context on the current CUDA context. The context is destroyed
 // with its owner, or by Destroy. It logs OptiX's warnings and errors as
-// warnings. A destroy that fails in the destructor is logged as a warning.
+// warnings, and its other messages at debug level. A destroy that fails in the
+// destructor is logged as a warning.
+//
+// OptiX says through the same messages whether its disk cache held a module
+// that the context creates. The context keeps the last answer
+// (last_cache_lookup).
 class UMBRA_OWNER DeviceContext {
  public:
   DeviceContext() = default;
@@ -56,13 +80,29 @@ class UMBRA_OWNER DeviceContext {
   // The context, which the owner must hold.
   [[nodiscard]] OptixDeviceContext get() const { return context_.get(); }
 
+  // What the disk cache held of the last module that the context looked up
+  // in it, or kNone before any, and for an owner that holds no context.
+  [[nodiscard]] CacheLookup last_cache_lookup() const {
+    return lookup_ == nullptr ? CacheLookup::kNone
+                              : lookup_->load(std::memory_order_relaxed);
+  }
+
  private:
   // Destroys `context`, and logs a failure.
   static void DestroyLogged(OptixDeviceContext context);
 
-  // Takes ownership of `context`, which the owner destroys.
-  explicit DeviceContext(OptixDeviceContext context) : context_(context) {}
+  // Takes ownership of `context`, which the owner destroys, and of `lookup`,
+  // which the context's log callback writes.
+  DeviceContext(OptixDeviceContext context,
+                std::unique_ptr<std::atomic<CacheLookup>> lookup)
+      : lookup_(std::move(lookup)), context_(context) {}
 
+  // The last lookup, which the context's log callback writes from the thread
+  // that creates a module. It lives on the heap, so that its address, which
+  // the context holds, stays the same when the owner moves. It is declared
+  // before `context_`, so that it outlives the context, which logs as it is
+  // destroyed.
+  std::unique_ptr<std::atomic<CacheLookup>> lookup_;
   // The context, destroyed with its owner.
   core::HandleOwner<OptixDeviceContext, &DeviceContext::DestroyLogged> context_;
 };

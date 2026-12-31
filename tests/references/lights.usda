@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 (
-    doc = """The reference scene of the lights that have no shape: a box on a floor, lit by the sun, a dome of a blue sky, a spot and a point. The camera sees the dome above the floor. It renders 64×64 pixels of one sample each, its color alone, in floats. At one sample a pixel the image is noisy, and every render draws the same noise. See tests/references/reference_scene.h."""
+    doc = """The reference scene of the lights that have no shape: a box on a floor, lit by the sun, a dome of a blue sky, a spot and a point. The camera sees the dome above the floor. It renders 64×64 pixels of one sample each, its color alone, in floats. At one sample a pixel the image is noisy, and every render draws the same noise. Path guiding is on, as for every reference scene. See tests/references/reference_scene.h."""
     defaultPrim = "World"
     metersPerUnit = 1
     upAxis = "Y"
@@ -103,6 +103,7 @@ def Scope "Render"
         rel camera = </World/camera>
         int2 resolution = (64, 64)
         int umbra:samplesPerPixel = 1
+        bool umbra:pathGuiding = true
         rel products = </Render/reference_product>
     }
 

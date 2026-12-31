@@ -1,0 +1,42 @@
+#usda 1.0
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+(
+    doc = "The Cornell box of cornell_box.usda as a movie of 48 frames, two seconds at 24 frames per second. The camera moves 100 millimetres towards the box over the frames. Each frame is written to its own file, which umbra encode joins into cornell_box.mp4. The frames are 256×256 at 64 samples per pixel, so that they render quickly."
+    metersPerUnit = 0.001
+    upAxis = "Y"
+    defaultPrim = "World"
+    renderSettingsPrimPath = "/Render/final"
+    startTimeCode = 1
+    endTimeCode = 48
+    timeCodesPerSecond = 24
+    framesPerSecond = 24
+    subLayers = [
+        @cornell_box.usda@
+    ]
+)
+
+over "World"
+{
+    over "camera"
+    {
+        double3 xformOp:translate.timeSamples = {
+            1: (278, 273, -800),
+            48: (278, 273, -700),
+        }
+    }
+}
+
+over "Render"
+{
+    over "final"
+    {
+        int2 resolution = (256, 256)
+        int umbra:samplesPerPixel = 64
+    }
+
+    over "beauty"
+    {
+        token productName = "cornell_box.$F4.exr"
+    }
+}

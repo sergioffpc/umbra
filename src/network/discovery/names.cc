@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The comparisons of DNS names that discovery makes, declared in
-// src/network/discovery/names.h.
+// How discovery compares DNS names and takes them apart.
+// src/network/discovery/names.h says which names.
 
 #include "names.h"
 

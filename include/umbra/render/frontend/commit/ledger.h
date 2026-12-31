@@ -1,45 +1,88 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The ledger records what the devices hold after a commit. The next commit
-// starts from it, so the change set gives the devices only what changed
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Each kind of prim
-// is a held table, by key. Its ids are dense, and an id is reused once freed.
+// The ledger: the host's record of what the devices hold after a commit. This
+// file owns what the ledger is, how a prim gets its id and gives it back, and
+// how the readers of a texture or a material are counted.
 //
-// The devices keep no names. A device holds each prim in a table indexed by
-// the prim's id, and the id is the same on every device. Prims refer to
-// other prims by id:
+// The problem. Each device keeps a copy of the scene, and a commit gives it
+// only what changed (include/umbra/render/frontend/commit/commit.h). To know
+// what changed, the commit has to know what the devices already hold. It could
+// ask them. But they may still be busy with the frame before.
 //
-// - an instance to its prototype;
-// - a mesh to its materials;
-// - a material to its textures.
+// The solution. The host writes down what it gave them. For each kind of prim,
+// the ledger holds a table, with one entry per prim that the devices hold. A
+// mesh, a light, a camera or a material is found by the path of its prim. The
+// commit goes through the prims, and looks each one up:
 //
-// The ledger is the host's side of that agreement. A commit compares the
-// prims that Hydra synced with what the ledger holds:
+// - a prim that the ledger does not hold is added, under a new id;
+// - a prim that it holds is updated, if it changed;
+// - a prim that it holds, and that is gone from the scene, is removed.
 //
-// - a prim not held is added under a new id;
-// - a prim held is updated when it changed;
-// - a prim held that is gone is removed, and its id is freed.
+// Only these differences go into the change set
+// (include/umbra/render/frontend/commit/views.h). The ledger does not hold the
+// values of a prim, such as its points. So it does not tell whether a prim
+// changed. The prim itself remembers that, from its sync.
 //
-// The change set carries only those differences
-// (include/umbra/render/frontend/commit/views.h). The devices keep what they
-// hold between commits.
+// Ids. The change set names a prim by its id, not by its path. An id is a whole
+// number, counted from 0 for each kind of prim, and the same on every device.
+// It is short, and finding a prim by its id takes no search. Prims name one
+// another by id too:
 //
-// Ids stay dense, so a device's tables are arrays as long as the id count.
-// A freed id is taken again before a new one. The commit that frees an id
-// does not take it again. So no change set both removes and adds the same
-// id, and a device may apply removals and additions in any order.
+// - a prototype, which is a mesh and its instances, names its materials;
+// - a material names its textures;
+// - a light names its texture, and a dome light its portals.
 //
-// The ledger holds a texture or a material while something reads it. Each
-// counts its readers, and the commit removes it when the count falls to 0.
-// The ledger holds a texture once, by its file and color space, however many
-// materials and lights read it.
+// The ids are dense: the ledger leaves as few numbers unused as it can. A
+// device keeps its prims in a table with one slot per id
+// (include/umbra/device/memory/id_table.h), so an unused number is an empty
+// slot. That is why the ledger gives a freed id to a later prim before it makes
+// a new one. Here are three frames of a scene, with the id of each mesh:
 //
-// The ledger may also keep a change set check
-// (include/umbra/device/validation/change_set_check.h). It does so when the
-// device component logs at debug level as the ledger is made. The check records
-// what the devices hold from the change sets alone. Each change set built
-// against the ledger must agree with it.
+//   mesh            frame 1    frame 2    frame 3
+//   /World/Bench       ·          ·       2  add
+//   /World/Car      0  add     0  update  0
+//   /World/Lamp        ·       3  add     3
+//   /World/Road     1  add     1          1
+//   /World/Tree     2  add     2  remove     ·
+//
+// In frame 2 the car moves, the tree goes and a lamp comes. The road does not
+// change, so the change set does not name it. In frame 3 a bench comes, and
+// takes the id that the tree had.
+//
+// The lamp did not take id 2, though the tree left in the same frame. The
+// commit that frees an id does not give it out again. Only the next commit may.
+// So no change set both removes and adds the same id, and a device may apply
+// the removals and the additions in any order.
+//
+// Counting readers. Several prims may read the same texture or material. The
+// devices hold it once, and it has to stay until nobody reads it. So the ledger
+// counts its readers. Here the count is in parentheses:
+//
+//   prototypes            materials               textures
+//
+//   /World/Table ──┐
+//                  ├───▶ /World/Wood (2) ────▶ wood.exr (1)
+//   /World/Chair ──┘
+//
+// - A texture is held while something reads it: a material or a light. The
+//   commit removes it when its count falls to 0. A texture is one entry for
+//   each file and color space, however many materials and lights read it.
+// - One of umbra's own materials is held while a prototype reads it.
+// - The material of a material prim is held for as long as the prim exists,
+//   read or not. When the prim is gone, the material stays until no prototype
+//   reads it.
+//
+// In the drawing, the scene loses the material prim /World/Wood. Its material
+// goes only once the table and the chair both have another. Then the count of
+// wood.exr falls to 0, and the texture goes with it.
+//
+// The check. A mistake in this record would make the devices render the wrong
+// prim, and nothing would say so. So the ledger may keep a change set check
+// (include/umbra/device/validation/change_set_check.h). The check keeps a
+// record of its own, made from the change sets alone, and each new change set
+// must agree with it. The ledger has a check when the device component logs at
+// debug level as the ledger is made.
 
 #pragma once
 
@@ -59,10 +102,10 @@
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/validation/change_set_check.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -70,9 +113,11 @@ namespace umbra::render::frontend::commit {
 
 namespace pxr = PXR_NS;
 
-// The dense ids of one kind of prim. A freed id is taken again, but not
-// before the next commit. Every id taken is below count(). The ids below
-// count() that are not taken are free or freed.
+// Gives out the ids of one kind of prim, and takes them back. Every id taken
+// is below count(). An id below count() that is not taken is in one of two
+// states:
+// - free: an earlier commit freed it, and Take may give it out;
+// - freed: this commit freed it, and Take leaves it alone until Recycle.
 template <typename Id>
 class IdPool {
  public:
@@ -85,7 +130,7 @@ class IdPool {
       return taken;
     }
     const auto taken = static_cast<Id>(count_.Value());
-    count_ += contract::prim::IdCount<Id>(1);
+    count_ += shared::prim::IdCount<Id>(1);
     return taken;
   }
 
@@ -99,11 +144,11 @@ class IdPool {
   }
 
   // The number of ids. Every id taken is below it.
-  [[nodiscard]] contract::prim::IdCount<Id> count() const { return count_; }
+  [[nodiscard]] shared::prim::IdCount<Id> count() const { return count_; }
 
  private:
   // One more than the highest id ever taken.
-  contract::prim::IdCount<Id> count_;
+  shared::prim::IdCount<Id> count_;
   // The ids freed by earlier commits. Take reuses them, last freed first.
   std::vector<Id> free_;
   // The ids freed by this commit. Take does not reuse them until Recycle.
@@ -112,12 +157,12 @@ class IdPool {
 
 // The prims of one kind that the devices hold, by key. Each `Held` has the
 // id taken when it was added, `Held::id`. The table frees the id when it
-// removes the prim. `Held` also keeps what the commit must know of the prim
-// between commits, such as what the prim reads.
+// removes the prim. `Held` also keeps what a later commit has to know of the
+// prim, such as the textures it reads.
 template <typename Key, typename Held>
 class HeldTable {
  public:
-  // The id type of this kind of prim (contract::prim::PrototypeId, ...).
+  // The id type of this kind of prim (shared::prim::PrototypeId, ...).
   using Id = decltype(Held::id);
   // A prim held, with its key.
   using Entry = std::pair<const Key, Held>;
@@ -197,7 +242,7 @@ class HeldTable {
   [[nodiscard]] auto end() const UMBRA_LIFETIMEBOUND { return held_.end(); }
 
   // The number of ids. Every id taken is below it.
-  [[nodiscard]] contract::prim::IdCount<Id> id_count() const {
+  [[nodiscard]] shared::prim::IdCount<Id> id_count() const {
     return ids_.count();
   }
 
@@ -224,12 +269,12 @@ using ReaderCount = base::quantity::Count<Reader>;
 // A camera that the devices hold. A camera reads nothing, so the commit
 // keeps only its id.
 struct HeldCamera {
-  contract::prim::CameraId id{};
+  shared::prim::CameraId id{};
 };
 
 // A texture that the devices hold: its id, and the count of its readers.
 struct HeldTexture {
-  contract::prim::TextureId id{};
+  shared::prim::TextureId id{};
   // The number of reads of the texture that materials and lights hold. The
   // commit removes the texture at 0.
   ReaderCount readers;
@@ -237,7 +282,7 @@ struct HeldTexture {
 
 // A prototype that the devices hold: its id, and the keys of its materials.
 struct HeldPrototype {
-  contract::prim::PrototypeId id{};
+  shared::prim::PrototypeId id{};
   // The keys in the ledger's materials of the materials that the prototype
   // reads, in the order of scene::Mesh::materials. The prototype stops
   // reading them when it changes material or is removed.
@@ -247,19 +292,20 @@ struct HeldPrototype {
 // A material that the devices hold: its id, the textures it reads, and the
 // count of prototypes that read it.
 struct HeldMaterial {
-  contract::prim::MaterialId id{};
+  shared::prim::MaterialId id{};
   // The textures that the material reads. Each read counts in that
   // texture's readers.
   std::vector<scene::Texture> textures;
   // The number of entries of the prototypes' materials that name the
-  // material. The commit removes one of umbra's own materials at 0. It
-  // removes a material prim only when Hydra destroys the prim.
+  // material. A mesh that names it for itself and for a GeomSubset counts
+  // twice. At 0, the commit removes one of umbra's own materials. It removes
+  // the material of a prim only at 0 and once Hydra has destroyed the prim.
   ReaderCount readers;
 };
 
 // A light that the devices hold: its id, and the textures it reads.
 struct HeldLight {
-  contract::prim::LightId id{};
+  shared::prim::LightId id{};
   // The textures that the light reads. Each read counts in that texture's
   // readers.
   std::vector<scene::Texture> textures;
@@ -303,7 +349,7 @@ struct Ledger {
           : nullptr;
 
   // The number of ids of each kind, which sizes each device's tables.
-  [[nodiscard]] contract::prim::IdCounts id_counts() const {
+  [[nodiscard]] shared::prim::IdCounts id_counts() const {
     return {
         .prototypes = prototypes.id_count(),
         .lights = lights.id_count(),
@@ -313,8 +359,10 @@ struct Ledger {
     };
   }
 
-  // Makes the ids that this commit freed free for the next commit. It is
-  // called once every device has committed.
+  // Makes the ids that this commit freed free for the next commit. The
+  // commit calls it once the change set is built and checked. The next
+  // commit begins only after every device has committed this one, so no
+  // device ever holds two prims under one id.
   void Recycle() {
     prototypes.Recycle();
     lights.Recycle();

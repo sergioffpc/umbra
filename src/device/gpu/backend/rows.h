@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The transforms in the layout that OptiX takes. Here they cross from
-// umbra's row-vector convention (include/umbra/contract/prim/render_data.h) to
-// OptiX's column vectors. The file is host code that needs neither CUDA nor
-// OptiX.
+// Transforms in the layout that OptiX takes. umbra and OptiX write the same
+// transform down in two ways, and this file turns one into the other. It is
+// host code that needs neither CUDA nor OptiX.
+//
+// A transform takes a point p to 3 numbers, each a mix of the coordinates of p
+// plus a shift (include/umbra/base/math/transform.h). umbra writes a point as a
+// row, and the numbers that make x' stand one below the other, in the first
+// column. OptiX writes a point as a column, and the numbers that make x' stand
+// side by side, in the first row. The shift is t = (t_x, t_y, t_z):
+//
+//   umbra: 4 rows of 4               OptiX: 3 rows of 4
+//
+//   | a_x  a_y  a_z  0 |             | a_x  b_x  c_x  t_x |
+//   | b_x  b_y  b_z  0 |     ──▶     | a_y  b_y  c_y  t_y |
+//   | c_x  c_y  c_z  0 |             | a_z  b_z  c_z  t_z |
+//   | t_x  t_y  t_z  1 |
+//
+// So row i of OptiX's layout is column i of umbra's. The last column of umbra's
+// matrix is always 0, 0, 0, 1, and OptiX leaves it out.
 
 #pragma once
 
@@ -17,18 +32,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// The 3×4 rows, for column vectors as OptiX takes them, of the transform
-// whose 16 numbers, row by row, are `numbers`. The transform is for row
-// vectors. A row vector is placed as p' = p·M, with M's bottom row the
-// translation. OptiX places a column vector as p' = A·p + t. So A is the
-// transpose of M's upper-left 3×3, and t is M's bottom row. Row i of the
-// result is column i of M.
+// OptiX's 3 rows of 4 numbers, one row after another, of the transform whose
+// 4 rows of 4 are `numbers`. The transform is for row vectors, and the result
+// for column vectors.
 [[nodiscard]] std::array<float, 12> RowsOf(
     const std::array<float, 16>& numbers);
 
-// The 3×4 rows of `transform`, in float, as OptiX takes them. See the
-// RowsOf of numbers. OptiX carries what it traverses from the space `From`
-// to the space `To` by these rows.
+// OptiX's 3 rows of 4 numbers of `transform`, rounded to float. By them, OptiX
+// carries what a ray meets from the space `From` to the space `To`.
 template <typename From, typename To>
 [[nodiscard]] std::array<float, 12> RowsOf(
     const base::math::Transformd<From, To>& transform) {

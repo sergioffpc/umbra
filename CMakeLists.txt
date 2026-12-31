@@ -7,7 +7,7 @@
 
 cmake_minimum_required(VERSION 4.2)
 
-project(umbra VERSION 0.6.1
+project(umbra VERSION 0.7.0
         DESCRIPTION "Umbra renderer"
         HOMEPAGE_URL "https://github.com/sergioffpc/umbra"
         LANGUAGES CXX)
@@ -23,7 +23,7 @@ include(UmbraCoverage)
 include(UmbraBuildInfo)
 include(UmbraModuleAbi)
 
-# The Google Benchmark executables of benchmarks/. The sanitizer, coverage
+# The Google Benchmark executables of bench/. The sanitizer, coverage
 # and fuzz presets turn them off, since their numbers mean nothing there;
 # debug and release build them, so that they keep compiling.
 option(UMBRA_BENCHMARKS "Build the benchmarks" ON)
@@ -38,11 +38,12 @@ if(UMBRA_FUZZ)
 endif()
 
 include(UmbraModules)
+include(UmbraPrecompiledHeaders)
 include(UmbraCuda)
 
 enable_testing()
 
-# The modules, each after the modules it depends on: base, contract, the
+# The modules, each after the modules it depends on: base, shared, the
 # render backend, network, device, coordinator, the render frontend.
 add_subdirectory(src/base/core)
 add_subdirectory(src/base/colorimetry)
@@ -59,17 +60,19 @@ add_subdirectory(src/base/bridge/ocio)
 add_subdirectory(src/base/bridge/oiio)
 add_subdirectory(src/base/bridge/ffmpeg)
 add_subdirectory(src/base/bridge/oidn)
+add_subdirectory(src/base/bridge/openpgl)
 add_subdirectory(src/base/bridge/openvdb)
 add_subdirectory(src/base/bridge/opensubdiv)
 add_subdirectory(src/base/bridge/embree)
 add_subdirectory(src/base/bridge/usd)
 add_subdirectory(src/base/bridge/osl)
-add_subdirectory(src/contract/prim)
-add_subdirectory(src/contract/metric)
-add_subdirectory(src/contract/product)
-add_subdirectory(src/contract/provenance)
-add_subdirectory(src/contract/film)
-add_subdirectory(src/contract/pass)
+add_subdirectory(src/shared/prim)
+add_subdirectory(src/shared/metric)
+add_subdirectory(src/shared/product)
+add_subdirectory(src/shared/stage_identity)
+add_subdirectory(src/shared/stage_digest)
+add_subdirectory(src/shared/film)
+add_subdirectory(src/shared/pass)
 add_subdirectory(src/render/backend/sampler)
 add_subdirectory(src/render/backend/density)
 add_subdirectory(src/render/backend/spectrum)
@@ -77,6 +80,7 @@ add_subdirectory(src/render/backend/camera)
 add_subdirectory(src/render/backend/pixel)
 add_subdirectory(src/render/backend/light)
 add_subdirectory(src/render/backend/material)
+add_subdirectory(src/render/backend/guiding)
 add_subdirectory(src/render/backend/integrator)
 add_subdirectory(src/network/discovery)
 add_subdirectory(src/network/transport)
@@ -102,10 +106,11 @@ add_subdirectory(src/render/frontend/delegate)
 add_subdirectory(src/render/frontend/commit)
 add_subdirectory(src/render/frontend/session)
 add_subdirectory(src/movie)
+add_subdirectory(src/denoise)
 add_subdirectory(apps/umbra)
 add_subdirectory(tests)
 if(UMBRA_BENCHMARKS)
-  add_subdirectory(benchmarks)
+  add_subdirectory(bench)
 endif()
 
 include(UmbraInstall)

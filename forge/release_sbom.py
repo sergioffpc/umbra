@@ -2,15 +2,26 @@
 # Copyright The Umbra Authors
 """The SBOM of the latest release's image, for a vulnerability scan.
 
-The vulnerabilities workflow scans what the latest release ships: the
-packages of its images. It scans them through the SPDX SBOMs that the GitHub
-Release carries, rather than the images themselves (see
-forge/release_assets.py). ``umbra-X.Y.Z-ARCH.spdx.json`` describes umbra's
-image of an architecture, and ``penumbra-X.Y.Z.spdx.json`` the penumbra
-image. An SBOM is
-what the release attested. umbra's holds the Ubuntu packages that Chisel
-cut into the image, beside umbra's submodules; penumbra's holds its Python
-and Ubuntu packages. Pre-releases and drafts are not releases.
+A security fault may be found in a library after umbra is released with it.
+The vulnerabilities workflow looks for such faults in the packages of umbra's
+images. It reads the packages from an SBOM, the list of everything in an
+image (forge/sbom.py), rather than from the image itself.
+
+Started by hand, the workflow scans what the latest release ships. This
+command gives it the SBOM, which the GitHub Release carries as an asset
+(forge/release_assets.py). It is the one that the release attested. When the
+ci workflow calls the workflow, in a nightly run or a release, it scans the
+images that this run builds, and does not need this command.
+
+The SBOMs of a release:
+
+- ``umbra-X.Y.Z-ARCH.spdx.json`` describes umbra's image of an architecture:
+  the Ubuntu packages that Chisel cut into the image, and umbra's
+  submodules;
+- ``penumbra-X.Y.Z.spdx.json`` describes the penumbra image: its Python and
+  Ubuntu packages.
+
+Pre-releases and drafts are not releases.
 
 Before the first release there is no SBOM. The step then says so, and sets
 its output ``found`` to ``false``, and the workflow skips the scan of the

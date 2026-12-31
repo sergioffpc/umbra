@@ -1,16 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra agent`` runs the agent of this host until SIGTERM.
+"""``penumbra agent`` runs the agent of this host until SIGTERM or SIGINT.
 
-The agent reaches the engine at --engine, or PENUMBRA_ENGINE, with the farm
-token (penumbra.token). It reaches podman's REST API at --podman, the URL
-of the rootless podman socket that the agent's container is given.
+What an agent does is in penumbra.agent.agent. This command sets it up:
 
-The agent introduces the host under --name, the machine's name by default.
-The introduction gives the host's CPUs, its memory, and its NVIDIA GPUs as
-/dev/nvidia<N> shows them. On SIGTERM or SIGINT, the agent stops its
-invocation, which suspends. It then reports the invocation and says
-goodbye.
+1. It reads the farm token (penumbra.token), the secret without which the
+   engine answers no call.
+2. It takes the engine's address from --engine, or PENUMBRA_ENGINE.
+3. It takes from --podman the address of the host's podman. That is a Unix
+   socket, a file through which programs of one machine talk. The agent runs
+   in a container of its own, which is given the socket.
+4. It counts what the host has: its CPUs, its memory, and its NVIDIA GPUs.
+   The NVIDIA driver shows each GPU as a file, /dev/nvidia0, /dev/nvidia1
+   and so on. If there is any, the agent asks umbra which ones it can use
+   (penumbra.agent.gpus).
+5. It reads the host's software: podman's version and the host's OS, from
+   podman, and the kernel's release, which the agent's container shares with
+   the host. If podman does not answer, the first two are unknown.
+6. It repeats the agent's step.
+
+The host goes by the machine's name, or by --name. On SIGTERM or SIGINT, the
+command ends the step it is in, and the agent shuts down: it stops its
+invocation, reports it and says goodbye.
+
+--follow names the local tag of the agent's own image. With it, an agent
+whose version the engine refuses moves the tag to the engine's version, and
+ends with 0, so that systemd starts it again on that version
+(penumbra.agent.agent). Without it, the agent ends with 1.
 """
 
 import argparse
@@ -25,6 +41,7 @@ import threading
 import time
 
 from penumbra import client
+from penumbra import models
 from penumbra import token as token_module
 from penumbra.agent import agent as agent_module
 from penumbra.agent import engine as engine_module
@@ -57,11 +74,17 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
         "--token-file",
         help="the file of the farm token, readable by its owner alone",
     )
+    parser.add_argument(
+        "--follow",
+        metavar="TAG",
+        help="the local tag of the agent's image, which the agent moves to"
+        " the engine's version when the engine refuses its own",
+    )
     parser.set_defaults(run=run)
 
 
 def gpus() -> int:
-    """Returns the NVIDIA GPUs the host shows."""
+    """Returns how many NVIDIA GPUs the host shows."""
     return len(glob.glob("/dev/nvidia[0-9]*"))
 
 
@@ -70,18 +93,38 @@ def memory() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
 
 
+def system(podman: podman_module.Podman) -> models.HostSystem:
+    """Returns the host's software, and the agent's start, which is now."""
+    try:
+        facts = podman.system()
+    except podman_module.PodmanError as error:
+        logging.getLogger("penumbra.agent").warning(
+            "cannot ask podman for its version and the host's OS: %s", error
+        )
+        facts = podman_module.System(podman=None, os=None, release=None)
+    return models.HostSystem(
+        podman=facts.podman,
+        os=facts.os,
+        release=facts.release,
+        kernel=os.uname().release,
+        started=time.time(),
+    )
+
+
 def run(arguments: argparse.Namespace) -> int:
     """Runs the agent until SIGTERM or SIGINT.
 
     Returns:
-        0 once stopped. 2 when the token is refused, or --podman names no
-        podman service. 1 when the engine refuses the agent.
+        0 once stopped, or once moved to the engine's version. 2 when there
+        is no farm token or its file is refused, or when --podman is no URL
+        of a podman service. 1 when the engine refuses the agent's version,
+        and --follow is not given.
     """
     logging.basicConfig(
         level=logging.INFO, format="penumbra agent: %(message)s"
     )
-    # httpx logs each request at INFO: those to podman and to the engine,
-    # several every heartbeat period.
+    # httpx, the HTTP library, logs each request at INFO. The agent makes
+    # several in each heartbeat period, to podman and to the engine.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         farm_token = token_module.load(
@@ -107,8 +150,10 @@ def run(arguments: argparse.Namespace) -> int:
             cpus=os.cpu_count() or 1,
             gpus=gpus(),
             memory=memory(),
+            system=system(podman),
         ),
         time.monotonic,
+        follow=arguments.follow,
     )
     stopping = threading.Event()
     for number in (signal.SIGTERM, signal.SIGINT):
@@ -118,7 +163,13 @@ def run(arguments: argparse.Namespace) -> int:
             agent.step()
             stopping.wait(agent.period)
     except agent_module.AgentError as error:
+        # The invocation may run, as when an upgrade of the engine refuses an
+        # agent that has a task.
+        agent.shutdown()
         print(f"penumbra: {error}", file=sys.stderr)
         return 1
+    except agent_module.Upgraded as upgraded:
+        logging.getLogger("penumbra.agent").info("%s", upgraded)
+        return 0
     agent.shutdown()
     return 0

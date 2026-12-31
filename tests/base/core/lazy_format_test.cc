@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks two properties of a LazyFormat. It makes the message std::format
-// would make. It formats nothing until Format is called. The second
-// property is why LazyFormat exists. A call that succeeds must not pay for
-// the message of an error it never returns, nor allocate it.
+// Checks two properties of a LazyFormat:
+//
+// - It gives the same message as std::format.
+// - It puts nothing together until Format is called. This is why LazyFormat
+//   exists: a call that succeeds must not pay for the message of an error
+//   that it never returns. An argument that counts how often it is formatted
+//   shows it.
 
 #include "umbra/base/core/lazy_format.h"
 

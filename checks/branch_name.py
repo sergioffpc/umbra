@@ -2,16 +2,23 @@
 # Copyright The Umbra Authors
 """git flow branch names.
 
-A branch name is one of:
+umbra develops with git flow, where the first word of a branch's name says
+what the branch is for (CONTRIBUTING.md, Git flow). A branch name is one of:
 
-- main and develop;
-- feature/<name> and bugfix/<name>, where <name> is kebab-case;
-- release/X.Y.Z and hotfix/X.Y.Z, where X.Y.Z is a SemVer core version.
+- main, the released code, and develop, the next release in the making;
+- feature/<name> for new work and bugfix/<name> for a fix, where <name> is
+  kebab-case: lowercase words and digits joined by dashes, as in
+  feature/wrapping-arithmetic;
+- release/X.Y.Z to prepare a release and hotfix/X.Y.Z for an urgent fix of
+  one. X.Y.Z is the version: three whole numbers with no leading zero.
 
-Disposable research/<name> and prototype/<name> branches may be pushed, but
-they never head a pull request. --pull-request rejects them. --current
-validates the checked-out branch. A detached HEAD has no branch name to
-validate.
+research/<name> and prototype/<name> are for work that is thrown away once it
+has answered its question. Such a branch may be pushed, but it never heads a
+pull request, so --pull-request rejects it.
+
+--current validates the checked-out branch. git may also have a commit
+checked out with no branch, a detached HEAD. There is then no name to
+validate, and the check passes.
 
 --json FILE also writes the failures as JSON records (see ``checks.report``).
 
@@ -29,7 +36,9 @@ from checks import report
 
 # The rule that names this validator's failures.
 RULE = "branch_name"
+# Lowercase words and digits, joined by single dashes.
 KEBAB_CASE = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+# A version X.Y.Z: each number is 0, or does not start with 0.
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 BRANCH = re.compile(
     r"^(?:main|develop"

@@ -1,191 +1,238 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's service of its coordinator node's run. A render node serves
-// the coordinator node that welcomed it, over its one connection.
-// include/umbra/network/protocol/protocol.h lays out the messages.
+// The render node: a process of umbra that renders on the devices of its
+// machine, the CPUs and the GPUs, for the coordinator node that directs the
+// render. This file owns what a render node is, and what it does in a run.
 //
-// Joining. A render node renders on its own machine's devices, from a stage
-// it opens itself. No scene crosses the network. The render node's hello has
-// named its host (include/umbra/network/transport/transport.h). A render
-// node joins a run in four steps:
+// The problem. An image needs many samples of every pixel, and rendering them
+// all may take one machine hours. Several machines can each render some of the
+// samples, and the image is the average of them all. But the machines share no
+// memory. All that one tells another crosses a network, which is far slower
+// than memory. And something has to say who renders what, or two machines would
+// render the same samples.
 //
-// 1. The coordinator node sends the run (kRun). The run names the scene's file
-//    and the frame in progress.
-// 2. The render node opens the scene's file by that path, from the same
-//    file system. A render node that cannot open the stage, or cannot digest
-//    its layers, leaves (kBye) and says why.
-// 3. The render node says it is ready (kReady). The message holds its
-//    devices, the identity of the stage it opened, and how long the load
-//    took.
-// 4. The coordinator node accepts the render node (kAccepted) when the stage
-//    identity is its own. Otherwise the coordinator node refuses it (kRefused)
-//    and says what differs. The render node warns of the refusal.
+// The solution. One process directs, and the others render. The coordinator
+// node is `umbra render`. It hands out the work and adds up the results, and
+// renders nothing itself (include/umbra/coordinator/run/coordinator_node.h). A
+// render node is `umbra join`, on any machine of the cluster, or a process that
+// `umbra render` starts beside itself:
 //
-// A render node may join at any time. The coordinator node announces the frame
-// in progress to it next. The render node syncs that frame straight from the
-// load.
+//   coordinator node                                render node
 //
-// Rendering a frame. Once accepted, the render node renders each frame the
-// coordinator node announces (kFrame):
+//       ─── the scene's path, the frames ───▶       opens the scene
+//       ─── zones ───────────────▶       renders them
+//       ◀── partial films ───────────────────       sends the results
+//   adds them up, writes the image
 //
-// 1. The render node commits the frame, already synced, on every device. A
-//    device that ran out of memory at this commit, or at an earlier one,
-//    sits the frame out. The render node says the commit is done
-//    (kCommitted).
-// 2. The render node asks for blocks of passes (kBlockRequest). It feeds
-//    them to its devices through one feed per product frame
-//    (include/umbra/contract/pass/blocks.h).
-// 3. The devices take batches from the feeds as from a local counter,
-//    product after product.
-// 4. The render node sends back partial films of each product frame. Each
-//    partial film merges what the devices rendered since the last one.
+// Little crosses the network:
 //
-// A partial film goes out in three steps. The render node says a partial
-// film is ready (kFilmReady). The coordinator node grants it (kFilmSend). The
-// render node sends a header, then chunks (kFilmHeader, kFilmChunk). Block
-// requests go out between two chunks. The coordinator node folds the partial
-// film into its product film (include/umbra/contract/film/product_film.h).
+// - The scene does not cross. The render node gets the path of the scene's
+//   file, and opens it itself, from a file system that the machines share.
+// - The work crosses as a few numbers. A sample pass is one sample of every
+//   pixel (include/umbra/shared/pass/image_tile_counter.h). A zone is a
+//   run of image tiles with the passes left of them, such as image tiles 64
+//   to 127 through passes 0 to 255 (include/umbra/shared/pass/zone_feed.h).
+// - The results cross as partial films. A partial film is what all the devices
+//   of the render node have rendered since the last one, merged
+//   (include/umbra/shared/pass/product_passes.h).
 //
-// A device never sends. Between two of its batches, on its own thread, a
-// device decides whether to ask for passes or for a partial film. It decides
-// under the render node's lock over its feeds. The render node queues the
-// request, and a thread of the render node's sends it. So a stalled
-// connection never stalls a device.
+// The two processes talk over one connection, which carries messages in both
+// directions (include/umbra/network/transport/connection.h). A name such as
+// kRun, below, is a kind of message. include/umbra/network/protocol/protocol.h
+// lays each kind out, and draws the whole exchange.
 //
-// Frames one after another, one synced ahead. The coordinator node announces
-// frame N+1 once every pass of N is folded. So no device ever holds two
-// frames, and a render node never goes back to a frame. The host syncs N+1
-// through Hydra while the devices render N. The sync reads the stage, dices
-// and builds the change set, so it costs no render time. The devices commit
-// N+1, from their own memory, only when N+1 is announced
+// Joining. Both ends have greeted each other
+// (include/umbra/network/transport/transport.h). The render node then joins the
+// run:
+//
+// 1. The coordinator node sends the run (kRun): the path of the scene's file,
+//    the settings to render it with, the kind of device that the run renders
+//    on, the image tile order of every product, and the time code of each
+//    frame. The stage gives the image tile order to the devices in the frame
+//    parameters.
+// 2. The render node compares that kind with its own. A render node has one
+//    kind of device, and a run renders on one kind
+//    (include/umbra/shared/metric/device_kind.h). If they differ, the render
+//    node says so and leaves (kBye). It holds little memory while it waits for
+//    the next run, since it opens no scene.
+// 3. The render node opens the scene. An open scene is a stage, made of one or
+//    more files, its layers (include/umbra/render/frontend/session/session.h).
+//    A render node that cannot open the stage, or cannot read one of its layers
+//    to identify it, leaves and says why (kBye).
+// 4. The render node's devices compile their programs, which only a GPU has.
+//    That takes seconds, unless a cache holds them. Meanwhile its heartbeats
+//    say how long it has been at it, and the coordinator node shows it.
+// 5. The render node says that it is ready (kReady). The message holds its
+//    devices, the time the stage took to open, the time its devices took to
+//    compile when they compiled, and the stage identity, which tells whether
+//    two processes opened the same scene
+//    (include/umbra/shared/stage_identity/stage_identity.h).
+// 6. The coordinator node compares that identity with its own. It accepts the
+//    render node when they are equal (kAccepted). Otherwise it refuses the
+//    render node and says what differs (kRefused), and the render node logs a
+//    warning.
+//
+// A render node may join at any time. It starts with the frame in progress.
+//
+// Rendering a frame. The coordinator node announces each frame (kFrame). The
+// render node then takes these steps:
+//
+// 1. Each device commits the frame: it takes the frame's data into its own
+//    memory. A device without enough memory sits out this frame and the rest of
+//    the run (include/umbra/device/pipeline/frame_render.h). The render node
+//    says which devices fit (kCommitted).
+// 2. The render node asks for passes (kZoneRequest), and gets them in zones
+//    (kZone). A frame has one or more render products, the image files. The
+//    render node keeps one feed of passes per product.
+// 3. The devices take their passes from the feeds, a batch at a time, product
+//    after product.
+// 4. The render node sends partial films of each product.
+//
+// One frame ahead. Before the devices can commit a frame, the host has to sync
+// it: the CPU reads the scene at the frame's time, and converts what changed.
+// If the devices waited for that, they would stand still at every frame. So the
+// host syncs a frame while the devices render the one before
 // (docs/adr/0036-frames-render-one-after-another.md):
 //
-//   host      sync N+1 ──┐              sync N+2 ──┐
-//   devices   render N ──────┤ commit N+1, render N+1 ──┤ commit N+2 …
-//                            kFrame N+1                 kFrame N+2
+//   host     │ sync 0 │          │ sync 1 │                 │ sync 2 │
+//   devices           │ commit 0 │ render 0      │ commit 1 │ render 1  …
+//                                                ▲
+//                                                kFrame for frame 1
 //
-// A render node that joined at the end of a frame may still be on it when
-// the next frame is announced. It may be asking for passes of which the frame
-// has none left. The announcement ends the frame's feeds. The devices leave
-// the frame, as the coordinator node has.
+// The devices commit frame 1 only once it is announced. The coordinator node
+// announces it once it holds every pass of frame 0. So no device ever holds two
+// frames, and no render node goes back to a frame. Each announcement names the
+// frame to sync ahead, since a resumed run leaves out the frames that are
+// finished already.
 //
-// Products. The coordinator node announces each frame's products by path. They
-// must be the products the render node's own sync evaluated, path by path,
-// in order. Otherwise the two ends read different settings. The render node
-// then leaves (kBye) and names both lists.
+// A render node may still wait for passes of a frame that has none left when
+// the next frame is announced. The announcement ends the feeds of the old
+// frame, and its devices leave it.
 //
-// Asking for passes. The passes a render node holds are those it received
-// and no device has taken yet. The render node asks for passes while it
-// holds fewer passes than it has devices that fit the frame. It sends one
-// request at a time. So no device waits for a round trip while the frame has
-// passes.
+// The same products. The announcement names the frame's products by their
+// paths. The render node's own sync has found the products too. The two lists
+// must be the same, in the same order. Otherwise the two ends read different
+// settings, and the passes of one image would go into another. The render node
+// then leaves, and names both lists (kBye).
 //
-// The coordinator node hands out the oldest product with passes first. So a
-// block of a later product comes while the partial films of an earlier one are
-// on their way. A device whose feed holds nothing leaves it for a feed that
-// holds passes. The device goes back to the first feed if a block of it comes
-// later (include/umbra/contract/pass/blocks.h). An empty block says that the
-// product has no pass left at all: every pass of it is folded. The render node
-// then finishes the product.
+// Asking for passes. A request takes a round trip: the time for the question to
+// go and the answer to come back. So the render node asks before its devices
+// run out. It asks when the passes that no device has taken yet are fewer than
+// the devices that fit the frame. With 2 such devices, it asks once 1 pass or
+// none is left. It has one request on its way at a time. So its devices rarely
+// wait for passes while the frame still has some.
 //
-// When a partial film is due. A partial film holds the passes the devices
-// rendered since the last one, whole passes only. The devices hand their
-// device films over by swap and zero (include/umbra/contract/film/host_film.h).
-// T is the film interval, which the coordinator node chooses
-// (include/umbra/coordinator/run/film_interval.h). The last block received
-// (kBlock) gives T. Before the first block, T is kFirstFilmInterval. A
-// partial film is due once both hold:
+// The coordinator node hands out the passes of the first product that has some
+// left. When a device's feed is empty and another feed holds passes, the device
+// goes on to that one, and may come back. An empty zone says that a product
+// has no pass left for good (include/umbra/shared/pass/zone_feed.h).
 //
-// - T has passed since the last partial film, or since the product frame
-//   started;
-// - a pass has finished since.
+// When a partial film is due. Each partial film costs time to send and to add
+// up. So the render node sends one only every T, the film interval. The
+// coordinator node chooses T, and each zone brings it
+// (include/umbra/coordinator/run/film_interval.h). Before the first zone, T is
+// kFirstFilmInterval. Here one device renders passes 0 to 9 of a product, at
+// 0.4 s per pass, with T = 1 s. The coordinator node grants each film at once:
 //
-// The first device to finish a batch after T asks every device to hand its
-// device film over after its current batch. Once a device has, the render
-// node says the partial film is due. The coordinator node grants it, and the
-// render node sends what the devices handed over by then. The devices render
-// on meanwhile. T runs again from the grant, while the partial film goes
-// out. A partial film that falls due meanwhile is said due once the first is
-// out.
+//   time, s   0              1.2            2.4            3.6  4.0
+//   device    │ 0  │ 1  │ 2  │ 3  │ 4  │ 5  │ 6  │ 7  │ 8  │ 9  │
+//   films                    0–2            3–5            6–8  9
 //
-// So a render node whose batches take longer than T sends one partial film
-// per batch. A slow link stretches the interval by itself. The coordinator node
-// measures from the partial films how fast the render node renders.
+// A film holds whole passes only. So the first goes at 1.2 s, when the pass
+// that was under way at 1 s ends. If a batch takes longer than T, each batch
+// goes in a film of its own. The steps of one film:
 //
-// Once every device has left a product frame, what the devices handed over
-// since goes at once. It is the product frame's last partial film, so that
-// the coordinator node can close the product frame.
+// 1. A device ends a batch and finds that T has passed. It asks every device to
+//    hand its film over: each gives what it has rendered, and starts again from
+//    zero (include/umbra/shared/film/host_film.h).
+// 2. Once the first device has done so, the render node says that a partial
+//    film is ready (kFilmReady).
+// 3. The coordinator node grants it (kFilmSend). It takes one film per product
+//    at a time, so that no whole film waits in memory at either end.
+// 4. The render node merges what the devices have handed over by then, and
+//    sends it in pieces (kFilmHeader, kFilmChunk). The devices render on
+//    meanwhile, and T runs again from the start of this step.
 //
-// A device that waits for passes first hands its device film over. It waits
-// while a block it asked for is on its way, or until the coordinator node ends
-// the product frame. The product frame's partial film is then due at once,
-// whatever T says (contract::pass::FeedIdle). The coordinator node ends a
-// product frame only once every pass of it is folded
-// (include/umbra/coordinator/run/coordinator_node.h). So passes held back for T
-// would hold every render node up.
+// T starts with the frame's commit. In two cases, a film is due without waiting
+// for T:
 //
-// Leaving. A render node leaves the run cleanly in three cases:
+// - Every device has left the product. What they handed over last goes as the
+//   product's last film, and the coordinator node can end the product.
+// - A device is about to wait for passes. It hands its film over first. The
+//   coordinator node may need just those passes to end the product. If the film
+//   waited for T, every render node would wait with it.
 //
-// - the coordinator node asks it to (kStop);
-// - the render node itself is asked to stop;
-// - a device fails with an error other than "the frame does not fit", which
-//   halts the render.
+// No device sends. A send may have to wait for the network, and a device that
+// waits renders nothing. So a device only puts a request in a queue, and
+// another thread sends it (include/umbra/network/service/outbox.h).
 //
-// A GPU that fails as it renders halts nothing while another device is left
-// (include/umbra/device/pipeline/frame_render.h). It sits out the rest of
-// the run. The passes in its device film, and the batch it rendered, are
-// lost. The render node sends their ranges (kPassesLost), and the
-// coordinator node hands them out again. The render node renders on.
-//
-// A clean leave takes four steps:
+// Leaving. A render node leaves the run before its end when the coordinator
+// node asks it to (kStop), when its own process is asked to stop, or when a
+// device fails in a way that halts the render:
 //
 // 1. The feeds hand out no more passes.
-// 2. The devices finish the batch each holds.
-// 3. The partial film of every product frame in progress goes out, as at the
-//    product frame's end.
-// 4. The render node leaves (kBye). It says why, and gives the error of a
-//    failure.
+// 2. Each device finishes the batch it holds.
+// 3. The last partial film of each product goes.
+// 4. The render node says that it leaves, and why (kBye).
 //
-// So no pass the render node rendered is lost. The coordinator node hands out
-// again the passes the render node held and sent in no partial film. The run
-// goes on without the render node.
+// So no pass that it rendered is lost. The coordinator node hands out again the
+// passes that came back in no film, and the run goes on.
 //
-// Losing the coordinator node. The coordinator node is lost when its connection
-// closes, or when it is silent for kSilence of the clock
-// (include/umbra/network/protocol/liveness.h). A heartbeat breaks the silence
-// too. The render node then closes the connection and ends the run
-// (kCoordinatorNodeLost). Its caller destroys the stage and the devices, and
-// searches for a coordinator node again.
+// A render node also leaves when it cannot open the stage, when its products
+// differ from those announced, or when it fails to sync or commit a frame. The
+// kBye says whether the render node was asked to leave, has a problem or is of
+// the other kind (protocol::LeaveCause). The coordinator node warns of every
+// problem.
 //
-// Heartbeats. Every second from the run on (kRun), a heartbeat tells the
-// coordinator node that the render node is there. So a render node whose
-// stage takes long to open is heard meanwhile. Once the render node is
-// ready (kReady), the heartbeat also counts the passes the devices
-// have finished, for each product frame of the current frame. It counts them
-// whether or not a partial film has carried them. So the coordinator node's
-// progress moves between two partial films
-// (include/umbra/coordinator/run/product_progress.h).
+// Leaving before it is accepted. A process may be asked to stop while the
+// render node still waits for the run, opens the stage, or waits to be
+// accepted. It has rendered nothing yet, so it only says that it leaves (kBye).
+// It does so at once, except while the stage opens. Opening the stage is one
+// call that cannot be interrupted, and may take minutes. The render node then
+// leaves as soon as the call returns, and does not wait to be accepted.
 //
-// Figures. Once a frame is over, the render node sends what it measured of
-// the frame (kFigures, include/umbra/network/protocol/render_node_figures.h). A
-// frame is over when the next is announced or the run ends (kEnd). The figures
-// hold:
+// After any kBye, the render node waits for the coordinator node to read it and
+// close the connection, for kSilence at most. The wait takes that long when the
+// coordinator node hangs, or still reads the scene's settings.
 //
-// - the stage's sync, commit and render of the frame;
-// - each device's time waiting for work;
-// - the time the devices waited while a partial film went out;
-// - the render node's peak RSS, and its machine's state over the frame;
-// - the load, with the first frame the render node renders.
+// A GPU that fails as it renders halts nothing while another device is left
+// (include/umbra/device/pipeline/frame_render.h). The passes that only the GPU
+// held are lost. The render node says which they are (kPassesLost), and the
+// coordinator node hands them out again.
 //
-// A render node that leaves cleanly sends its figures with its leave. The
-// coordinator node alone sums them up, reports them and reads its hints from
-// them.
+// Heartbeats. A machine that loses its power closes no connection, and the
+// other end might notice only minutes later. So both ends send a heartbeat, a
+// tiny message, every second, and hold the other lost after kSilence without a
+// word (include/umbra/network/protocol/liveness.h). The render node's starts
+// with the run, so the coordinator node hears it while a large stage opens. The
+// coordinator node's starts once it has sent the run.
+// Each heartbeat carries the time that the process waited on files. Once the
+// render node is ready, it also carries the live figures of the devices, and
+// how many passes they have finished of each product. So the coordinator node's
+// progress moves between two films.
 //
-// Hydra. The render delegate holds what renders the frames, the stage and
-// its sync, behind NodeStage. So this module holds no Hydra. The caller
-// opens the stage through render::frontend::session::OpenSession, with the
-// feeds this service gives.
+// Losing the coordinator node. The render node holds it lost when the
+// connection closes. It does so too after kSilence without a message, counted
+// from the run on. While the stage opens, the render node reads nothing. So it
+// judges the silence only after that, once it has read what came meanwhile. Its
+// run then ends (kCoordinatorNodeLost), and its caller frees the stage and the
+// devices.
+//
+// Before the run, there is no silence to judge. The coordinator node first
+// reads the scene's settings, which may take minutes, and sends nothing until
+// it has them.
+//
+// Figures. A frame is over for the render node when the next is announced or
+// the run ends (kEnd). The render node then sends what it measured of the frame
+// (kFigures, include/umbra/network/protocol/render_node_figures.h): the times
+// of the sync, the commit and the render, the waits of each device, and the
+// state of the machine. A render node that is asked to leave sends them in its
+// kBye. The coordinator node alone reports them.
+//
+// OpenUSD stays outside. The caller opens the stage, and this module sees it
+// only as a NodeStage. So this module links no OpenUSD library, and a test can
+// give it a stage that renders nothing.
 
 #pragma once
 
@@ -204,25 +251,25 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::network::service {
 
-// The stage a render node opened. It renders the run's frames on the
-// render node's devices, one at a time. Each product takes its passes from
-// the feeds the service gave when the stage was opened. A frame goes
-// through three steps:
-//
-// 1. The host syncs the frame, while the frame before renders.
+// The stage that a render node opened, which renders the frames of the run on
+// the render node's devices. Each product takes its passes from the feeds that
+// the service gave when the stage was opened. A frame goes through three steps:
+// 1. The host syncs the frame, while the devices render the frame before.
 // 2. The devices commit the frame.
-// 3. The stage finishes the frame.
+// 3. The stage finishes the frame, once the devices have rendered it.
 //
 // The next frame syncs only once the frame before it is committed.
 class NodeStage {
@@ -235,10 +282,10 @@ class NodeStage {
   virtual ~NodeStage() = default;
 
   // The stage identity: a digest of each layer the stage used, and of the
-  // color configuration (include/umbra/contract/provenance/stage_identity.h).
-  // The coordinator node compares it with its own. Fails when a layer cannot be
-  // read.
-  [[nodiscard]] virtual std::expected<contract::provenance::StageIdentity,
+  // color configuration
+  // (include/umbra/shared/stage_identity/stage_identity.h). The coordinator
+  // node compares it with its own. Fails when a layer cannot be read.
+  [[nodiscard]] virtual std::expected<shared::stage_identity::StageIdentity,
                                       base::core::Error>
   Identity() const = 0;
 
@@ -263,6 +310,15 @@ class NodeStage {
     return {};
   }
 
+  // The bytes of the host copies of the frame synced last, the frame's
+  // changes, by kind (shared::metric::KindsOf). The render node gives them
+  // with its commit of the frame (kCommitted), so that the coordinator node
+  // can name them when no device has room for the frame. Zeros by default, for
+  // a stage that counts none.
+  [[nodiscard]] virtual shared::metric::HeldByKind HostCopies() const {
+    return {};
+  }
+
   // Commits the frame synced last on every device, once the frame before
   // is finished. Returns once each device has committed the frame or sat it
   // out. Gives each device's commit, in the devices' order.
@@ -277,21 +333,32 @@ class NodeStage {
   FinishFrame() = 0;
 
   // The figures of the frame FinishFrame finished last, as the stage
-  // measured them (include/umbra/contract/metric/frame_statistics.h):
+  // measured them (include/umbra/shared/metric/frame_statistics.h):
   //
   // - the frame's sync;
   // - its commit, and each device's commit with its fit;
   // - each product's render, with each device's passes, time and waits.
   //
   // A stage that measures nothing gives them empty, as this default does.
-  [[nodiscard]] virtual contract::metric::FrameStatistics FrameFigures() const {
+  [[nodiscard]] virtual shared::metric::FrameStatistics FrameFigures() const {
     return {};
   }
 
   // The figures of opening the stage. A stage that measures nothing gives
   // them empty, as this default does.
-  [[nodiscard]] virtual contract::metric::LoadStatistics LoadFigures() const {
+  [[nodiscard]] virtual shared::metric::LoadStatistics LoadFigures() const {
     return {};
+  }
+
+  // Has the stage's devices make their programs ready, one after another,
+  // before the first frame (include/umbra/device/pipeline/device.h). Gives the
+  // time they took when a device compiled its programs, and none when none
+  // did, as this default does for a stage whose devices have none. A device
+  // that cannot make them ready fails again as it renders, and the stage
+  // leaves it to fail there.
+  [[nodiscard]] virtual std::optional<shared::metric::PhaseTime>
+  CompilePrograms() {
+    return std::nullopt;
   }
 
   // What each device says of itself now, in the devices' order
@@ -304,52 +371,72 @@ class NodeStage {
   }
 };
 
-// Opens the stage of `scene`, a file, with the RenderSettings prim at
-// `settings`. The stage's products take their passes from `passes`, which
-// outlives the stage.
+// Opens the stage of `run`: its scene, a file, with its RenderSettings prim,
+// whose products number their image tiles in its image tile order. The stage's
+// products take their passes from `passes`, which outlives the stage.
 using StageOpener =
     std::function<std::expected<std::unique_ptr<NodeStage>, base::core::Error>(
-        std::string_view scene, std::string_view settings,
-        contract::pass::ProductPasses& passes)>;
+        const protocol::RunMessage& run, shared::pass::ProductPasses& passes)>;
 
 // The render node, as it introduces itself once its stage is open. Its
 // Link holds its machine's host name, which its hello gave.
 struct RenderNode {
   // The devices its stage renders on, in their order. There is at least
-  // one.
+  // one, and all are of one kind.
   std::vector<protocol::NodeDevice> devices;
+  // How it came to the run. The coordinator node's own render node traces
+  // the learning phase of each guided frame
+  // (include/umbra/shared/pass/learning.h).
+  protocol::NodeOrigin origin = protocol::NodeOrigin::kJoined;
+
+  // The kind of the devices.
+  [[nodiscard]] shared::metric::DeviceKind kind() const {
+    UMBRA_ASSERT(!devices.empty(),
+                 "umbra gives a render node a device at least, and refuses "
+                 "--devices=none for one");
+    return devices.front().kind;
+  }
 };
 
 // How a render node's run ended.
 enum class RunEnd : std::uint8_t {
-  // The coordinator node ended it (kEnd) after its last frame.
+  // The coordinator node ended it (kEnd): after its last frame, or before the
+  // render node had joined, when no frame needed it.
   kRunEnded,
-  // The coordinator node refused the render node.
+  // The coordinator node refused the render node, whose stage is not the same
+  // as its own.
   kRefused,
-  // The connection closed or failed before the run ended.
+  // The connection closed or failed before the run ended, or the coordinator
+  // node was silent for kSilence.
   kCoordinatorNodeLost,
-  // The render node could not open the stage, or sync or render a frame.
-  // It left the run, said why, and closed the connection.
+  // The render node could not go on. It could not open the stage, or sync or
+  // render a frame. Or the coordinator node sent something it could not follow.
+  // The render node has said why (kBye), unless the fault was the coordinator
+  // node's.
   kFailed,
-  // The render node left the run cleanly, as it was asked to (kStop, or
-  // `leave`). It sent its partial films, and closed the connection.
+  // The render node left the run as it was asked to (kStop, or `leave`). It has
+  // sent its partial films first, if it had rendered any.
   kLeft,
+  // The run renders on the other kind of device. The render node has said so
+  // (kBye), and opened no stage.
+  kOtherKind,
 };
 
 // Serves the coordinator node of `link`, whose greetings are done, until its
 // run ends. Opens the stage with `open`, renders every frame announced on
-// `node`'s devices, and sends back the partial films. The render node's
-// lines name it by the link's host. The parameters:
-//
+// `node`'s devices, and sends back the partial films. The render node's lines
+// name it by the link's host. The parameters:
 // - `clock` times the load, the film interval and the heartbeats;
-// - `silence` times the coordinator node's silence. It is a clock of its own,
-//   since a test steps `clock` past T at will;
-// - `leave`, once requested, makes the render node leave the run cleanly,
-//   as kStop does. SIGINT and SIGTERM on `umbra join` request it.
+// - `silence` times the coordinator node's silence, from the moment the run
+//   arrives. It is a clock of its own, since a test steps `clock` past T at
+//   will;
+// - `leave`, once requested, makes the render node leave the run as kStop does,
+//   or as the file's description says before it is accepted. SIGINT and SIGTERM
+//   on `umbra join` request it.
 //
-// Logs at info as the render node joins and leaves. Logs at warning why the
-// run ends early. Runs on the thread that receives. The render runs on
-// threads of its own, joined before ServeRun returns.
+// Logs at info as the render node joins and leaves. Logs at warning why the run
+// ends early. Receives on the calling thread. The render runs on threads of its
+// own, joined before ServeRun returns.
 // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
 [[nodiscard]] RunEnd ServeRun(
     transport::Link& link, const RenderNode& node, const StageOpener& open,

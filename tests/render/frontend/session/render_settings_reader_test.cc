@@ -2,20 +2,29 @@
 // Copyright The Umbra Authors
 //
 // Tests that the coordinator node and the render delegate agree on the render
-// products. The coordinator node converts the products from the render settings
-// read without Hydra (include/umbra/coordinator/run/products.h, through
-// include/umbra/base/bridge/usd/render_settings.h). The render delegate commits
-// its products through Hydra (Session::synced). The coordinator node sizes its
-// films and names its products from its own. Its render nodes render the render
-// delegate's. So the two must agree plane for plane. The test compares them at
-// several time codes of a stage whose products animate their framing.
+// products, the image files that a render writes.
 //
-// Both convert through one function of `render`
-// (include/umbra/contract/product/settings_products.h), each from its own
-// reader. The test compares each product field by field: its file, its framing,
-// its data window, its samples per pixel and its vars. It computes none of the
-// rules again. The coordinator node's file is the render node's, resolved
-// against the directory the coordinator node writes into.
+// Two programs read the same settings. The coordinator node directs the render,
+// and the render nodes compute the images. Both need to know each image's size
+// and what its pixels hold. Each reads that from the stage in a way of its own:
+//
+// - the coordinator node reads it without Hydra
+//   (include/umbra/coordinator/run/products.h, through
+//   include/umbra/base/bridge/usd/render_settings.h). It sizes its films and
+//   names its files from that;
+// - a render node's render delegate gets it through Hydra, OpenUSD's framework
+//   for renderers (Session::synced). The devices render by that.
+//
+// If the two disagreed, the films that a render node sends would not fit those
+// of the coordinator node.
+//
+// What the test compares. Both sides convert what they read through one
+// function (include/umbra/shared/product/settings_products.h). So the test
+// does not check the rules again. It compares each product field by field: its
+// file, its framing, its data window, its samples per pixel and its vars. The
+// coordinator node's file is the render node's, resolved against the directory
+// that the coordinator node writes into. The test compares the products at
+// several time codes of a stage, as their framing changes over time.
 
 #include <gtest/gtest.h>
 #include <pxr/usd/usd/stage.h>
@@ -30,11 +39,12 @@
 #include "umbra/base/bridge/usd/render_settings.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/product/outputs.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/run/products.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/product/crop.h"
+#include "umbra/shared/product/outputs.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::render::frontend::session {
 namespace {
@@ -44,10 +54,11 @@ constexpr base::quantity::TimeCode kFirst(1.0);
 constexpr base::quantity::TimeCode kLast(3.0);
 
 // An empty scene seen by one camera, through settings of two products:
-// - beauty animates its resolution, an integer held from sample to sample,
-//   and its data window, which is interpolated. It authors its own framing
-//   and samples. It orders a primvar var, which devices leave at 0, and a
-//   raw var umbra does not render, which is left out.
+// - beauty animates its resolution and its data window, the part of the image
+//   to render. Between two authored times, OpenUSD holds a resolution, which
+//   is of integers, and blends a data window. beauty authors its own framing
+//   and samples. It orders a primvar var, which devices leave at 0, and a raw
+//   var umbra does not render, which is left out.
 // - aux inherits all of the settings' attributes, the camera and the
 //   disabled depth of field among them.
 constexpr std::string_view kStage = R"usda(#usda 1.0
@@ -162,7 +173,7 @@ void ExpectSame(const delegate::RenderProduct& committed,
                 const delegate::RenderProduct& converted,
                 const std::filesystem::path& directory) {
   EXPECT_EQ(committed.path, converted.path);
-  EXPECT_EQ(contract::product::InDirectory(directory.string(), committed.file),
+  EXPECT_EQ(shared::product::InDirectory(directory.string(), committed.file),
             converted.file);
   EXPECT_EQ(committed.resolution, converted.resolution);
   EXPECT_EQ(committed.pixel_aspect_ratio, converted.pixel_aspect_ratio);
@@ -170,6 +181,7 @@ void ExpectSame(const delegate::RenderProduct& committed,
             converted.aspect_ratio_conform_policy);
   EXPECT_EQ(committed.data_window_ndc, converted.data_window_ndc);
   EXPECT_EQ(committed.window, converted.window);
+  EXPECT_EQ(committed.scene_window, converted.scene_window);
   EXPECT_EQ(committed.motion_blur, converted.motion_blur);
   EXPECT_EQ(committed.depth_of_field, converted.depth_of_field);
   EXPECT_EQ(committed.samples_per_pixel, converted.samples_per_pixel);
@@ -185,10 +197,13 @@ void ExpectSame(const delegate::RenderProduct& committed,
   }
 }
 
-// Renders `usda` at each of its time codes. Expects the products the render
-// delegate commits at each to be those the coordinator node converts.
-void ExpectConvertedAlike(std::string_view usda) {
-  auto render = StageRender::Open(usda);
+// Renders `usda` at each of its time codes, with `crop` if any. Expects the
+// products the render delegate commits at each to be those the coordinator
+// node converts.
+void ExpectConvertedAlike(
+    std::string_view usda,
+    const std::optional<shared::product::Crop>& crop = std::nullopt) {
+  auto render = StageRender::Open(usda, {}, crop);
   ASSERT_TRUE(render.has_value()) << render.error().message();
   const auto stage = base::bridge::usd::OpenStage((*render)->scene().string());
   ASSERT_TRUE(stage.has_value()) << stage.error().message();
@@ -201,17 +216,23 @@ void ExpectConvertedAlike(std::string_view usda) {
     ASSERT_TRUE(frame.has_value()) << frame.error().message();
     const auto read = base::bridge::usd::ReadRenderSettings(
         **stage, "/Render/settings", time_code,
-        umbra::contract::product::kSamplesPerPixelName);
+        {
+            .samples = umbra::shared::product::kSamplesPerPixelName,
+            .guiding = {},
+            .image_tile_order = {},
+        });
     ASSERT_TRUE(read.has_value()) << read.error().message();
-    const auto converted = coordinator::run::ProductsOf(
-        *read,
-        {.scene = scene, .directory = directory, .time_code = time_code});
+    const auto converted =
+        coordinator::run::ProductsOf(*read, {.scene = scene,
+                                             .directory = directory,
+                                             .time_code = time_code,
+                                             .crop = crop});
     ASSERT_TRUE(converted.has_value()) << converted.error().message();
     const delegate::RenderSettings& committed = (*render)->settings();
     EXPECT_EQ(committed.path, read->path);
-    ASSERT_EQ(committed.products.size(), converted->size());
-    for (std::size_t index = 0; index < converted->size(); ++index) {
-      ExpectSame(committed.products.at(index), converted->at(index),
+    ASSERT_EQ(committed.products.size(), converted->products.size());
+    for (std::size_t index = 0; index < converted->products.size(); ++index) {
+      ExpectSame(committed.products.at(index), converted->products.at(index),
                  (*render)->directory());
     }
   }
@@ -222,6 +243,17 @@ void ExpectConvertedAlike(std::string_view usda) {
 // codes.
 TEST(RenderSettingsReaderTest, ConvertsWhatTheDelegateCommitsAtEachTimeCode) {
   ExpectConvertedAlike(kStage);
+}
+
+// A crop narrows the products that the delegate commits as the coordinator
+// node narrows them. The crop 2x2+6+0 is the top right corner of the 8 × 8
+// image. beauty holds it at time 1 alone: its data window then shrinks to the
+// left half, so the crop leaves it out at times 2 and 3. aux holds it at every
+// time.
+TEST(RenderSettingsReaderTest,
+     CropsWhatTheDelegateCommitsAsTheCoordinatorDoes) {
+  ExpectConvertedAlike(kStage,
+                       shared::product::Crop{.size = {2, 2}, .offset = {6, 0}});
 }
 
 // The coordinator node converts the implicit product as the render delegate

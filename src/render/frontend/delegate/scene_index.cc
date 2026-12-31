@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a prim's data source is found.
+// How a prim's data is found in the terminal scene index.
+// src/render/frontend/delegate/scene_index.h says what that is.
 //
-// 1. The scene delegate's render index gives its terminal scene index, the
-//    last of the chain the session inserted.
-// 2. The terminal scene index is asked for the prim at the path. Its
-//    container data source is returned as it is, unread.
+// 1. The scene delegate knows the render index, and the render index knows its
+//    terminal scene index.
+// 2. The terminal scene index gives the data of the prim at the path. It is
+//    returned as it is, and nothing of it is read yet.
 
 #include "scene_index.h"
 

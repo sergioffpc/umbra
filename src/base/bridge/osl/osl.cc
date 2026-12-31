@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OSL bridge holds the error handler of OSL's shading systems, and
-// measures OSL's batch width. include/umbra/base/bridge/osl/osl.h summarizes
-// what a shader and a closure are.
+// How the OSL bridge logs OSL's messages and measures OSL's batch width.
+// include/umbra/base/bridge/osl/osl.h says what a shader, a shading system and
+// a batch are.
 //
 // The batch width is measured in three steps:
-// 1. Create a shading system on OSL's base renderer services. It reports to
-//    umbra's error handler. It allows fused multiply-add, which batched
-//    execution needs.
-// 2. Ask the shading system to configure batched execution at 16 lanes,
-//    then at 8. The first width it accepts is the batch width. The width is
-//    0 when it accepts none, or when OSL is built without batched
-//    execution.
+// 1. Create a shading system, on OSL's base renderer services, the least that
+//    OSL needs of a renderer. It reports to umbra's error handler. It allows
+//    fused multiply-add, which batched execution needs.
+// 2. Ask the shading system to configure batched execution at 16 lanes, then at
+// 8. The first width it accepts is the batch width. The width is 0 when it
+//    accepts none, or when OSL is built without batched execution.
 // 3. Remember the result for the process.
 
 #include "umbra/base/bridge/osl/osl.h"

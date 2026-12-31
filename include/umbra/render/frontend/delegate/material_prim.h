@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The Material prim. It translates its network at each sync, and holds the
-// translation as its host copy.
-// include/umbra/render/frontend/delegate/material.h explains what a material is
-// and how its network translates.
+// The material prim: the object that Hydra creates for each material of the
+// scene. At each sync, it translates the material's network, and holds the
+// result as its host copy. include/umbra/render/frontend/delegate/material.h
+// explains what a material is, and how its network translates.
 
 #pragma once
 

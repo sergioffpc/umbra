@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The textures a commit gives the devices. They are the textures the
-// materials and the lights read, each once.
+// The textures that a commit gives the devices: those that the materials and
+// the lights read, each once.
 //
-// A texture is a file and the color space of its texels, by its name in the
-// OCIO config. The devices receive the color space with the file. They
-// convert texels to ACEScg only when they read them
-// (include/umbra/base/bridge/ocio/ocio.h). Two readers of the same file in the
-// same color space share one texture.
+// A texture is an image file whose colors cover a surface or a light. A color
+// space says which colors the numbers in the file stand for
+// (include/umbra/base/bridge/ocio/ocio.h). So a texture here is two names: the
+// file, and the color space of its texels, the pixels of the image. The color
+// space goes by its name in the OCIO config, the list of those umbra knows. Two
+// readers of the same file in the same color space share one texture. The same
+// file read in two color spaces is two textures.
+//
+// The commit reads no file, and converts no color. The devices receive the two
+// names. They hold them, and read no texture either: every surface and light
+// renders without its textures
+// (include/umbra/render/backend/material/base_color.h,
+// include/umbra/render/backend/light/emitter.h).
+//
+// The ledger counts the readers of each texture
+// (include/umbra/render/frontend/commit/ledger.h). A texture is added with its
+// first reader, and removed with its last.
 
 #pragma once
 

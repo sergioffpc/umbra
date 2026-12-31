@@ -53,6 +53,7 @@ The jobs of `ci.yml` run these forge commands:
 | `lint-python`, `lint-workflows` and `lint-docs` | `lint --python --json`, `lint --workflows --json` and `lint --docs --json` |
 | The four lint jobs, when the lint fails | `lint --summary`, and the records as an artifact |
 | `check-penumbra` | `check --penumbra` |
+| `check-penumbra-databases` | `check --penumbra`, on PostgreSQL and then on MariaDB |
 | The check jobs, `coverage-umbra` and `ci-prune-caches`, and the `caches` workflow | `ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`, which keep the compiler caches |
 | `ci-conventions` | `deps --pin`, and `ci --branch-and-commits` |
 | `ci-night`, `ci-changes` and `ci-night-report` | `ci --nightly-start`, `ci --changes` and `ci --nightly-report` |
@@ -103,6 +104,9 @@ runs one:
   both architectures.
 - `check-umbra-asan`, `check-umbra-tsan` and `check-umbra-rtsan` run every
   test under ASan, TSan and RTSan, on both architectures.
+- `check-penumbra-databases` runs penumbra's tests on real servers of
+  PostgreSQL and MariaDB, on amd64. `check-penumbra` runs them on SQLite
+  ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)).
 - `coverage-umbra` and `bench-umbra` inform (see below).
 - `release-umbra-image` builds and checks the release image, on both
   architectures. It keeps the image's SBOM.
@@ -233,9 +237,9 @@ The issue is kept as follows:
 `audit` checks the GPU module on both architectures. In the `nightly` and
 `release` profiles, `lint-cpp` runs on both architectures. The code only
 arm64 compiles, such as its CPU check, is then linted too. Each
-architecture keeps its own caches of clang-tidy and of the clang-query
-rules. Only amd64 checks the target graph, which is the same on arm64.
-`ci-conventions` and the other jobs run on amd64 only.
+architecture keeps its own cache of clang-tidy. Only amd64 checks the target
+graph, which is the same on arm64. `ci-conventions` and the other jobs run on
+amd64 only.
 
 Every job of the workflows sets `timeout-minutes` to its usual duration,
 with margin. The usual duration includes a cold compiler cache. A hang then
@@ -327,10 +331,9 @@ preset and architecture, the size of one build (`forge/ci_caches.py`):
 
 `develop` then holds eleven ccaches, about 1 GB in all: five presets on two
 architectures, and `coverage-umbra`'s on amd64. A pull request holds one,
-the debug preset's on amd64. The caches of clang-tidy and of the
-clang-query rules sit beside them, under one key a run. The nightly run
-saves those of `develop`, which the pull requests start from. On a machine,
-they live in `~/.cache/umbra/clang-tidy` and `~/.cache/umbra/clang-query`,
+the debug preset's on amd64. clang-tidy's cache sits beside them, under
+one key per run. The nightly run saves that of `develop`, which the pull
+requests start from. On a machine, it lives in `~/.cache/umbra/clang-tidy`,
 under `$XDG_CACHE_HOME` when it is set.
 
 A change runs only the checks of the components it touches
@@ -342,9 +345,9 @@ file:
 | --- | --- | --- |
 | Versions manifest | `third_party/versions.md` | `deps`, `deps-third-party` |
 | Documents | `*.md`, `docs/` | `lint-docs` |
-| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `benchmarks/` | `lint-cpp` on what changes, `check-umbra-debug` |
+| C++ code | `src/`, `include/`, `apps/umbra/`, `tests/`, `bench/` | `lint-cpp` on what changes, `check-umbra-debug` |
 | Build | `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, `sanitizers/` | `lint-cpp` on every file, `check-umbra-debug` |
-| C++ lint rules | `.clang-tidy`, `.clang-format`, `checks/queries/` | `lint-cpp` on every file |
+| C++ lint rules | `.clang-tidy`, `.clang-format` | `lint-cpp` on every file |
 | Fuzz targets | `fuzz/`, `.clusterfuzzlite/` | `lint-cpp` on what changes |
 | Fuzz runner | `forge/fuzz_code_change.py` | `lint-python` |
 | Reference images | `*.exr` | `check-umbra-debug`, `ci-title-and-description` |
@@ -354,7 +357,7 @@ file:
 | Submodules | `third_party/`, `.gitmodules` | `deps`, `deps-third-party`, `lint-cpp` on every file, `check-umbra-debug` |
 | Python that the builds run | forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import | `lint-python`, `check-umbra-debug` |
 | Third-party check | `forge/third_party.py`, with every module it imports | `lint-python`, `deps-third-party` |
-| Lint scripts | `checks/lint.py`, `checks/affected.py`, the module check `forge/modules.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
+| Lint scripts | `checks/lint.py`, `checks/clang_tidy_cache.py`, `checks/affected.py`, the module check `forge/modules.py`, with every module they import | `lint-python`, `lint-cpp` on every file |
 | The rest of forge and checks | `forge/`, `checks/`, `.githooks/` | `lint-python` |
 | penumbra | `apps/penumbra/`, `forge/penumbra.py` | `lint-python`, `check-penumbra` |
 | `ci.yml` | `.github/workflows/ci.yml` | `lint-workflows`, `lint-cpp` on what changes, `check-umbra-debug` |
@@ -412,7 +415,7 @@ Two of the nightly jobs inform, and fail on no number:
   coverage per module to the job's summary. It keeps the HTML report as the
   `coverage-report` artifact of the run.
 - `bench-umbra` fails only when a case or the build does, never on a slower
-  number (see [Benchmarks](../benchmarks/README.md)).
+  number (see [Benchmarks](../bench/README.md)).
 
 No pull request into `develop` fuzzes (see [Fuzz
 targets](../CONTRIBUTING.md#fuzz-targets)). Every day, `fuzz-daily` fuzzes
@@ -452,10 +455,10 @@ The four lint jobs each read one kind of file, and each runs when the
 change touches a component it reads:
 
 - `lint-cpp` runs the file validators on the C++ sources and what builds
-  them, clang-format, clang-tidy, the clang-query rules and the description
+  them, clang-format, clang-tidy with umbra's rules and the description
   blocks, then checks the target graph. On a pull request whose components
-  allow it, clang-tidy and the clang-query rules analyze only the
-  translation units that its files affect. It analyzes every one when the
+  allow it, clang-tidy analyzes only the translation units that its files
+  affect. It analyzes every one when the
   pull request changes what they all depend on. That is the build, the
   image, the submodules, a linter's configuration or rules, or the scripts
   that select the files and run the linters.
@@ -490,11 +493,15 @@ push to `develop` or `main` lints nothing.
   `cmake/InstallRuntime.cmake` maps them to the dependency. The install
   takes that dependency's license texts. A library the table does not cover
   stops the install.
-- The NVIDIA development stack (CUDA, the OptiX headers) is not a
-  submodule. It is prebuilt downloads, each pinned by version and SHA-256
-  in the `nvidia` stage of `docker/toolchain.Dockerfile`. They are listed
-  under "Proprietary build-time downloads" in `third_party/versions.md`.
-  Nothing of the stack is compiled into umbra except the CUDA runtime. The
+- The NVIDIA development stack (CUDA, the OptiX headers, the OptiX
+  Toolkit) is not a submodule. It is prebuilt downloads, each pinned by
+  version and SHA-256 in the `nvidia` stage of
+  `docker/toolchain.Dockerfile`. They are listed under "Proprietary
+  build-time downloads" in `third_party/versions.md`. A library of NVIDIA's
+  that umbra takes up comes in the same way
+  (docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md). Nothing
+  of the stack is compiled into umbra except the CUDA runtime and the OptiX
+  Toolkit's headers, whose license the install ships. The
   CUDA runtime is linked statically into `libumbra-gpu.so`, as its license
   allows.
 - The images the Dockerfiles build on are pinned by digest:
@@ -512,6 +519,15 @@ push to `develop` or `main` lints nothing.
     `python3 -m forge image --published` resolves the toolchain image.
     `python3 -m forge image --resolve` resolves the deps image that the
     devcontainer pins by its tag.
+- The images of the PostgreSQL and MariaDB servers that
+  `check-penumbra-databases` starts are pinned in `ci.yml`, by tag and
+  digest. Nothing we ship holds them, and no bot moves them. For a newer
+  release, change both by hand, and the versions that
+  `apps/penumbra/README.md` says are tested.
+- penumbra's Python packages are pinned in `apps/penumbra/requirements.txt`.
+  `third_party/versions.md` lists the license of each. `psycopg-binary`
+  contains OpenSSL and other libraries that no scan of the image sees. Watch
+  psycopg's releases for their fixes.
 - Updates arrive as weekly pull requests titled `build(deps): bump ...` and
   labeled `dependencies`, one per dependency:
   - Dependabot updates the GitHub Actions.
@@ -527,8 +543,9 @@ push to `develop` or `main` lints nothing.
     submodules, because it follows branch heads, not release tags.
   - The downloads that the Dockerfiles pin by version and SHA-256 get no
     pull request. They are the NVIDIA stack (CUDA, its components, CCCL,
-    the cuRAND and OptiX headers), ISPC, and the prebuilt tools
-    (git-cliff, git-flow-next, actionlint, ShellCheck, scc, ctcache, tev).
+    the cuRAND and OptiX headers, the OptiX Toolkit), ISPC, and the
+    prebuilt tools (git-cliff, git-flow-next, actionlint, ShellCheck, scc,
+    ctcache).
     1. The `submodules` workflow's weekly `downloads` job runs
        `python3 -m forge deps --check-downloads`.
     2. The command reads each pinned version from its Dockerfile `ARG`. It
@@ -609,6 +626,15 @@ push to `develop` or `main` lints nothing.
   - A push runs only the analyses of the languages it changes, which its
     `ci-changes` job tells with `ci --changes`. A merge of documents alone
     runs none, and the weekly analysis covers every language.
+  - Only a newer analysis of the same language, on the same branch or pull
+    request, cancels an analysis. It reads the whole tree, so it covers what
+    the older one would find. After several merges in a row, the last one that
+    changes a language gets its analysis. Each analysis job has a concurrency
+    group of its own for this, and the workflow has none. Of two pushes a few
+    seconds apart, the older one's analysis may start last and cancel the
+    newer one's. The weekly analysis covers that case.
+  - Code scanning also lists an analysis for a cancelled job. It holds the
+    error "unsuccessful execution" and no rule, and is no finished analysis.
 - The `scorecard` workflow rates the supply-chain practices of the
   repository with OpenSSF Scorecard. It runs every week, when a branch
   protection rule changes, and on demand. No push starts it: a merge seldom

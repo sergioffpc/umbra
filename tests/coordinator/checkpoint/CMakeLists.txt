@@ -10,7 +10,8 @@ umbra_add_test(
   base::bridge::oiio
   base::core
   base::quantity
-  contract::film
-  contract::product
   coordinator::checkpoint
-  device::pipeline)
+  device::pipeline
+  shared::film
+  shared::metric
+  shared::product)

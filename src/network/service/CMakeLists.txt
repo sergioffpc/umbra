@@ -7,6 +7,7 @@ umbra_add_module(
   film_waits.cc
   frame_feeds.cc
   frame_service.cc
+  node_guidance.cc
   outbox.cc
   render_node.cc
   DEPENDS
@@ -16,10 +17,10 @@ umbra_add_module(
   base::machine
   base::quantity
   base::thread
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::provenance
   network::protocol
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_identity)

@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The program that rewrites the reference images. It renders every
-// reference scene of tests/references/ with the built umbra executable, on
-// the CPU device. It writes each render as its scene's reference image,
-// <scene>.exr, in the source tree.
+// The program that writes the reference images. It renders every reference
+// scene of tests/references/ with the built umbra executable, on the CPU
+// device. It writes each render over its scene's reference image, <scene>.exr,
+// in the source tree. reference_image.h says what a reference image is, and why
+// the same render always writes the same bytes.
 //
-// `python3 -m forge check --references` runs the program, built with the
-// release preset. The release preset is the one preset that renders the
-// reference images. Nothing else writes a reference image, no test and no
-// hook. reference_image.h says what a reference image holds, and why the
-// same render always writes the same bytes.
+// Someone runs it when a change is meant to move the pictures, with
+// `python3 -m forge check --references`. forge builds it with the release
+// preset, the one preset that renders the reference images. Nothing else writes
+// one, no test and no hook.
 //
-// How it runs, for each scene:
+// What it does with each scene:
 //
-// 1. Render the scene under a scratch directory in the system's temporary
+// 1. Render the scene under a scratch directory, in the system's temporary
 //    directory.
-// 2. Read the file that umbra writes.
-// 3. Write the image again as a reference image, over the scene's.
+// 2. Read the file that umbra wrote.
+// 3. Write the image again as a reference image, over the scene's. umbra's own
+//    file also holds the date and umbra's version, which change from one run or
+//    release to the next.
 // 4. Remove the scratch directory.
 //
 // The program stops at the first scene that fails, with exit status 1.

@@ -1,44 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The test that the CPU and the GPU render the same image. The device films
-// that two devices render of one scene agree pixel by pixel, within a
-// stated tolerance.
+// The test that a CPU and a GPU render the same image. It compares the device
+// films of the two, pixel by pixel, for one scene.
 //
-// Why it holds. The rendering code is single-source
+// Why the films agree. The rendering code is single-source: it is written once,
+// and compiled for both kinds of device
 // (docs/adr/0066-single-source-rendering-code-lives-apart-from-the-devices.md).
-// clang compiles it into the CPU devices, and nvcc into the GPU's kernels.
-// Both draw each sample from the same sampler, seeded by the pixel, the
-// pass and the frame (include/umbra/render/backend/sampler/sampler.h). So each
-// sample's camera ray and path are the same on both.
+// Both draw each sample with the same random numbers, which follow from the
+// pixel, the pass and the frame
+// (include/umbra/render/backend/sampler/sampler.h). So sample s of a pixel
+// follows the same path on both.
 //
-// Each device's own part differs:
+// Why they are not equal to the last digit. Each kind of device traces rays
+// with a library of its own, Embree on a CPU and OptiX on a GPU, and has
+// compilers of its own. So two things differ:
 //
-// - its trace of a ray: Embree on a CPU, OptiX on a GPU;
-// - its compilers, and their float arithmetic.
+// - Rounding. The two add the same floats in another order, and the last digits
+//   differ.
+// - Edges. A ray that grazes the edge of an object may hit it on one device and
+//   miss it on the other. The pixel then has one sample of another color.
 //
-// So the films agree, with two exceptions. The first is the rounding of
-// float32 in two implementations. The second is a pixel with samples that
-// graze an edge. The two ray tracers may split such a sample differently,
-// between two triangles or between a hit and a miss.
+// What a mistake looks like. A mistake may lie in the part that one device has
+// of its own, or in single-source code that one compiler takes in another way.
+// It shows as a whole region of pixels that differ, not as a few pixels
+// scattered along edges. So the comparison allows a small number of pixels to
+// differ, and no more.
 //
-// A mistake shows as a region of pixels that differ, not as scattered edge
-// pixels. The mistake may lie in either device's own part. It may also lie
-// in single-source code that one compiler takes differently.
+// Comparing the values of a pixel (FilmsAgree). A value may differ by the
+// tolerance times the CPU's value, or by the tolerance itself when the CPU's
+// value is below 1. With a tolerance of 0.001, a value of 20 may differ by
+// 0.02, and a value of 0.1 by 0.001. An infinite value, such as the depth of a
+// ray that meets nothing, agrees only with the same infinity. A pixel agrees
+// when all of its channels agree.
 //
-// The tolerance. A value agrees when it differs by at most the relative
-// tolerance times the larger of 1 and the CPU's value. So values below 1
-// are compared absolutely. An infinite value, such as the depth of a miss,
-// agrees only with the same infinity. A pixel agrees when all its channels
-// agree. The films agree when at most the stated number of pixels
-// disagree.
-//
-// The light. A path bounces many times, so it grazes more edges than a
-// camera ray. A path that goes another way on one device gives its pixel
-// another sample of the same light. Such a pixel differs by noise, not by
-// rounding. So the light of two films agrees when most pixels agree to
-// rounding, relative to their own value. The mean of each channel over the
-// image must also agree within a share of itself.
+// Comparing the light (LightAgrees). The light of a pixel comes from paths that
+// bounce many times, so they graze more edges than a camera ray does. A path
+// that hits on one device and misses on the other goes another way from there.
+// It gives its pixel another random sample of the same light. Such a pixel is
+// not wrong, but it is far from equal. So the comparison allows more pixels to
+// differ, and also compares the mean of each channel over the whole image. The
+// mean moves little when a few samples change, and moves much when one device
+// loses light.
 
 #pragma once
 
@@ -53,23 +56,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::render::backend::integrator::testing {
 
-// The relative difference that float32 rounding makes between two
-// implementations of the same arithmetic. Agreement allows it by default.
+// The difference that rounding may make between two devices, as a part of the
+// value: a thousandth. Agreement allows it by default.
 inline constexpr float kRoundingAgreement = 1e-3F;
 
 // How closely two device films must agree.
 struct Agreement {
-  // The relative difference a value may take. It is of the order of
-  // float32's rounding in two different implementations.
+  // How far apart two values may lie, as a part of the CPU's value or of 1,
+  // whichever is larger.
   float tolerance = kRoundingAgreement;
-  // The most pixels that may differ by more, which are the pixels on edges.
+  // The most pixels that may differ by more. These are the pixels on edges.
   std::size_t most_mismatches = 0;
 };
 
-// One over the share of a film's pixels that may graze an edge: one pixel
-// in 200, half a percent. On those pixels the two ray tracers may split a
-// sample differently. A scene of a few large objects keeps well under that
-// share.
+// One pixel in this many may lie on an edge and differ: one in 200, half a
+// percent. A scene of a few large objects keeps well under that share.
 inline constexpr std::size_t kPixelsPerEdgeMismatch = 200;
 
 // The agreement of two renders of `pixels` pixels, for a scene whose edges
@@ -84,19 +85,21 @@ inline constexpr std::size_t kPixelsPerEdgeMismatch = 200;
 
 // How closely the light of two device films must agree.
 struct LightAgreement {
-  // The relative difference a pixel's value may take, of its larger value.
+  // How far apart two values may lie, as a part of the larger of the two.
   float tolerance = kRoundingAgreement;
-  // The most pixels that may differ by more, whose paths went another way.
+  // The most pixels that may differ by more. These are the pixels whose paths
+  // went another way.
   std::size_t most_diverged = 0;
-  // The relative difference the mean of a channel over the image may take.
+  // How far apart the means of a channel over the image may lie, as a part of
+  // the larger of the two.
   float mean_tolerance = 0.0F;
 };
 
-// One over the share of a film's pixels whose paths may go another way on
-// each device: one pixel in 50, two percent.
+// One pixel in this many may have a path that goes another way on each device:
+// one in 50, two percent.
 inline constexpr std::size_t kPixelsPerDivergedPath = 50;
 
-// The share of itself by which the mean light of an image may differ: two
+// How far apart the mean light of two images may lie, as a part of itself: two
 // percent. A few pixels of other samples move it by far less.
 inline constexpr float kMeanLightAgreement = 0.02F;
 

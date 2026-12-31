@@ -19,6 +19,30 @@ prim's name, the same name the run directory carries. umbra finds the one
 RenderSettings prim of that name, and refuses a name that no prim or
 several prims have.
 
+How a completed run is told from another was revised by #1335. A run killed
+before its first checkpoint leaves none, so a missing checkpoint does not
+show that a run completed. The run directory must also hold every frame that
+its name gives. `umbra encode` refuses a run that lacks one, a cancelled run
+included, and `umbra stats` lists it among the runs not completed. No new file
+marks a completed run.
+
+Where a render product may be written was revised by #1429. A `productName`
+that was an absolute path was written where it said, outside the run
+directory. umbra refuses it, and a relative one that climbs out with `..`. The
+presence of an image then says something of the run that its directory is of,
+and never of an older one. `--root` chooses where the run directories go.
+
+This decision is revised by
+docs/adr/0098-a-crop-renders-a-rectangle-of-the-image-for-one-run.md. A run
+with `--crop` writes into a run directory of its own, whose name follows the
+frames with the crop: `<root>/<scene>/<settings>/<frames>.crop-<W>x<H>+<X>+<Y>/`.
+
+This decision is revised by
+docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. The checkpoint of
+each frame is `checkpoint.<frame>`, and a movie is `<scene>-<product>.mp4`.
+`umbra encode` takes a run that has not completed when every frame has its
+image.
+
 This decision is revised by
 docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md. Under
 ADR 0039, a run directory's contents decide what a run does:
@@ -103,8 +127,8 @@ settings:
 
 The scene still names its products. A product's `productName` chooses the
 subdirectories and the file name inside the run directory, as a pipeline
-sets it in `UsdRender`. A `productName` that is an absolute path is written
-where it says, outside the run directory.
+sets it in `UsdRender`. A `productName` that leads out of the run directory is
+refused.
 
 A frame's report is, for example, `stats.0001.json` beside
 `beauty.0001.exr`. It numbers its frame as the implicit product's file
@@ -149,7 +173,8 @@ umbra keeps no list of the files a run wrote. Any file in the directory
 means a run was there. `--overwrite` deletes every file in it, including
 files a user put there. The README says so: the run directory is umbra's.
 The module `resume` (`src/resume/`) finds the directory, refuses it or
-empties it. It tells a run that has not completed by its checkpoint.
+empties it. It tells a run that has not completed by its checkpoint, or by
+the frames that it lacks.
 
 A run of several frames may have a product whose `productName` has no frame
 token (`$F`, `$F4`, `$FF`). That is a usage error before anything renders.
@@ -183,6 +208,7 @@ Before encoding anything, it fails with a usage error when:
 |---|---|
 | The settings' directory holds no run directory of frames | Names the directory expected and the root |
 | A run directory holds a `checkpoint` | The run has not completed: it is suspended, failed, or still rendering. Names it, and suggests `umbra render --resume` |
+| A run directory lacks a frame that its name gives | The run has not completed. Names the directory and the first frame missing |
 | A product with a frame token has no file | Names the product and the name searched for, as after a rename in the scene |
 | Two run directories hold the same frame of a product | Names the frames and the two directories of each. umbra never picks one |
 | Frames are missing within a sequence | Lists the missing frames (ADR 0028) and the run directories searched |
@@ -190,7 +216,7 @@ Before encoding anything, it fails with a usage error when:
 
 A product without a frame token, the image of a one-frame run, is left out
 with a warning. One frame is not a movie. A cancelled run leaves its
-complete frames (ADR 0026). They make a movie when they are contiguous.
+complete frames (ADR 0026). They make no movie, since the run lacks frames.
 
 ## Render farm tasks share a root
 

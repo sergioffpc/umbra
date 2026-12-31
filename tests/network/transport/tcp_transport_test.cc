@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // Tests the handshake over TCP
-// (include/umbra/network/transport/tcp_transport.h).
+// (include/umbra/network/transport/tcp_transport.h), and what a connection's
+// socket holds once a send stalls.
 // include/umbra/network/transport/transport.h owns the handshake. The tests run
 // on the loopback, at a port that the system picks. So tests that run at once
 // never collide.
@@ -38,7 +39,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -429,6 +432,67 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   EXPECT_TRUE(IsLoopback((*accepted)->peer));
 }
 
+// How many loopback ports a test holds, so that the system soon picks one of
+// them for another address.
+constexpr int kHeldPorts = 512;
+
+// How many listeners a test opens while it holds kHeldPorts. The system picks
+// each port at random from thousands. With the range of ports that Linux has by
+// default, a few picks in a hundred are held ports. So some of this many
+// listeners meet one in nearly every run.
+constexpr int kOpenedListeners = 256;
+
+// How many descriptors this process has open. The count includes the one that
+// reads the directory, in every call alike.
+std::ptrdiff_t OpenDescriptors() {
+  return std::ranges::distance(
+      std::filesystem::directory_iterator("/proc/self/fd"),
+      std::filesystem::directory_iterator());
+}
+
+// A listener at any port opens even when the port that the system picks is
+// taken on the loopback. The test holds many ports on the loopback alone, and
+// opens and closes one listener after another. All of them open, and none
+// leaves a socket behind.
+TEST(TcpTransportTest, ListensOnAnyPortWhenTheLoopbackHasPortsTaken) {
+  const auto other = OtherAddress();
+  if (!other.has_value()) {
+    GTEST_SKIP() << "this machine has no address but the loopback";
+  }
+  std::vector<RawSocket> held;
+  for (int i = 0; i < kHeldPorts; ++i) {
+    held.push_back(ListenRaw().first);
+    ASSERT_GE(held.back().get(), 0);
+  }
+  const auto descriptors = OpenDescriptors();
+  for (int i = 0; i < kOpenedListeners; ++i) {
+    const auto listener =
+        TcpListener::Open({.address = *other, .port = kAnyPort});
+    ASSERT_TRUE(listener.has_value()) << listener.error().message();
+  }
+  EXPECT_EQ(OpenDescriptors(), descriptors);
+}
+
+// A listener at a port that the caller names does not open when the loopback
+// has the port taken. The error names the loopback and the port, and no socket
+// stays open.
+TEST(TcpTransportTest, RefusesANamedPortThatTheLoopbackHasTaken) {
+  const auto other = OtherAddress();
+  if (!other.has_value()) {
+    GTEST_SKIP() << "this machine has no address but the loopback";
+  }
+  const auto [held, port] = ListenRaw();
+  ASSERT_GE(held.get(), 0);
+  const auto descriptors = OpenDescriptors();
+  const auto listener = TcpListener::Open({.address = *other, .port = port});
+  ASSERT_FALSE(listener.has_value());
+  EXPECT_EQ(listener.error().code(), ErrorCode::kUnavailable);
+  EXPECT_TRUE(listener.error().message().contains(
+      FormatEndpoint({.address = kLoopback, .port = port})))
+      << listener.error().message();
+  EXPECT_EQ(OpenDescriptors(), descriptors);
+}
+
 // Both ends refuse a render node of another commit over TCP, as in memory:
 //
 // - Connect fails with kFailedPrecondition.
@@ -715,6 +779,51 @@ TEST(TcpTransportTest, AStalledSendCountsItsStallWhileItLasts) {
             std::chrono::milliseconds(300));
   EXPECT_LT(sender.figures().sent_messages.Value(), std::uint64_t{kMessages});
   sender.Close();
+}
+
+// Sends messages of a chunk from `sender` to a peer that reads nothing,
+// until the send has stalled for a while. Checks that the socket then holds
+// about kUnsentLimit not yet sent, and not the whole send buffer. Linux may
+// take one segment past the limit, so the check allows twice the limit.
+void ExpectUnsentWithinTheLimit(Connection& sender) {
+  std::jthread sending([&sender] {
+    const std::vector<std::byte> payload(kUnsentLimit.Value());
+    while (sender.Send(MessageKind::kFilmChunk, payload).has_value()) {
+    }
+  });
+  const Clock::time_point deadline = Clock::now() + kStep;
+  while (Clock::now() < deadline &&
+         sender.figures().send_stalled < std::chrono::milliseconds(300)) {
+    std::this_thread::sleep_for(kPoll);
+  }
+  const auto link = sender.link();
+  sender.Close();
+
+  ASSERT_GE(sender.figures().send_stalled, std::chrono::milliseconds(300));
+  ASSERT_TRUE(link.has_value());
+  EXPECT_GT(link->unsent, base::quantity::Bytes(0));
+  EXPECT_LE(link->unsent, 2U * kUnsentLimit);
+}
+
+// A render node's socket holds about one chunk of a film not yet sent, so a
+// heartbeat written after the chunk waits little for it.
+TEST(TcpTransportTest, ARenderNodeHoldsAboutAChunkUnsent) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  auto [render_node, coordinator_node] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
+
+  ExpectUnsentWithinTheLimit(*render_node->control);
+}
+
+// The coordinator node's socket holds about one chunk not yet sent too.
+TEST(TcpTransportTest, ACoordinatorNodeHoldsAboutAChunkUnsent) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  auto [render_node, coordinator_node] = JoinedPair(*listener);
+  ASSERT_TRUE(render_node.has_value() && coordinator_node.has_value());
+
+  ExpectUnsentWithinTheLimit(*coordinator_node->control);
 }
 
 }  // namespace

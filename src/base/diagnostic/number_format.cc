@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Formats durations, rates and counts for stderr with std::format.
-// The default formatting of std::format ignores the locale.
-// include/umbra/base/diagnostic/number_format.h shows what each looks like.
+// Writes durations, rates and counts with std::format, whose default formatting
+// ignores the locale. include/umbra/base/diagnostic/number_format.h shows what
+// each looks like.
 //
-// 1. A duration is rounded in the unit of each form, finest first. It takes
-//    the first form whose rounded value stays below the next unit. 999.6 ms
-//    rounds to 1000 ms, so it is shown as "1.00 s", never "1000 ms". From
-//    a minute on, quantity::FormatMinutesAndHours writes it
+// Rounding at the edge of a unit. Rounding may carry a number into the next
+// unit. For example, 999.6 ms rounds to 1000 ms, which is a whole second. The
+// text has to be "1.00 s", and never "1000 ms". So each step below chooses the
+// unit by what the rounded number would read:
+//
+// 1. A duration tries whole milliseconds first, then hundredths of a second.
+//    It takes the first form whose rounded value stays below the next unit.
+//    From a minute on, quantity::FormatMinutesAndHours writes it
 //    (include/umbra/base/quantity/quantity_format.h).
-// 2. A rate is divided by 1000 while it would round to four digits before
-//    the decimal point. The shown value thus never reads "1000.0 k" where
-//    "1.0 M" is meant.
-// 3. A count below 10 million is written in full, its digits grouped by
-//    three from the right. A larger count is rounded to tenths of a
-//    million. Once that rounding reaches 1000.0M, it is rounded to tenths
-//    of a billion.
+// 2. A rate is divided by 1000, and moves to the next prefix, for as long as
+//    it would read "1000.0" or more. For example, 999,960 samples per second
+//    are 999.96 thousand, which would read "1000.0 k". So the rate is divided
+//    once more, and reads "1.0 M".
+// 3. A count below 10 million is written in full, its digits grouped by three
+//    from the right. A larger count is written in millions with one decimal. If
+//    that would read "1000.0M", the count is written in billions.
 
 #include "umbra/base/diagnostic/number_format.h"
 
@@ -35,14 +39,15 @@
 namespace umbra::base::diagnostic {
 namespace {
 
-// The value from which a rate moves to the next SI prefix. A value of
-// 999.95 or more would round to "1000.0" at one decimal.
+// The value from which a rate moves to the next SI prefix. With one decimal,
+// a value of 999.95 or more would round to "1000.0".
 constexpr double kDecimalLimit = 999.95;
 // The step between SI prefixes.
 constexpr double kThousand = 1000.0;
 
-// The SI prefixes, from none to exa (10¹⁸). A uint64_t count stays below
-// 2⁶⁴ ≈ 1.8 · 10¹⁹, so exa is the last prefix it needs.
+// The SI prefixes, each 1000 times the one before, from none to exa (10¹⁸).
+// A uint64_t count stays below 2⁶⁴ ≈ 1.8 · 10¹⁹, so exa is the last prefix
+// it needs.
 constexpr std::array<std::string_view, 7> kSiPrefixes = {
     "", "k", "M", "G", "T", "P", "E",
 };

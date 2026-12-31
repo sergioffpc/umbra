@@ -23,7 +23,9 @@
 # EXCEPTIONS builds it as a bridge is built, with exceptions and RTTI and
 # default visibility in Release: only the modules of render/frontend that
 # include Hydra's or OpenUSD's headers, or catch what a dependency throws
-# (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+# (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). The files of
+# other modules that reach oneTBB's headers keep the default visibility one
+# by one, through umbra_keep_default_visibility.
 #
 #   umbra_add_bridge(<dependency> [LOADABLE] SOURCES <file>...
 #                    [DEPENDS <module>...] [HEADERS <module>...]
@@ -93,11 +95,22 @@
 #
 # Adds a Google Benchmark executable, in bin/ of the build tree, beside
 # umbra, so that it finds the GPU module as umbra does. Its main()
-# (benchmarks/main.cc) configures the floating-point state of the thread,
+# (bench/main.cc) configures the floating-point state of the thread,
 # records the machine and the build in the context of the results, counts
 # allocations and runs the benchmarks with umbra's defaults; it links the
-# shared fixtures and helpers of benchmarks/ (umbra_benchmark_support).
-# Only benchmarks/CMakeLists.txt, which defines both, calls it.
+# shared fixtures and helpers of bench/ (umbra_benchmark_support).
+# Only bench/CMakeLists.txt, which defines both, calls it.
+#
+#   umbra_keep_default_visibility(<target> <file>...)
+#
+# Compiles the given sources of a target with the default visibility in
+# Release, while the target's other sources keep hidden visibility: the
+# files whose includes reach oneTBB's headers, directly or through umbra's
+# own or OpenUSD's (see UmbraCompiler.cmake). It is called in the CMakeLists.txt that
+# defines the target, after it, with the files relative to that directory.
+# `forge lint --only visibility` fails a file that reaches oneTBB and is not
+# marked, and a mark that is not needed. A bridge, and a target built with
+# exceptions, keep the default visibility for every file already.
 
 include_guard(GLOBAL)
 
@@ -108,7 +121,7 @@ set(UMBRA_MODULE_INCLUDE_ROOT "${PROJECT_BINARY_DIR}/module-include")
 # The edges of the module graph that link nothing, which CMake's --graphviz
 # leaves out: a loadable module or a LOADABLE bridge sees the headers of the
 # modules in its HEADERS, and a loadable module compiles the sources of other
-# modules, without linking them. The configure writes them one a line,
+# modules, without linking them. The configure writes them one per line,
 # "<target> <module's target>", and `forge lint --only modules` checks them
 # with the graph.
 set(UMBRA_UNLINKED_EDGES "${PROJECT_BINARY_DIR}/unlinked-edges.txt")
@@ -122,6 +135,7 @@ function(umbra_apply_settings target)
   umbra_apply_sanitizers(${target})
   umbra_apply_hardening(${target})
   umbra_apply_coverage(${target})
+  umbra_record_precompiled_headers(${target})
 endfunction()
 
 # Converts module names to their targets.
@@ -166,6 +180,11 @@ endfunction()
 function(umbra_enable_exceptions target)
   target_compile_options(${target} PRIVATE -fexceptions -frtti
                          $<$<CONFIG:Release>:-fvisibility=default>)
+endfunction()
+
+function(umbra_keep_default_visibility target)
+  set_property(SOURCE ${ARGN} TARGET_DIRECTORY ${target} APPEND PROPERTY
+               COMPILE_OPTIONS "$<$<CONFIG:Release>:-fvisibility=default>")
 endfunction()
 
 function(umbra_add_module module)

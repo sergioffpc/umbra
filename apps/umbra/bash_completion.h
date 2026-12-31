@@ -1,29 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The bash completion script of a program. It is generated from the tables
-// of the program's command line (command_line.h). The parser and the help
-// read the same tables. So a new command or option completes without a
-// second edit.
+// The script with which bash completes umbra's command line.
 //
-// bash calls the script's function, _<program>, with two variables.
-// COMP_WORDS holds the words of the command line, and COMP_CWORD the index
-// of the word being completed. bash offers the words that the function
-// leaves in COMPREPLY. The function reads the words before the completed
-// one as the parser does. First come the global options, then the command,
-// then the command's options and arguments. A "--" ends the options. The
-// function completes the word as:
-// - the global options, or the commands, before a command;
-// - the command's options, long and short, for a word that starts with '-';
-// - an option's value, after an option that takes one ("--root dir" or
-//   "--root=dir", which bash splits at '=' into three words). The value
-//   completes to the option's choices when it has any, and to directories
-//   when its placeholder is <dir>. Otherwise it completes to nothing, since
-//   the value is no file;
-// - the command's argument otherwise. The argument completes to the
-//   command's argument choices when it has any, and to the commands for a
-//   <command>. For a <scene>, it completes to scenes: the .usd, .usda, .usdc
-//   and .usdz files, and the directories that may hold them.
+// The problem. A user types "umbra render --fr" and presses Tab. bash can fill
+// in the rest, "--frames", only if something tells it which options umbra has.
+// That is the task of a completion script, which bash loads. A script written
+// by hand would have to change with each new option.
+//
+// The solution. FormatBashCompletion writes the script from the tables of the
+// command line (command_line.h), which the parser and the help also read. So a
+// new command or option completes without a second edit.
+//
+// How bash asks. For each Tab, bash calls a function of the script, _<program>.
+// It passes the command line in two variables: COMP_WORDS holds the words, and
+// COMP_CWORD the index of the word to complete. The function puts the possible
+// words in the variable COMPREPLY, and bash offers them.
+//
+// What the function offers. It reads the words before the one to complete as
+// the parser does: first the global options, then the command, then the
+// command's options and arguments, where "--" ends the options. Then it offers:
+//
+// - before a command, the commands, or the global options for a word that
+//   starts with '-';
+// - after a command, the command's options, long and short, for a word that
+//   starts with '-';
+// - after an option that takes a value, the option's choices, when it has any.
+//   For a value that the help calls <dir>, it offers directories. For any other
+//   value it offers nothing, since the value is no file. The value may come as
+//   "--root dir" or "--root=dir", which bash splits at '=' into three words;
+// - otherwise, the command's argument: its argument choices, when it has any;
+//   the commands, for a <command>; or scenes, for a <scene>. Those are the
+//   .usd, .usda, .usdc and .usdz files, and the directories that may hold them.
 
 #pragma once
 

@@ -2,23 +2,47 @@
 # Copyright The Umbra Authors
 """The translation units a change affects.
 
-A translation unit of the compilation database is affected when it changed,
-or when it includes a changed file directly or through other project headers.
-A project include is quoted. Its name is relative to the including file,
-or of the form "umbra/<module>/<header>.h" from include/. A test also
-includes the headers of the test-support libraries under tests/ by name. A
-change to a .clang-tidy file affects every translation unit below its
-directory.
+The compiler reads C++ one source file at a time. A source file, with all the
+headers it includes, is a translation unit. To analyze every translation unit
+of umbra takes minutes, and most changes touch few of them. This module finds
+the few, so that a lint reads only those.
 
-Only tracked sources of the repository count: generated sources in the build
-tree are not analyzed. Only umbra's own code is linted: the translation units
-of apps/umbra/ and src/, and through them the headers of include/. The tests
+A header is no translation unit of its own. It is read as part of each source
+file that includes it. So a changed header affects every source that includes
+it, directly or through other headers:
+
+  thread_wait.h ──included by──> wait_sampler.h ──included by──>
+      machine_sample.cc
+
+A change to ``thread_wait.h`` thus affects ``machine_sample.cc``, which never
+names that header. To find such files, the module works in three steps:
+
+1. It reads the ``#include "..."`` lines of every C++ file (includes).
+2. It turns them around: for each file, the files that include it
+   (included_by).
+3. It starts from the changed files, and adds the files that include them,
+   then the files that include those, until no new file comes (including).
+
+Which file an include names. Only an include in quotes names a file of
+umbra. Its name is relative to the including file, or of the form
+"umbra/<module>/<header>.h" from include/. A test also includes the headers
+of the test-support libraries under tests/ by name.
+
+Configuration. A .clang-tidy file says what clang-tidy looks for below its
+directory. A change to one affects every translation unit there.
+
+Which translation units count. CMake writes the list of all it compiles in
+the build tree, the compilation database (compile_commands.json). Of those,
+only the files that git tracks count: a build also compiles sources that it
+generated. And only umbra's own code is linted: the translation units of
+apps/umbra/ and src/, and through them the headers of include/. The tests
 and benchmarks are left out. So is apps/penumbra/, which is Python.
 
-forge.test_selection uses the same graph to select the tests that a change
-needs. There every tracked translation unit counts, the tests' among them.
-Each one leads to the CMake targets that compile it. The compilation
-database names these targets in the path of each object file.
+Tests. forge.test_selection uses the same steps to select the tests that a
+change needs. There every tracked translation unit counts, the tests' among
+them. Each one leads to the CMake targets that compile it: a target is a
+library or a program of the build. The compilation database names them in the
+path of each object file.
 
 Usage: python3 -m checks.affected [-p BUILD_DIR] [PATH...]
 """
@@ -37,8 +61,8 @@ from checks import sources
 DEFAULT_BUILD_DIR = git.REPO_ROOT / "build" / "debug"
 # The directories whose translation units are linted.
 LINTED_DIRS = ("apps/umbra/", "src/")
-# The directory of a target's object files in the build tree:
-# CMakeFiles/<target>.dir/.
+# The directory where the build tree keeps the object files of a target, what
+# its sources compile to: CMakeFiles/<target>.dir/.
 OBJECT_DIR = re.compile(r"(?:^|/)CMakeFiles/(?P<target>[^/]+)\.dir/")
 QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 PUBLIC_INCLUDE_DIR = "include"
@@ -112,9 +136,10 @@ def includes(
     """Returns the tracked files a C++ file includes with quotes.
 
     A name is looked up relative to the including file, then in include/.
-    A test sees the headers of the test-support libraries it links by name,
-    from their directories under tests/. In a file under tests/, a name that
-    neither lookup finds stands for each header of tests/ so named.
+    A test may also name a header of a test-support library that it links,
+    without its directory. The directory is not known here. So in a file under
+    tests/, a name that neither lookup finds stands for every file of tests/
+    with that name.
 
     Args:
         path: The including file, relative to the repository root.
@@ -167,7 +192,7 @@ def including(
 
     Args:
         changed: The changed files, relative to the repository root.
-        includers: The files that include each file directly
+        includers: For each file, the files that include it directly
             (included_by).
 
     Returns:

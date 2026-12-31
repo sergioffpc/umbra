@@ -54,11 +54,23 @@ meter. Foreshortening is ignored. So a surface seen at a grazing angle, or
 in a reflection, is diced as finely as one that faces the camera.
 
 A mesh is diced once for all of its instances. Its length on screen is
-measured on its instance closest to the camera over the shutter. umbra
-pairs every motion sample of every instance's transform with every
-position of the camera. It takes the pair whose distance from the eye to
-the instance's bounds is the least. No instance then shows edges longer
-than the rate. The farther instances are finer than they need.
+measured on the instance that looks largest over the shutter. umbra pairs
+every motion sample of every instance's transform with every position of
+the camera. It takes the pair with the largest scale over distance:
+
+- The scale is the most that the instance's transform stretches a length,
+  in any direction.
+- The distance is from the eye to the instance's bounds, no closer than the
+  near plane.
+- For an orthographic camera, the scale alone decides.
+- Of pairs that are equal, umbra takes the closest one.
+
+The other instances look smaller, and are finer than they need. The choice
+is one for the whole mesh. So a single edge may still look longer than the
+rate on another instance, for example when:
+
+- a transform stretches one direction more than another;
+- another instance brings a different part of the mesh close to the camera.
 
 ## When a mesh is refined again
 
@@ -101,5 +113,5 @@ nothing moving, no mesh is refined again and nothing is committed.
   frame. Devices then rebuild their acceleration structures.
 - A mesh close to the camera can hold millions of triangles. Each edge is
   cut into 1024 segments at most.
-- An instance farther from the camera than its mesh's closest one, such as
-  a crowd's last instances, is diced finer than it needs.
+- An instance that looks smaller than its mesh's largest one, such as a
+  crowd's last instances, is diced finer than it needs.

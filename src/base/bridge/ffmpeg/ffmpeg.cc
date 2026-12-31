@@ -3,14 +3,13 @@
 //
 // How Initialize sets FFmpeg up for the process.
 //
-// 1. Initialize sets FFmpeg's log level from the ffmpeg component's
-//    threshold. FFmpeg then formats no message that umbra would drop.
-//    Initialize also replaces FFmpeg's log callback with one that writes
-//    each message into umbra's log.
-// 2. Initialize logs at debug the versions of FFmpeg and its three
-//    libraries, their license, and FFmpeg's configure options. A user may
-//    replace the libraries. The license and the options show which build
-//    the process loaded.
+// 1. Initialize sets FFmpeg's log level from the ffmpeg component's threshold.
+//    FFmpeg then formats no message that umbra would drop. Initialize also
+//    replaces the function that FFmpeg logs through with one that writes each
+//    message into umbra's log.
+// 2. Initialize logs at debug the versions of FFmpeg and its three libraries,
+//    their license, and the options FFmpeg was built with. A user may replace
+//    the libraries, and these lines show which build the process loaded.
 
 #include "umbra/base/bridge/ffmpeg/ffmpeg.h"
 

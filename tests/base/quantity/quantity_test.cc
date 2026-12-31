@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the algebra of include/umbra/base/quantity/quantity.h. At compile
-// time, the algebra rejects what has no meaning:
+// Checks what a quantity can do (include/umbra/base/quantity/quantity.h). At
+// compile time, the tests check that what has no meaning does not compile:
 //
 // - two units added, subtracted or compared;
-// - a quantity scaled by another quantity;
+// - a quantity multiplied by another quantity;
 // - a raw number taken for a quantity without the explicit constructor.
 //
-// Each compile-time check asks whether an expression compiles. A forbidden
-// operation that compiles thus fails the build. At run time, the tests
-// check the allowed operations on values worked by hand.
+// Each of these checks asks whether an expression compiles. A forbidden
+// operation that compiles thus fails the build. At run time, the tests check
+// the allowed operations on values worked by hand.
 
 #include "umbra/base/quantity/quantity.h"
 

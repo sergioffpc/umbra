@@ -120,3 +120,24 @@ history.
   and then review sees both in one diff.
 - The whole repository is rewritten to these rules, module by module, as
   the sub-issues of map #893 describe.
+
+### Amended: docs/research/ is gone
+
+The research notes of `docs/research/` were removed. `docs/reviews/` is the
+one dated record left out of the writing rules' scope.
+
+### Amended: prose is judged by how easily it reads
+
+A word count measures length, not clarity, and writing to it chops sentences.
+So prose has no length target, and the readability report is gone. Review asks
+whether a newcomer understands each concept on the first read, without the
+formula. The reader also knows school mathematics, and no calculus,
+probability densities, vectors or coordinate spaces.
+
+Three rules change with it, as `CONTRIBUTING.md` states them:
+
+- rule 2 is **Easy to read**: a sentence is as long as the idea needs;
+- rule 4 is **Plain words first, formula last**: every step is written out,
+  and the formula comes only when the code computes it;
+- rule 7 is **Draw what has a shape**: a concept with a shape gets a small
+  drawing in plain text.

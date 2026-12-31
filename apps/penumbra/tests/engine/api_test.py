@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of the engine's HTTP API, against SQLite."""
+"""Tests of the engine's HTTP API, with requests as an agent or a script sends
+them.
 
+tests.client_test has the public calls, through the command line's client.
+"""
+
+import threading
 import unittest
+from unittest import mock
 
 from fastapi import testclient
+import sqlalchemy as sa
 
 import penumbra
 from penumbra import token
@@ -23,7 +30,7 @@ class ApiTestCase(fixtures.FarmTestCase):
         self.client.headers.update(token.header(TOKEN))
 
     def agent(self, path: str, body: dict):
-        """Calls the agents' API."""
+        """Makes a call of the agents' API, and returns the answer."""
         return self.client.post(f"{api.PREFIX}/agent/{path}", json=body)
 
     def introduce_over_http(self, host: str = "h1", version: str | None = None):
@@ -97,11 +104,12 @@ class AgentTest(ApiTestCase):
     """An agent's life, over HTTP."""
 
     def test_an_agent_takes_beats_and_reports(self):
-        """An agent takes a task, beats and reports over HTTP.
+        """An agent takes a task, sends a heartbeat and reports, over HTTP.
 
-        The host takes the job's one task, and then nothing. The heartbeat keeps
-        the job's image. The report of 0 completes the job, and the output keeps
-        the line the heartbeat sent.
+        The host takes the job's one task, and then gets no other. The answer to
+        the heartbeat lists the job's image as one to keep, and counts the line
+        that the heartbeat sent. The report of 0 completes the job, and the line
+        is in the output.
         """
         submitted = self.client.post(
             f"{api.PREFIX}/jobs",
@@ -121,7 +129,15 @@ class AgentTest(ApiTestCase):
                 "output": ["Rendered frame 1"],
             },
         ).json()
-        self.assertEqual(beat, {"stop": False, "images": [fixtures.IMAGE]})
+        self.assertEqual(
+            beat,
+            {
+                "stop": False,
+                "running": assignment["invocation"],
+                "lines": 1,
+                "images": [fixtures.IMAGE],
+            },
+        )
         self.agent(
             "report",
             {
@@ -149,6 +165,65 @@ class AgentTest(ApiTestCase):
             response.json(),
             {"error": {"status": 404, "message": "no host nobody"}},
         )
+
+
+class HostDevicesTest(ApiTestCase):
+    """The hosts' software and devices, over HTTP."""
+
+    def test_the_hosts_serve_what_the_agent_sent(self):
+        """An agent sends the software and the devices, and GET /hosts serves
+        them, as the agent sent them."""
+        system = fixtures.SYSTEM.model_dump(mode="json")
+        devices = fixtures.devices().model_dump(mode="json")
+        introduced = self.agent(
+            "introduce",
+            {
+                "host": "h1",
+                "version": penumbra.__version__,
+                "cpus": 64,
+                "gpus": 0,
+                "memory": 256 << 30,
+                "system": system,
+            },
+        )
+        self.assertEqual(introduced.status_code, 200, introduced.text)
+        beat = self.agent("heartbeat", {"host": "h1", "devices": devices})
+        self.assertEqual(beat.status_code, 200, beat.text)
+        host = self.client.get(f"{api.PREFIX}/hosts").json()[0]
+        self.assertEqual(host["system"], system)
+        self.assertEqual(host["devices"], devices)
+
+    def test_a_host_not_yet_described_serves_null(self):
+        """A host whose agent sent neither serves null for both."""
+        self.introduce_over_http()
+        host = self.client.get(f"{api.PREFIX}/hosts").json()[0]
+        self.assertIsNone(host["system"])
+        self.assertIsNone(host["devices"])
+
+
+class SweepTest(ApiTestCase):
+    """The engine sweeps the farm while the API runs."""
+
+    def test_the_sweeps_go_on_after_the_database_failed(self):
+        """A sweep that the database fails does not end the sweeps.
+
+        A server of a database may restart while the engine runs. The first
+        sweep fails here, and the engine sweeps again.
+        """
+        swept = threading.Event()
+        failure = sa.exc.OperationalError("SELECT 1", {}, OSError("gone"))
+        outcomes = [failure, None]
+
+        def sweep():
+            if outcomes and outcomes.pop(0):
+                raise failure
+            swept.set()
+
+        with mock.patch.object(self.farm, "sweep", sweep):
+            with testclient.TestClient(
+                api.create_app(self.farm, TOKEN, sweep=0.01)
+            ):
+                self.assertTrue(swept.wait(30))
 
 
 if __name__ == "__main__":

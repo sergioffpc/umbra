@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The trace log of a CPU device's commits. See src/device/cpu/commit_log.h
-// for what it says.
+// The trace log of a CPU device's commits. See src/device/cpu/commit_log.h for
+// what it says.
 //
 // How:
 //
-// 1. Before the ids apply, each prototype removed that the device holds is
-//    logged as dropped, by path.
-// 2. After the commit, unless trace logging is off, it logs each prototype
-//    added or updated. The line gives what happened to its BVH, its
-//    triangles and its time steps. It logs each shaped light with the
-//    shape's name.
-// 3. It logs the TLAS with its counts of prototype and light instances,
-//    from its placements.
+// 1. Before the commit drops the prototypes removed, LogDropped logs the path
+//    of each one that the device holds.
+// 2. After the commit, LogCommit logs each prototype added or updated: what
+//    happened to its BVH, its triangles and its time steps. It logs each light
+//    with a shape, by the name of the shape.
+// 3. It logs the TLAS, with how many instances are of prototypes and how many
+//    of lights.
 
 #include "commit_log.h"
 
@@ -33,11 +32,11 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prim_id.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/accel_update.h"
 #include "umbra/device/memory/id_table.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prim_id.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -70,7 +69,7 @@ std::string DescribeEvent(const PrototypeRecord& record) {
 // its triangles and its time steps (motion samples). It logs nothing when
 // the prototype is not held.
 void LogPrototype(std::string_view name, const Held& held,
-                  contract::prim::PrototypeId prim) {
+                  shared::prim::PrototypeId prim) {
   const PrototypeRecord* const record = held.prototypes.Find(prim);
   if (record == nullptr) {
     return;
@@ -87,12 +86,12 @@ void LogPrototype(std::string_view name, const Held& held,
 // Logs light `prim` of `held`, by path, with its shape's name. It logs only
 // a light that has a shape, and so a BVH.
 void LogLight(std::string_view name, const Held& held,
-              contract::prim::LightId prim) {
+              shared::prim::LightId prim) {
   const LightRecord* const record = held.lights.Find(prim);
   if (record != nullptr && record->shape.has_value()) {
     UMBRA_LOG_TRACE(
         kDevice, "{}: light {}: BVH built ({})", name, record->copy.view.path,
-        contract::prim::kLightShapeNames.at(record->copy.view.shape.index()));
+        shared::prim::kLightShapeNames.at(record->copy.view.shape.index()));
   }
 }
 
@@ -100,7 +99,7 @@ void LogLight(std::string_view name, const Held& held,
 void LogTlas(std::string_view name, const Held& held) {
   const auto lights = static_cast<std::size_t>(
       std::ranges::count_if(held.placements, [](const Placement& placement) {
-        return std::holds_alternative<contract::prim::LightId>(placement.prim);
+        return std::holds_alternative<shared::prim::LightId>(placement.prim);
       }));
   const std::size_t prototypes = held.placements.size() - lights;
   UMBRA_LOG_TRACE(kDevice,
@@ -113,8 +112,8 @@ void LogTlas(std::string_view name, const Held& held) {
 }  // namespace
 
 void LogDropped(std::string_view name, const Held& held,
-                std::span<const contract::prim::PrototypeId> removed) {
-  for (const contract::prim::PrototypeId prim : removed) {
+                std::span<const shared::prim::PrototypeId> removed) {
+  for (const shared::prim::PrototypeId prim : removed) {
     if (const PrototypeRecord* const record = held.prototypes.Find(prim);
         record != nullptr) {
       UMBRA_LOG_TRACE(kDevice, "{}: prototype {}: BVH dropped", name,
@@ -124,21 +123,21 @@ void LogDropped(std::string_view name, const Held& held,
 }
 
 void LogCommit(std::string_view name, const Held& held,
-               const contract::prim::ChangeSet& changes) {
+               const shared::prim::ChangeSet& changes) {
   if (!base::diagnostic::IsLogEnabled(base::diagnostic::LogComponent::kDevice,
                                       base::diagnostic::LogLevel::kTrace)) {
     return;
   }
-  for (const contract::prim::Prototype& prototype : changes.prototypes.added) {
+  for (const shared::prim::Prototype& prototype : changes.prototypes.added) {
     LogPrototype(name, held, prototype.id);
   }
-  for (const contract::prim::UpdatedPrototype& updated :
+  for (const shared::prim::UpdatedPrototype& updated :
        changes.prototypes.updated) {
     LogPrototype(name, held, updated.prototype.id);
   }
-  for (const std::span<const contract::prim::Light> lights :
+  for (const std::span<const shared::prim::Light> lights :
        {changes.lights.added, changes.lights.updated}) {
-    for (const contract::prim::Light& light : lights) {
+    for (const shared::prim::Light& light : lights) {
       LogLight(name, held, light.id);
     }
   }

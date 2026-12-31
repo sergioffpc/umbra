@@ -1,32 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Wrapping, or modular, integer arithmetic. It is the only way umbra's code
-// overflows on purpose, in code such as random number generators and
-// hashes. Ordinary arithmetic that overflows aborts the sanitizer test
-// builds. These helpers are exempt, and state the intent at the call site.
+// Wrapping arithmetic: a multiply that drops what does not fit, on purpose.
+// This file owns what wrapping is. It is the only way umbra's code overflows on
+// purpose.
 //
-// An N-bit integer type holds the residues modulo 2ᴺ. Wrapping arithmetic
-// computes a · b exactly and keeps the low N bits. The result is its class
-// in ℤ/2ᴺℤ. A renderer's generators and hashes are built on that ring:
+// What wrapping is. An integer type has a fixed number of bits, so it holds
+// only so many numbers. 8 bits hold 0 to 255. But 200 · 3 is 600, which needs
+// 10 bits. Wrapping keeps the lowest 8 bits, and drops the others:
 //
-// - a linear congruential step, which also advances the state of a
-//   permuted congruential generator:
+//   600 in binary       10 0101 1000
+//   the lowest 8 bits      0101 1000  = 88
 //
-//     x' = (a · x + c) mod 2ᴺ
+// What is left is 600 − 2 · 256 = 88: the remainder of 600 divided by 256. The
+// numbers wrap around: 256 becomes 0 again, 257 becomes 1, and so on.
 //
-// - the multiply-and-xorshift rounds of an integer hash.
+// A mistake elsewhere. A size that wraps turns into a small number, and nothing
+// says so. So the sanitizer builds, which test umbra, abort when an integer
+// overflows, even an unsigned one, for which C++ allows it (-fsanitize=integer,
+// cmake/UmbraSanitizers.cmake).
 //
-// Both rely on the carries past bit N − 1 being dropped. Multiplying by an
-// odd constant is then a bijection of the N-bit values. A hash round thus
-// loses no information.
+// Where it is meant. A hash is a number of fixed size that stands for data of
+// any length. Different data almost always have different hashes, so comparing
+// two hashes tells whether two pieces of data differ. umbra compares the parts
+// of a scene this way (src/device/validation/check_digest.h). Its hash takes
+// the data one byte at a time. It mixes the byte into the hash so far, then
+// multiplies by a large constant, which spreads the byte over the higher bits.
+// The product soon outgrows 64 bits, and the hash keeps the lowest 64. When the
+// constant is odd, that loses nothing: two different numbers always give two
+// different results. Generators of random numbers often multiply in the same
+// way.
 //
-// The sanitizer builds report unsigned overflow too
-// (-fsanitize=integer, cmake/UmbraSanitizers.cmake). Outside these
-// generators and hashes, unsigned overflow is a bug. These helpers are the
-// one place exempt from that report. Only the multiply has a helper. Any
-// other wrapping operation, such as an add or a shift, takes a helper of
-// its own here.
+// The solution. Such code calls WrappingMul. The sanitizer builds let it
+// overflow, and its name tells the reader that the overflow is meant. Only the
+// multiply has a helper. Any other wrapping operation, such as an add or a
+// shift, takes a helper of its own here.
+//
+// The formula. For a type of N bits, the result is the remainder of the product
+// divided by 2ᴺ. That is written lhs · rhs mod 2ᴺ, or lhs · rhs modulo 2ᴺ.
 
 #pragma once
 
@@ -44,23 +55,23 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::base::quantity {
 
-// The integer types the wrapping helpers accept. They are every integral
-// type, signed or unsigned, of any width, but bool. A bool has no modular
-// arithmetic.
+// The integer types the wrapping helpers accept: every one, signed or unsigned,
+// of any width, but bool. A bool is not a number to multiply.
 template <typename T>
 concept WrappingInteger = std::integral<T> && !std::same_as<T, bool>;
 
 namespace internal_wrapping {
 
-// The unsigned type the arithmetic of T is computed in. It is never
-// narrower than unsigned int. Integral promotion then cannot turn it into
-// signed int arithmetic, which must not overflow.
+// The unsigned type that the product of two T is computed in. It is never
+// narrower than unsigned int. C++ turns a narrower operand into a signed int
+// before it multiplies, and signed int arithmetic must not overflow.
 template <WrappingInteger T>
 using Unsigned = std::common_type_t<std::make_unsigned_t<T>, unsigned>;
 
 }  // namespace internal_wrapping
 
-// Returns lhs · rhs modulo 2ᴺ, where N is the width of T.
+// Returns lhs · rhs modulo 2ᴺ, where N is the width of T: the lowest N bits of
+// the product. A signed T reads those same bits as a signed number.
 template <WrappingInteger T>
 UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingMul(T lhs, T rhs) {
   using U = internal_wrapping::Unsigned<T>;

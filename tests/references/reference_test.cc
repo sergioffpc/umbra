@@ -1,34 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The reference tests. Each reference scene of tests/references/ must
-// match its reference image within the tolerance of deterministic output
-// (reference_image.h). The built umbra executable renders the scene on the
-// CPU device.
+// The reference tests. Each one renders a reference scene of tests/references/
+// with the built umbra executable, on the CPU device. The render must match the
+// scene's reference image, a picture that review accepted, within a small
+// tolerance (reference_image.h).
 //
-// A reference image holds every pixel of a render that review accepts. A
-// change can move a pixel further than the rounding of another architecture
-// or preset does. That change fails here, whatever it changes: a pixel
-// filter's weight, a camera ray's direction, the order of two samples. A
-// test of one property of a render says the render is right in that
-// property. A reference test says that nothing else changes.
+// What it shows. A test of one property says that the render is right in that
+// property. A reference test says that nothing else changed. It finds any
+// change that moves a pixel further than rounding does, whatever its cause: how
+// much a sample counts, the direction of a ray, or the order of two samples.
 //
-// A failure gives the count of failing pixels, the greatest error and where
-// it is. It also writes three files under the build tree's
-// reference-failures/<scene>/ directory, which tev opens side by side:
+// When a test fails, it says how many pixels fail, the greatest error and where
+// it is. It also writes three files in the build tree, under
+// reference-failures/<scene>/. tev, an image viewer, opens them side by side:
 //
 // - rendered.exr, the render;
 // - reference.exr, the reference image;
-// - difference.exr, the difference of the two.
+// - difference.exr, how much each value differs.
 //
-// There is no difference.exr when the two images differ in channels,
-// resolution or data window. Then no pixels line up to subtract. CI keeps the
-// files as an artifact of the job. A pass removes the files of an earlier
-// failure.
+// There is no difference.exr when the two images have other channels, another
+// resolution or another data window, since then no pixels line up to subtract.
+// CI keeps the files as an artifact of the job. The next run of the test
+// removes them.
 //
-// When a change of the image is intended, `python3 -m forge check
-// --references` rewrites the reference images. Review then checks them in the
-// pull request (CONTRIBUTING.md, Testing policy).
+// When a change of the image is intended, `python3 -m forge check --references`
+// renders the reference images again and writes them. Review then looks at them
+// in the pull request (CONTRIBUTING.md, Testing policy).
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -43,11 +41,11 @@
 #include "reference_image.h"
 #include "reference_scene.h"
 
-// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
-// plugins on oneTBB, through synchronization in the uninstrumented OpenUSD
-// libraries. ThreadSanitizer cannot see that synchronization. So under
-// ThreadSanitizer, umbra runs OpenUSD's work on one thread, which needs no
-// such synchronization.
+// Defined when the build has ThreadSanitizer, the tool that looks for errors
+// between threads. OpenUSD registers its plugins on the threads of oneTBB. The
+// OpenUSD libraries are not built with ThreadSanitizer, so it cannot see how
+// those threads wait for one another. It would report errors that are none. So
+// under ThreadSanitizer, umbra runs OpenUSD's work on one thread.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #define UMBRA_REFERENCE_TEST_UNDER_TSAN

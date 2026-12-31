@@ -5,11 +5,12 @@ tracer is unidirectional. It builds its paths from the camera, with next
 event estimation and MIS at each vertex. Its densities are typed by their
 measure.
 
-Revised by docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md.
-The math of a path is written once for both kinds of device. Its control
-flow is written once for each. A GPU runs the stages over queues of a fixed
-capacity. A CPU renders tiles, and each thread runs the stages over a buffer
-of paths of its own.
+Revised by
+docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md. The math
+of a path is written once for both kinds of device. Its control flow is written
+once for each. A GPU runs the stages over queues of a fixed capacity. A CPU
+renders image tiles, and each thread runs the stages over a buffer of paths of
+its own.
 
 Built since this record: the path tracer of the GPU and the lights of the
 sky. The GPU runs the stages as a wavefront over 2²⁰ paths, each stage an

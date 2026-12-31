@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What `umbra render` is asked to render, as its command line says it.
-// See apps/umbra/commands/render.h for the command and its options.
+// What `umbra render` is asked to render, read from its command line.
+// apps/umbra/commands/render.h explains the command and its options.
 
 #pragma once
 
@@ -12,12 +12,15 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "frames.h"
+#include "devices.h"
 #include "tev.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/time_code.h"
+#include "umbra/coordinator/directory/frames.h"
 #include "umbra/coordinator/directory/run_directory.h"
+#include "umbra/shared/product/crop.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -32,12 +35,18 @@ struct RenderRequest {
   // the stage's.
   std::string settings;
   // The frames from --frames. None means the stage's.
-  std::optional<umbra::FrameRange> frames;
+  std::optional<coordinator::directory::FrameRange> frames;
   // The time codes between two frames, from --step, above 0.
   base::quantity::TimeCodeInterval step{1.0};
-  // The devices of the own render node, from --devices. "all" or empty
-  // means every device. "none" means no render node of its own.
-  std::string_view devices;
+  // How many passes to render of each frame, from --to-pass, at least 1. None
+  // renders every pass.
+  std::optional<base::quantity::PassCount> to_pass;
+  // The rectangle of the image to render, from --crop. None renders the whole
+  // image (include/umbra/shared/product/crop.h).
+  std::optional<shared::product::Crop> crop;
+  // The devices of the own render node, from --devices, and the kind of device
+  // of the whole run. DevicePick::kNone means no render node of its own.
+  devices::DeviceChoice devices;
   // The tev of --display, if any.
   std::optional<umbra::TevAddress> display;
   // The root of the run directories, from --root, or kDefaultRoot. It views
@@ -48,7 +57,7 @@ struct RenderRequest {
 };
 
 // Whether `request` forks a render node of its own. It does, unless
-// --devices=none.
+// --devices=none,cpu or none,gpu.
 [[nodiscard]] bool HasOwnRenderNode(const RenderRequest& request);
 
 // Reads the scene and options of `umbra render`. Fails with

@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How NodeGuidance (src/network/service/node_guidance.h) turns the
+// coordinator node's messages into steps, and the devices' samples into
+// kSamples messages.
+
+#include "node_guidance.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "umbra/base/diagnostic/log.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
+#include "umbra/network/protocol/chunks.h"
+#include "umbra/network/protocol/learning_messages.h"
+#include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
+#include "umbra/network/transport/connection.h"
+#include "umbra/shared/pass/learning.h"
+
+namespace umbra::network::service {
+namespace {
+
+using Kind = shared::pass::GuidanceStep::Kind;
+
+}  // namespace
+
+void NodeGuidance::Announce(protocol::FrameGuiding guiding) {
+  const std::scoped_lock lock(mutex_);
+  if (guiding == protocol::FrameGuiding::kUnguided) {
+    Add({
+        .kind = Kind::kRender,
+        .round = {},
+        .products = {},
+        .field = {},
+        .images = {},
+    });
+  }
+}
+
+void NodeGuidance::Learn(const protocol::LearnRound& round) {
+  const std::scoped_lock lock(mutex_);
+  Add({
+      .kind = Kind::kTrace,
+      .round = round.round,
+      .products = round.products,
+      .field = learning_field_,
+      .images = round.images,
+  });
+}
+
+void NodeGuidance::Field(protocol::FieldMessage field) {
+  const std::scoped_lock lock(mutex_);
+  std::optional<std::size_t> kept;
+  if (!field.bytes.empty()) {
+    fields_.push_back(std::move(field.bytes));
+    kept = fields_.size() - 1;
+  }
+  if (field.use == protocol::FieldUse::kLearning) {
+    learning_field_ = kept;
+    return;
+  }
+  Add({
+      .kind = Kind::kRender,
+      .round = {},
+      .products = {},
+      .field = kept,
+      .images = {},
+  });
+}
+
+shared::pass::GuidanceStep NodeGuidance::Await(shared::pass::StepCount done) {
+  const std::scoped_lock lock(mutex_);
+  const std::size_t next = done.Value() + 1;
+  while (steps_.size() < next &&
+         (steps_.empty() || steps_.back().kind == Kind::kTrace)) {
+    added_.wait(mutex_);
+  }
+  return StepAt(std::min(next, steps_.size()));
+}
+
+void NodeGuidance::Send(shared::pass::RoundIndex round,
+                        std::vector<shared::pass::LightSample> samples,
+                        base::quantity::PassCount traced) {
+  // Samples that found no light still make one chunk, with no sample: each
+  // chunk tells the coordinator node that the round moves. Every chunk says
+  // that more follow, whatever its place among these samples: the round's
+  // last chunk is the one that Traced sends.
+  for (const protocol::ChunkSpan<shared::pass::LightSample>& part :
+       protocol::CutIntoChunks<protocol::kSamplesPerChunk>(
+           std::span<const shared::pass::LightSample>(samples))) {
+    outbox_->Post([chunk = protocol::SampleChunk{
+                       .frame = frame_,
+                       .round = round,
+                       .traced = traced,
+                       .part = protocol::ChunkPart::kMore,
+                       .samples = {part.elements.begin(), part.elements.end()},
+                   }](transport::Connection& connection) {
+      return protocol::Send(connection, chunk);
+    });
+  }
+}
+
+void NodeGuidance::Show(shared::pass::RoundIndex round,
+                        base::quantity::ProductIndex product,
+                        std::vector<float> pixels) {
+  for (protocol::SmallImageChunk& chunk : protocol::ChunksOf({
+           .frame = frame_,
+           .round = round,
+           .product = product,
+           .pixels = std::move(pixels),
+       })) {
+    outbox_->Post(
+        [chunk = std::move(chunk)](transport::Connection& connection) {
+          return protocol::Send(connection, chunk);
+        });
+  }
+}
+
+void NodeGuidance::Traced(shared::pass::RoundIndex round,
+                          base::quantity::PassCount passes) {
+  UMBRA_LOG_DEBUG(kCluster, "frame {}: round {} traced, {} passes", frame_,
+                  round, passes);
+  outbox_->Post([chunk = protocol::SampleChunk{
+                     .frame = frame_,
+                     .round = round,
+                     .traced = passes,
+                     .part = protocol::ChunkPart::kLast,
+                     .samples = {},
+                 }](transport::Connection& connection) {
+    return protocol::Send(connection, chunk);
+  });
+}
+
+void NodeGuidance::Stop() {
+  const std::scoped_lock lock(mutex_);
+  Add({
+      .kind = Kind::kStop,
+      .round = {},
+      .products = {},
+      .field = {},
+      .images = {},
+  });
+}
+
+void NodeGuidance::Add(Step step) {
+  if (!steps_.empty() && steps_.back().kind != Kind::kTrace) {
+    return;
+  }
+  steps_.push_back(std::move(step));
+  added_.notify_all();
+}
+
+shared::pass::GuidanceStep NodeGuidance::StepAt(std::size_t number) const {
+  const Step& step = steps_.at(number - 1);
+  return {
+      .kind = step.kind,
+      .number = shared::pass::StepCount(static_cast<std::uint32_t>(number)),
+      .round = step.round,
+      .products = step.products,
+      .field = step.field.has_value()
+                   ? std::span<const std::byte>(fields_.at(*step.field))
+                   : std::span<const std::byte>(),
+      .images = step.images,
+  };
+}
+
+}  // namespace umbra::network::service

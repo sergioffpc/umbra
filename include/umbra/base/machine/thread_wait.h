@@ -1,67 +1,89 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file reads one sample of a thread as a wait on a FUSE mount, or as
-// none (docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md).
-// The wait sampler (include/umbra/base/machine/wait_sampler.h) takes the
-// samples. The functions here decide what each one says. They take the text
-// of the kernel's files, so that tests give them fixtures.
+// Decides whether a thread, at one instant, is waiting for a file that a FUSE
+// file system serves. This file owns what a FUSE wait is. The wait sampler
+// (include/umbra/base/machine/wait_sampler.h) asks it of every thread, again
+// and again
+// (docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md).
 //
-// Why PSI misses the wait. A FUSE file system runs in a server outside the
-// kernel. The kernel hands each read and write to the server, and the
-// calling thread sleeps until the server answers. virtiofs works the same
-// way: its server is the host of a virtual machine. The kernel counts a
-// sleep as an IO wait only where its own code marks the sleep as one: in
-// the block layer, and on a page that is being read. The pressure stall
-// information (PSI) of include/umbra/base/machine/io_wait.h counts those
-// sleeps alone. A thread that waits on a FUSE server sleeps as a thread
-// that waits on a pipe does. PSI counts neither.
+// FUSE. Most file systems are part of the kernel. With FUSE (filesystem in
+// userspace), the kernel hands each read and write to a normal program, the
+// server, and the server answers. sshfs is one: its server fetches the file
+// from another machine. The thread that reads sleeps until the answer comes:
 //
-// The signal. The kernel shows where each thread of a process is, in two
-// files of /proc/self/task/<tid>:
+//   thread   ──read──┐        asleep        ┌──▶ runs on
+//   kernel           └─request─┐   ┌─answer─┘
+//   server                     └───┘
+//                              fetches the data
 //
-// - `stat` holds the thread's state after its name: `R` runs, `S` sleeps,
-//   `D` sleeps and takes no signal:
+// That sleep is a FUSE wait. virtiofs, which shows a virtual machine a
+// directory of its host, works the same way, with the host as the server.
+//
+// Why the kernel's own figure misses it. The kernel measures how long threads
+// are stalled on IO: pressure stall information, PSI
+// (include/umbra/base/machine/io_wait.h). It counts a sleep only where the
+// kernel's code marks the sleep as a wait for IO. That is where it waits for a
+// disk, and where it waits for a page of a file that is being read. A thread
+// that waits for a FUSE server sleeps with no such mark, as a thread that waits
+// for a message from another program does. So PSI misses most of the wait, and
+// a render that waits on its files looks as if it did not.
+//
+// How the wait shows. A program asks the kernel for something with a system
+// call, such as `read`. Each kind of call has a number. A file that is open has
+// a number too, its file descriptor, which the program passes to the call.
+// Linux shows both, for each thread of a process, in two files of
+// /proc/self/task/<tid>, where <tid> is the thread's number:
+//
+// - `stat` says what the thread is doing, with a letter after its name. `R` is
+//   running. `S` and `D` are asleep. A signal can wake `S`, and not `D`:
 //
 //     35362 (tbb-worker-3) S 35349 35357 ...
 //
-// - `syscall` holds the system call the thread sleeps in: its number, its
-//   six arguments in hexadecimal, then the stack pointer and the program
-//   counter. It holds `running` for a thread that is not asleep. It holds
-//   -1 in place of the number for a thread asleep outside a system call,
-//   as in a page fault:
+// - `syscall` says which call the thread sleeps in: the call's number, its six
+//   arguments in hexadecimal, and two addresses of the program, the stack
+//   pointer and the program counter. Here it is call 17, which is pread64 on
+//   x86-64, on file descriptor 7:
 //
 //     17 0x7 0x78a26776ef00 0x1000 0x0 0x0 0x0 0x7ffc8a3e1f10 0x7f3a5c0a1e2b
 //
-// A sample is a wait when three things hold:
+//   It says `running` for a thread that is not asleep. For a thread asleep
+//   outside a system call, as in a page fault, the number is -1.
 //
-// 1. The thread is in `S` or `D`.
-// 2. The thread is in a file system call: a read, a write or a sync that
-//    takes a file descriptor as its first argument. They are read, pread64,
-//    readv, preadv, preadv2, write, pwrite64, writev, pwritev, pwritev2,
-//    fsync, fdatasync, sync_file_range and syncfs. Each architecture
-//    numbers them its own way.
-// 3. The descriptor's file is on a FUSE mount. /proc/self/fd/<fd> is a
-//    link to the file's path, and the path's mount gives its file system
+// The decision. The thread is in a FUSE wait when three things hold:
+//
+// 1. It is asleep, in `S` or `D`.
+// 2. It is in a call that reads, writes or saves an open file, and takes a file
+//    descriptor as its first argument. They are read, pread64, readv, preadv,
+//    preadv2, write, pwrite64, writev, pwritev, pwritev2, fsync, fdatasync,
+//    sync_file_range and syncfs. Each processor architecture has its own
+//    numbers for them.
+// 3. The file is on a FUSE mount. /proc/self/fd/<fd> is a link to the file's
+//    path, and the path tells the file system
 //    (include/umbra/base/machine/file_system.h).
 //
-// The file system decides which resource the wait counts toward:
+// What it waits for. The file system also decides which resource the wait
+// counts toward:
 //
 //   virtiofs                                    the disk
 //   a FUSE network mount (fuse.sshfs, ...)      the network
 //   any other file system                       nothing
 //
-// A virtiofs mount is a directory of the host, on the host's disk. A FUSE
-// network mount reaches a server. What an unknown FUSE file system waits
-// on is unknown, so its waits count toward nothing. PSI counts the waits
-// of a local disk. The mounts' own counters count those of NFS and SMB
-// (include/umbra/base/machine/network_mounts.h).
+// A virtiofs mount is a directory on the host's disk. A FUSE network mount
+// reaches a server. What an unknown FUSE file system waits for is unknown, so
+// its waits count toward nothing. The others have figures of their own: PSI for
+// a local disk, and the counters of include/umbra/base/machine/network_mounts.h
+// for NFS and SMB.
 //
-// Two waits on a FUSE mount show in neither file, and are not sampled:
+// What it cannot see. Two waits on a FUSE mount show in neither file:
 //
-// - A page fault of a mapped file is no system call. OpenUSD maps a .usdc
-//   layer, so the layer's reads are page faults. PSI counts part of them.
-// - A call that takes a path, such as openat or stat, names no descriptor.
+// - A page fault is no system call. A program that maps a file reads it through
+//   page faults, as OpenUSD does with a .usdc layer. PSI counts part of them.
+// - A call that takes a path and no descriptor, such as openat or stat, does
+//   not say in these files which file it is about.
+//
+// The functions take the text of the kernel's files, so that tests give them
+// texts of their own.
 //
 //   const std::optional<int> descriptor =
 //       WaitedDescriptor({.stat = stat, .syscall = syscall},

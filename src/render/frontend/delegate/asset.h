@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// An asset path, which Hydra hands over resolved, read as the file on disk
-// it names.
+// How the file that an asset path names is read. USD calls a file that a scene
+// refers to, such as a texture, an asset. Hydra hands its path over already
+// resolved: turned into the place where the file really is.
 
 #pragma once
 

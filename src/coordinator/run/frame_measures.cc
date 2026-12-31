@@ -2,20 +2,16 @@
 // Copyright The Umbra Authors
 //
 // How the coordinator node measures each render node over a frame. See
-// frame_measures.h.
+// src/coordinator/run/frame_measures.h for what it measures, and why.
 //
-// 1. Folding a film. A film folded whole gives two measures:
-//    a. the render node's rate on the product, from the time since its
-//       last film, or its first block;
-//    b. the film's cost, from its grant until now.
-// 2. Choosing T. The coordinator node chooses T again for every render node as
-//    a cost changes, and as a render node joins or leaves.
-// 3. Taking the measures. A render node's measures run from the frame's
-//    start, or its join, until it goes or the frame ends. They range from
-//    the bytes its connection received to the passes it returned.
-// 4. Hearing a heartbeat. Each device whose live figures say why its
-//    clocks slow down counts the time since the heartbeat before, for that
-//    reason. A device whose figures cannot say has no slowdowns.
+// 1. When a film is folded whole, it gives a rate and a cost. The rate goes
+//    into the next zones. The cost goes into the smoothed cost, from which T
+//    is chosen again for every render node.
+// 2. A heartbeat says of each device whether it runs slowed down, and why. The
+//    time since the heartbeat before counts for that reason. A device that
+//    cannot tell is left out.
+// 3. The connection counts its bytes from its own start. So the measures note
+//    the counts when they start, and take the difference when they end.
 
 #include "frame_measures.h"
 
@@ -39,23 +35,22 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
-#include "umbra/contract/film/pass_ranges.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/coordinator_node.h"
 #include "umbra/coordinator/run/film_interval.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/transport/connection.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
-// Counts `since` into the slowdowns of `device` in `measures`, for
-// `slowdown`. A device not slowed down gets an entry of no time, which says
-// that its figures can tell.
+// Counts `since` into the slowdowns of `device`, for `slowdown`. A device that
+// is not slowed down gets an entry too, with no time in it. The entry says that
+// the device can tell.
 void CountSlowdown(NodeMeasures& measures, const std::string& device,
                    base::machine::Slowdown slowdown,
-                   contract::metric::PhaseTime since) {
+                   shared::metric::PhaseTime since) {
   auto found =
       std::ranges::find(measures.slowdowns, device, &DeviceSlowdowns::device);
   if (found == measures.slowdowns.end()) {
@@ -120,10 +115,12 @@ void FrameMeasures::StartTaking(const Member& member) {
                           .received = connection.figures().received_bytes,
                           .link = connection.link(),
                           .measures = {},
-                          .rated_passes = {},
+                          .rated_passes = 0.0,
                           .rated = {},
+                          .folded_passes = 0.0,
+                          .returned_passes = 0.0,
                           .intervals = {},
-                          .blocks = 0,
+                          .zones = 0,
                           .film_costs = {},
                           .fold_costs = {},
                           .films_timed = 0,
@@ -148,12 +145,11 @@ void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
   }
   if (taking.rated > std::chrono::duration<double>::zero()) {
     // A rate is passes per second.
-    measures.rate =
-        static_cast<double>(taking.rated_passes.Value()) / taking.rated.count();
+    measures.rate = taking.rated_passes / taking.rated.count();
   }
-  if (taking.blocks > 0) {
+  if (taking.zones > 0) {
     measures.film_interval =
-        taking.intervals / static_cast<double>(taking.blocks);
+        taking.intervals / static_cast<double>(taking.zones);
   }
   if (taking.films_timed > 0) {
     const auto films = static_cast<double>(taking.films_timed);
@@ -184,7 +180,7 @@ void FrameMeasures::Heard(const Member& member,
                           std::span<const base::machine::LiveFigures> devices) {
   Taking& taking = TakingOf(member);
   const auto now = (*pace_->clock)();
-  const contract::metric::PhaseTime since = now - taking.heard;
+  const shared::metric::PhaseTime since = now - taking.heard;
   taking.heard = now;
   const std::size_t count =
       std::min(devices.size(), member.figures.devices.size());
@@ -201,7 +197,7 @@ void FrameMeasures::Heard(const Member& member,
 void FrameMeasures::CountInterval(Taking& taking,
                                   const FilmInterval& interval) {
   taking.intervals += interval.interval;
-  ++taking.blocks;
+  ++taking.zones;
   NoteHeld(taking, interval);
 }
 
@@ -220,14 +216,14 @@ void FrameMeasures::Measure(const Member& member,
       product_frame.since.try_emplace(member.figures.number, now).first;
   const std::chrono::duration<double> elapsed = now - since->second;
   since->second = now;
-  const base::quantity::PassCount arrived = product_frame.arriving.passes();
-  if (arrived == base::quantity::PassCount() || elapsed.count() <= 0.0) {
+  const double arrived = product_frame.ImagePassesOf(product_frame.arriving);
+  if (arrived <= 0.0 || elapsed.count() <= 0.0) {
     return;
   }
-  const double rate = static_cast<double>(arrived.Value()) / elapsed.count();
+  const double rate = arrived / elapsed.count();
   pace_->rates[{member.figures.number, product_frame.figures.product}] = rate;
   Taking& taking = TakingOf(member);
-  taking.rated_passes += base::quantity::TotalOf(arrived);
+  taking.rated_passes += arrived;
   taking.rated += elapsed;
   UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                   member.Name(), product_frame.figures.product, rate);

@@ -1,0 +1,413 @@
+Export a trained surface field into one buffer without pointers.
+
+umbra trains a field on the CPU, and reads it with its own code on CPUs and
+GPUs. Open PGL has no public way to read a whole field in a flat layout, so
+the patch adds one function, pglFieldExportSurface, with its C++ wrapper. The
+new header surfacefieldexport.h documents the layout: the tree, the regions,
+their neighbours and their lobes.
+
+FillFieldData of upstream's branch wip/gpu-port
+(https://github.com/OpenPathGuidingLibrary/openpgl/pull/31, Apache-2.0,
+Copyright Intel Corporation) shows which parts of a field such a copy needs.
+The patch leaves out that branch's CUDA code and the field of volumes, and
+adds the bounds, the neighbours and the normalizations.
+
+The patch can go when a release of Open PGL supports GPUs, or gives a public
+way to read a trained field.
+
+diff --git a/openpgl/api/api.cpp b/openpgl/api/api.cpp
+index 9e40343..5c57866 100644
+--- a/openpgl/api/api.cpp
++++ b/openpgl/api/api.cpp
+@@ -136,6 +136,13 @@ extern "C" OPENPGL_DLLEXPORT bool pglFieldStoreToFile(PGLField field, const char
+ }
+ OPENPGL_CATCH_END(false)
+ 
++extern "C" OPENPGL_DLLEXPORT size_t pglFieldExportSurface(PGLField field, void *buffer, size_t bufferSize) OPENPGL_CATCH_BEGIN
++{
++    THROW_IF_NULL_OBJECT(field);
++    return ((const IGuidingField *)field)->exportSurface(buffer, bufferSize);
++}
++OPENPGL_CATCH_END(0)
++
+ extern "C" OPENPGL_DLLEXPORT size_t pglFieldGetIteration(PGLField field) OPENPGL_CATCH_BEGIN
+ {
+     auto *gField = (IGuidingField *)field;
+diff --git a/openpgl/directional/dqt/DQT.h b/openpgl/directional/dqt/DQT.h
+index 5b1430d..ad97b73 100644
+--- a/openpgl/directional/dqt/DQT.h
++++ b/openpgl/directional/dqt/DQT.h
+@@ -112,6 +112,12 @@ struct DirectionalQuadtree
+ 
+     void decay(const float alpha) {};
+ 
++    // A quadtree has no lobes: exportSurface refuses a field of quadtrees before it asks for one.
++    PGLSurfaceFieldLobe getLobe(size_t) const
++    {
++        return {};
++    }
++
+     size_t getNumComponents() const
+     {
+         return nodes.size();
+diff --git a/openpgl/directional/vmm/ParallaxAwareVonMisesFisherMixture.h b/openpgl/directional/vmm/ParallaxAwareVonMisesFisherMixture.h
+index 70b0d00..19c76ed 100644
+--- a/openpgl/directional/vmm/ParallaxAwareVonMisesFisherMixture.h
++++ b/openpgl/directional/vmm/ParallaxAwareVonMisesFisherMixture.h
+@@ -152,6 +152,8 @@ struct ParallaxAwareVonMisesFisherMixture
+ 
+     void setComponentDistance(const size_t &idx, const float &distance);
+ 
++    PGLSurfaceFieldLobe getLobe(const size_t &idx) const;
++
+     void decay(const float alpha)
+     {
+ #ifdef OPENPGL_RADIANCE_CACHES
+@@ -700,6 +702,15 @@ float ParallaxAwareVonMisesFisherMixture<VecSize, maxComponents, UseParallaxComp
+     return _distances[tmpIdx.quot][tmpIdx.rem];
+ }
+ 
++template <int VecSize, int maxComponents, bool UseParallaxCompensation>
++PGLSurfaceFieldLobe ParallaxAwareVonMisesFisherMixture<VecSize, maxComponents, UseParallaxCompensation>::getLobe(const size_t &idx) const
++{
++    const div_t tmpIdx = div(idx, VecSize);
++    const Vector3 direction = getComponentMeanDirection(idx);
++    return {{direction.x, direction.y, direction.z}, getComponentWeight(idx),  getComponentKappa(idx), _normalizations[tmpIdx.quot][tmpIdx.rem],
++            _eMinus2Kappa[tmpIdx.quot][tmpIdx.rem],  getComponentDistance(idx)};
++}
++
+ template <int VecSize, int maxComponents, bool UseParallaxCompensation>
+ void ParallaxAwareVonMisesFisherMixture<VecSize, maxComponents, UseParallaxCompensation>::convole(const float &_meanCosine)
+ {
+diff --git a/openpgl/field/Field.h b/openpgl/field/Field.h
+index ff4afe8..bc67f66 100644
+--- a/openpgl/field/Field.h
++++ b/openpgl/field/Field.h
+@@ -3,6 +3,8 @@
+ 
+ #pragma once
+ 
++#include <cstring>
++
+ #include "../data/Range.h"
+ #include "../data/SampleContainerInternal.h"
+ #include "../spatial/KNN.h"
+@@ -337,6 +339,77 @@ struct Field
+         }
+     }
+ 
++    // Does what pglFieldExportSurface says, with this field.
++    size_t exportFlat(void *buffer, size_t bufferSize) const
++    {
++        if (!m_initialized)
++            throw std::runtime_error("error: the field to export is not trained!");
++
++        // Each array starts at a multiple of 64 bytes, the size of a cache line.
++        const auto alignUp = [](uint64_t offset) {
++            return (offset + 63) & ~uint64_t(63);
++        };
++
++        PGLSurfaceFieldHeader header = {};
++        header.numNodes = m_spatialSubdiv.getNumNodes();
++        header.numRegions = m_regionStorageContainer.size();
++        for (uint32_t n = 0; n < header.numRegions; n++)
++        {
++            header.numLobes += getNumLobes(m_regionStorageContainer[n].first);
++            header.numNeighbours += m_useStochasticNNLookUp ? m_regionKNNSearchTree.getNeighbours(n).size : 0;
++        }
++        header.nodesOffset = alignUp(sizeof(header));
++        header.regionsOffset = alignUp(header.nodesOffset + header.numNodes * sizeof(PGLSurfaceFieldNode));
++        header.neighboursOffset = alignUp(header.regionsOffset + header.numRegions * sizeof(PGLSurfaceFieldRegion));
++        header.lobesOffset = alignUp(header.neighboursOffset + header.numNeighbours * sizeof(PGLSurfaceFieldNeighbour));
++        header.size = header.lobesOffset + header.numLobes * sizeof(PGLSurfaceFieldLobe);
++        if (!buffer)
++            return header.size;
++        if (bufferSize < header.size)
++            throw std::runtime_error("error: the buffer is too small for the field to export!");
++
++        header.lookup = !m_useStochasticNNLookUp ? PGL_SURFACE_FIELD_LOOKUP_REGION : m_useISNNLookUp ? PGL_SURFACE_FIELD_LOOKUP_WEIGHTED : PGL_SURFACE_FIELD_LOOKUP_NEAREST;
++        header.parallax = DirectionalDistribution::ParallaxCompensation;
++        const BBox &bounds = m_spatialSubdiv.getBounds();
++        for (int i = 0; i < 3; i++)
++        {
++            header.boundsLower[i] = bounds.lower[i];
++            header.boundsUpper[i] = bounds.upper[i];
++        }
++
++        char *bytes = static_cast<char *>(buffer);
++        std::memset(bytes, 0, header.size);
++        std::memcpy(bytes, &header, sizeof(header));
++        auto *nodes = reinterpret_cast<PGLSurfaceFieldNode *>(bytes + header.nodesOffset);
++        auto *regions = reinterpret_cast<PGLSurfaceFieldRegion *>(bytes + header.regionsOffset);
++        auto *neighbours = reinterpret_cast<PGLSurfaceFieldNeighbour *>(bytes + header.neighboursOffset);
++        auto *lobes = reinterpret_cast<PGLSurfaceFieldLobe *>(bytes + header.lobesOffset);
++
++        for (uint32_t n = 0; n < header.numNodes; n++)
++        {
++            const KDNode &node = m_spatialSubdiv.getNode(n);
++            nodes[n] = {node.splitPosition, node.splitDimAndNodeIdx};
++        }
++        uint32_t lobe = 0;
++        uint32_t neighbour = 0;
++        for (uint32_t n = 0; n < header.numRegions; n++)
++        {
++            const RegionType &region = m_regionStorageContainer[n].first;
++            const Point3 &pivot = region.distribution._pivotPosition;
++            const uint32_t numLobes = getNumLobes(region);
++            const uint32_t numNeighbours = m_useStochasticNNLookUp ? m_regionKNNSearchTree.getNeighbours(n).size : 0;
++            regions[n] = {{pivot.x, pivot.y, pivot.z}, lobe, numLobes, neighbour, numNeighbours};
++            for (uint32_t k = 0; k < numLobes; k++)
++                lobes[lobe++] = region.distribution.getLobe(k);
++            for (uint32_t i = 0; i < numNeighbours; i++)
++            {
++                const auto entry = m_regionKNNSearchTree.getNeighbours(n).get(i);
++                neighbours[neighbour++] = {{std::get<1>(entry), std::get<2>(entry), std::get<3>(entry)}, std::get<0>(entry)};
++            }
++        }
++        return header.size;
++    }
++
+     bool isValid() const
+     {
+         bool valid = true;
+@@ -355,6 +428,12 @@ struct Field
+     }
+ 
+    private:
++    // A lookup that ends at a region that is not valid or not trained has no answer.
++    static uint32_t getNumLobes(const RegionType &region)
++    {
++        return region.valid && region.initialized ? region.distribution.getNumComponents() : 0;
++    }
++
+     void estimateSceneBounds(const SampleContainerInternal &samples)
+     {
+         m_sceneBounds.lower = Vector3(std::numeric_limits<float>::max());
+diff --git a/openpgl/field/ISurfaceVolumeField.h b/openpgl/field/ISurfaceVolumeField.h
+index 2788099..d6a0ec8 100644
+--- a/openpgl/field/ISurfaceVolumeField.h
++++ b/openpgl/field/ISurfaceVolumeField.h
+@@ -52,6 +52,8 @@ struct ISurfaceVolumeField
+ 
+     virtual void storeToFile(const std::string fieldFileName) const = 0;
+ 
++    virtual size_t exportSurface(void *buffer, size_t bufferSize) const = 0;
++
+     virtual bool operator==(const ISurfaceVolumeField *b) const = 0;
+ 
+     virtual FieldStatistics *getSurfaceStatistics() const = 0;
+diff --git a/openpgl/field/SurfaceVolumeField.h b/openpgl/field/SurfaceVolumeField.h
+index 47a9a00..50e91be 100644
+--- a/openpgl/field/SurfaceVolumeField.h
++++ b/openpgl/field/SurfaceVolumeField.h
+@@ -227,6 +227,13 @@ struct SurfaceVolumeField : public ISurfaceVolumeField
+         fb.close();
+     }
+ 
++    size_t exportSurface(void *buffer, size_t bufferSize) const override
++    {
++        if (getDirectionalDistributionType() == PGL_DIRECTIONAL_DISTRIBUTION_QUADTREE)
++            throw std::runtime_error("error: a field of quadtrees has no lobes to export!");
++        return m_surfaceField.exportFlat(buffer, bufferSize);
++    }
++
+     virtual bool operator==(const ISurfaceVolumeField *b) const override
+     {
+         bool equal = true;
+diff --git a/openpgl/include/openpgl/cpp/Field.h b/openpgl/include/openpgl/cpp/Field.h
+index 6b7b40a..8fa671a 100644
+--- a/openpgl/include/openpgl/cpp/Field.h
++++ b/openpgl/include/openpgl/cpp/Field.h
+@@ -59,6 +59,15 @@ struct Field
+      */
+     bool Store(const std::string &fieldFileName) const;
+ 
++    /**
++     * @brief Writes the trained surface field into a buffer without pointers, in the layout of surfacefieldexport.h.
++     *
++     * @param buffer where to write, aligned to 8 bytes, or null to only get the size
++     * @param bufferSize the bytes that the buffer holds
++     * @return the bytes that the field takes, or 0 on an error
++     */
++    size_t ExportSurface(void *buffer, size_t bufferSize) const;
++
+     /**
+      * @brief Sets the bounding box of the scenes.
+      *
+@@ -167,6 +176,12 @@ OPENPGL_INLINE bool Field::Store(const std::string &fieldFileName) const
+     return pglFieldStoreToFile(m_fieldHandle, fieldFileName.c_str());
+ }
+ 
++OPENPGL_INLINE size_t Field::ExportSurface(void *buffer, size_t bufferSize) const
++{
++    OPENPGL_ASSERT(m_fieldHandle);
++    return pglFieldExportSurface(m_fieldHandle, buffer, bufferSize);
++}
++
+ OPENPGL_INLINE size_t Field::GetIteration() const
+ {
+     OPENPGL_ASSERT(m_fieldHandle);
+diff --git a/openpgl/include/openpgl/field.h b/openpgl/include/openpgl/field.h
+index d8c4001..34d05ef 100644
+--- a/openpgl/include/openpgl/field.h
++++ b/openpgl/include/openpgl/field.h
+@@ -16,6 +16,7 @@
+ #include "fieldstatistics.h"
+ #include "region.h"
+ #include "samplestorage.h"
++#include "surfacefieldexport.h"
+ #include "surfacesamplingdistribution.h"
+ #include "volumesamplingdistribution.h"
+ 
+@@ -36,6 +37,11 @@ typedef ManagedObject Field;
+ 
+     OPENPGL_CORE_INTERFACE bool pglFieldStoreToFile(PGLField field, const char *fieldFileName);
+ 
++    // Writes the trained surface field into buffer, which holds bufferSize bytes
++    // aligned to 8, in the layout of surfacefieldexport.h. Returns the bytes that
++    // the field takes, or 0 on an error. With a null buffer, it only returns them.
++    OPENPGL_CORE_INTERFACE size_t pglFieldExportSurface(PGLField field, void *buffer, size_t bufferSize);
++
+     OPENPGL_CORE_INTERFACE size_t pglFieldGetIteration(PGLField field);
+ 
+     OPENPGL_CORE_INTERFACE void pglFieldSetSceneBounds(PGLField field, pgl_box3f bounds);
+diff --git a/openpgl/include/openpgl/surfacefieldexport.h b/openpgl/include/openpgl/surfacefieldexport.h
+new file mode 100644
+index 0000000..b8cbed6
+--- /dev/null
++++ b/openpgl/include/openpgl/surfacefieldexport.h
+@@ -0,0 +1,105 @@
++// Copyright The Umbra Authors
++// SPDX-License-Identifier: Apache-2.0
++
++// The layout that pglFieldExportSurface writes: a trained surface field as one
++// buffer without pointers, for a reader that has its own code, such as a GPU.
++//
++// The buffer starts with a PGLSurfaceFieldHeader. Four arrays follow it, at
++// the offsets that the header gives, in bytes from the start of the buffer:
++// the nodes, the regions, the neighbours and the lobes. The structs have no
++// padding, and the bytes between two arrays are zero. All the numbers have the
++// byte order of the CPU. The layout is the same for every SIMD width.
++
++#pragma once
++
++#include <stdint.h>
++
++// How a lookup turns the region that holds a point into the region that
++// answers, with a random number u in [0, 1).
++enum PGLSurfaceFieldLookup
++{
++    // The region that holds the point answers.
++    PGL_SURFACE_FIELD_LOOKUP_REGION = 0,
++    // One of the 4 neighbours whose positions are nearest to the point answers,
++    // each with the same probability (PGLKDTreeArguments::knnLookup). When u
++    // falls in the k-th of 4 equal parts of [0, 1), it is the k-th nearest.
++    // Fewer neighbours make fewer parts.
++    PGL_SURFACE_FIELD_LOOKUP_NEAREST = 1,
++    // One of all the neighbours answers (PGLKDTreeArguments::isKnnLookup). The
++    // weight of one at the distance d is exp(-d * d / (2 * s * s)), where s is a
++    // quarter of the largest distance of them.
++    PGL_SURFACE_FIELD_LOOKUP_WEIGHTED = 2,
++};
++
++struct PGLSurfaceFieldHeader
++{
++    // The bytes of the whole buffer.
++    uint64_t size;
++    uint64_t nodesOffset;
++    uint64_t regionsOffset;
++    uint64_t neighboursOffset;
++    uint64_t lobesOffset;
++    uint32_t numNodes;
++    uint32_t numRegions;
++    uint32_t numNeighbours;
++    uint32_t numLobes;
++    // A PGLSurfaceFieldLookup.
++    uint32_t lookup;
++    // 1 when the directions of the lobes turn with the point, by the lobes'
++    // distances, and 0 when they stay.
++    uint32_t parallax;
++    // The box of the tree, faces included. The field has no answer outside it.
++    float boundsLower[3];
++    float boundsUpper[3];
++};
++
++// A node of the kd-tree. Node 0 is the root.
++struct PGLSurfaceFieldNode
++{
++    // Inner node: a point goes to the right child when its coordinate on the
++    // axis is at or above this position, and to the left child otherwise.
++    float splitPosition;
++    // The top 2 bits: 0, 1 or 2 for the axis x, y or z, and 3 for a leaf. The
++    // low 30 bits: the index of the left child, which the right child follows,
++    // or the index of the region of a leaf.
++    uint32_t axisAndIndex;
++};
++
++struct PGLSurfaceFieldRegion
++{
++    // The point that the directions and distances of the lobes start from.
++    float pivot[3];
++    uint32_t firstLobe;
++    // At most PGL_VMM_MAX_COMPONENTS. 0 when the region has no answer.
++    uint32_t numLobes;
++    uint32_t firstNeighbour;
++    // At most 8, the region itself among them. 0 when the lookup uses none.
++    uint32_t numNeighbours;
++};
++
++struct PGLSurfaceFieldNeighbour
++{
++    // The point that a lookup measures the distance to. It is not the pivot of
++    // the lobes of the neighbour.
++    float position[3];
++    uint32_t region;
++};
++
++// A von Mises-Fisher lobe. Its density per steradian in the direction w is
++// normalization * exp(kappa * (dot(w, direction) - 1)), and the density of a
++// region is the sum over its lobes of weight times density.
++struct PGLSurfaceFieldLobe
++{
++    float direction[3];
++    float weight;
++    float kappa;
++    // kappa / (2 pi (1 - eMinus2Kappa)), and 1 / (4 pi) when kappa is 0.
++    float normalization;
++    // exp(-2 kappa), which drawing a direction needs.
++    float eMinus2Kappa;
++    // From the pivot of the region to where the light comes from. When parallax
++    // is 1 and the distance is above 0 and finite, the direction of the lobe
++    // seen from the point p is that of direction * distance + pivot - p, scaled
++    // to length 1. Otherwise the direction stays.
++    float distance;
++};
+diff --git a/openpgl/openpgl_common.h b/openpgl/openpgl_common.h
+index 1ac6423..6825d52 100644
+--- a/openpgl/openpgl_common.h
++++ b/openpgl/openpgl_common.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include "include/openpgl/common.h"
++#include "include/openpgl/surfacefieldexport.h"
+ 
+ #define USE_EMBREE_PARALLEL
+ #define USE_INTEGER_ARITHMETIC_STATS
+diff --git a/openpgl/spatial/KNN.h b/openpgl/spatial/KNN.h
+index 8649ec3..20565ba 100644
+--- a/openpgl/spatial/KNN.h
++++ b/openpgl/spatial/KNN.h
+@@ -451,6 +451,12 @@ struct KNearestRegionsSearchTree
+         return num_points;
+     }
+ 
++    const RN &getNeighbours(uint32_t regionIdx) const
++    {
++        OPENPGL_ASSERT(_isBuildNeighbours);
++        return neighbours[regionIdx];
++    }
++
+     void serialize(std::ostream &stream) const
+     {
+         stream.write(reinterpret_cast<const char *>(&_isBuild), sizeof(bool));

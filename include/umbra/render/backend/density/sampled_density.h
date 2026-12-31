@@ -1,35 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The density of a sample, as a strategy returns it: a density, or a delta,
-// which has none. The code is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns what a
-// delta is.
+// What a strategy says of a sample it drew: the density of the sample, or a
+// delta, which says that it has none. This file owns what a delta is.
 //
-// A delta is what a strategy has when it can draw one sample only. From a
-// shaded point, a point light, of radius 0, lies in one direction. A distant
-// light of angle 0 shines along one direction, and a perfect mirror reflects
-// into one. Any set of directions that holds that direction, however small,
-// holds the whole of the probability. So there is no density per unit solid
-// angle. Written as a function, such a sample's density would be Dirac's delta
-// distribution: 0 everywhere, infinite at one point, with integral 1.
+// The problem. A density says how thickly samples fall around a place, and an
+// estimate divides by it (include/umbra/render/backend/density/density.h). But
+// some strategies can draw one sample only. From a shaded point, a point light,
+// of radius 0, lies in exactly one direction. A distant light of angle 0 shines
+// along one direction, and a perfect mirror reflects into one. For these the
+// density is no number. To see why, let a distant light shrink. It always draws
+// its direction within the solid angle that it covers, so the probability is 1,
+// and the density is 1 divided by the solid angle:
 //
-// The light or the BSDF holds the same delta. In the estimator's quotient f/p,
-// the delta in f and the delta in p cancel. That leaves the contribution
-// itself, divided by nothing.
+//   solid angle   0.01 sr    0.0001 sr    0 sr
+//   density       100 /sr    10000 /sr    none: 1/0
 //
-// Nor does multiple importance sampling weigh a delta
-// (include/umbra/render/backend/density/mis_weight.h). Any other strategy draws
-// the one direction with probability 0. So the sample is the delta's alone, and
-// weighs 1.
+// That case, one sample that holds the whole probability, is called a delta,
+// after Dirac's delta distribution. This is what the density would be as a
+// function: 0 everywhere, infinite at one point, and of integral 1.
 //
-// A delta written as a density, of 1 for instance, would compile both in the
-// estimator's quotient and in the MIS weight. It would dim the light by a
-// weight it must not have. So a SampledDensity does not give its density. A
-// caller visits it, with what to do for a density and what to do for a delta. A
-// call that leaves out either does not compile. A strategy is a delta for all
-// four wavelengths of a path or for none. So the delta stands beside the four
-// densities, not within them.
+// What to divide by. Let the shrinking light keep lighting a surface that faces
+// it as strongly, with 1 lux. Then it has to look brighter as it shrinks:
+// 100 nits over 0.01 sr, and 10000 nits over 0.0001 sr
+// (include/umbra/render/frontend/delegate/light.h explains both units). The
+// estimate divides that brightness by the density:
+//
+//   100 / 100 = 1        10000 / 10000 = 1
+//
+// The two grow together, and cancel. The same number is left at every size, and
+// so at size 0. So the sample of a delta holds what is left after the two
+// cancel, and is divided by no density. The same holds for a mirror. The
+// narrower its reflection, the larger are both the share of light that it sends
+// each way and the density, and they cancel too.
+//
+// No weight. Multiple importance sampling shares a sample between two
+// strategies that could both have drawn it
+// (include/umbra/render/backend/density/mis_weight.h). No other strategy draws
+// exactly the one direction of a delta, since the probability of that is 0. So
+// a delta's sample is not shared, and weighs 1.
+//
+// Why a type. Suppose a delta were written as a density with the number 1. The
+// code that computes the weight would take it as any other density, and dim the
+// light by a weight that it must not have. So a SampledDensity does not give
+// out its density. Its caller calls Visit with two functions, what to do for a
+// density and what to do for a delta, and leaving out either does not compile.
+//
+// A strategy is a delta for all four wavelengths of a path, or for none. So the
+// delta stands beside the four densities, not within them.
+//
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 #pragma once
 

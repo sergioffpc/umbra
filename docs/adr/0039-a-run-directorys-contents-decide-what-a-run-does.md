@@ -1,5 +1,17 @@
 # A run directory's contents decide what a run does
 
+Revised by docs/adr/0090-a-frame-can-be-seen-before-it-is-finished.md. The files
+of each frame say how far that frame is. A resumed run skips the frames that are
+finished, and goes on with each of the others from its own checkpoint. A cancel
+deletes no checkpoint.
+
+Revised by docs/adr/0098-a-crop-renders-a-rectangle-of-the-image-for-one-run.md.
+`--crop` is a second option, after `--root`, that chooses the run directory. A
+cropped run has a directory of its own, and its contents decide what it does.
+
+Revised by docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md. `umbra encode` has `--overwrite`, and its refusal of a movie
+that exists says to give it.
+
 This decision revises:
 - docs/adr/0023-phases-are-timed-and-reported.md: every run writes its
   stats report, one `stats.<frame>.json` per frame. `--stats` is gone.

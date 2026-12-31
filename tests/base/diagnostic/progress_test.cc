@@ -119,9 +119,9 @@ TEST(ProgressPhaseTest, StopsWithoutFailing) {
 }
 
 // A phase of ProgressLine::kLater begins only at ShowLine, yet its time
-// runs from its construction. Two products render side by side, as when
-// the devices overlap them. The second phase counts 5 spp before
-// ShowLine, and its Began carries them. A second ShowLine does nothing. A
+// runs from its construction. Two images render side by side, a phase each.
+// The second phase counts 5 samples per pixel (spp) before ShowLine, and the
+// sink sees those 5 as the phase begins. A second ShowLine does nothing. A
 // third phase that ends before ShowLine reports only its end.
 TEST(ProgressPhaseTest, ALaterPhaseBeginsAtShowLine) {
   const ProgressCapture capture;

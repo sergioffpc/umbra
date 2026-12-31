@@ -1,38 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The frames in progress begin, commit, render and end here.
+// How the frames in progress begin, commit, render and end.
+// src/render/frontend/session/frames_in_progress.h says what a frame owns, and
+// who frees the host copies.
 //
-// 1. Begin first settles the frame begun last. It waits until every device
-//    has committed that frame, through the frame pipeline it was handed to.
-//    A frame never handed needs no wait. Then Begin frees the host copies,
-//    unless the last device to commit has freed them. Then it appends the
-//    new frame, unless kFramesInProgress frames are in progress.
-// 2. A CommitTally holds the commit's phase and figures.
-//    a. Each device that commits counts into it on its own thread, with its
-//       figures.
-//    b. The last device ends the phase. The phase ends at the time the
-//       change set was built, plus the slowest device's commit. That is as
-//       if every device had committed at once.
-//    c. The device that ends the phase then frees the host copies, under the
-//       frame's lock. So Begin's frees, on the calling thread, never overlap
-//       it.
-//    d. A commit that fails with kResourceExhausted means the device ran out
-//       of memory. The frames retire the device, under a lock of their own.
-//       Every later frame counts it as sitting out, without calling its
-//       Commit. So the device gets no change set, and no pass, for the rest
-//       of the run.
-//    e. A device that failed as it rendered an earlier frame sits out too.
-//       The frame pipeline keeps it from the frame, and the frame counts it
-//       as sitting out (SitsOut).
-// 3. The frame pipeline tells the frame as each product starts, becomes the
+// Two kinds of thread work here. The calling thread begins, hands over,
+// finishes and ends the frames. Each device's thread commits a frame, and tells
+// it that a product starts.
+//
+// 1. Begin first settles the frame begun last:
+//    a. It refuses to go on when that frame is still held.
+//    b. It waits until every device has committed that frame, through the frame
+//       pipeline that has it. A frame that no pipeline has needs no wait.
+//    c. It frees the host copies, unless the last device to commit has done so.
+//    Then it appends the new frame, unless kFramesInProgress frames are in
+//    progress.
+// 2. A CommitTally counts the devices as they commit, and holds the commit's
+//    phase and figures:
+//    a. Each device adds itself on its own thread, with its figures.
+//    b. The last device ends the phase. The phase ends as if every device had
+//       begun its commit the moment the change set was built: at that moment,
+//       plus the slowest device's commit. The frame may in fact have been held
+//       for a while, as the frame before rendered. That wait is no work, so the
+//       phase leaves it out.
+//    c. The last device also reads the process's RSS, the memory that the
+//       process has in RAM (include/umbra/shared/metric/peak_rss.h). It does
+//       so while the host copies are still held, so the RSS counts them. Then
+//       it frees them.
+//    d. The frame frees them under a lock and remembers it. So the last device
+//       and Begin, on two threads, never both free them.
+// 3. Two kinds of device sit a frame out, and count as committed:
+//    a. A device whose commit fails with kResourceExhausted ran out of memory.
+//       The frame warns once, with what the device held as it failed: the
+//       bytes, of its capacity when the device knows it, and the largest
+//       kinds (shared::metric::HeldText). The frame pipeline keeps the device
+//       from every later frame, and calls SitsOut in place of Commit. So the
+//       device gets no change set, and no pass, for the rest of the run.
+//    b. A GPU may fail as it renders. The frame pipeline keeps it from every
+//       later frame in the same way.
+// 4. The frame pipeline tells the frame as each product starts, becomes the
 //    oldest, and is finished. The frame tells the product's render pass, and
 //    keeps how the product ended.
-// 4. FinishNext marks the oldest frame not finished. End takes the oldest
-//    finished frame out of the frames, under the lock, then destroys it.
-//    Every frame but the one begun last freed its host copies as the next
-//    frame began. So a destroyed frame frees none that a later frame's
-//    change set views.
+// 5. FinishNext marks the oldest frame not finished. End takes the oldest
+//    frame out of the list, under the lock, if it is finished. It then destroys
+//    the frame. Frame N may end after the sync of N+1, which has filled the
+//    host copies again. So N must not free them then, and it does not: it has
+//    done so before, at the latest as N+1 began.
 
 #include "frames_in_progress.h"
 
@@ -53,6 +67,7 @@
 #include <vector>
 
 #include "device_lines.h"
+#include "learning_render.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -60,20 +75,24 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/peak_rss.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
 
 namespace umbra::render::frontend::session {
 
-// The commit of one frame on the devices, each on its own thread. It holds
-// the commit's phase and the figures it keeps. The last device to commit
-// ends the phase, on its own thread. The phase's time is the build's, then
-// the slowest device's commit, as if every device had committed at once. The
-// class is thread-safe.
+// Counts the devices that have committed one frame, each on its own thread. It
+// holds the commit's phase and the figures it keeps. The last device to commit
+// ends the phase, on its own thread. The phase's time is the time that the
+// build of the change set took, plus the slowest device's commit. For a build
+// of 10 ms and commits of 30 ms and 50 ms, it is 60 ms. The class is
+// thread-safe.
 class CommitTally {
  public:
   // Whether a device's commit was the last the frame waits for.
@@ -104,25 +123,27 @@ class CommitTally {
   [[nodiscard]] Count Add(
       const device::pipeline::Device& device,
       std::chrono::steady_clock::duration time,
-      contract::metric::CommitFit fit = contract::metric::CommitFit::kFits)
+      shared::metric::CommitFit fit = shared::metric::CommitFit::kFits)
       UMBRA_EXCLUDES(mutex_);
 
   // The commit's statistics, once every device has committed. They are empty
-  // otherwise, as when a commit failed. Take leaves them empty. Read leaves
-  // them as they are.
-  [[nodiscard]] contract::metric::CommitStatistics Take()
-      UMBRA_EXCLUDES(mutex_);
-  [[nodiscard]] contract::metric::CommitStatistics Read()
-      UMBRA_EXCLUDES(mutex_);
+  // otherwise, as when a commit failed. Take moves them out, and leaves them
+  // empty. Read copies them.
+  [[nodiscard]] shared::metric::CommitStatistics Take() UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] shared::metric::CommitStatistics Read() UMBRA_EXCLUDES(mutex_);
 
  private:
   // Ends the phase, once every device has committed.
   void End() UMBRA_REQUIRES(mutex_);
 
-  // The devices and the build time that the constructor gave.
+  // The devices, and the time at which the change set was built. See the
+  // constructor.
   std::span<device::pipeline::Device* const> devices_;
   std::chrono::steady_clock::time_point built_;
-  // Guards everything below.
+  // Guards everything below. The tally counts on its progress phase, ends it
+  // and logs under it. So it comes before the locks of the progress sink
+  // (include/umbra/base/diagnostic/progress.h) and of the log sink
+  // (include/umbra/base/diagnostic/log.h).
   std::mutex mutex_;
   std::unique_ptr<base::diagnostic::ProgressPhase> UMBRA_NULLABLE phase_
       UMBRA_GUARDED_BY(mutex_);
@@ -131,10 +152,10 @@ class CommitTally {
   // The slowest commit so far.
   std::chrono::steady_clock::duration slowest_ UMBRA_GUARDED_BY(mutex_){};
   // The figures of each device, in the devices' order, as they commit.
-  std::vector<std::optional<contract::metric::DeviceCommitStatistics>>
-      by_device_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<std::optional<shared::metric::DeviceCommitStatistics>> by_device_
+      UMBRA_GUARDED_BY(mutex_);
   // The commit's statistics, once every device has committed.
-  contract::metric::CommitStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
+  shared::metric::CommitStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
 };
 
 namespace {
@@ -159,9 +180,9 @@ bool IsOutOfMemory(const std::expected<void, base::core::Error>& committed) {
 std::chrono::duration<double> FinishCommit(
     base::diagnostic::ProgressPhase& phase,
     std::chrono::steady_clock::time_point end,
-    std::span<const contract::metric::DeviceCommitStatistics> devices) {
+    std::span<const shared::metric::DeviceCommitStatistics> devices) {
   base::quantity::Bytes held_bytes;
-  for (const contract::metric::DeviceCommitStatistics& commit : devices) {
+  for (const shared::metric::DeviceCommitStatistics& commit : devices) {
     held_bytes += commit.figures.held_bytes;
   }
   const base::diagnostic::PhaseSize held{.value = held_bytes, .noun = {}};
@@ -172,13 +193,13 @@ std::chrono::duration<double> FinishCommit(
 
 CommitTally::Count CommitTally::Add(const device::pipeline::Device& device,
                                     std::chrono::steady_clock::duration time,
-                                    contract::metric::CommitFit fit) {
+                                    shared::metric::CommitFit fit) {
   const std::size_t index = IndexOf(devices_, device);
   const std::scoped_lock lock(mutex_);
   if (index >= by_device_.size() || left_ == 0) {
     return Count::kOthersLeft;
   }
-  by_device_.at(index) = contract::metric::DeviceCommitStatistics{
+  by_device_.at(index) = shared::metric::DeviceCommitStatistics{
       .name = std::string(device.name()),
       .figures = device.last_commit(),
       .fit = fit,
@@ -196,8 +217,8 @@ CommitTally::Count CommitTally::Add(const device::pipeline::Device& device,
 }
 
 void CommitTally::End() {
-  contract::metric::CommitStatistics statistics;
-  for (std::optional<contract::metric::DeviceCommitStatistics>& commit :
+  shared::metric::CommitStatistics statistics;
+  for (std::optional<shared::metric::DeviceCommitStatistics>& commit :
        by_device_) {
     if (commit.has_value()) {
       statistics.by_device.push_back(*std::move(commit));
@@ -205,23 +226,24 @@ void CommitTally::End() {
   }
   statistics.devices = base::quantity::DeviceCount(
       static_cast<std::uint32_t>(statistics.by_device.size()));
+  statistics.rss_bytes = shared::metric::RssBytes();
   if (phase_ != nullptr) {
     statistics.time =
         FinishCommit(*phase_, built_ + slowest_, statistics.by_device);
   }
-  for (const contract::metric::DeviceCommitStatistics& commit :
+  for (const shared::metric::DeviceCommitStatistics& commit :
        statistics.by_device) {
     UMBRA_LOG_DEBUG(kDevice, "{}", DeviceCommitLine(commit));
   }
   statistics_ = std::move(statistics);
 }
 
-contract::metric::CommitStatistics CommitTally::Take() {
+shared::metric::CommitStatistics CommitTally::Take() {
   const std::scoped_lock lock(mutex_);
   return std::exchange(statistics_, {});
 }
 
-contract::metric::CommitStatistics CommitTally::Read() {
+shared::metric::CommitStatistics CommitTally::Read() {
   const std::scoped_lock lock(mutex_);
   return statistics_;
 }
@@ -243,31 +265,48 @@ void FrameInProgress::StartCommit(
                                           std::chrono::steady_clock::now());
 }
 
-contract::metric::CommitStatistics FrameInProgress::TakeCommitStatistics() {
+shared::metric::CommitStatistics FrameInProgress::TakeCommitStatistics() {
   return commit_ != nullptr ? commit_->Take()
-                            : contract::metric::CommitStatistics();
+                            : shared::metric::CommitStatistics();
 }
 
-contract::metric::CommitStatistics FrameInProgress::ReadCommitStatistics()
-    const {
+shared::metric::CommitStatistics FrameInProgress::ReadCommitStatistics() const {
   return commit_ != nullptr ? commit_->Read()
-                            : contract::metric::CommitStatistics();
+                            : shared::metric::CommitStatistics();
 }
 
 void FrameInProgress::Adopt(
     delegate::RenderSettings settings,
-    contract::product::FrameParameters parameters,
-    std::shared_ptr<const contract::prim::ChangeSet> changes) {
+    shared::product::FrameParameters parameters,
+    std::shared_ptr<const shared::prim::ChangeSet> changes) {
   settings_ = std::move(settings);
   parameters_ = parameters;
   changes_ = std::move(changes);
 }
 
-void FrameInProgress::Hold(
-    device::pipeline::FramePipeline& pipeline,
-    std::vector<device::pipeline::ProductRender> renders) {
+void FrameInProgress::Hold(device::pipeline::FramePipeline& pipeline,
+                           std::vector<device::pipeline::ProductRender> renders,
+                           shared::pass::FrameGuidance* UMBRA_NULLABLE
+                               guidance) {
   renders_ = std::move(renders);
   pipeline_ = &pipeline;
+  if (guidance != nullptr) {
+    learning_ = std::make_unique<LearningRender>(*guidance, renders_);
+  }
+}
+
+std::expected<void, base::core::Error> FrameInProgress::Guide(
+    device::pipeline::Device& device) {
+  if (learning_ == nullptr) {
+    return device.Guide(nullptr);
+  }
+  return learning_->Guide(device);
+}
+
+void FrameInProgress::Halted() {
+  if (learning_ != nullptr) {
+    learning_->Halt();
+  }
 }
 
 void FrameInProgress::Hand() {
@@ -286,33 +325,28 @@ std::expected<void, base::core::Error> FrameInProgress::Commit(
     return std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                              "the frame has no change set"));
   }
-  std::expected<void, base::core::Error> committed;
-  std::chrono::steady_clock::duration time{};
-  if (owner_->IsRetired(device)) {
-    committed = std::unexpected(
-        base::core::Error(base::core::ErrorCode::kResourceExhausted,
-                          "it ran out of memory at an earlier frame"));
-  } else {
-    const auto start = std::chrono::steady_clock::now();
-    committed = device.Commit(*changes_);
-    time = std::chrono::steady_clock::now() - start;
-    if (IsOutOfMemory(committed)) {
-      owner_->Retire(device);
-      UMBRA_LOG_WARNING(kDevice,
-                        "{} ran out of memory: {}; it sits out the rest of "
-                        "the run",
-                        device.name(), committed.error().message());
-    }
-  }
+  const auto start = std::chrono::steady_clock::now();
+  std::expected<void, base::core::Error> committed = device.Commit(*changes_);
+  const std::chrono::steady_clock::duration time =
+      std::chrono::steady_clock::now() - start;
   // A device that ran out of memory sits the frame out. It counts as
-  // committed.
+  // committed. The frame pipeline gives it no later frame, so it warns once.
   const bool sits_out = IsOutOfMemory(committed);
+  if (sits_out) {
+    UMBRA_LOG_WARNING(
+        kDevice,
+        "{} ran out of memory: {}; it held {}; it sits out the rest "
+        "of the run",
+        device.name(), committed.error().message(),
+        shared::metric::HeldText(device.last_commit().held_by_kind,
+                                 device.live().memory_total));
+  }
   // The last device to commit frees the host copies. Nothing reads them
   // from then on.
   if ((committed.has_value() || sits_out) && commit_ != nullptr &&
       commit_->Add(device, time,
-                   sits_out ? contract::metric::CommitFit::kSatOut
-                            : contract::metric::CommitFit::kFits) ==
+                   sits_out ? shared::metric::CommitFit::kSatOut
+                            : shared::metric::CommitFit::kFits) ==
           CommitTally::Count::kLast) {
     FreeHostCopies();
   }
@@ -323,7 +357,7 @@ void FrameInProgress::SitsOut(device::pipeline::Device& device) {
   // The last device to count frees the host copies. Nothing reads them from
   // then on.
   if (commit_ != nullptr &&
-      commit_->Add(device, {}, contract::metric::CommitFit::kSatOut) ==
+      commit_->Add(device, {}, shared::metric::CommitFit::kSatOut) ==
           CommitTally::Count::kLast) {
     FreeHostCopies();
   }
@@ -347,8 +381,8 @@ void FrameInProgress::Finished(base::quantity::ProductIndex product,
 
 void FrameInProgress::AwaitCommitted() {
   if (pipeline_ != nullptr && handed_ == Handed::kNo) {
-    // The frame is held. No device has its change set yet, which views the
-    // host copies.
+    // The frame is held. The devices have yet to read its host copies, through
+    // the change set.
     return;
   }
   if (pipeline_ != nullptr) {
@@ -378,31 +412,14 @@ void FrameInProgress::FreeHostCopies() {
 FramesInProgress::FramesInProgress(
     std::span<device::pipeline::Device* const> devices,
     std::function<void()> free_host_copies)
-    : devices_(devices),
-      free_host_copies_(std::move(free_host_copies)),
-      standings_(devices.size(), Standing::kInRun) {}
-
-void FramesInProgress::Retire(const device::pipeline::Device& device) {
-  const std::size_t index = IndexOf(devices_, device);
-  const std::scoped_lock lock(standings_mutex_);
-  if (index < standings_.size()) {
-    standings_.at(index) = Standing::kRetired;
-  }
-}
-
-bool FramesInProgress::IsRetired(const device::pipeline::Device& device) const {
-  const std::size_t index = IndexOf(devices_, device);
-  const std::scoped_lock lock(standings_mutex_);
-  return index < standings_.size() &&
-         standings_.at(index) == Standing::kRetired;
-}
+    : devices_(devices), free_host_copies_(std::move(free_host_copies)) {}
 
 FramesInProgress::~FramesInProgress() = default;
 
 std::expected<FrameInProgress*, base::core::Error> FramesInProgress::Begin(
     std::optional<base::quantity::TimeCode> time_code) {
-  // The change set of the frame before views the host copies that the sync
-  // rewrites.
+  // The change set of the frame before views the host copies, and the sync
+  // writes over them.
   if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();
       newest != nullptr) {
     if (newest->IsHeld()) {

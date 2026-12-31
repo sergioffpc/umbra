@@ -1,43 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The progress of umbra's work, one phase at a time, and the one
-// measurement of each phase's time
-// (docs/adr/0023-phases-are-timed-and-reported.md). Core reports what
-// happens, and the app presents it
-// (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md).
+// The progress of umbra's work, one phase at a time. This file owns what a
+// phase is, and how umbra measures its time.
 //
-// Phases. A phase is a ProgressPhase. It names what it does ("Syncing
-// scene") and the unit its work counts ("prims"). It holds the total once
-// it knows the total. Any thread adds work through an atomic counter, which
-// neither allocates nor locks.
+// The problem. A render may take hours. While it runs, its user wants to see
+// that it advances, and how much is left. When it ends, they want to know where
+// the time went. Only the code that does the work can say either. But many
+// threads share that work, and some of them run the hot path: the code that a
+// device repeats for every sample of every pixel. A thread there may not stop
+// to write a line (include/umbra/base/core/single_source.h).
 //
-// Reports. A phase reports to the installed sink (ProgressSink):
+// Phases. A phase is one part of umbra's work that umbra times and reports,
+// such as loading the scene's files, or rendering one image
+// (docs/adr/0023-phases-are-timed-and-reported.md). The code that does the work
+// makes a ProgressPhase as it starts. The phase holds:
 //
-// - when it begins;
-// - when it ends: finished, failed, or stopped before its work was done
-//   (PhaseStop).
+// - its name: what it does, such as "Syncing scene";
+// - its unit: what its work counts, such as "prims", the objects of a scene.
+//   A phase with no unit counts no work, and shows only its time, such as a
+//   compile that umbra waits for;
+// - its total: how many units there are, once that is known;
+// - a counter of the units done so far.
 //
-// In between, the sink reads the phase's counters at its own pace. That is
-// how the sink sees the phase advance. A report on every Add would cost
-// the hot path too much.
+// Counting. A thread that has done some work adds it to the counter, and goes
+// on. The counter is atomic: several threads may add at once, no work is lost,
+// and no thread waits for a lock. Adding allocates nothing, writes nothing and
+// calls nobody.
 //
-// One time. A finished phase reports the time it took, and a few sizes
-// that say how much work it was. The phase also returns that time to its
+// Earlier work. A phase may start with some of its work done by an earlier run,
+// as when a render goes on from a checkpoint. That work counts in the counter,
+// since it is not left to do. But the phase spent no time on it. So the phase
+// also remembers how much of the counter it is, and the rate leaves it out. For
+// example, a phase starts with 90 of 100 units done, and does 1 more in 60 s.
+// It shows 91%. Its rate is 1 unit per 60 s, so the 9 units left take 9 min.
+//
+// Reporting. The phase speaks to a sink (ProgressSink), an object that shows
+// the progress to somebody. It calls the sink at most twice: as it begins, and
+// as it ends. In between, the sink reads the counter whenever it likes. For
+// example, the umbra command reads it every 100 ms and redraws a line on the
+// terminal (apps/umbra/progress_output.h):
+//
+//   threads     +1  +3  +1  +2  +1  +1  +4  +2  +1
+//             ┬────────┬────────┬────────┬────────┬──▶ time
+//   sink    Began    reads    reads    reads   Finished
+//             └────── the time of the phase ──────┘
+//
+// So the cost of showing the progress depends on how often the sink reads, and
+// not on how fast the threads work.
+//
+// The end. A phase ends once, in one of three ways:
+//
+// - it finished: all its work is done;
+// - it failed: an error stopped it. A phase destroyed before its end also
+//   fails, so code that returns early on an error reports the failure;
+// - it stopped: the user asked for it (PhaseStop).
+//
+// One time. The phase reads the clock as it is made and as it finishes. The
+// difference is its time. The phase reports that time to the sink, with a few
+// sizes that say how much work it was. It also returns the same time to its
 // caller, which keeps it in the frame statistics
-// (include/umbra/contract/metric/frame_statistics.h). So the user's view, the
-// summaries and the report all show one time per phase. Two reads of the
-// clock measure it.
+// (include/umbra/shared/metric/frame_statistics.h). Nobody measures the phase
+// a second time. So the user's view, the summaries and the report of the run
+// all show the same time.
 //
-// Silent phases. Some phases report nothing, yet are timed the same way:
+// Phases that report nothing. A phase is timed even when nobody shows it. That
+// is the case of:
 //
 // - a phase too short for a user to notice (ProgressLine::kNone);
-// - every phase while no sink is installed, as for a library used without
-//   the app, or in a test.
+// - every phase while no sink is installed, as when a library is used without
+//   the umbra command, or in a test. The program installs the sink, for the
+//   reasons in
+//   docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md.
 //
-// Notices. A notice (SetProgressNotice) is reported apart from any phase.
-// The countdown of a cancel is one. The sink keeps the notice in view until
-// another replaces it.
+// Notices. A notice is a short message that belongs to no phase, and has to
+// stay in view while it holds. An example is the countdown "Ctrl-C again within
+// 3 s to cancel". The sink shows it until another notice replaces it
+// (SetProgressNotice).
+//
+// Here is a phase in code, from its start to its end:
 //
 //   ProgressPhase phase("Syncing scene", "prims", prims.size());
 //   tbb::parallel_for(..., [&](...) { ...; phase.Add(1); });
@@ -67,8 +108,9 @@ namespace umbra::base::diagnostic {
 enum class ProgressRate : std::uint8_t {
   // The sink shows the work done and the total only.
   kHidden,
-  // The sink also shows the mean rate since the phase began. It shows the
-  // time left at that rate.
+  // The sink also shows the mean rate: the work the phase itself did
+  // (DoneSinceStart), divided by the time since the phase was constructed. It
+  // shows the time left at that rate.
   kShown,
 };
 
@@ -79,20 +121,21 @@ enum class ProgressLine : std::uint8_t {
   // The phase reports nothing, whatever the sink, and is only timed. It
   // suits a phase too short for a user to notice.
   kNone,
-  // The phase counts its work and its time from its construction. It
-  // begins only once ShowLine is called. It suits a phase that runs beside
-  // the one shown. One example is the render of a product that the devices
-  // start while the product before still renders. Its line follows that
-  // product's.
+  // The phase counts its work and its time from its construction, but
+  // reports that it began only once ShowLine is called. It suits a phase
+  // that runs beside the one shown. For example, the devices start to render
+  // an image while the image before it still renders. The line of the second
+  // image shows only after the line of the first.
   kLater,
 };
 
 // Why a phase stopped before its work was done, without failing. The user
 // asked it to stop.
 enum class PhaseStop : std::uint8_t {
-  // The run is suspended, and resumes later from its checkpoint.
+  // The run is suspended: it can go on later from its checkpoint
+  // (include/umbra/coordinator/checkpoint/checkpoint.h).
   kSuspended,
-  // The run is cancelled.
+  // The run is cancelled: what the phase did is given up.
   kCancelled,
 };
 
@@ -109,8 +152,9 @@ struct PhaseSize {
 
 class ProgressPhase;
 
-// Where phases and notices report. The sink is installed at run time
-// (SetProgressSink). It is the app's presentation, or a test's record.
+// Receives what phases and notices report, and shows it to somebody. The
+// program installs its sink with SetProgressSink. The sink of the umbra
+// command draws lines, and the sink of a test keeps the events.
 //
 // The contract of a phase with its sink:
 //
@@ -121,8 +165,7 @@ class ProgressPhase;
 // - Between Began and the end, the sink may read the phase's counters and
 //   fixed fields from any thread.
 // - Once Finished, Failed or Stopped returns, the sink no longer touches the
-//   phase.
-//   The phase may then be destroyed.
+//   phase. The phase may then be destroyed.
 //
 // The phases' owner threads and the notices' threads call the methods,
 // several at once.
@@ -172,9 +215,10 @@ void SetProgressNotice(std::string_view notice);
 // A phase destroyed before Finish() fails. So a phase left on an error
 // reports its failure before the caller reports the error.
 //
-// The owner thread calls ShowLine, Finish, FinishAt, Fail and Stop. The owner
-// is the thread that constructs the phase, or a thread it is handed to with a
-// happens-before. Any thread adds work and reads the counters.
+// One thread at a time owns the phase: the thread that constructs it, or a
+// thread that it is handed to with a happens-before. Only the owner thread
+// calls AddEarlier, ShowLine, Finish, FinishAt, Fail and Stop. Any thread adds
+// work with Add and reads the counters.
 class ProgressPhase {
  public:
   // The total of a phase that does not know its total yet.
@@ -208,9 +252,15 @@ class ProgressPhase {
     done_.fetch_add(count, std::memory_order_relaxed);
   }
 
+  // Adds `count` to the work done, as work that an earlier run did. The rate
+  // leaves it out. The owner thread calls this before the phase begins for the
+  // sink, so the sink never takes that work for the phase's own. A phase that
+  // reports therefore has to be of ProgressLine::kLater, before ShowLine.
+  void AddEarlier(std::uint64_t count);
+
   // Takes `count` back off the work done, for work that runs again.
-  // `count` is at most what Add counted. Any thread may call this. It
-  // neither allocates nor locks.
+  // `count` is at most what Add counted, so an earlier run's work stays. Any
+  // thread may call this. It neither allocates nor locks.
   void Remove(std::uint64_t count) [[clang::nonblocking]] {
     done_.fetch_sub(count, std::memory_order_relaxed);
   }
@@ -230,10 +280,15 @@ class ProgressPhase {
   [[nodiscard]] std::chrono::steady_clock::time_point start() const {
     return start_;
   }
-  // The work Add counted so far, less what Remove took back. Any thread may
-  // read it, relaxed.
+  // The work done so far: what Add and AddEarlier counted, less what Remove
+  // took back. Any thread may read it, relaxed.
   [[nodiscard]] std::uint64_t Done() const {
     return done_.load(std::memory_order_relaxed);
+  }
+  // The work the phase itself did so far: Done(), without the work of an
+  // earlier run. The rate comes from it. Any thread may read it, relaxed.
+  [[nodiscard]] std::uint64_t DoneSinceStart() const {
+    return Done() - earlier_.load(std::memory_order_relaxed);
   }
   // The total so far, or kUnknownTotal while the total is unknown. Any
   // thread may read it, relaxed.
@@ -241,7 +296,7 @@ class ProgressPhase {
     return total_.load(std::memory_order_relaxed);
   }
   // The work a finished phase did. That is its total when it knows one,
-  // and otherwise what Add counted.
+  // and otherwise Done().
   [[nodiscard]] std::uint64_t Work() const;
 
   // Begins a phase of ProgressLine::kLater, with the work counted so far.
@@ -255,14 +310,15 @@ class ProgressPhase {
   // user's line readable at a glance.
   //
   // Once the phase has ended, Finish reports nothing. It returns the time
-  // the phase ended with, which is zero for a failed phase.
+  // the phase ended with, which is zero for a failed or stopped phase.
   std::chrono::duration<double> Finish(
       std::initializer_list<PhaseSize> sizes = {});
 
-  // Ends the phase as Finish does, but the work ended earlier, at `end`.
-  // The thread that did the last of the work read `end` from the clock.
-  // The time runs from the construction to `end`, not to this call. This
-  // call may come later, once the phases before it are reported.
+  // Ends the phase as Finish does, for work that ended earlier, at `end`.
+  // The time runs from the construction to `end`, not to this call. It suits
+  // a phase that waits for the phases before it to be reported. The thread
+  // that did the last of the work reads `end` from the clock, and the owner
+  // thread calls FinishAt once the phase's turn comes.
   std::chrono::duration<double> FinishAt(
       std::chrono::steady_clock::time_point end,
       std::initializer_list<PhaseSize> sizes = {});
@@ -317,6 +373,9 @@ class ProgressPhase {
   std::chrono::duration<double> elapsed_{};
   // The work done, added from any thread. Relaxed, since it orders nothing.
   std::atomic<std::uint64_t> done_{0};
+  // The part of done_ that an earlier run did. It is fixed once the phase
+  // begins for the sink. Relaxed, as done_ is.
+  std::atomic<std::uint64_t> earlier_{0};
   // The total work, or kUnknownTotal. Relaxed, as done_ is.
   std::atomic<std::uint64_t> total_;
 };

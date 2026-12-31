@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Reads an IES profile. Ar reads the file, and two parsers read its
-// photometry and its TILT data. src/render/frontend/delegate/ies_profile.h
-// explains what a profile is, its type C angles and its power.
+// How an IES profile is read. src/render/frontend/delegate/ies_profile.h
+// explains what a profile is, its angles and its power.
 //
-// How a profile is read:
-//
-// 1. Open the resolved asset through Ar and read all its text.
-// 2. Parse the photometry from the text
+// 1. Open the file and read all its text, through Ar, the part of OpenUSD that
+//    finds and opens files.
+// 2. Read the intensities from the text
 //    (include/umbra/render/frontend/ies/ies_photometry.h), and fill the
-//    profile's host copy from it.
-// 3. Read the TILT line from the same text. It gives no TILT data, the
-//    included data, or a TILT file that Ar resolves next to the profile.
-//    TILT data that does not read is reported, and the profile is kept
-//    without it.
+//    profile's host copy with them.
+// 3. Read the TILT line from the same text
+//    (include/umbra/render/frontend/ies/ies_tilt.h). It says that there is no
+//    TILT data, or it is followed by the data, or it names a file that holds
+//    them. Ar looks for that file next to the profile. When the data cannot be
+//    read, that is reported, and the profile is kept without them.
 //
-// The read catches every exception Ar throws. The exception becomes the
-// reason the profile, or its TILT data, is not read.
+// Ar may throw an exception. The read catches each one, and it becomes the
+// reason that the profile, or its TILT data, is not read.
 
 #include "ies_profile.h"
 

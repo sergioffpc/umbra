@@ -2,41 +2,53 @@
 # Copyright The Umbra Authors
 """``penumbra render`` checks a job, then queues it, or resumes it.
 
-The command line is ``penumbra render <scene> [--frames] [--step]
-[--render-settings] [--root] [--chunk=N] [--image=<ref>] [--name] [--wait]``. It
-takes the options of ``umbra render`` that choose a render's frames and
-where they go. The command then takes these steps:
+The problem. A job may wait for hours before a host takes it. If its scene has
+a mistake, such as a wrong name of the render settings, the user would hear of
+it only then. So the command checks everything that it can on the user's own
+machine, before it queues the job.
 
-1. It refuses a scene or a root outside the farm's mounts. The hosts would
-   not see them at the same paths.
-2. It resolves the farm's current image, or --image, to its digest, and
-   pulls it. Every invocation of the job runs that digest, its resumes
-   included (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
-3. It runs ``umbra render --dry-run`` in the image, with the farm's mounts.
-   The dry-run checks the render as umbra would. Its line gives the scene,
-   the settings, the parent of the run directories and the time codes.
-   When umbra refuses the render, the command fails with umbra's message.
-   It refuses a line of another build than penumbra's, whose fields may
-   mean something else.
-4. It splits the time codes into tasks of --chunk consecutive frames. Each
-   task is named as umbra names its run directory: ``<a>-<b>`` or
-   ``<a>-<b>x<step>``.
-5. It reads each task's run directory (penumbra.commands.run_directory).
-   Completed tasks are not queued. A run directory that refuses its task
-   refuses the job, and the error names each such directory.
-6. It submits the job to the engine. The engine refuses the job when its
-   run directories belong to a job still in the queue.
+The user gives a scene, and the options of ``umbra render`` that say which
+frames to render and where to write them: --frames, --step,
+--render-settings and --root. --devices says on which kind of device, with
+``all,cpu``, the default, or ``all,gpu``. The command then takes these steps:
 
-With --wait, the command waits for the job and exits as ``umbra render``
-would:
+1. **Mounts.** It refuses a scene or a root outside the farm's mounts, the
+   shared directories. The hosts would not find it at the same path.
+2. **Image.** It downloads the image of umbra, the farm's current one or that
+   of --image, and finds its digest. A tag such as ``:0.6.1`` may name another
+   image tomorrow. A digest is computed from the contents, so it always names
+   the same one. Every invocation of the job runs that digest, so a task that
+   was suspended goes on with the umbra that began it
+   (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+3. **Dry run.** It runs ``umbra render --dry-run`` in the image. umbra makes
+   its checks, renders nothing, and prints one line with what it would render
+   (apps/umbra/commands/render.h): the scene's and the settings' names, the
+   parent of the run directories, the frames, and the kind of device of each
+   checkpoint in the run directories. If umbra refuses, the
+   command ends with umbra's message. The line also names umbra's version and
+   commit. They have to be penumbra's own, since another build may mean
+   something else by the same line.
+4. **Tasks.** It splits the frames into tasks of --chunk frames, and names
+   each as umbra names its run directory (penumbra.frames).
+5. **Run directories.** It looks at the run directory of each task
+   (penumbra.commands.run_directory). Completed tasks are left out. If a run
+   directory refuses its task, or holds work of the other kind of device, the
+   whole job is refused, and the message names each such directory.
+6. **Queue.** It sends the job to the engine. The engine refuses it if one of
+   its run directories belongs to a job still in the queue.
+
+Rendering a job again, with the same options and --chunk, resumes it. The
+options give the same run directories, and step 5 finds what each one holds.
+
+With --wait, the command then waits until the job has finished, and exits as
+``umbra render`` would (penumbra.exit_status):
 
 - 0 when every task completed;
 - 75 when the job was stopped;
-- 1 when a task failed;
-- 2 when the job was refused.
+- 1 when a task failed or was cancelled.
 
-Rendering a job again with the same options and chunk resumes it wherever
-it stopped (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+A job that is refused exits with 2, with --wait or without. An image that
+cannot be downloaded, or an engine that cannot be reached, exits with 1.
 """
 
 import argparse
@@ -70,7 +82,11 @@ class LocalPodman:
         self._program = program
 
     def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        """Runs podman."""
+        """Runs podman to its end, and returns its output and exit status.
+
+        Raises:
+            common.CommandError: There is no podman to run.
+        """
         try:
             return subprocess.run(
                 [self._program, *arguments],
@@ -87,8 +103,9 @@ class LocalPodman:
         """Pulls an image and returns it by digest.
 
         Returns:
-            The image as <repository>@sha256:<digest>. The method prefers a
-            digest of the image's own repository.
+            The image as <repository>@sha256:<digest>. An image that was
+            pushed to several repositories has a digest in each. The method
+            prefers that of the repository the user named.
 
         Raises:
             common.CommandError: The image cannot be pulled, or has no
@@ -118,9 +135,20 @@ class LocalPodman:
     def dry_run(
         self, image: str, arguments: Sequence[str], mounts: Sequence[str]
     ) -> subprocess.CompletedProcess[str]:
-        """Runs umbra in the image with arguments.
+        """Runs umbra in the image, in a container as a task's would be.
 
-        The farm's mounts are at the same paths in the container.
+        The container has the farm's mounts at the same paths, and the
+        machine's network and name. It has no GPU, since a dry run renders
+        nothing.
+
+        Args:
+            image: The image.
+            arguments: The arguments of umbra.
+            mounts: The farm's mounts.
+
+        Returns:
+            How podman ended. Its exit status is umbra's, unless podman could
+            not run the container.
         """
         return self._run(
             "run",
@@ -158,6 +186,13 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
         help="the name of the RenderSettings prim (default: the stage's)",
     )
     parser.add_argument(
+        "--devices",
+        type=device_kind,
+        default="all,cpu",
+        metavar="all,cpu|all,gpu",
+        help="the kind of device to render on (default: all,cpu)",
+    )
+    parser.add_argument(
         "--root",
         help="the directory of the run directories (default: output)",
     )
@@ -183,6 +218,21 @@ def add_parser(commands: argparse._SubParsersAction) -> None:
     )
     common.add_engine_options(parser)
     parser.set_defaults(run=lambda arguments: common.run(render, arguments))
+
+
+def device_kind(text: str) -> models.DeviceKind:
+    """Reads --devices: ``all,cpu`` or ``all,gpu``.
+
+    umbra takes other values, such as ``gpu0``. They name devices of one
+    machine, and a job runs on any host.
+    """
+    for kind in models.DeviceKind:
+        if text == f"all,{kind}":
+            return kind
+    raise argparse.ArgumentTypeError(
+        f"a job renders on all the devices of one kind, not on '{text}':"
+        " write all,cpu or all,gpu"
+    )
 
 
 def chunk_size(text: str) -> int:
@@ -222,15 +272,15 @@ def dry_run_arguments(
         value = getattr(arguments, option.replace("-", "_"))
         if value is not None:
             command.append(f"--{option}={value}")
+    command.append(f"--devices=all,{arguments.devices}")
     return [*command, f"--root={root}", scene]
 
 
 def read_dry_run(stdout: str) -> dict:
-    """Returns the line umbra render --dry-run printed, as an object.
+    """Returns the line that ``umbra render --dry-run`` printed, as an object.
 
-    The line is read from penumbra's own release alone
-    (apps/umbra/README.md, "Checking a render without rendering it"). It
-    carries umbra's version and commit, which must be penumbra's.
+    apps/umbra/README.md, "Checking a render without rendering it", describes
+    the line. Its version and commit have to be penumbra's own.
 
     Raises:
         common.CommandError: The line names no build, or another build
@@ -260,10 +310,16 @@ def read_dry_run(stdout: str) -> dict:
 def tasks_of(
     resolved: dict, step: float, chunk: int
 ) -> list[tuple[models.TaskSubmission, list[float]]]:
-    """Returns a job's tasks, each with its time codes, from its dry-run.
+    """Returns a job's tasks, each with its time codes, from its dry run.
+
+    Args:
+        resolved: The object of the dry run's line.
+        step: The time codes between two frames.
+        chunk: The frames of a task.
 
     Raises:
-        common.CommandError: The stage renders its default time alone.
+        common.CommandError: The scene has no animation. It renders one image,
+            at what USD calls the default time, and has no frames to split.
     """
     time_codes = resolved["frames"]
     if not time_codes or any(code is None for code in time_codes):
@@ -293,7 +349,10 @@ def tasks_of(
 def classify(
     tasks: list[tuple[models.TaskSubmission, list[float]]],
 ) -> tuple[list[models.TaskSubmission], int, int]:
-    """Reads each task's run directory.
+    """Reads each task's run directory, and sorts out the tasks to queue.
+
+    Args:
+        tasks: The tasks of the job, each with its time codes.
 
     Returns:
         The tasks to queue, how many of them resume, and how many tasks
@@ -329,6 +388,47 @@ def classify(
     return queued, resumes, completed
 
 
+def check_kind(
+    tasks: list[tuple[models.TaskSubmission, list[float]]],
+    checkpoints: dict[str, str | None],
+    kind: models.DeviceKind,
+) -> None:
+    """Refuses a job whose run directories hold work of the other kind.
+
+    A checkpoint whose kind umbra could not read does not refuse the job. umbra
+    says what is wrong with it when the task runs.
+
+    Args:
+        tasks: The tasks of the job, each with its time codes.
+        checkpoints: The kind of each checkpoint, by the name of its run
+            directory, from the dry run.
+        kind: The kind of the job.
+
+    Raises:
+        common.CommandError: Some run directory holds such work. The message
+            names each one, its kind, and how to go on.
+    """
+    other = next(one for one in models.DeviceKind if one != kind)
+    refused = [
+        task.directory
+        for task, _ in tasks
+        if checkpoints.get(task.name) == other
+        or other in run_directory.frame_kinds(pathlib.Path(task.directory))
+    ]
+    if refused:
+        raise common.CommandError(
+            common.EXIT_USAGE,
+            f"the job is refused, since it renders on {kind.upper()} devices: "
+            + "; ".join(
+                f"the run directory '{directory}' holds work of"
+                f" {other.upper()} devices"
+                for directory in refused
+            )
+            + f". Go on with --devices=all,{other}, or render into another"
+            " --root",
+        )
+
+
 def render(arguments: argparse.Namespace) -> int:
     """Checks and queues a job. With --wait, waits for it too."""
     engine = common.client(arguments)
@@ -348,9 +448,9 @@ def render(arguments: argparse.Namespace) -> int:
         )
     resolved = read_dry_run(checked.stdout)
     step = float(arguments.step) if arguments.step else 1.0
-    queued, resumes, completed = classify(
-        tasks_of(resolved, step, arguments.chunk)
-    )
+    tasks = tasks_of(resolved, step, arguments.chunk)
+    queued, resumes, completed = classify(tasks)
+    check_kind(tasks, resolved["checkpoints"], arguments.devices)
     if not queued:
         print(f"every task completed already ({completed}): nothing to render")
         return common.EXIT_SUCCESS
@@ -363,6 +463,7 @@ def render(arguments: argparse.Namespace) -> int:
             settings=arguments.render_settings,
             root=root,
             image=image,
+            device_kind=arguments.devices,
             tasks=queued,
         )
     )
@@ -377,7 +478,13 @@ def render(arguments: argparse.Namespace) -> int:
 
 
 def wait(engine, job: int, poll: float) -> int:
-    """Waits for a job to end, and returns umbra's exit status for it."""
+    """Waits for a job to finish, and returns the exit status for it.
+
+    Args:
+        engine: The engine's client.
+        job: The job's id.
+        poll: How often to ask the engine, in seconds.
+    """
     while True:
         state = engine.job(job).state
         if state == models.JobState.COMPLETED:

@@ -20,8 +20,8 @@
 //    it chooses among those functions. `complete` binds it to the program's
 //    name.
 //
-// The fixed text names its functions after a placeholder, PROGRAM. The
-// ReplaceProgram replaces it with the program's name.
+// The fixed text names its functions after a placeholder, PROGRAM.
+// ReplaceProgram puts the program's name in its place.
 
 #include "bash_completion.h"
 

@@ -54,8 +54,8 @@ std::expected<std::optional<std::string>, core::Error> Scene::SettingsPath(
 
 std::expected<SettingsPrim, core::Error> Scene::ReadSettings(
     std::string_view path, std::optional<quantity::TimeCode> time_code,
-    std::string_view samples_name) const {
-  return ReadRenderSettings(*held_->stage, path, time_code, samples_name);
+    const SettingNames& names) const {
+  return ReadRenderSettings(*held_->stage, path, time_code, names);
 }
 
 quantity::TimeCodesPerSecond Scene::time_codes_per_second() const {

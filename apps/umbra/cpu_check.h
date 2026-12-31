@@ -1,19 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The check that the CPU runs UMBRA_ARCH, the baseline every build of the
-// target is compiled for. On amd64 that is x86-64-v3. On arm64 it is
-// Armv8.2-A with FP16, DotProd and RCPC
-// (docs/adr/0029-linux-arm64-is-a-native-target.md,
-// docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md). A CPU without those
-// features would kill umbra with an illegal instruction, before main and
-// before any message. The check runs first instead, from umbra's
-// .preinit_array. It stops umbra with one fatal line that names what the
-// CPU lacks.
+// The check that the computer's processor, its CPU, can run umbra. It runs
+// before the rest of umbra, and stops umbra with one clear line when the CPU
+// cannot.
 //
-// On arm64, CpuCheckMessage builds that line from the features the kernel
-// reports. Tests can then check it on the features of any CPU. See
-// cpu_check.cc for how the check runs.
+// The problem. A program is a list of instructions for the CPU. Not every CPU
+// knows the same instructions: newer ones have more. umbra uses some of the
+// newer ones, because they make a render faster. The set of instructions that
+// a build of umbra may use is its baseline, UMBRA_ARCH
+// (docs/adr/0029-linux-arm64-is-a-native-target.md,
+// docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md):
+//
+//   amd64   x86-64-v3, which has AVX2, FMA and BMI2
+//   arm64   Armv8.2-A, with FP16, DotProd and RCPC
+//
+// When a CPU meets an instruction that it does not know, the program ends
+// there. That may happen even before main, while C++ builds the program's
+// global variables. The user would read "Illegal instruction", and nothing
+// about the reason.
+//
+// The solution. The check comes before any code that needs the baseline:
+//
+//   umbra starts ──▶ CPU check ─┬─ all there ───▶ global variables ──▶ main
+//                               └─ some missing ─▶ fatal line, exit status 1
+//
+// On arm64, CpuCheckMessage builds the fatal line from the features that the
+// kernel reports. So a test can give it the features of any CPU
+// (tests/cpu_check/). See cpu_check.cc for how the check runs.
 
 #pragma once
 
@@ -37,10 +51,10 @@ namespace umbra {
 inline constexpr std::size_t kCpuCheckMessageCapacity = 256;
 
 // Returns the fatal line for a CPU, or an empty view when the CPU has every
-// feature of UMBRA_ARCH. The CPU's features are `hwcap` and `hwcap2`, the
-// bits of the auxiliary vector's AT_HWCAP and AT_HWCAP2. The Linux kernel
-// reports them. The line reads as follows, with the features in the order
-// the architecture added them:
+// feature of UMBRA_ARCH. `hwcap` and `hwcap2` say what the CPU has, one bit
+// per feature. They are the values that the Linux kernel gives each process
+// as AT_HWCAP and AT_HWCAP2 (cpu_check.cc). The line reads as follows, with
+// the features in the order the architecture added them:
 //
 //   fatal: this CPU lacks DOTPROD, RCPC of <UMBRA_ARCH>, which umbra is
 //   built for

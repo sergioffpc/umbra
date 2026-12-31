@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how a film's planes become what their vars show
-// (include/umbra/coordinator/image/film_color.h).
+// Tests that the planes of a film become the right pixels
+// (include/umbra/coordinator/image/film_color.h). A plane of light has to turn
+// from CIE XYZ into ACEScg, or every image would have wrong colors. A plane of
+// anything else has to stay as it is, or a depth would turn into nonsense.
 
 #include "umbra/coordinator/image/film_color.h"
 
@@ -20,11 +22,11 @@ namespace umbra::coordinator::image {
 namespace {
 
 // A pixel of light shows the ACEScg color whose XYZ it holds, and keeps its
-// alpha. Three pixels show it: ACEScg's white, an ordinary color, and a
-// color outside the ACEScg triangle, whose red channel is negative.
+// alpha. The test takes three ACEScg colors and turns each into XYZ, to make
+// the plane. ShowPlane has to give the three colors back.
 TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
   // ACEScg's white, an ordinary color, and a color outside the ACEScg
-  // triangle.
+  // triangle, whose red is negative.
   constexpr std::array<std::array<float, 4>, 3> kPixels = {
       {
           {1.0F, 1.0F, 1.0F, 1.0F},
@@ -40,7 +42,7 @@ TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
     plane.push_back(alpha);
   }
   std::vector<float> shown(plane.size());
-  ShowPlane(contract::product::FilmValue::kXyz, plane, shown);
+  ShowPlane(shared::product::FilmValue::kXyz, plane, shown);
   for (std::size_t pixel = 0; pixel < kPixels.size(); ++pixel) {
     for (std::size_t channel = 0; channel < 4; ++channel) {
       EXPECT_NEAR(shown.at((pixel * 4) + channel),
@@ -50,12 +52,14 @@ TEST(FilmColorTest, ShowsTheAcescgOfItsXyzAndKeepsTheAlpha) {
   }
 }
 
-// A plane that holds no light is shown as it is. A plane of five floats,
-// one negative, comes out unchanged.
+// A plane that holds no light is shown as it is. A plane of five floats, one
+// of them negative, comes out unchanged. Five floats are no whole number of
+// pixels of light, so the test also shows that ShowPlane does not read them as
+// such.
 TEST(FilmColorTest, CopiesAPlaneThatHoldsNoLight) {
   const std::vector<float> plane = {0.0F, -1.0F, 7.5F, 0.25F, 3.0F};
   std::vector<float> shown(plane.size());
-  ShowPlane(contract::product::FilmValue::kAsShown, plane, shown);
+  ShowPlane(shared::product::FilmValue::kAsShown, plane, shown);
   EXPECT_EQ(shown, plane);
 }
 

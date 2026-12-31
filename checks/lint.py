@@ -1,61 +1,77 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Lints the repository: clang-tidy, the clang-query rules, pylint, actionlint.
+"""Lints the repository: clang-tidy with umbra's rules, pylint, actionlint.
 
-clang-tidy and the clang-query rules analyse the translation units of the
-compilation database: all of them, or only those the given files affect.
-LLVM's run-clang-tidy runs clang-tidy in parallel. pylint lints the Python
-files. actionlint, with shellcheck, lints the workflows. Each lints all of
-its files, or those given. The Python embedded in the workflows (see
-``checks.embedded``) gets a formatting check and pylint too.
+A linter reads code without running it, and looks for mistakes that the
+compiler accepts: a value never used, a name against the style, a copy that
+could be avoided. Each language has linters of its own:
 
-When the image provides ctcache, clang-tidy runs through it, by way of
-``checks/clang_tidy_cache.py``. ctcache skips a translation unit whose
-inputs match those of an earlier clean run. The inputs are:
+- C++: clang-tidy, with umbra's own rules among its checks
+  (``checks.umbra_rules``). It analyzes the translation units of apps/umbra/
+  and src/, and through them the headers (``checks.affected``). LLVM's
+  run-clang-tidy runs clang-tidy on many at once.
+- Python: pylint.
+- The workflows: actionlint, which also runs shellcheck on their shell
+  scripts. The Python embedded in them (``checks.embedded``) gets a formatting
+  check and pylint too.
 
-- the preprocessed translation unit, with its comments, so a NOLINT counts;
-- its #define and #include directives;
-- clang-tidy's arguments;
-- clang-tidy's configuration (``--dump-config``).
+--kind runs the linters of one kind of file alone (see
+``checks.sources.kind_of``): ``cpp``, ``python`` or ``workflows``. CI runs
+each kind in a job of its own.
 
-ctcache hashes paths relative to the tree's root, so every worktree of a
-machine shares the cache.
+Which files. With no argument, the linters read every file. With paths, they
+read those files, and the translation units that the paths affect. With
+--since BASE, the paths are the files changed between the commit BASE and
+HEAD. A renamed file counts by both names. CI lints a pull request this way,
+against its base.
 
-The cache lives under ``$XDG_CACHE_HOME/umbra/clang-tidy`` (``~/.cache`` by
-default), a directory per clang-tidy binary (``checks.tool_cache``).
-ctcache caches only clean runs, so it analyzes a translation unit with
-findings again every time.
-
-The clang-query rules run through a cache of their own, beside it
-(``checks.clang_query_cache``).
-
-With --since BASE, the files are those changed between BASE and HEAD. A
-renamed file counts by both names. A pull request's CI lints its changes
-against its base this way. Some changes lint the whole repository instead:
+Some changes can alter what a linter says of any file. With --since, a change
+to one of these lints the whole repository (WIDE_PATHS):
 
 - a file every translation unit depends on;
 - the build's configuration;
 - the image's toolchain and dependencies;
 - the rules and the scripts that run them.
 
-This module owns its compilation database. The database comes from the
-debug preset, which ``run`` configures (``cmake --preset debug``) to keep it
-current. Another build tree given with -p must already have one.
+The compilation database. The C++ linters need the command that compiles each
+file, which CMake writes in the build tree. By default, that is the tree of
+the debug preset, and ``run`` configures it (``cmake --preset debug``) to keep
+it current. Another build tree given with -p must already have the database.
 
-Each tool prints its findings as it always does. This module reads them
-back from the output as failures (see ``checks.report``). The rule of a
-failure is:
+The build loads precompiled headers (cmake/UmbraPrecompiledHeaders.cmake),
+and its commands say so. The linters read a copy of the database without
+those flags, in ``lint/`` under the build tree. They then parse each header
+that a file includes, as the file names it: the precompiled headers need not
+be built first, and misc-include-cleaner sees only the file's own #include
+lines.
+
+The cache. clang-tidy is slow, and most files are the same from one lint to
+the next. clang-tidy runs by way of ``checks/clang_tidy_cache.py``, and,
+when the image provides ctcache, through it. ctcache skips a translation unit
+whose inputs match those of an earlier run, and prints again what that run
+printed. The inputs are:
+
+- the preprocessed translation unit, with its comments, so a NOLINT counts;
+- its #define and #include directives;
+- clang-tidy's arguments;
+- clang-tidy's configuration (``--dump-config``).
+
+ctcache keeps every run with its output and exit status
+(``CTCACHE_SAVE_OUTPUT``), so a translation unit with a warning of a unit
+rule, or with a failure, is not analyzed again either. It hashes paths
+relative to the tree's root, and ``checks/clang_tidy_cache.py`` keeps the
+output that way too, so every worktree of a machine shares the cache
+(``checks.tool_cache`` says where it is).
+
+The findings. Each tool prints its findings as it always does. This module
+also reads them back from the output as failures (see ``checks.report``), so
+that --json FILE can write them as records. clang-tidy's warnings are those
+of umbra's unit rules, and ``checks.umbra_rules`` says which of them fail.
+The rule of a failure is:
 
 - a clang-tidy diagnostic's check;
 - a pylint message's symbol;
 - an actionlint error's rule.
-
---kind runs the linters of one kind of file alone (see
-``checks.sources.kind_of``): ``cpp``, clang-tidy and the clang-query rules;
-``python``, pylint; ``workflows``, actionlint and the embedded Python. CI
-runs each kind in a job of its own.
-
---json FILE also writes the failures as JSON records.
 
 Usage: python3 -m checks.lint [-p BUILD_DIR] [--kind KIND] [--json FILE]
                               [--since BASE | PATH...]
@@ -63,26 +79,36 @@ Usage: python3 -m checks.lint [-p BUILD_DIR] [--kind KIND] [--json FILE]
 
 import argparse
 from collections.abc import Sequence
+import json
 import os
 import pathlib
 import posixpath
 import re
+import shlex
 import shutil
 import sys
-from typing import NamedTuple
 
 from checks import affected
-from checks import clang_query
 from checks import embedded
 from checks import formatting
 from checks import git
 from checks import report
 from checks import sources
 from checks import tool_cache
+from checks import umbra_rules
+
+# The flag of a compile that loads a precompiled header, which checks it.
+PCH_CHECK_FLAG = "-Winvalid-pch"
+# The flags, each passed through -Xclang, that load a precompiled header: the
+# precompiled header, and the header that stands for it.
+PCH_LOAD_FLAGS = ("-include-pch", "-include")
+# The header that stands for a precompiled header, as CMake names it.
+PCH_HEADER = "cmake_pch.hxx"
 
 # ctcache's client, which the image installs.
 CTCACHE_CLIENT = pathlib.Path("/opt/ctcache/clang_tidy_cache.py")
-# The script through which run-clang-tidy runs clang-tidy and ctcache.
+# The script through which run-clang-tidy runs clang-tidy, with the custom
+# checks, and ctcache.
 CLANG_TIDY_CACHE = git.PACKAGE_ROOT / "checks" / "clang_tidy_cache.py"
 
 # The files whose change may change what a linter reports on other files:
@@ -90,7 +116,8 @@ CLANG_TIDY_CACHE = git.PACKAGE_ROOT / "checks" / "clang_tidy_cache.py"
 # - the toolchain and the dependencies the image pins;
 # - the linters' configurations and rules;
 # - the scripts that select the files and run the linters.
-# A directory ends with a slash.
+# A directory ends with a slash. A .clang-tidy file is not here: it changes
+# only what lies below its directory (checks.affected).
 WIDE_PATHS = (
     "CMakePresets.json",
     "cmake/",
@@ -100,25 +127,30 @@ WIDE_PATHS = (
     ".devcontainer/",
     ".pylintrc",
     ".github/actionlint.yaml",
-    "checks/queries/",
     "checks/affected.py",
     "checks/embedded.py",
     "checks/sources.py",
-    "checks/clang_query.py",
     "checks/clang_tidy_cache.py",
     "checks/lint.py",
+    "checks/umbra_rules.py",
 )
 BUILD_FILE = "CMakeLists.txt"
 
 # The rule of the failures of the lint itself: a tool or a compilation
 # database that is missing.
 RULE = "lint"
-# A clang-tidy diagnostic: ``file:line:column: error: message [checks]``,
-# where the checks are the check's name and, under WarningsAsErrors,
-# ``-warnings-as-errors``.
-CLANG_TIDY = re.compile(
+# A clang-tidy warning: ``file:line:column: warning: message [check]``.
+CLANG_TIDY_WARNING = re.compile(
     r"^(?P<file>[^\s:][^:\n]*):(?P<line>\d+):(?P<column>\d+): "
-    r"(?:warning|error): (?P<message>.*?)(?: \[(?P<rule>[^\]\s]+)\])?$",
+    r"warning: (?P<message>.*?)(?: \[(?P<rule>[^\]\s]+)\])?$",
+    re.MULTILINE,
+)
+# A clang-tidy error: ``file:line:column: error: message [checks]``, where the
+# checks are the check's name and, under WarningsAsErrors,
+# ``-warnings-as-errors``.
+CLANG_TIDY_ERROR = re.compile(
+    r"^(?P<file>[^\s:][^:\n]*):(?P<line>\d+):(?P<column>\d+): "
+    r"error: (?P<message>.*?)(?: \[(?P<rule>[^\]\s]+)\])?$",
     re.MULTILINE,
 )
 # A pylint message: ``file:line:column: C0114: message (symbol)``.
@@ -136,7 +168,7 @@ ACTIONLINT = re.compile(
 
 # The linters' programs, by the kind of file they lint.
 TOOLS = {
-    "cpp": ("cmake", "run-clang-tidy", "clang-tidy", "clang-query"),
+    "cpp": ("cmake", "run-clang-tidy", "clang-tidy"),
     "python": ("pylint",),
     "workflows": ("actionlint", "pylint"),
 }
@@ -150,46 +182,34 @@ def missing_tools(kinds: Sequence[str] = KINDS) -> list[str]:
     return [tool for tool in needed if shutil.which(tool) is None]
 
 
-class ClangTidyCache(NamedTuple):
-    """How run-clang-tidy runs clang-tidy through ctcache.
-
-    Attributes:
-        arguments: The arguments of run-clang-tidy that select
-            ``checks/clang_tidy_cache.py`` as its clang-tidy.
-        environment: The variables that script and ctcache read.
-    """
-
-    arguments: list[str]
-    environment: dict[str, str]
-
-
-def prepare_clang_tidy_cache() -> ClangTidyCache:
+def clang_tidy_cache() -> dict[str, str]:
     """Prepares the cache of the clang-tidy on PATH, which ctcache runs.
 
     Creates the cache directory of that binary and removes those of other
     binaries.
 
     Returns:
-        How run-clang-tidy runs clang-tidy through the cache. It is empty
-        when the image has no ctcache. clang-tidy then runs uncached.
+        The variables that ``checks/clang_tidy_cache.py`` and ctcache read.
+        They are empty when the image has no ctcache. clang-tidy then runs
+        uncached.
     """
     found = shutil.which("clang-tidy")
     if not CTCACHE_CLIENT.is_file() or found is None:
-        return ClangTidyCache([], {})
+        return {}
     binary = pathlib.Path(found).resolve()
     directory = tool_cache.prepare("clang-tidy", binary)
-    return ClangTidyCache(
-        ["-clang-tidy-binary", str(CLANG_TIDY_CACHE)],
-        {
-            "CTCACHE_CLIENT": str(CTCACHE_CLIENT),
-            "CTCACHE_CLANG_TIDY": str(binary),
-            "CTCACHE_DIR": str(directory),
-            "CTCACHE_KEEP_COMMENTS": "1",
-            # ctcache removes the tree's root from the paths it hashes, so
-            # every worktree shares the cache.
-            "CTCACHE_STRIP": re.escape(f"{git.PACKAGE_ROOT}/"),
-        },
-    )
+    return {
+        "CTCACHE_CLIENT": str(CTCACHE_CLIENT),
+        "CTCACHE_CLANG_TIDY": str(binary),
+        "CTCACHE_DIR": str(directory),
+        "CTCACHE_KEEP_COMMENTS": "1",
+        # Every run is kept with its output and its exit status, which a hit
+        # gives back: a translation unit with a warning is not analyzed again.
+        "CTCACHE_SAVE_OUTPUT": "1",
+        # ctcache removes the tree's root from the paths it hashes, so every
+        # worktree shares the cache.
+        "CTCACHE_STRIP": re.escape(f"{git.PACKAGE_ROOT}/"),
+    }
 
 
 def findings(
@@ -219,6 +239,7 @@ def findings(
             sources.repository_path(match.group("file")),
             int(match.group("line")),
             int(match.group("column")),
+            tagged=True,
         )
         found[failure] = None
     return list(found)
@@ -257,10 +278,11 @@ def changed_since(base: str) -> list[str]:
 def with_dependents(changed: Sequence[str]) -> list[str]:
     """Returns changed files with those a linter must check again with them.
 
-    A Python file may break the modules that import it. A workflow may break
-    the workflows that call it. So a change to one of them lints every file
-    of its kind. A C++ file's dependents are the translation units that
-    include it, which ``run`` finds.
+    A changed file may break another that did not change. A module that
+    renames a function breaks the modules that call it. A workflow may break
+    the workflows that call it. So a change to a Python file lints every
+    Python file, and a change to a workflow lints every workflow. ``run``
+    finds the translation units that a changed C++ file affects.
 
     Args:
         changed: The changed files, relative to the repository root.
@@ -308,21 +330,80 @@ def ensure_compile_database(build_dir: pathlib.Path) -> int:
     )
 
 
+def without_precompiled_headers(arguments: Sequence[str]) -> list[str]:
+    """Returns a compile command without the flags of a precompiled header.
+
+    Args:
+        arguments: The compiler and its arguments.
+
+    Returns:
+        The arguments without -Winvalid-pch, and without the four arguments
+        "-Xclang <flag> -Xclang <file>" of each flag of PCH_LOAD_FLAGS whose
+        file is the precompiled header or the header that stands for it.
+    """
+    kept: list[str] = []
+    index = 0
+    while index < len(arguments):
+        window = arguments[index : index + 4]
+        if (
+            len(window) == 4
+            and window[0] == window[2] == "-Xclang"
+            and window[1] in PCH_LOAD_FLAGS
+            and PCH_HEADER in pathlib.PurePath(window[3]).name
+        ):
+            index += 4
+            continue
+        if arguments[index] != PCH_CHECK_FLAG:
+            kept.append(arguments[index])
+        index += 1
+    return kept
+
+
+def lint_database(build_dir: pathlib.Path) -> pathlib.Path:
+    """Writes the compilation database that the C++ linters read.
+
+    Args:
+        build_dir: The build tree holding compile_commands.json.
+
+    Returns:
+        The directory of the copy: lint/ under the build tree. Its commands
+        load no precompiled header.
+    """
+    database = json.loads(
+        (build_dir / "compile_commands.json").read_text(encoding="utf-8")
+    )
+    for entry in database:
+        if "arguments" in entry:
+            entry["arguments"] = without_precompiled_headers(entry["arguments"])
+        else:
+            entry["command"] = shlex.join(
+                without_precompiled_headers(shlex.split(entry["command"]))
+            )
+    directory = build_dir / "lint"
+    directory.mkdir(exist_ok=True)
+    (directory / "compile_commands.json").write_text(
+        json.dumps(database, indent=2) + "\n", encoding="utf-8"
+    )
+    return directory
+
+
 def clang_tidy(
     translation_units: Sequence[str], build_dir: pathlib.Path
 ) -> int:
     """Runs clang-tidy over translation units, in parallel.
 
-    It runs through the cache when the image has ctcache.
+    It runs umbra's rules too, through ``checks/clang_tidy_cache.py``, and
+    through the cache when the image has ctcache.
 
     Args:
         translation_units: The sources, relative to the repository root.
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        The process exit status: 0 when clang-tidy reports nothing.
+        The process exit status: 0 when clang-tidy reports only warnings
+        that do not fail (``checks.umbra_rules``).
     """
-    cache = prepare_clang_tidy_cache()
+    environment = clang_tidy_cache()
     # run-clang-tidy selects the database entries whose path matches.
     patterns = [
         f"^{re.escape(str(git.REPO_ROOT / path))}$"
@@ -335,17 +416,25 @@ def clang_tidy(
         str(build_dir),
         "-j",
         str(os.cpu_count() or 1),
-        *cache.arguments,
+        "-clang-tidy-binary",
+        str(CLANG_TIDY_CACHE),
         *patterns,
     ]
-    result = git.tee(command, env=cache.environment)
-    return report.exit_status(
+    # run-clang-tidy is a Python script that never flushes its progress. Python
+    # holds back what it writes to a pipe, unless it runs unbuffered.
+    result = git.tee(command, env={**environment, "PYTHONUNBUFFERED": "1"})
+    failing, warnings = umbra_rules.partition(
+        findings(CLANG_TIDY_WARNING, result.stdout, "clang-tidy")
+    )
+    report.warn("umbra's unit rules warn", warnings)
+    status = report.exit_status(
         "clang-tidy found problems",
         "run-clang-tidy",
         result.returncode,
         rule="clang-tidy",
-        findings=findings(CLANG_TIDY, result.stdout, "clang-tidy"),
+        findings=findings(CLANG_TIDY_ERROR, result.stdout, "clang-tidy"),
     )
+    return report.fail("umbra's unit rules fail", failing) or status
 
 
 def pylint(paths: Sequence[str]) -> int:
@@ -459,7 +548,7 @@ def run(
 
 
 def lint_cpp(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
-    """Runs clang-tidy and the clang-query rules.
+    """Runs clang-tidy, umbra's rules among its checks.
 
     Args:
         paths: The changed files, relative to the repository root; None for
@@ -467,7 +556,7 @@ def lint_cpp(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        The process exit status: 0 when both pass, 1 otherwise.
+        The process exit status: 0 when clang-tidy passes, 1 otherwise.
     """
     if ensure_compile_database(build_dir):
         return 1
@@ -477,8 +566,8 @@ def lint_cpp(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
         units = affected.translation_units(paths, build_dir)
     if not units:
         return 0
-    status = clang_tidy(units, build_dir)
-    return clang_query.run(units, build_dir) or status
+    database = lint_database(build_dir)
+    return clang_tidy(units, database)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The helpers that the user commands share.
+"""What the user commands share.
 
-They are the engine's client, the names of jobs and tasks, the errors that
-end a command, and tables.
-
-The command line names a job by its id, ``12``. It names a task by its
-job's id and its name, ``12/1-4``. An error that the engine answers ends
-the command with the engine's message. The exit status depends on the
-error:
-
-- 2, a usage error, when the engine refused the call (a 4xx);
-- 1 when the engine could not be reached, or failed.
+- The names. A user writes a job as its id, ``12``, and a task as its job's
+  id and its own name, ``12/1-4``.
+- The client that calls the engine, and the options that say where the engine
+  and the farm token are.
+- The errors. A command that cannot go on prints one line on stderr, and
+  exits with 2 or 1. The status is 2 when the user has to change something:
+  the engine refused the call (an HTTP status from 400 to 499), or there is
+  no farm token. It is 1 when the engine could not be reached, or failed.
+- The tables that the commands print.
 """
 
 import argparse
@@ -48,6 +47,7 @@ class Target:
     """A job, or a task of it, as the command line names it."""
 
     job: int
+    # The task's name. None for the job as a whole.
     task: str | None = None
 
     def __str__(self) -> str:
@@ -87,8 +87,9 @@ def add_engine_options(parser: argparse.ArgumentParser) -> None:
 def client(arguments: argparse.Namespace) -> client_module.Client:
     """Returns the engine's client.
 
-    The client is the one the caller gave, or else a new one. A new client
-    connects to --engine with the farm token.
+    It is the client that the caller of cli.main gave, as the tests do.
+    Otherwise it is a new one, which calls the engine of --engine with the
+    farm token.
 
     Raises:
         CommandError: There is no farm token.
@@ -106,17 +107,24 @@ def client(arguments: argparse.Namespace) -> client_module.Client:
 
 
 def refused(error: client_module.ClientError) -> CommandError:
-    """Returns the error that ends a command, for an engine's error."""
+    """Returns the error that ends a command, for a call that failed.
+
+    The module says which exit status it gets.
+    """
     if error.status is not None and 400 <= error.status < 500:
         return CommandError(EXIT_USAGE, error.message)
     return CommandError(EXIT_FAILURE, error.message)
 
 
 def run(command, arguments: argparse.Namespace) -> int:
-    """Runs a command.
+    """Runs a command, and prints the error that ends it, if any.
 
-    An error ends the command. Its message goes to stderr, and its status
-    is the command's exit status.
+    Args:
+        command: The function of the command.
+        arguments: The arguments that the user gave.
+
+    Returns:
+        The exit status.
     """
     try:
         return command(arguments)
@@ -141,7 +149,11 @@ def table(rows: Sequence[Sequence[object]], header: Sequence[str]) -> str:
 
 
 def when(seconds: float | None) -> str:
-    """Returns a time as the tables show it: local, to the second."""
+    """Returns a time as the tables show it: local, to the second.
+
+    Args:
+        seconds: The time, in seconds since the epoch. None gives ``-``.
+    """
     if seconds is None:
         return "-"
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(seconds))

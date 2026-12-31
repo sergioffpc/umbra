@@ -10,6 +10,6 @@ umbra_add_module(
   base::core
   base::math
   base::quantity
-  contract::prim
   render::backend::density
-  render::backend::spectrum)
+  render::backend::spectrum
+  shared::prim)

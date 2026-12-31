@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The count and times of motion samples. The theory, and the templates that
-// resample, are in include/umbra/render/frontend/delegate/motion_samples.h.
+// The count and the times of motion samples.
+// include/umbra/render/frontend/delegate/motion_samples.h explains both, and
+// holds the templates that resample.
 //
-// 1. CountMotionSamples counts the authored times strictly inside the
-//    shutter, compared in float. It adds the shutter's two ends.
+// 1. CountMotionSamples counts the keys strictly inside the shutter, and adds
+//    the shutter's two ends. It compares the times as floats, as Hydra holds
+//    them. Otherwise a key at an end could seem to lie inside, by a rounding.
 // 2. It caps the count at kMaxMotionSamples, and the outcome says so.
-// 3. UniformTime places sample i of n at t₀ + i (t₁ − t₀) / (n − 1).
+// 3. UniformTime gives the time of sample i of n.
 
 #include "umbra/render/frontend/delegate/motion_samples.h"
 

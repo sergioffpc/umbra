@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The protocol's integers as bytes. Every integer on the wire is
-// little-endian (include/umbra/network/transport/frame.h). Every host that
-// umbra builds for is little-endian too. So each integer is copied as it lies
-// in memory, with no byte swap.
+// Writes the numbers of umbra's messages as bytes, and reads them back. Each
+// number crosses the network with its lowest byte first, which is called
+// little-endian (include/umbra/network/transport/frame.h). Every machine that
+// umbra builds for keeps numbers in memory in the same order. So each number is
+// copied as it lies in memory, and the static_assert below holds umbra to that.
 
 #pragma once
 

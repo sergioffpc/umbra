@@ -4,19 +4,19 @@
 // Tests of the light shapes' ray intersection (see
 // include/umbra/render/backend/light/light_shapes.h).
 //
-// An intersection is right when it returns the nearest root within the ray's
-// range, includes every boundary, and keeps its precision. So the tests aim
+// An intersection is right when it returns the nearest hit within the ray's
+// range, counts every boundary as a hit, and keeps its digits. So the tests aim
 // rays whose hits are known exactly:
 //
 // - at the near side, and from inside to the far side;
-// - at the tangent, where Δ = 0, the root that a precision trick most easily
-//   breaks;
+// - along the edge of a sphere or a cylinder, which the ray touches at one
+//   point. The two hits are then one, and rounding could easily lose it;
 // - just outside, beyond the range, and past t_min;
 // - with a direction of length 2, which halves t, since t counts lengths of
 //   the direction;
-// - from 10⁴ m at a sphere of 1 cm, where b² − ac would cancel to nothing in
-//   float;
-// - from as far at shapes of 0.1 mm, where the hit point would cancel.
+// - from 10⁴ m at a sphere of 1 cm, where b² and a·c are so nearly equal that
+//   their difference in float is wrong;
+// - from as far at shapes of 0.1 mm, where the hit point rounds to the center.
 //
 // The normals point outward on a sphere and a cylinder. They point to −Z on a
 // rect and a disk, from either side. A miss's normal has unit length too, as

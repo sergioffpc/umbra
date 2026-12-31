@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the weight of include/umbra/render/backend/density/mis_weight.h. Two
-// strategies combined estimate an integral without bias only if their weights
-// of one sample add up to 1 wherever either draws it. That must hold in every
-// wavelength, and for any densities, zeros among them.
+// Checks the weight of include/umbra/render/backend/density/mis_weight.h, which
+// joins the samples of two strategies.
 //
-// The tests then check the weight in the estimator it is for. The estimator
-// integrates a function over [0, 1], per wavelength, with two strategies. Their
-// densities differ from one wavelength to another, and one strategy cannot draw
-// part of the domain. The expected value of the estimator is the integral,
-// known in closed form. It is taken over every choice of the leading wavelength
-// and every sample. A division by the leading wavelength's density alone loses
-// what that wavelength never draws, and gives less.
+// The weights add up to 1. The two strategies may draw the same sample. If the
+// weights that it gets from the two did not add up to 1, its light would count
+// too much or too little. So the tests add them up in every wavelength, for
+// many densities, zeros among them. A case worked by hand then shows that the
+// weight is the balance heuristic over the eight densities, and not another
+// weight that adds up to 1.
 //
-// A case worked by hand shows that the weight is the balance heuristic over the
-// eight densities, and not another weight that adds up to 1.
+// The estimate is right on average. One test uses the weight in an estimate of
+// an integral over [0, 1] that is known exactly. The densities of the two
+// strategies differ from one wavelength to another, and one strategy cannot
+// draw a part of the range. The test draws nothing at random. It computes the
+// expected value, the mean over endlessly many tries
+// (include/umbra/render/backend/density/density.h), from every wavelength that
+// may lead and every sample. It must be the integral. Dividing by the density
+// of the leading wavelength alone would lose what that wavelength never draws,
+// and give less.
 
 #include "umbra/render/backend/density/mis_weight.h"
 
@@ -61,6 +65,8 @@ SpectralDensity<Directional> Densities(const std::array<float, 4>& lanes) {
                  Directional(lanes.at(2)), Directional(lanes.at(3))});
 }
 
+// The weight is the strategy's share of the eight densities. Its four add up to
+// 6, and the other's to 18, so the weight is 6 / 24 = 0.25.
 TEST(MisWeightTest, IsTheShareOfTheEightDensities) {
   const auto drawn = Densities({1.0F, 2.0F, 3.0F, 0.0F});
   const auto other = Densities({4.0F, 0.0F, 6.0F, 8.0F});
@@ -69,6 +75,9 @@ TEST(MisWeightTest, IsTheShareOfTheEightDensities) {
   }
 }
 
+// The weights that the two strategies give one sample add up to 1, for every
+// pair of four cases. The cases hold equal densities, zeros, and very small and
+// very large numbers.
 TEST(MisWeightTest, AddsUpToOneInEveryWavelength) {
   const std::array<std::array<float, 4>, 4> cases{{
       {1.0F, 1.0F, 1.0F, 1.0F},
@@ -109,7 +118,7 @@ TEST(MisWeightTest, IsZeroForALightSeenEdgeOn) {
 }
 
 // The densities over [0, 1] of the first strategy at `x`, one ramp per
-// wavelength, each of integral 1: 2x, 2(1 − x), 1 and 2x.
+// wavelength, each adding up to 1 over the range: 2x, 2(1 − x), 1 and 2x.
 SpectralDensity<Directional> Ramps(float x) {
   return Densities({2.0F * x, 2.0F * (1.0F - x), 1.0F, 2.0F * x});
 }
@@ -123,11 +132,11 @@ SpectralDensity<Directional> Halves(float x) {
   return Densities({half, half, quarter, quarter});
 }
 
-// The expected value of the two strategies combined, for the integrand
-// (lane + 1) x² of wavelength `lane`. Its integral is (lane + 1)/3. The
-// expected value sums over the strategies, and over the four wavelengths that
-// may lead, each a quarter of the time. It also sums over the samples that each
-// strategy draws.
+// The two strategies joined give the right value on average, in every
+// wavelength. Wavelength `lane` estimates the integral of (lane + 1) x², which
+// is (lane + 1)/3. The expected value adds up, over the two strategies, over
+// the four wavelengths that may lead, each a quarter of the time, and over the
+// samples that each draws.
 TEST(MisWeightTest, KeepsTheEstimateOfEveryWavelengthUnbiased) {
   constexpr int kSteps = 1000;
   std::array<double, 4> estimates{};

@@ -5,24 +5,30 @@ umbra_add_module(
   coordinator/run
   SOURCES
   cancel_confirmation.cc
+  cancel_watch.cc
   checkpoints.cc
   cluster_map.cc
   coordinator_node.cc
+  device_report.cc
   film_display.cc
   film_interval.cc
+  frame_learning.cc
   frame_measures.cc
   frame_passes.cc
   frame_report.cc
   frame_run.cc
   frame_write.cc
-  member_outbox.cc
+  guiding_report.cc
   members.cc
+  pass_ledger.cc
   product_frame_state.cc
   product_progress.cc
   products.cc
   run.cc
+  run_start.cc
   DEPENDS
   base::bridge::json
+  base::bridge::openpgl
   base::bridge::oiio
   base::bridge::usd
   base::core
@@ -32,12 +38,15 @@ umbra_add_module(
   base::math
   base::quantity
   base::thread
-  contract::film
-  contract::metric
-  contract::pass
-  contract::product
-  contract::provenance
   coordinator::checkpoint
+  coordinator::directory
   coordinator::image
   network::protocol
-  network::transport)
+  network::service
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_digest
+  shared::stage_identity)

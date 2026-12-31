@@ -2,25 +2,25 @@
 // Copyright The Umbra Authors
 //
 // Tests of the refinement of a subdivision surface across threads
-// (include/umbra/render/frontend/subdivision/subdivision.h). The faces are
-// tessellated and evaluated in parallel. The first face, in face order, to
-// reach a point shared along the cage's edges or at its vertices owns that
-// point. The test refines one cage on one thread and on several. It requires
-// every array of the refinement to be equal bit for bit.
+// (include/umbra/render/frontend/subdivision/subdivision.h).
 //
-// The property is equality, not closeness. An image is the same from run to
-// run, except for the rounding of its means
-// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md).
-// A refinement may
-// differ by one ulp in one point, or number its points in another order.
-// Either moves the hits of the rays that graze the surface. No rounding of
-// a mean accounts for that. Closeness means nothing for the indices either.
-// A triangle that indexes another point is a different triangle.
+// The property. Threads tessellate the faces in parallel, and faces share the
+// points along the cage's edges and at its vertices. The first face in the
+// order of the faces makes a shared point, whichever thread is faster. So the
+// refinement is the same on any number of threads. The test refines one cage on
+// one thread and on several, and asks every array to be equal bit for bit.
 //
-// Only identical arrays show that the faces' order alone decides these, and
-// the threads never do:
-// - which face owns a shared point;
-// - which face's surface the point is evaluated on;
+// Why equal, and not close. An image is the same from run to run, except for
+// the rounding of its means
+// (docs/adr/0071-cpu-and-gpu-devices-run-their-own-execution-strategy.md). A
+// point that moves by the least step of a float moves the hits of the rays that
+// graze the surface. No rounding of a mean accounts for that. For an index,
+// close means nothing: a triangle that names another point is another triangle.
+//
+// What equal arrays show. The order of the faces alone decides these, and the
+// threads never do:
+// - which face makes a shared point;
+// - on which face's surface the point is evaluated;
 // - where every value is written.
 
 #include "umbra/render/frontend/subdivision/subdivision.h"
@@ -40,7 +40,7 @@
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::render::frontend::subdivision {
 namespace {
@@ -56,9 +56,8 @@ std::uint32_t PointAt(std::uint32_t column, std::uint32_t row) {
 }
 
 // See PointAt.
-contract::prim::PointIndex PointIndexAt(std::uint32_t column,
-                                        std::uint32_t row) {
-  return contract::prim::PointIndex(PointAt(column, row));
+shared::prim::PointIndex PointIndexAt(std::uint32_t column, std::uint32_t row) {
+  return shared::prim::PointIndex(PointAt(column, row));
 }
 
 // The arrays a Surface views, which outlive it. The spans of Cage,
@@ -76,10 +75,10 @@ struct CageArrays {
   std::vector<Corner> corners;
   // The points at the frame, in meters, and at the second motion sample,
   // 1 cm along x.
-  std::vector<contract::prim::Float3> frame;
-  std::vector<contract::prim::Float3> later;
+  std::vector<shared::prim::Float3> frame;
+  std::vector<shared::prim::Float3> later;
   // The two motion samples, viewing `frame` and `later`.
-  std::vector<std::span<const contract::prim::Float3>> motion;
+  std::vector<std::span<const shared::prim::Float3>> motion;
   // Three numbers per point, subdivided as the points are.
   std::vector<float> vertex_values;
   // One number per point, interpolated linearly.
@@ -97,7 +96,7 @@ struct CageArrays {
 
 // A bumpy grid of 8 × 8 cells over 1 m. It has:
 // - half its cells as quads, and half split into two triangles each, which
-//   are irregular patches under Catmull-Clark;
+//   are irregular faces under Catmull-Clark;
 // - a hole, a semi-sharp crease and a sharp corner inside;
 // - an open boundary all around;
 // - points that move within the shutter;
@@ -160,19 +159,19 @@ void BuildCage(CageArrays& arrays) {
   arrays.point_values = {
       {
           .values = arrays.vertex_values,
-          .components = contract::prim::ComponentCount(3),
+          .components = shared::prim::ComponentCount(3),
           .smoothness = Smoothness::kSmooth,
       },
       {
           .values = arrays.varying_values,
-          .components = contract::prim::ComponentCount(1),
+          .components = shared::prim::ComponentCount(1),
           .smoothness = Smoothness::kLinear,
       },
   };
   arrays.face_varying = {
       {
           .values = arrays.uvs,
-          .components = contract::prim::ComponentCount(2),
+          .components = shared::prim::ComponentCount(2),
           .indices = arrays.uv_indices,
       },
   };
@@ -199,7 +198,7 @@ Surface SurfaceOf(const CageArrays& arrays) {
           {
               .scale =
                   {
-                      .projection = contract::prim::Projection::kPerspective,
+                      .projection = shared::prim::Projection::kPerspective,
                       .pixels_per_unit = Pixels<double>(200.0),
                       .near = base::quantity::Meters<double>(0.1),
                   },
@@ -226,11 +225,10 @@ std::vector<std::uint32_t> Bits(std::span<const float> values) {
 }
 
 // The bits of the coordinates of `points`, three per point.
-std::vector<std::uint32_t> Bits(
-    std::span<const contract::prim::Float3> points) {
+std::vector<std::uint32_t> Bits(std::span<const shared::prim::Float3> points) {
   std::vector<float> values;
   values.reserve(points.size() * 3);
-  for (const contract::prim::Float3& point : points) {
+  for (const shared::prim::Float3& point : points) {
     values.insert(values.end(),
                   {point.value.x(), point.value.y(), point.value.z()});
   }

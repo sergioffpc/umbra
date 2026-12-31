@@ -1,65 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node holds the render nodes of a run. See members.h for
-// the threads and why each exists.
+// How the coordinator node looks after the render nodes of a run.
+// src/coordinator/run/members.h says which threads there are, and why.
 //
-// 1. The listener's thread accepts the connections, and hands each one over.
-// 2. Each round of Next first admits the connections handed over. Each gets
-//    its outbox, which sends it the run. They join from then on. The round
-//    then lets go of each refused render node whose refusal has gone.
-// 3. Next then looks at each connection in turn, from the one after the
-//    last that had a message:
-//    a. An accepted render node's message, or its lost connection, is for
-//       the run to deal with.
-//    b. A joining render node's join is checked against the coordinator node's
-//       stage identity, and accepted or refused.
-//    c. A joining render node's heartbeat is heard. It beats while it opens
-//       its stage, and stays out of the run. A heartbeat that does not read
-//       turns it away.
-//    d. A joining render node's leave, or any other message of it, turns
-//       it away.
-//    e. A joining render node that is lost is forgotten. It is lost when its
-//       connection closes, or when it is silent too long, as in step 5. Its
-//       connection closes when a send to it fails, or makes no progress, as
-//       in step 7.
-//    Every heartbeat's sampled waits, a joining or an accepted render
-//    node's, go on the process's board of waits for the IO line. A render
-//    node that leaves the members leaves that board too.
-// 4. When no connection has anything, Next rests kIdle, and then gives no
-//    event. It polls each connection in turn with a Receive that waits for
-//    nothing. A network::transport::Connection can wait only on itself. A wait
-//    on every connection at once would need a set of connections in the cluster
-//    module. That set would rest on poll(2) over TCP, and on a shared
-//    condition in memory. At kIdle, the rest delays a render node's request
-//    by at most a millisecond. The render node's block lasts T. An idle
-//    coordinator node wakes once a millisecond.
-// 5. In the round, a render node is lost when two things hold. Its
-//    connection has nothing waiting, and it was last heard from more than
-//    kSilence ago. A render node beats from the run on, while it opens its
-//    stage too (docs/adr/0077-a-hello-names-the-render-nodes-host.md). So
-//    its silence counts from the moment it is sent the run, joining or
-//    accepted.
-// 6. The heartbeat thread reads the clock every kBeatPoll. Once
-//    kHeartbeatInterval has passed since the last heartbeat, it posts one
-//    to each render node in the run. Those render nodes are the accepted
-//    ones, kept apart in in_run_ under a lock of their own. The heartbeat
-//    thread thus never reads the round's state, which belongs to the
-//    coordinator node's thread alone. The next heartbeat is due
-//    kHeartbeatInterval after the clock's reading that found this one due.
-// 7. Every message to a render node goes through its outbox, on either
-//    thread (member_outbox.h). A render node gets its outbox as it is
-//    admitted, so the run, kAccepted and a refusal go through it too. No
-//    send thus holds the coordinator node's thread. Every kWatch, the
-//    watchdog looks at each outbox of watched_. An outbox closes its
-//    connection once its sends have made no progress for kSilence.
-//    A refused render node waits in leaving_ while its refusal goes, and is
-//    watched meanwhile. The round then closes its connection.
-// 8. A render node goes from joining to accepted in Join, and from accepted
-//    to gone in Remove. It never goes back. Each move asserts the state it
-//    leaves. Next likewise asserts that Begin gave it the run.
+// 1. Accepting. The accept thread greets each render node that connects, and
+//    hands its connection over. When the listener fails, the thread warns of
+//    it once, and ends. The render nodes that are connected stay in the run,
+//    and no other joins it.
+// 2. A round. Next first admits the connections handed over: each gets an
+//    outbox, which sends it the run. It lets go of the refused render nodes
+//    whose refusal has gone. Then it looks at the connections, from the one
+//    after the last that gave an event:
+//    a. A message of an accepted render node, or its loss, goes to the run.
+//    b. The join of a joining render node is checked against the coordinator
+//       node's stage identity, and accepted or refused.
+//    c. A heartbeat of a joining render node says that it is alive. One that
+//       does not decode turns it away, and so does any other message. Once
+//       a heartbeat says that the render node's GPUs have compiled their
+//       programs for kCompileShown, the compile shows as a line of its own,
+//       which kReady ends. A leave that it was asked for is no refusal: the
+//       render node is forgotten. So is one whose devices are not of the run's
+//       kind.
+//    d. A joining render node that is lost is forgotten.
+//    Every heartbeat carries the time that the render node waited on files. It
+//    goes on the process's board, for the IO line of the progress, until the
+//    render node is gone.
+// 3. The rest. A connection can wait only for a message of its own, and not for
+//    one of any connection. So Next asks each of them without waiting, and
+//    sleeps kIdle, 1 ms, when none has anything. That delays an answer by about
+//    1 ms, which is little beside a zone's T of 1 s or more.
+// 4. Silence. Each render node has a SilenceWatch
+//    (include/umbra/network/protocol/liveness.h). A render node is lost when
+//    its connection has nothing waiting, and its watch has heard nothing for
+//    more than kSilence. That counts from the moment when the run is posted to
+//    it (docs/adr/0077-a-hello-names-the-render-nodes-host.md).
+// 5. Slow stages. The same look warns of a joining render node that is not
+//    silent, when a line is due. It does so only when nothing is waiting to be
+//    read, since a kReady that waits says that the stage is open.
+// 6. Heartbeats. The heartbeat thread reads the clock every kBeatPoll. When a
+//    second has passed since the last heartbeat, it posts one to each render
+//    node that was sent the run. It finds them in reached_, which has a lock of
+//    its own. So it never reads the state of the round.
+// 7. Watching the sends. Every kWatch, the send watch looks at each outbox. An
+//    outbox closes its connection when nothing of its sends has moved for more
+//    than kSilence. The next look at the connection finds it closed.
+// 8. States. A render node goes from joining to accepted in Join, and from
+//    accepted to gone in Remove, and never back:
 //
-//   joining ──Join──► accepted ──Remove──► gone
+//   joining ──Join──▶ accepted ──Remove──▶ gone
+//      │
+//      └── refused, turned away or lost: destroyed
 
 #include "members.h"
 
@@ -77,24 +68,27 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
-#include "member_outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/number_format.h"
 #include "umbra/base/diagnostic/plural.h"
+#include "umbra/base/diagnostic/progress.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/live_waits.h"
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::run {
 namespace {
@@ -108,19 +102,19 @@ constexpr std::chrono::milliseconds kAcceptWait{250};
 // How long the listener rests when a wait ended at once without a
 // connection, as an in-memory listener's wait does.
 constexpr std::chrono::milliseconds kAcceptPause{5};
-// How long Next rests when no connection has anything. The rest is short
-// beside the round trip of a block request. A render node sends that
-// request before it runs out of passes.
+// How long Next rests when no connection has anything. A request for a zone
+// waits that long at most for the round to start. The render node sends it
+// before its devices run out, so they do not notice.
 constexpr std::chrono::milliseconds kIdle{1};
-// How often the watchdog looks at the send under way.
+// How often the send watch looks at the outboxes.
 constexpr std::chrono::milliseconds kWatch{100};
 // How often the heartbeat thread reads the clock, a test's clock included,
 // to see whether a heartbeat is due. A heartbeat goes out at most this late.
 constexpr std::chrono::milliseconds kBeatPoll{100};
 
-// Sleeps for `duration`, or less once `stop` is requested. A thread of
-// Members sleeps so between two looks. Gives whether to look again, which
-// is false once stopped.
+// Sleeps for `duration`, or until `stop` is requested. A thread of Members
+// sleeps like this between two looks. Returns whether to look again: not once
+// stopped.
 bool ShouldLookAgain(const std::stop_token& stop,
                      std::chrono::milliseconds duration) {
   std::mutex sleeping;
@@ -141,8 +135,8 @@ std::string JoinOf(const Member& member) {
                      base::diagnostic::Plural(devices, "device", "devices"));
 }
 
-// Puts the sampled waits that `member`'s `heartbeat` carries on the
-// process's board, for the IO line
+// Puts the time that `member` waited on files, as its `heartbeat` says, on the
+// process's board for the IO line of the progress
 // (include/umbra/base/machine/live_waits.h).
 void PostWaits(const Member& member,
                const network::protocol::NodeHeartbeat& heartbeat) {
@@ -154,9 +148,9 @@ void PostWaits(const Member& member,
                                std::chrono::steady_clock::now());
 }
 
-// Puts the sampled waits on the process's board when `received` is a
-// heartbeat of the accepted `member` that reads. The run reads the rest of
-// the heartbeat, and faults one that does not read.
+// Does the same for `received`, if it is a heartbeat of the accepted `member`
+// that decodes. The run reads the rest of the heartbeat, and loses a render
+// node whose heartbeat does not decode.
 void PostHeartbeatWaits(const Member& member,
                         const network::transport::Received& received) {
   if (received.kind != MessageKind::kHeartbeat) {
@@ -168,6 +162,68 @@ void PostHeartbeatWaits(const Member& member,
   }
 }
 
+// Warns that `member` is still opening its stage, or compiling its programs,
+// when it is joining and a line is due at `now`. Sets when the next line is
+// due: the first doubling of kSlowStage that is still to come.
+void WarnOfSlowStage(Member& member,
+                     std::chrono::steady_clock::time_point now) {
+  const auto joining = now - member.joining_since;
+  if (member.state != Member::State::kJoining || joining < member.slow_after) {
+    return;
+  }
+  UMBRA_LOG_WARNING(kCluster, "{} is still {} after {}", member.Name(),
+                    member.compiling != nullptr ? "compiling its GPU programs"
+                                                : "opening the stage",
+                    base::diagnostic::FormatDuration(joining));
+  while (member.slow_after <= joining) {
+    member.slow_after *= 2;
+  }
+}
+
+// Shows the compile of `member`'s programs as a line of its own, once its
+// heartbeat says that it has lasted kCompileShown or more. The line names the
+// devices that compile, and counts no work, only its time.
+void ShowCompile(
+    Member& member,
+    const std::optional<network::protocol::NodeCompile>& compiling) {
+  if (member.compiling != nullptr || !compiling.has_value() ||
+      compiling->time < kCompileShown) {
+    return;
+  }
+  std::string devices;
+  for (const std::string& device : compiling->devices) {
+    devices += (devices.empty() ? ": " : ", ") + device;
+  }
+  member.compiling = std::make_unique<base::diagnostic::ProgressPhase>(
+      std::format("Compiling the GPU programs of {}{}", member.Name(), devices),
+      "");
+}
+
+// Ends the line of `member`'s compile, if it shows one, as its kReady comes.
+// The line's time is `compile`, as the render node measured it. A compile that
+// took the render node no time to note, since a cache held the programs after
+// all, ends with the line's own time.
+void EndCompile(Member& member,
+                std::optional<std::chrono::nanoseconds> compile) {
+  if (member.compiling == nullptr) {
+    return;
+  }
+  if (compile.has_value()) {
+    static_cast<void>(
+        member.compiling->FinishAt(member.compiling->start() + *compile));
+  } else {
+    static_cast<void>(member.compiling->Finish());
+  }
+  member.compiling.reset();
+}
+
+// Why the render node of `bye` leaves: its reason, then the error if there is
+// one.
+std::string WhyOf(const network::protocol::NodeBye& bye) {
+  return bye.message.empty() ? bye.reason
+                             : std::format("{}: {}", bye.reason, bye.message);
+}
+
 }  // namespace
 
 std::string Member::Name() const {
@@ -176,11 +232,28 @@ std::string Member::Name() const {
              : std::format("render node {} ({})", figures.number, figures.host);
 }
 
-MemberOutbox& Member::Outbox() {
+network::service::Outbox& Member::Outbox() {
   UMBRA_ASSERT(outbox.has_value(),
                "the coordinator node gives a render node its outbox as it "
                "admits it, before it sends it anything");
   return *outbox;
+}
+
+std::string LogLeave(const Member& member,
+                     const network::protocol::NodeBye& bye) {
+  std::string why = WhyOf(bye);
+  switch (bye.cause) {
+    case network::protocol::LeaveCause::kAsked:
+      UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
+      break;
+    // An accepted render node is of the run's kind. One that says otherwise has
+    // a problem.
+    case network::protocol::LeaveCause::kOtherKind:
+    case network::protocol::LeaveCause::kProblem:
+      UMBRA_LOG_WARNING(kCluster, "{} left the run: {}", member.Name(), why);
+      break;
+  }
+  return why;
 }
 
 Members::Members(network::transport::Listener& listener,
@@ -206,6 +279,14 @@ Members::~Members() {
   if (accepting_.joinable()) {
     accepting_.join();
   }
+  // A render node that connected and was never taken up learns that the run is
+  // over. It has nothing else to read, and would take the closed connection for
+  // a coordinator node that crashed. Whether the message arrives matters to
+  // nobody here.
+  for (const network::transport::Link& link : connected_) {
+    std::ignore = link.control->Send(MessageKind::kEnd, {});
+    link.control->Close();
+  }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();
     base::machine::ForgetLiveWaits(member->figures.number);
@@ -220,8 +301,12 @@ void Members::Accept(const std::stop_token& stop) {
   while (!stop.stop_requested()) {
     auto accepted = listener_->Accept(kAcceptWait);
     if (!accepted.has_value()) {
+      UMBRA_LOG_WARNING(kCluster,
+                        "No render node can join the run any more: the "
+                        "listener failed: {}",
+                        accepted.error().message());
       const std::scoped_lock lock(mutex_);
-      failed_ = accepted.error();
+      listener_failure_ = accepted.error();
       return;
     }
     if (!accepted->has_value()) {
@@ -233,16 +318,13 @@ void Members::Accept(const std::stop_token& stop) {
   }
 }
 
-std::expected<MemberEvent, base::core::Error> Members::Next() {
+MemberEvent Members::Next() {
   UMBRA_ASSERT(begun_ == Begun::kYes,
                "the coordinator node begins the run among its render nodes "
                "before its first round, which sends them the run");
   std::deque<network::transport::Link> connected;
   {
     const std::scoped_lock lock(mutex_);
-    if (failed_.has_value()) {
-      return std::unexpected(*failed_);
-    }
     connected.swap(connected_);
   }
   for (network::transport::Link& link : connected) {
@@ -269,15 +351,16 @@ std::optional<MemberEvent> Members::Look(std::size_t position) {
       member.link.control->Receive(std::chrono::milliseconds(0));
   if (received.has_value() && received->status == ReceiveStatus::kTimedOut) {
     // Silence is judged only once nothing is waiting. See liveness.h.
-    if ((*clock_)() - member.heard <= network::protocol::kSilence) {
-      return std::nullopt;
+    if (member.silence.IsLong()) {
+      return Silent(position);
     }
-    return Silent(position);
+    WarnOfSlowStage(member, (*clock_)());
+    return std::nullopt;
   }
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
     return Lost(position);
   }
-  member.heard = (*clock_)();
+  member.silence.Heard();
   return Received(position, *received);
 }
 
@@ -318,12 +401,17 @@ void Members::ForgetJoining(std::size_t position, std::string_view why) {
   const Member& member = *members_.at(position);
   UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined: {}", member.Name(),
                     why);
-  Unwatch(member);
+  Forget(position);
+  lost_idle_ = LostIdle::kYes;
+}
+
+void Members::Forget(std::size_t position) {
+  const Member& member = *members_.at(position);
+  Unreach(member);
   // The close ends a send under way, which the outbox's end waits for.
   member.link.control->Close();
   base::machine::ForgetLiveWaits(member.figures.number);
   members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(position));
-  lost_joining_ = LostJoining::kYes;
 }
 
 MemberEvent Members::Received(std::size_t position,
@@ -342,22 +430,32 @@ MemberEvent Members::Received(std::size_t position,
 }
 
 void Members::Admit(network::transport::Link link) {
-  auto member = std::make_unique<Member>();
+  // The render node beats from the run on, so its silence counts from now. So
+  // does the time that it is joining.
+  auto member = std::make_unique<Member>(*clock_);
   member->link = std::move(link);
   member->figures.number = member->link.render_node;
   member->figures.host = member->link.host;
-  member->outbox.emplace(*member->link.control, *clock_, member->Name());
+  // The outbox is watched, and drops what is left once the render node is let
+  // go, since its connection is closed by then.
+  using network::service::OutboxOptions;
+  member->outbox.emplace(*member->link.control, *clock_,
+                         OutboxOptions{
+                             .peer = member->Name(),
+                             .films = OutboxOptions::Films::kNone,
+                             .sends = OutboxOptions::Sends::kWatched,
+                             .at_end = OutboxOptions::AtEnd::kDropsPosted,
+                         });
+  member->joining_since = (*clock_)();
   // A send of the run that fails closes the connection. The next look at it
   // then forgets the render node, with the outbox's reason.
   Send(*member, run_);
   UMBRA_LOG_DEBUG(kCluster, "join: {} connected from {}, posted the run",
                   member->Name(),
                   network::transport::FormatEndpoint(member->link.peer));
-  // The render node beats from the run on, so its silence counts from now.
-  member->heard = (*clock_)();
   {
-    const std::scoped_lock lock(in_run_mutex_);
-    watched_.push_back(member.get());
+    const std::scoped_lock lock(reached_mutex_);
+    reached_.push_back(member.get());
   }
   members_.push_back(std::move(member));
 }
@@ -366,11 +464,7 @@ MemberEvent Members::Joining(std::size_t position,
                              const network::transport::Received& received) {
   const Member& member = *members_.at(position);
   if (received.kind == MessageKind::kBye) {
-    const auto left = network::protocol::ReadBye(received.payload);
-    std::string reason = left.has_value() ? left->reason : "no reason";
-    UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
-                      member.Name(), reason);
-    TurnAway(position, std::move(reason));
+    LeaveJoining(position, received);
     return {};
   }
   if (received.kind == MessageKind::kHeartbeat) {
@@ -395,6 +489,30 @@ MemberEvent Members::Joining(std::size_t position,
   return Join(position, *std::move(ready));
 }
 
+void Members::LeaveJoining(std::size_t position,
+                           const network::transport::Received& bye) {
+  const Member& member = *members_.at(position);
+  const auto left = network::protocol::ReadBye(bye.payload);
+  std::string reason = left.has_value() ? WhyOf(*left) : "no reason";
+  if (left.has_value() &&
+      left->cause == network::protocol::LeaveCause::kAsked) {
+    UMBRA_LOG_INFO(kCluster, "{} left before it joined: {}", member.Name(),
+                   reason);
+    Forget(position);
+    return;
+  }
+  if (left.has_value() &&
+      left->cause == network::protocol::LeaveCause::kOtherKind) {
+    UMBRA_LOG_INFO(kCluster, "{} takes no part in the run: {}", member.Name(),
+                   reason);
+    Forget(position);
+    return;
+  }
+  UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
+                    member.Name(), reason);
+  TurnAway(position, std::move(reason));
+}
+
 MemberEvent Members::HearJoining(
     std::size_t position, const network::transport::Received& heartbeat) {
   const Member& member = *members_.at(position);
@@ -406,6 +524,7 @@ MemberEvent Members::HearJoining(
     return {};
   }
   PostWaits(member, *heard);
+  ShowCompile(*members_.at(position), heard->compiling);
   return {};
 }
 
@@ -417,8 +536,10 @@ MemberEvent Members::Join(std::size_t position,
                "not accepted yet, and Look skips one gone");
   member.figures.devices = std::move(ready.devices);
   member.figures.load_time = ready.load_time;
-  if (auto differs =
-          contract::provenance::IdentityDifference(identity_, ready.identity)) {
+  member.origin = ready.origin;
+  EndCompile(member, ready.compile_time);
+  if (auto differs = shared::stage_identity::IdentityDifference(
+          identity_, ready.identity)) {
     Refuse(position, *std::move(differs));
     return {};
   }
@@ -432,10 +553,6 @@ MemberEvent Members::Join(std::size_t position,
                  base::diagnostic::Plural(devices, "device", "devices"));
   member.state = Member::State::kAccepted;
   accepted_.push_back(&member);
-  {
-    const std::scoped_lock lock(in_run_mutex_);
-    in_run_.push_back(&member);
-  }
   return {
       .kind = MemberEvent::Kind::kJoined,
       .member = &member,
@@ -453,8 +570,8 @@ void Members::Refuse(std::size_t position, std::string reason) {
   Send(member, network::protocol::Refusal{.reason = reason});
   std::unique_ptr<Member> refused = Release(position, std::move(reason));
   {
-    const std::scoped_lock lock(in_run_mutex_);
-    watched_.push_back(refused.get());
+    const std::scoped_lock lock(reached_mutex_);
+    reached_.push_back(refused.get());
   }
   leaving_.push_back(std::move(refused));
 }
@@ -470,7 +587,7 @@ std::unique_ptr<Member> Members::Release(std::size_t position,
   const auto slot = members_.begin() + static_cast<std::ptrdiff_t>(position);
   std::unique_ptr<Member> member = std::move(*slot);
   members_.erase(slot);
-  Unwatch(*member);
+  Unreach(*member);
   turned_away_.push_back({
       .number = member->figures.number,
       .host = member->figures.host,
@@ -485,15 +602,15 @@ void Members::ReapLeaving() {
     if (!member->Outbox().HasSent()) {
       return false;
     }
-    Unwatch(*member);
+    Unreach(*member);
     member->link.control->Close();
     return true;
   });
 }
 
-void Members::Unwatch(const Member& member) {
-  const std::scoped_lock lock(in_run_mutex_);
-  std::erase(watched_, &member);
+void Members::Unreach(const Member& member) {
+  const std::scoped_lock lock(reached_mutex_);
+  std::erase(reached_, &member);
 }
 
 Member* UMBRA_NULLABLE
@@ -511,6 +628,17 @@ bool Members::HasLive() const {
       accepted_, [](const Member* member) { return member->IsLive(); });
 }
 
+const Member* UMBRA_NULLABLE Members::Own() const {
+  const auto own = std::ranges::find(
+      accepted_, network::protocol::NodeOrigin::kForked, &Member::origin);
+  return own != accepted_.end() ? *own : nullptr;
+}
+
+std::optional<base::core::Error> Members::ListenerFailure() {
+  const std::scoped_lock lock(mutex_);
+  return listener_failure_;
+}
+
 bool Members::HasJoining() {
   {
     const std::scoped_lock lock(mutex_);
@@ -524,15 +652,18 @@ bool Members::HasJoining() {
                              });
 }
 
+void Members::Lose(Member& member, std::string_view why) {
+  UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", member.Name(), why);
+  member.figures.gone = std::string(why);
+  Remove(member);
+  lost_idle_ = LostIdle::kYes;
+}
+
 void Members::Remove(Member& member) {
   UMBRA_ASSERT(member.state == Member::State::kAccepted,
                "only a render node in the run leaves it: Next gives events "
                "of accepted render nodes alone, and looks at none gone");
-  {
-    const std::scoped_lock lock(in_run_mutex_);
-    std::erase(in_run_, &member);
-    std::erase(watched_, &member);
-  }
+  Unreach(member);
   member.state = Member::State::kGone;
   member.link.control->Close();
   base::machine::ForgetLiveDevices(member.figures.number);
@@ -547,16 +678,18 @@ void Members::Beat(const std::stop_token& stop) {
     if (now < next) {
       continue;
     }
-    for (Member* const member : InRun()) {
-      SendEmpty(*member, MessageKind::kHeartbeat);
-    }
+    PostHeartbeats();
     next = now + network::protocol::kHeartbeatInterval;
   }
 }
 
-std::vector<Member*> Members::InRun() {
-  const std::scoped_lock lock(in_run_mutex_);
-  return in_run_;
+void Members::PostHeartbeats() {
+  // A joining or leaving Member goes once it is out of reached_. So the
+  // heartbeats are posted under the lock. A post never waits on a send.
+  const std::scoped_lock lock(reached_mutex_);
+  for (Member* const member : reached_) {
+    SendEmpty(*member, MessageKind::kHeartbeat);
+  }
 }
 
 void Members::SendEmpty(Member& member, MessageKind kind) {
@@ -565,42 +698,49 @@ void Members::SendEmpty(Member& member, MessageKind kind) {
   });
 }
 
-void Members::Post(Member& member, MemberOutbox::Message message) {
+void Members::Post(Member& member, network::service::Outbox::Message message) {
   member.Outbox().Post(std::move(message));
 }
 
 void Members::Watch(const std::stop_token& stop) {
   base::thread::ConfigureThread("send watch");
   while (ShouldLookAgain(stop, kWatch)) {
-    // A joining or leaving Member goes once it is out of watched_. So the
+    // A joining or leaving Member goes once it is out of reached_. So the
     // look runs under the lock. Watch never waits on a send.
-    const std::scoped_lock lock(in_run_mutex_);
-    for (Member* const member : watched_) {
+    const std::scoped_lock lock(reached_mutex_);
+    for (Member* const member : reached_) {
       member->Outbox().Watch();
     }
   }
 }
 
 void Members::End() {
-  for (Member* const member : accepted_) {
-    if (member->IsLive()) {
-      SendEmpty(*member, MessageKind::kEnd);
-    }
+  const std::vector<Member*> told = Listeners();
+  for (Member* const member : told) {
+    SendEmpty(*member, MessageKind::kEnd);
   }
   // Close must not cut a kEnd off. The outboxes send in parallel, so the
   // wait lasts as long as the slowest, at most kSilence of no progress.
-  for (Member* const member : accepted_) {
-    if (member->IsLive()) {
-      member->Outbox().AwaitSent();
+  for (Member* const member : told) {
+    member->Outbox().AwaitSent();
+  }
+}
+
+std::vector<Member*> Members::Listeners() {
+  std::vector<Member*> listeners;
+  for (const std::unique_ptr<Member>& member : members_) {
+    if (member->IsLive() || (member->state == Member::State::kJoining &&
+                             member->Outbox().HasSent())) {
+      listeners.push_back(member.get());
     }
   }
+  return listeners;
 }
 
 void Members::Close() {
   {
-    const std::scoped_lock lock(in_run_mutex_);
-    in_run_.clear();
-    watched_.clear();
+    const std::scoped_lock lock(reached_mutex_);
+    reached_.clear();
   }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();

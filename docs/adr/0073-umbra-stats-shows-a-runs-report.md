@@ -1,5 +1,20 @@
 # umbra stats shows a run's report
 
+Revised by docs/adr/0080-umbra-stats-draws-a-runs-frames.md. A run of
+several frames shows how its frames' times spread, with a sparkline of
+each, and the frames whose time stands out, in place of a line per frame.
+`--against` below is named `--compare`.
+
+Revised by docs/adr/0081-umbra-stats-takes-the-scene.md. `umbra stats`
+takes the scene, with `--render-settings` and `--root`, in place of a run
+directory or a stats file. It joins every run of the settings, and the
+render ends with the command for its scene. The base of a comparison is
+given by `--compare`, `--compare-render-settings` and `--compare-root`.
+
+Revised by docs/adr/0102-umbra-stats-names-the-frames-to-look-at-from-figures-their-writer-measures.md. Under the spread of the frames'
+times, the report names the frames to look at: black, with samples dropped,
+or sat out by a device.
+
 This decision builds on docs/adr/0023-phases-are-timed-and-reported.md and
 docs/adr/0030-a-run-writes-into-its-own-directory.md. Under them, every
 render writes one `stats.<frame>.json` per frame into its run directory. It
@@ -61,16 +76,71 @@ warning, and the comparison goes on. `--json` writes both runs' identities
 and totals, and each frame's pair of figures.
 
 A render that wrote any stats file ends with one line that names the
-command for its run directory:
+command. A run of one frame names its stats file, and a run of several
+names its run directory, whose totals only it shows:
 
 ```text
-Stats: umbra stats renders/cornell_box/final/default
+Stats: umbra stats renders/cornell_box/final/default/stats.json
+Stats: umbra stats renders/shot010/final/1-24
 ```
 
 The nlohmann/json bridge parses JSON into umbra's JSON value. It still
 writes JSON as before. Parsing keeps an object's members in their order,
 and integers apart from floating-point numbers. A text that is not JSON
 fails with nlohmann's message, which names the line and column at fault.
+
+**The marks.** On a terminal, the figures that say something waited or went
+wrong are drawn in reverse video, the mark of
+docs/adr/0074-the-progress-shows-the-machines-io.md. About forty lines for a
+frame do not say where to look. A figure is marked in three cases:
+
+- It is a wait of 25% of its phase or more, in a phase of 1 s or more. The
+  waits are a device's `waiting`, against the frame's render; the time a load
+  or a write was blocked on IO, against that load or write; and a render
+  node's `memory stalled` and `throttled`, against its time on the frame.
+- It says that something went wrong: a lost render node, a device that sat
+  out, or passes returned.
+- A hint names it, whatever its share.
+
+A value that is high and normal is never marked: the shares of the render, the
+denoise and the write, the memory, and the throughputs. The report is static,
+so the one threshold needs no hysteresis.
+
+The totals of a run and a comparison follow the same rule. The time blocked on
+IO, summed over loads or writes, is marked by its share of their summed time,
+when they took 1 s or more on average. So many short writes earn no mark by
+adding up. A device's `waiting` in a comparison sums the devices of that name on
+every render node. It is marked when one of them would be on its own.
+
+The text gives as the time blocked the larger of the pressure stall information
+and the sampled waits, as the hints do
+(docs/adr/0076-waits-on-fuse-mounts-are-sampled-from-system-calls.md). `--json`
+keeps both apart. Two render nodes on one host have the same name in a hint. Its
+figures tell which one it is about, and it marks nothing when they cannot.
+
+Through a pipe or into a file, the text has no escape sequence. `NO_COLOR`
+leaves the marks, as in the progress.
+
+**Checkpoints and slowed clocks.** The text shows the checkpoints that the
+coordinator node wrote, and how long heat or a power cap slowed a device down,
+with the reason. The stats file holds both, and a hint about one of them names
+a figure that the text would not show otherwise. Neither adds a line when
+there is nothing to say.
+
+- One frame shows both. `--node` leaves out the checkpoints, which are the
+  coordinator node's.
+- The totals of a run sum the checkpoints. The totals have no line per device,
+  so the slowed clocks do not show there.
+- A comparison shows the slowed clocks, which explain why a device became
+  slower. It leaves out the checkpoints: their number follows how long a run
+  lasts, and not how fast it is.
+
+The checkpoints are the periodic ones, written while the render goes on. The one
+that a run writes as it suspends or fails comes after its last report, so no
+stats file holds it.
+
+The checkpoints' time blocked on IO is marked as that of a write is. Slowed
+clocks are marked whenever they show. The totals in `--json` do not change.
 
 ## Considered options
 

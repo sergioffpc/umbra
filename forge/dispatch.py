@@ -2,22 +2,27 @@
 # Copyright The Umbra Authors
 """Dispatches the ci and pull-request workflows on a branch.
 
-A pull request event starts both workflows. Their jobs report on the head of
-the pull request. Two changes of a pull request start no run of the ci
-workflow:
+A workflow is a set of jobs that GitHub Actions runs when something happens,
+an event. Two workflows check a pull request: ci builds and tests it, and
+pull-request checks its title and description. An event of the pull request,
+such as a push to its branch, starts them. Two changes start no run of the ci
+workflow, although it has something new to check:
 
 - A commit made with a workflow's token starts no run of either workflow.
-  The deps workflow's pin commit is one. ``deps --pin-devcontainer``
-  dispatches both workflows after it (forge/pin_devcontainer.py).
-- A change of the base branch is an ``edited`` event, which only the
-  pull-request workflow runs on. GitHub changes the base of a stacked pull
-  request when its base merges. The pull request then merges into another
-  branch, so its builds run again: ``ci --dispatch`` dispatches the ci
-  workflow.
+  GitHub sets that rule. The deps workflow's pin commit is one such commit.
+  ``deps --pin-devcontainer`` dispatches both workflows after it
+  (forge/pin_devcontainer.py).
+- A change of the base branch, the branch that the pull request merges into.
+  Its event, ``edited``, starts only the pull-request workflow. GitHub changes
+  the base of a stacked pull request, one whose base is the branch of another,
+  when that other one merges. What the merge would give is then new, so it has
+  to be built again. ``ci --dispatch`` dispatches the ci workflow.
 
-A dispatched run has the branch as its ref. Its jobs have the same names as
-on a pull request, and report on the same head. The command needs
-GITHUB_REPOSITORY, and gh, authenticated by GH_TOKEN with ``actions: write``.
+To dispatch a workflow is to start it by request, on a branch. The jobs of
+such a run have the same names as on a pull request, and report on the same
+commit, the branch's newest. So they count for the pull request. The command
+needs GITHUB_REPOSITORY, and gh, authenticated by GH_TOKEN with ``actions:
+write``.
 
 Usage: python3 -m forge ci --dispatch --branch NAME
 """

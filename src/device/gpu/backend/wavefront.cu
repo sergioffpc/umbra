@@ -1,42 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The OptiX programs of a GPU device's path tracer. nvcc compiles them to
-// PTX, and the driver's OptiX compiles the PTX when a device first renders.
+// The programs that run on the GPU: one ray generation program per stage of the
+// path tracer, and the programs that OptiX calls while it traces a ray.
+// pipeline.h explains what each kind of program is and how OptiX runs it.
+// paths.h explains the stages, and how a sample goes through them by way of the
+// queues.
 //
-// The path tracer is a wavefront: each stage is a ray generation program,
-// which one launch runs over the paths of a wave. paths.h lays out the
-// paths, the queues and the stages. Each stage calls the single-source
-// functions of the rendering modules that a CPU device's stages call too
-// (src/device/cpu/stages.cc). So a GPU computes the same light. Only what
-// a GPU does in its own way lives here: where the paths lie, how the
-// threads share the queues, and how OptiX traces a ray.
-// include/umbra/base/core/single_source.h explains code that compiles for
-// the CPU and CUDA alike.
+// What a path computes at each stage is not written here. It is in the
+// single-source functions of the rendering modules, which a CPU device's stages
+// call too (src/device/cpu/stages.cc, include/umbra/base/core/single_source.h).
+// So both render the same light. Here is only what a GPU does in its own way:
+// where the paths lie, how the threads share the queues, and how OptiX traces a
+// ray.
 //
-// A camera ray or a ray that a BSDF drew finds its first hit. The
-// closest-hit program of what it meets writes the hit into the path's slot
-// (paths.h). A triangle's normal comes from its vertices, and a light
-// shape's from the intersection program, which meets the shape in the
-// light's own space. Either is carried to the world by the instance's
-// transform at the ray's time. A shadow ray ends at its first hit, and
-// runs no closest-hit program. The miss program tells both kinds of ray
-// that they met nothing.
+// What happens at a hit. The closest-hit program writes what the ray met into
+// the path's slot. The normal of a triangle comes from its vertices, and that
+// of a light's shape from the intersection program. Both are in the object's
+// own space, and the instance's transform at the ray's time carries them to the
+// world. The program also finds where the rays that leave the point start, off
+// the surface (include/umbra/base/math/reach.h). For a triangle, which the
+// hardware tests, NVIDIA's OptiX Toolkit finds them, as it bounds the rounding
+// of that test. For a light's shape, which the intersection program tests in
+// software, they follow from the point's reach, as on a CPU device.
 //
-// See pipeline.h for how OptiX runs these programs and traverses the IAS.
+// A shadow ray only asks whether anything is in the way. So it stops at the
+// first thing it meets, and runs no closest-hit program. The miss program tells
+// both kinds of ray that they met nothing.
 
 #include <optix.h>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
 
 #include "launch.h"
+#include "learning_records.cuh"
+#include "optix_values.cuh"
 #include "paths.h"
+#include "triangle_surface.cuh"
 #include "umbra/base/bridge/optix/programs.h"
 #include "umbra/base/colorimetry/color.h"
-#include "umbra/base/math/box.h"
 #include "umbra/base/math/plane.h"
 #include "umbra/base/math/ray.h"
 #include "umbra/base/math/reach.h"
@@ -44,8 +50,9 @@
 #include "umbra/base/math/transform.h"
 #include "umbra/base/math/values.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/film/film_layout.h"
 #include "umbra/render/backend/camera/camera_rays.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/render/backend/guiding/streamed_region.h"
 #include "umbra/render/backend/integrator/camera_samples.h"
 #include "umbra/render/backend/integrator/direct_light.h"
 #include "umbra/render/backend/integrator/indirect_light.h"
@@ -60,9 +67,11 @@
 #include "umbra/render/backend/sampler/sampler.h"
 #include "umbra/render/backend/spectrum/sampled_spectrum.h"
 #include "umbra/render/backend/spectrum/spectral_tables.h"
+#include "umbra/shared/film/film_layout.h"
+#include "zone_pixels.h"
 
-// The launch's parameters, in constant memory. OptiX fills them from the
-// LaunchParams that the host wrote before the batch. The name is the one
+// The launch's parameters, the same for every thread (launch.h). OptiX fills
+// them from what the host wrote before the step. The name is the one
 // that the pipeline's compile options give (pipeline.cc).
 extern "C" {
 __constant__ umbra::device::gpu::backend::LaunchParams params;
@@ -75,22 +84,6 @@ namespace integrator = render::backend::integrator;
 namespace light = render::backend::light;
 namespace spectrum = render::backend::spectrum;
 using base::math::World;
-
-// The components of `value`, a point, a vector or a direction, as CUDA's
-// float3, which OptiX's intrinsics take. Here a value leaves its type for
-// OptiX.
-template <typename Value>
-__device__ float3 Float3Of(const Value& value) {
-  return make_float3(value.x(), value.y(), value.z());
-}
-
-// `numbers`, from OptiX's intrinsics, as the point or vector Value of the
-// space that OptiX gives them in. Here a value comes back from OptiX into its
-// type.
-template <typename Value>
-__device__ Value ValueOf(float3 numbers) {
-  return Value(numbers.x, numbers.y, numbers.z);
-}
 
 // The array of T at `address` in the GPU's memory.
 template <typename T>
@@ -132,19 +125,33 @@ __device__ light::EmitterTable Emitters() {
   };
 }
 
-// The pixels of the data window.
-__device__ std::uint64_t PixelCount() {
-  return static_cast<std::uint64_t>(params.window.width()) *
-         static_cast<std::uint64_t>(params.window.height());
+// The frame's guiding field, in the GPU's memory, or null for none.
+__device__ const render::backend::guiding::GuidingField* Field() {
+  return ArrayAt<const render::backend::guiding::GuidingField>(params.field);
 }
 
-// The pixel at `position` in the data window, counted along its rows.
+// The frame's guiding field when the product has a guiding var, or null.
+__device__ const render::backend::guiding::GuidingField* ShownField() {
+  return ArrayAt<const render::backend::guiding::GuidingField>(
+      params.shown_field);
+}
+
+// What a vertex reads of the scene: the lights, the spectral tables and the
+// frame's guiding field, if the device holds one.
+__device__ integrator::ShadingScene SceneOf() {
+  return {.lights = Emitters(), .tables = &Tables(), .field = Field()};
+}
+
+// The pixels of the step's zone.
+__device__ std::uint64_t PixelCount() { return params.zone_pixels; }
+
+// The pixel at `position` of the step's zone, counted image tile after image
+// tile (zone_pixels.h).
 __device__ base::math::Point2i<base::math::Raster> PixelAt(
     std::uint64_t position) {
-  const auto width = static_cast<std::uint64_t>(params.window.width());
-  return params.window.first + base::math::Vector2i<base::math::Raster>(
-                                   static_cast<std::int32_t>(position % width),
-                                   static_cast<std::int32_t>(position / width));
+  return ZonePixelAt({ArrayAt<const ImageTileSpan>(params.image_tiles),
+                      params.image_tile_count},
+                     params.zone, position);
 }
 
 // The base color of the triangle `triangle` of the prototype `prototype`:
@@ -172,7 +179,7 @@ __device__ base::colorimetry::Color TriangleBaseColor(std::uint32_t prototype,
   if (index >= held.material_count) {
     return fallback;
   }
-  // A contract::prim::MaterialId is its 32-bit number.
+  // A shared::prim::MaterialId is its 32-bit number.
   const std::uint32_t material = Load<std::uint32_t>(held.materials, index);
   return material < params.base_color_count
              ? Load<base::colorimetry::Color>(params.base_colors, material)
@@ -195,8 +202,7 @@ __device__ integrator::SurfaceMet SurfaceMetOf(const PathRay& ray,
       .direction = ray.direction,
       .time = ray.time,
       .parameter = hit.parameter,
-      .normal = hit.normal,
-      .placement = hit.reach,
+      .surface = hit.surface,
       .base_color = BaseColorOf(hit),
   };
 }
@@ -221,7 +227,8 @@ __device__ void AddLight(std::uint32_t path,
   gathered = gathered + light;
 }
 
-// Appends `path` to the queue `queue`, whose entries `size` counts.
+// Appends `path` to the queue `queue`, whose entries `size` counts. atomicAdd
+// gives each thread a place of its own, however many add at once.
 __device__ void Push(std::uint32_t* queue, std::uint32_t& size,
                      std::uint32_t path) {
   queue[atomicAdd(&size, 1U)] = path;
@@ -242,7 +249,7 @@ enum class RayFate : std::uint8_t {
 // light of the infinite emitters it sees to its path. The ray carries its
 // time, so it meets a moving instance where it is at that time. It sees
 // every instance, and runs no any-hit program.
-__device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
+__device__ RayFate TraceRay(std::uint32_t path, std::uint32_t bounces) {
   const PathRay& ray = params.paths.rays[path];
   unsigned int slot = path;
   unsigned int met = 0;
@@ -265,7 +272,7 @@ __device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
   if (met != 0) {
     if (bounces == 0) {
       params.paths.first[path] = integrator::FirstSurfaceAt(
-          SurfaceMetOf(ray, params.paths.hits[path]));
+          SurfaceMetOf(ray, params.paths.hits[path]), ShownField());
     }
     return RayFate::kMet;
   }
@@ -273,6 +280,23 @@ __device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
                      Emitters(), ArrivingOf(path, bounces),
                      {.direction = ray.direction, .time = ray.time}, Tables()));
   return RayFate::kLeft;
+}
+
+// Traces the ray of `path`, after `bounces` bounces, as TraceRay does, and
+// tells where it ended. In a learning render, the record of the bounce
+// before the ray keeps the path's light before it, and how far the ray went.
+__device__ RayFate IntersectPath(std::uint32_t path, std::uint32_t bounces) {
+  // The ray of a path that meets nothing adds the light it sees, so the
+  // record keeps the light from before the trace.
+  const spectrum::SampledSpectrum before = params.paths.light[path];
+  const RayFate fate = TraceRay(path, bounces);
+  EndRecord(params.learning, path, bounces, before,
+            integrator::LightDistance(
+                params.paths.rays[path].direction,
+                fate == RayFate::kMet
+                    ? std::optional(params.paths.hits[path].parameter)
+                    : std::nullopt));
+  return fate;
 }
 
 // What a path does at the hit its ray met.
@@ -309,7 +333,7 @@ __device__ void AddEmitterLight(std::uint32_t path, std::uint32_t bounces,
                      {
                          .emitter = light::EmitterIndex(hit.element),
                          .side = hit.side,
-                         .normal = hit.normal,
+                         .normal = hit.surface.normal,
                          .origin = ray.origin,
                          .direction = ray.direction,
                          .time = ray.time,
@@ -341,7 +365,9 @@ __device__ void GoOn(std::uint32_t path, const integrator::Continuation& next) {
 // - A light adds its light to the path, which ends there.
 // - A surface writes the light of a point drawn on a light into the path's
 //   PendingLight, unless it is black. It draws the ray along which the path
-//   goes on, if it does.
+//   goes on, if it does. With a guiding field, the BSDF and the field draw
+//   that ray together (include/umbra/render/backend/integrator/guided_bsdf.h).
+//   In a learning render, the path keeps a record of the bounce.
 __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
   const PathArrays& paths = params.paths;
   const PathRay& ray = paths.rays[path];
@@ -350,18 +376,19 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
     AddEmitterLight(path, bounces, ray, hit);
     return {};
   }
-  const integrator::VertexShading shading = integrator::ShadeVertex(
-      {
-          .shaded = integrator::ShadedPointAt(SurfaceMetOf(ray, hit)),
-          .wavelengths = paths.wavelengths[path],
-          .path =
-              {
-                  .throughput = paths.throughputs[path],
-                  .ratios = integrator::RatiosAfter(paths.scatterings[path]),
-              },
-      },
-      paths.samplers[path], Emitters(), Tables(),
-      integrator::BounceCount(bounces));
+  const integrator::VertexShading shading =
+      integrator::ShadeVertex<render::backend::guiding::StreamedRegion>(
+          {
+              .shaded = integrator::ShadedPointAt(SurfaceMetOf(ray, hit)),
+              .wavelengths = paths.wavelengths[path],
+              .path =
+                  {
+                      .throughput = paths.throughputs[path],
+                      .ratios =
+                          integrator::RatiosAfter(paths.scatterings[path]),
+                  },
+          },
+          paths.samplers[path], SceneOf(), integrator::BounceCount(bounces));
   Shaded shaded;
   if (!integrator::IsBlack(shading.direct.light)) {
     paths.pending[path] = {.ray = shading.direct.shadow_ray,
@@ -370,15 +397,16 @@ __device__ Shaded ShadePath(std::uint32_t path, std::uint32_t bounces) {
   }
   if (shading.next.has_value()) {
     GoOn(path, *shading.next);
+    KeepBounce(params.learning, path, bounces, *shading.next);
     shaded.fate = PathFate::kGoesOn;
   }
   return shaded;
 }
 
-// Traces the shadow ray of `path`, from t = 0 to 1. When nothing blocks it,
-// adds the light that waits for it to the path. The ray ends at its first
-// hit, and runs no closest-hit program. Only the miss program clears the
-// register that starts as blocked.
+// Traces the shadow ray of `path`, from the surface at t = 0 to the point on
+// the light at t = 1. When nothing blocks it, adds the light that waits for it
+// to the path. The register starts as blocked. A ray that ends at a hit runs no
+// program, and only the miss program clears it.
 __device__ void TraceShadow(std::uint32_t path) {
   const PendingLight pending = params.paths.pending[path];
   unsigned int slot = path;
@@ -406,38 +434,6 @@ __device__ void TraceShadow(std::uint32_t path) {
   }
 }
 
-// The transform that carries what OptiX traverses to the world at the ray's
-// time. OptiX gives its 3×4 rows for column vectors. umbra's transform is
-// for row vectors, so its matrix is their transpose (rows.h).
-template <typename Space>
-__device__ base::math::Transformf<Space, World> ObjectToWorld() {
-  float rows[12];
-  optixGetObjectToWorldTransformMatrix(rows);
-  return base::math::Transformf<Space, World>::FromRows({
-      rows[0],
-      rows[4],
-      rows[8],
-      0.0F,  //
-      rows[1],
-      rows[5],
-      rows[9],
-      0.0F,  //
-      rows[2],
-      rows[6],
-      rows[10],
-      0.0F,  //
-      rows[3],
-      rows[7],
-      rows[11],
-      1.0F,
-  });
-}
-
-// The world's direction of the current ray.
-__device__ base::math::Vectorf<World> RayDirection() {
-  return ValueOf<base::math::Vectorf<World>>(optixGetWorldRayDirection());
-}
-
 // Writes `hit` into the slot of the path whose ray met it, and tells the
 // ray that it met something. The hit is passed by value: OptiX's
 // unoptimized compile of a debug build loses a reference to a closest-hit
@@ -448,7 +444,7 @@ __device__ void ReportHit(PathHit hit) {
 }
 
 // Adds the bounce and shadow rays a thread of stage 6 traced to the
-// batch's. Few paths reach stage 6, so the atomics are few.
+// step's. Few paths reach stage 6, so the atomics are few.
 __device__ void AddFinishedRays(std::uint64_t bounce_rays,
                                 std::uint64_t shadow_rays) {
   static_assert(kWavefrontBounces > 0,
@@ -459,9 +455,10 @@ __device__ void AddFinishedRays(std::uint64_t bounce_rays,
             static_cast<unsigned long long>(shadow_rays));
 }
 
-// Takes `sums`, the wave's samples of the pixel of the batch's sample
-// `sample`, into the device film. The film holds the passes the device
-// rendered before the batch, and the batch's passes before the sample's.
+// Takes `sums`, the wave's samples of the pixel of the step's sample
+// `sample`, into the device film. The pixel's count in the film says how many
+// samples its means hold: the host has the film set to zero before the first
+// step of a product, and after each hand-over (src/device/gpu/zone_steps.h).
 // Counts the samples dropped.
 __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
                              std::uint64_t sample) {
@@ -470,23 +467,24 @@ __device__ void FoldIntoFilm(const integrator::PixelSums& sums,
     atomicAdd(reinterpret_cast<unsigned long long*>(&Control().tally.dropped),
               static_cast<unsigned long long>(sums.dropped().Value()));
   }
-  const std::uint64_t pixels = PixelCount();
   const base::math::Point2i<base::math::Raster> pixel =
-      PixelAt(sample % pixels);
-  const auto earlier = static_cast<std::uint32_t>(sample / pixels);
+      PixelAt(sample % PixelCount());
+  const base::quantity::PixelIndex index =
+      shared::film::PixelIndexOf(params.window, pixel);
+  const std::span<float> film{reinterpret_cast<float*>(params.film),
+                              params.layout.floats.Value()};
   render::backend::pixel::AccumulatePixel(
       render::backend::pixel::Exposed(sums.Mean(),
                                       params.camera.exposure_scale),
-      {.before = base::quantity::SamplesIn(params.rendered) +
-                 base::quantity::SampleCount(earlier),
+      {.before =
+           shared::film::SamplesOf(film.subspan(index.Position(), 1).front()),
        .batch = sums.samples()},
-      contract::film::PixelIndexOf(params.window, pixel), params.layout,
-      {reinterpret_cast<float*>(params.film), params.layout.floats.Value()});
+      index, params.layout, film);
 }
 
-// The sampler of sample `sample` of the batch, at its pixel and its pass.
-// A sample's pixel is sample % pixels, and its pass is the batch's
-// pass sample / pixels.
+// The sampler of sample `sample` of the step, at its pixel and its pass.
+// A sample's pixel is the zone's pixel sample % pixels, and its pass is the
+// step's pass sample / pixels.
 __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
   const std::uint64_t pixels = PixelCount();
   const base::math::Point2i<base::math::Raster> pixel =
@@ -513,7 +511,7 @@ __device__ render::backend::sampler::Sampler SamplerOf(std::uint64_t sample) {
 
 namespace backend = umbra::device::gpu::backend;
 
-// Stage 1, in one thread: starts the next wave of the batch. It takes the
+// Stage 1, in one thread: starts the next wave of the step. It takes the
 // samples that WaveSamples gives, queues every path for the first bounce,
 // and empties the other queues.
 extern "C" __global__ void __raygen__wave() {
@@ -535,7 +533,7 @@ extern "C" __global__ void __raygen__wave() {
 
 // Stage 2: starts each path of the wave. A path starts with its sampler,
 // its camera ray and its wavelengths, no light, and the weight of a path
-// that has bounced nowhere. Path i is sample first + i of the batch.
+// that has bounced nowhere. Path i is sample first + i of the step.
 extern "C" __global__ void __raygen__camera() {
   namespace integrator = umbra::render::backend::integrator;
   const backend::WaveControl& control = backend::Control();
@@ -567,6 +565,7 @@ extern "C" __global__ void __raygen__camera() {
       umbra::render::backend::spectrum::SampledSpectrum(1.0F);
   paths.scatterings[path] = {};
   paths.going[0][path] = path;
+  backend::StartRecords(params.learning, path);
 }
 
 // Stage 3: traces the ray of each path that goes on. Queues each path whose
@@ -593,7 +592,7 @@ extern "C" __global__ void __raygen__intersect() {
 }
 
 // Stage 4: shades each hit of the wave. Queues the paths that wait for a
-// shadow ray, and the paths that go on.
+// shadow ray, and the paths that go on. A path may join both queues.
 extern "C" __global__ void __raygen__shade() {
   backend::WaveControl& control = backend::Control();
   const std::uint32_t entry = backend::Thread();
@@ -680,13 +679,16 @@ extern "C" __global__ void __raygen__gather() {
     sums.Add(integrator::PathSampleOf(paths.light[path],
                                       paths.wavelengths[path],
                                       paths.first[path], backend::Tables()));
+    backend::KeepSamples(params.learning, static_cast<std::uint32_t>(path),
+                         paths.light[path],
+                         backend::Control().tally.light_samples);
   }
   backend::FoldIntoFilm(sums, control.first + lead);
 }
 
 // The miss program, of every ray. It clears the register that tells whether
-// the ray met something: a camera ray's starts clear, and a shadow ray's
-// starts as blocked.
+// the ray met something. A shadow ray's starts as blocked, and any other's
+// starts clear.
 extern "C" __global__ void __miss__wavefront() { optixSetPayload_1(0); }
 
 // The closest-hit program of triangles. The geometric normal of a triangle
@@ -695,12 +697,13 @@ extern "C" __global__ void __miss__wavefront() { optixSetPayload_1(0); }
 // in object space, at the ray's time for a deforming GAS. The instance's
 // transform at the ray's time carries the normal to the world, which is
 // then turned to face the ray. So a two-sided surface shows the side the
-// ray came from. The instance id is the prototype's id. Its box gives the
-// reach of the point met.
+// ray came from. The instance id is the prototype's id. The OptiX Toolkit
+// finds the point met and the starts of the rays that leave it
+// (TriangleSurfaceAt).
 extern "C" __global__ void __closesthit__triangle() {
   using ObjectPoint = umbra::base::math::Pointf<umbra::base::math::Object>;
-  float3 vertices[3];
-  optixGetTriangleVertexData(vertices);
+  std::array<float3, 3> vertices{};
+  optixGetTriangleVertexData(vertices.data());
   const auto first = backend::ValueOf<ObjectPoint>(vertices[0]);
   const auto second = backend::ValueOf<ObjectPoint>(vertices[1]);
   const auto third = backend::ValueOf<ObjectPoint>(vertices[2]);
@@ -708,22 +711,17 @@ extern "C" __global__ void __closesthit__triangle() {
   const umbra::base::math::Normalf<umbra::base::math::World> world =
       to_world(umbra::base::math::Normalf<umbra::base::math::Object>::Along(
           umbra::base::math::Cross(second - first, third - first)));
-  const unsigned int prototype = optixGetInstanceId();
-  const umbra::base::math::Boxf<umbra::base::math::Object> box =
-      prototype < params.prototype_count
-          ? backend::Load<umbra::base::math::Boxf<umbra::base::math::Object>>(
-                params.prototype_boxes, prototype)
-          : umbra::base::math::Boxf<umbra::base::math::Object>();
   backend::ReportHit({
       .kind = backend::HitKind::kPrototype,
       .side = umbra::render::backend::light::EmitterSide::kFront,
-      .id = prototype,
+      .id = optixGetInstanceId(),
       .element = optixGetPrimitiveIndex(),
       .parameter = umbra::base::bridge::optix::RayMax(),
-      .normal = umbra::base::math::Dot(world, backend::RayDirection()) > 0.0F
-                    ? -world
-                    : world,
-      .reach = umbra::base::math::ReachOf(box, to_world),
+      .surface = backend::TriangleSurfaceAt(
+          vertices,
+          umbra::base::math::Dot(world, backend::RayDirection()) > 0.0F
+              ? -world
+              : world),
   });
 }
 
@@ -764,7 +762,9 @@ extern "C" __global__ void __intersection__light_shape() {
 // intersection program handed over is in the light's space. The light's
 // transform at the ray's time carries it to the world. A light emits from
 // one side, so the side met is kept (light::FacingOf). The instance's index
-// in the IAS names its emitter.
+// in the IAS names its emitter. The point met, and the starts of the rays
+// that leave it, follow from the point's reach, as on a CPU device
+// (integrator::SurfacePointAlong).
 extern "C" __global__ void __closesthit__light() {
   const auto to_world = backend::ObjectToWorld<umbra::base::math::Light>();
   const umbra::render::backend::light::EmitterFacing facing =
@@ -786,9 +786,14 @@ extern "C" __global__ void __closesthit__light() {
       .element = backend::Load<std::uint32_t>(params.instance_emitters,
                                               optixGetInstanceIndex()),
       .parameter = umbra::base::bridge::optix::RayMax(),
-      .normal = facing.normal,
-      .reach = umbra::base::math::ReachOf(
-          umbra::render::backend::light::BoundsOf(shapes[light]), to_world),
+      .surface = umbra::render::backend::integrator::SurfacePointAlong(
+          backend::RayOrigin(),
+          umbra::base::math::Directionf<umbra::base::math::World>::FromUnit(
+              backend::RayDirection()),
+          umbra::base::bridge::optix::RayMax(), facing.normal,
+          umbra::base::math::ReachOf(
+              umbra::render::backend::light::BoundsOf(shapes[light]),
+              to_world)),
   });
 }
 

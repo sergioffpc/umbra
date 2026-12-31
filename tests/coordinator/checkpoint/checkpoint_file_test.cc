@@ -2,23 +2,34 @@
 // Copyright The Umbra Authors
 //
 // Tests of the checkpoint's file
-// (include/umbra/coordinator/checkpoint/checkpoint_file.h) and of reading it
-// back (include/umbra/coordinator/checkpoint/resume.h). A resumed run is the
-// run that stopped only when it gets back exactly what was written. So the
-// tests write a checkpoint of a frame in progress, and read it back. Its
-// products each have their own resolution, data window and ranges of
-// passes, and one product is not started. The file must read back equal,
-// field by field and mean by mean, with the run's identity.
+// (include/umbra/coordinator/checkpoint/checkpoint_file.h), and of reading it
+// back (include/umbra/coordinator/checkpoint/resume.h).
 //
-// The file holds the build's commit abbreviated
-// (include/umbra/base/core/build.h), whatever length the run's build holds
-// it in. And the same run and frame write the same bytes. Every part's
-// header also records the second it is written, as OpenEXR's `capDate`,
-// which the comparison leaves out.
+// Nothing lost. A resumed run gives the images of a run that never stopped only
+// when it gets back exactly what was written. So the tests write a checkpoint
+// of a frame in progress, and read it back. The products of that frame differ
+// in resolution, data window and zone passes, and one of them has not started.
+// What is read must equal what was written: the run's identity, and the frame,
+// field by field and mean by mean.
 //
-// A file that is not a checkpoint must be refused with an error, and never
-// read as one. The cases are a truncated file, another program's OpenEXR
-// file, and a file that is not OpenEXR at all.
+// The commit. The file holds the build's commit abbreviated
+// (include/umbra/base/core/build.h), whether the run's build holds it whole or
+// abbreviated.
+//
+// Zones. A product's passes are kept per zone, and a pixel in no zone holds
+// none. The header's umbra:passes is the fewest passes any pixel holds.
+//
+// The same bytes. The same run and frame write the same bytes. One attribute is
+// left out of that comparison: `capDate`, the time of the write, to the second.
+//
+// Nothing invented. A file that is not a whole checkpoint must be refused with
+// an error. If umbra took it for one, the resumed run would add its samples to
+// numbers that mean nothing. The cases are a file cut short, another program's
+// OpenEXR file, a file that is not OpenEXR at all, and headers that contradict
+// themselves.
+//
+// The kind of device alone. The kind reads back without the pixels, since a
+// dry run asks it of many checkpoints.
 
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
 
@@ -44,38 +55,54 @@
 #include "scratch_directory.h"
 #include "umbra/base/bridge/oiio/oiio.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/math/projection.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/product/film_value.h"
-#include "umbra/contract/product/render_product.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/resume.h"
 #include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/product/film_value.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/product/render_product.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
 
+using ::umbra::base::quantity::PassCount;
+
 using ::umbra::base::core::ErrorCode;
 
-// The passes from `first` up to, and not including, `end`.
-contract::film::PassBatch Passes(std::uint32_t first, std::uint32_t end) {
+// The zone of the image tiles [first, end).
+shared::product::Zone ZoneOf(std::uint32_t first, std::uint32_t end) {
   return {
-      .first = base::quantity::PassIndex(first),
-      .end = base::quantity::PassIndex(end),
+      .first = base::quantity::ImageTileIndex(first),
+      .end = base::quantity::ImageTileIndex(end),
   };
 }
 
+// `passes` passes in the one image tile of an image of at most 16 × 16
+// pixels.
+shared::film::ZonePasses InOneImageTile(std::uint32_t passes) {
+  return {ZoneOf(0, 1), PassCount(passes)};
+}
+
 // A var of `channels` values per pixel, over a data window of `pixels`
-// pixels. The means differ from pixel to pixel and from var to var. So a
-// part read into the wrong var, or in the wrong order, shows.
+// pixels. Its first value is `offset`, and each value is 0.25 above the one
+// before. So the test fails if a part is read into the wrong var, or in the
+// wrong order.
 CheckpointVar VarOf(std::string name, std::uint32_t channels,
                     std::size_t pixels, float offset) {
   CheckpointVar var{
       .name = std::move(name),
       .channels = base::quantity::ChannelCount(channels),
-      .value = contract::product::FilmValue::kAsShown,
+      .value = shared::product::FilmValue::kAsShown,
       .means = std::vector<float>(pixels * channels),
   };
   for (std::size_t index = 0; index < var.means.size(); ++index) {
@@ -90,12 +117,14 @@ std::size_t PixelsOf(const std::array<std::int32_t, 2>& size) {
          static_cast<std::size_t>(size.at(1));
 }
 
-// The identity of a run of two layers, one a file and one anonymous.
+// The identity of a run of two layers, one a file and one anonymous. The path
+// of its color configuration holds spaces, which the file must keep.
 CheckpointIdentity RunIdentity() {
   return {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = shared::metric::DeviceKind::kGpu,
       .layers =
           {
               {.identifier = "/shots/shot010.usda",
@@ -103,13 +132,15 @@ CheckpointIdentity RunIdentity() {
               {.identifier = "anon:0x5634:session.usda",
                .sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d"},
           },
+      .color_config = {.source = "/color configs/show  a/aces.ocio",
+                       .sha1 = "84983e441c3bd26ebaae4aa1f95129e5e54670f1"},
   };
 }
 
 // The frame in progress 1001, of three products, each with its own
 // resolution:
-// 1. beauty, whose passes have a gap, as a crash's periodic checkpoint
-//    leaves them;
+// 1. beauty, whose passes have a gap, as when one render node has sent its
+//    passes and another has not;
 // 2. depth, over a data window inside its image;
 // 3. a third product that has not started.
 CheckpointFrame AFrame() {
@@ -128,14 +159,28 @@ CheckpointFrame AFrame() {
       .data_origin = {0, 0},
       .data_size = {4, 2},
       .samples_per_pixel = base::quantity::SampleCount(16),
-      .ranges = {Passes(0, 4), Passes(8, 12)},
+      .passes = InOneImageTile(8),
+      .view = {},
       .samples = std::vector<float>(8, 8.0F),
       .vars = {},
+  };
+  // Numbers that no short decimal text holds, so the test sees a digit lost.
+  std::array<double, 16> rows{};
+  for (std::size_t index = 0; index < rows.size(); ++index) {
+    rows.at(index) = static_cast<double>(index + 1) / 3.0;
+  }
+  beauty.view = {
+      .world_to_camera =
+          base::math::Transformd<base::math::World,
+                                 base::math::Camera>::FromRows(rows),
+      .world_to_ndc =
+          base::math::Projectiond<base::math::World>::FromRows(rows),
+      .pixel_aspect_ratio = 4.0 / 3.0,
   };
   // A pixel that took fewer samples than the others keeps its own count.
   beauty.samples.at(5) = 3.0F;
   beauty.vars.push_back(VarOf("color", 4, PixelsOf(beauty.data_size), 0.5F));
-  beauty.vars.back().value = contract::product::FilmValue::kXyz;
+  beauty.vars.back().value = shared::product::FilmValue::kXyz;
   beauty.vars.push_back(VarOf("albedo", 3, PixelsOf(beauty.data_size), 7.0F));
   CheckpointProduct depth{
       .file = "depth.1001.exr",
@@ -143,14 +188,15 @@ CheckpointFrame AFrame() {
       .data_origin = {1, 1},
       .data_size = {1, 2},
       .samples_per_pixel = base::quantity::SampleCount(8),
-      .ranges = {Passes(0, 8)},
+      .passes = InOneImageTile(8),
+      .view = {},
       .samples = std::vector<float>(2, 8.0F),
       .vars = {},
   };
   depth.vars.push_back(VarOf("depth", 1, PixelsOf(depth.data_size), 3.0F));
   CheckpointProduct waiting = beauty;
   waiting.file.clear();
-  waiting.ranges = {};
+  waiting.passes = {};
   std::ranges::fill(waiting.samples, 0.0F);
   for (CheckpointVar& var : waiting.vars) {
     std::ranges::fill(var.means, 0.0F);
@@ -181,7 +227,13 @@ void ExpectSameFrame(const CheckpointFrame& read,
     EXPECT_EQ(got.data_origin, want.data_origin) << index;
     EXPECT_EQ(got.data_size, want.data_size) << index;
     EXPECT_EQ(got.samples_per_pixel, want.samples_per_pixel) << index;
-    EXPECT_EQ(got.ranges, want.ranges) << index;
+    EXPECT_EQ(got.passes, want.passes) << index;
+    EXPECT_EQ(got.view.world_to_camera.Rows(), want.view.world_to_camera.Rows())
+        << index;
+    EXPECT_EQ(got.view.world_to_ndc.Rows(), want.view.world_to_ndc.Rows())
+        << index;
+    EXPECT_EQ(got.view.pixel_aspect_ratio, want.view.pixel_aspect_ratio)
+        << index;
     EXPECT_EQ(got.samples, want.samples) << index;
     ASSERT_EQ(got.vars.size(), want.vars.size()) << index;
     for (std::size_t var = 0; var < got.vars.size(); ++var) {
@@ -202,12 +254,14 @@ void ExpectSameIdentity(const CheckpointIdentity& read,
   EXPECT_EQ(read.build.commit, written.build.commit);
   EXPECT_EQ(read.scene, written.scene);
   EXPECT_EQ(read.settings, written.settings);
+  EXPECT_EQ(read.kind, written.kind);
   ASSERT_EQ(read.layers.size(), written.layers.size());
   for (std::size_t index = 0; index < read.layers.size(); ++index) {
     EXPECT_EQ(read.layers.at(index).identifier,
               written.layers.at(index).identifier);
     EXPECT_EQ(read.layers.at(index).sha1, written.layers.at(index).sha1);
   }
+  EXPECT_EQ(read.color_config, written.color_config);
 }
 
 // A checkpoint reads back exactly as written: the run's identity, and the
@@ -305,11 +359,10 @@ std::optional<T> AttributeOf(const base::bridge::oiio::ExrReadPart& part,
   return std::get<T>(found->value);
 }
 
-// The file keeps the numbers of a product as it always has, whatever types
-// hold them in memory. A part's header gives the product's index, its
-// samples per pixel and its passes as 32-bit integers, and its ranges of
-// passes as text. The case reads the header of beauty's first part, without
-// ReadCheckpoint.
+// A part's header gives the numbers of its product in the types that the layout
+// says, whatever types hold them in memory. The product's index, its samples
+// per pixel and its passes are 32-bit integers, and its zone passes are text.
+// The case reads the header of beauty's first part, without ReadCheckpoint.
 TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
@@ -323,8 +376,53 @@ TEST(CheckpointFileTest, WritesAProductsNumbersAsTheFileHoldsThem) {
   EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:product"), 0);
   EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:samplesPerPixel"), 16);
   EXPECT_EQ(AttributeOf<std::int32_t>(beauty, "umbra:passes"), 8);
-  EXPECT_EQ(AttributeOf<std::string>(beauty, "umbra:passRanges"),
-            "[0,4) [8,12)");
+  EXPECT_EQ(AttributeOf<std::string>(beauty, "umbra:zonePasses"), "0 1: 8");
+}
+
+// A product whose zones hold different passes reads back with the passes of
+// each, and its header holds the fewest. The product is 40 × 20 pixels: 3 × 2
+// image tiles of 16 × 16. The image tiles 0 to 2 hold 6 passes, the image
+// tiles 3 and 4 hold 2, and the image tile 5 none. Its pixels hold 0 passes at
+// least. Once the image tile 5 holds 3, they hold 2.
+TEST(CheckpointFileTest, AProductOfZonesReadsBackWithThePassesOfEach) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  shared::film::ZonePasses passes(ZoneOf(0, 3), PassCount(6));
+  passes.Add(ZoneOf(3, 5), PassCount(2));
+  CheckpointProduct zoned{
+      .file = "zoned.1001.exr",
+      .resolution = {40, 20},
+      .data_origin = {0, 0},
+      .data_size = {40, 20},
+      .samples_per_pixel = base::quantity::SampleCount(8),
+      .passes = passes,
+      .view = {},
+      .samples = std::vector<float>(800, 2.0F),
+      .vars = {VarOf("color", 4, 800, 0.5F)},
+  };
+  CheckpointFrame frame{
+      .time_code = base::quantity::TimeCode(1001.0),
+      .products = {zoned},
+      .files = {},
+  };
+
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  ExpectSameFrame(stored->frame, frame);
+  const auto parts = base::bridge::oiio::ReadMultipartExr(path);
+  ASSERT_TRUE(parts.has_value()) << parts.error().message();
+  EXPECT_EQ(AttributeOf<std::int32_t>(parts->front(), "umbra:passes"), 0);
+  EXPECT_EQ(AttributeOf<std::string>(parts->front(), "umbra:zonePasses"),
+            "0 3: 6\n3 5: 2");
+
+  frame.products.front().passes.Add(ZoneOf(5, 6), PassCount(3));
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
+  EXPECT_EQ(LeastPassesOf(frame.products.front()).Value(), 2U);
+  const auto whole = base::bridge::oiio::ReadMultipartExr(path);
+  ASSERT_TRUE(whole.has_value()) << whole.error().message();
+  EXPECT_EQ(AttributeOf<std::int32_t>(whole->front(), "umbra:passes"), 2);
 }
 
 // A checkpoint of the default time reads back with no time code.
@@ -349,7 +447,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   CheckpointFrame frame = AFrame();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   frame.products.pop_back();
-  frame.products.front().ranges = {Passes(0, 12)};
+  frame.products.front().passes = InOneImageTile(12);
 
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   const auto stored = ReadCheckpoint(path);
@@ -358,7 +456,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   ExpectSameFrame(stored->frame, frame);
 }
 
-// A frame with no var has nothing to keep, so writing it fails.
+// A frame with no product has nothing to keep, so writing it fails.
 TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   const ScratchDirectory scratch;
   const CheckpointFrame frame{
@@ -386,8 +484,8 @@ TEST(CheckpointFileTest, RefusesATruncatedFile) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
-  // The cuts fall where a crash of a copy, or a full disk, would: past the
-  // headers, within the pixels, and within the headers.
+  // A copy that stops halfway, or a full disk, leaves such a file. The cuts
+  // fall near the end, in the middle, and within the headers.
   const std::uintmax_t bytes = std::filesystem::file_size(path);
   for (const std::uintmax_t kept :
        {bytes - 16, bytes / 2, std::uintmax_t{40}}) {
@@ -468,7 +566,7 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
         {.name = "umbra:resolution", .value = "1 1"},
         {.name = "umbra:samplesPerPixel", .value = 4},
         {.name = "umbra:passes", .value = 2},
-        {.name = "umbra:passRanges", .value = "[0,2)"},
+        {.name = "umbra:zonePasses", .value = "0 1: 2"},
         {.name = "umbra:version", .value = "1.4.0"},
         {.name = "umbra:commit", .value = "8bf805a"},
         {.name = "umbra:scene", .value = "/shots/shot010.usda"},
@@ -506,9 +604,13 @@ TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
 }
 
 // Writes a checkpoint of one part at `path`. The part is of the product
-// `product`. Its header gives the textures as the text `files`.
+// `product`. Its header gives the textures as the text `files`. It gives the
+// color configuration as the text `color_config`, and the kind of device as the
+// text `kind`, or leaves out the one that is none.
 void WriteOnePart(const std::string& path, std::int32_t product,
-                  std::string_view files) {
+                  std::string_view files,
+                  std::optional<std::string_view> color_config,
+                  std::optional<std::string_view> kind = "cpu") {
   const std::array<std::string_view, 1> channels = {"R"};
   const std::vector<float> pixels(1, 0.5F);
   const std::array<base::bridge::oiio::ExrLayer, 1> layers = {{{
@@ -517,17 +619,23 @@ void WriteOnePart(const std::string& path, std::int32_t product,
       .format = base::bridge::oiio::ChannelFormat::kFloat,
       .pixels = pixels,
   }}};
-  const std::vector<base::bridge::oiio::ExrAttribute> attributes = {
+  std::vector<base::bridge::oiio::ExrAttribute> attributes = {
       {.name = "umbra:product", .value = product},
       {.name = "umbra:var", .value = "depth"},
       {.name = "umbra:resolution", .value = "1 1"},
       {.name = "umbra:samplesPerPixel", .value = 4},
-      {.name = "umbra:passRanges", .value = "[0,2)"},
+      {.name = "umbra:zonePasses", .value = "0 1: 2"},
       {.name = "umbra:version", .value = "1.4.0"},
       {.name = "umbra:scene", .value = "/shots/shot010.usda"},
       {.name = "umbra:settings", .value = "/Render/final"},
       {.name = "umbra:files", .value = files},
   };
+  if (color_config.has_value()) {
+    attributes.push_back({.name = "umbra:colorConfig", .value = *color_config});
+  }
+  if (kind.has_value()) {
+    attributes.push_back({.name = "umbra:deviceKind", .value = *kind});
+  }
   const std::array<base::bridge::oiio::ExrPart, 1> parts = {{{
       .name = "depth",
       .resolution = {1, 1},
@@ -539,17 +647,21 @@ void WriteOnePart(const std::string& path, std::int32_t product,
   ASSERT_TRUE(base::bridge::oiio::WriteMultipartExr(path, parts).has_value());
 }
 
+// A color configuration as a checkpoint's header gives it.
+constexpr std::string_view kColorConfig =
+    "84983e441c3bd26ebaae4aa1f95129e5e54670f1  /configs/aces.ocio";
+
 // A file holds no more products than parts. So a product's index beyond
 // the parts is refused, rather than given room. The memory of two billion
 // products is more than any machine has.
 TEST(CheckpointFileTest, RefusesAProductBeyondItsParts) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  WriteOnePart(path, 0, "");
+  WriteOnePart(path, 0, "", kColorConfig);
   EXPECT_TRUE(ReadCheckpoint(path).has_value());
 
   for (const std::int32_t product : {1, 2'000'000'000}) {
-    WriteOnePart(path, product, "");
+    WriteOnePart(path, product, "", kColorConfig);
 
     const auto stored = ReadCheckpoint(path);
 
@@ -567,13 +679,129 @@ TEST(CheckpointFileTest, RefusesATextureWithoutItsSizeAndTime) {
   const std::string path = (scratch.path() / "checkpoint").string();
   for (const std::string_view files :
        {"/textures/wood.exr", "1048576 /textures/wood.exr"}) {
-    WriteOnePart(path, 0, files);
+    WriteOnePart(path, 0, files, kColorConfig);
 
     const auto stored = ReadCheckpoint(path);
 
     ASSERT_FALSE(stored.has_value()) << files;
     EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
   }
+}
+
+// A checkpoint whose header names no color configuration is of another build.
+// It still reads, so that the resume can be refused by naming that build.
+TEST(CheckpointFileTest, ReadsACheckpointWithoutAColorConfiguration) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", std::nullopt);
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  EXPECT_EQ(stored->identity.build.version, "1.4.0");
+  EXPECT_EQ(stored->identity.color_config,
+            shared::stage_identity::ColorConfig());
+}
+
+// The text of a color configuration must give the digest before the source. A
+// text of the source alone is refused.
+TEST(CheckpointFileTest, RefusesAColorConfigurationWithoutItsDigest) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", "/configs/aces.ocio");
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_FALSE(stored.has_value());
+  EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+}
+
+// A checkpoint whose header does not say its kind of device is of another
+// build. It still reads, without a kind.
+TEST(CheckpointFileTest, ReadsACheckpointWithoutAKindOfDevice) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", kColorConfig, std::nullopt);
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  EXPECT_FALSE(stored->identity.kind.has_value());
+}
+
+// The kind of device is "cpu" or "gpu". Any other text is refused, and the
+// error gives it.
+TEST(CheckpointFileTest, RefusesAnUnknownKindOfDevice) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", kColorConfig, "tpu");
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_FALSE(stored.has_value());
+  EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+  EXPECT_TRUE(stored.error().message().contains("'tpu'"))
+      << stored.error().message();
+}
+
+// The kind of device reads back from the header alone. A checkpoint cut within
+// its pixels still says its kind.
+TEST(CheckpointFileTest, ReadsTheKindOfDeviceWithoutThePixels) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  for (const shared::metric::DeviceKind kind :
+       {shared::metric::DeviceKind::kCpu, shared::metric::DeviceKind::kGpu}) {
+    CheckpointIdentity identity = RunIdentity();
+    identity.kind = kind;
+    ASSERT_TRUE(WriteCheckpoint(path, identity, AFrame()).has_value());
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 16);
+
+    const auto read = ReadCheckpointKind(path);
+
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_EQ(*read, kind);
+  }
+}
+
+// A checkpoint of another build may not say its kind, and gives none. A file
+// that is no checkpoint, or names an unknown kind, is an error.
+TEST(CheckpointFileTest, ReadsNoKindOfDeviceWhereNoneCanBeTold) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  WriteOnePart(path, 0, "", kColorConfig, std::nullopt);
+  const auto silent = ReadCheckpointKind(path);
+  ASSERT_TRUE(silent.has_value()) << silent.error().message();
+  EXPECT_FALSE(silent->has_value());
+
+  WriteOnePart(path, 0, "", kColorConfig, "tpu");
+  const auto unknown = ReadCheckpointKind(path);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_TRUE(unknown.error().message().contains("'tpu'"))
+      << unknown.error().message();
+
+  std::ofstream(path) << "frame 1001, 4 of 16 passes\n";
+  const auto text = ReadCheckpointKind(path);
+  ASSERT_FALSE(text.has_value());
+  EXPECT_EQ(text.error().code(), ErrorCode::kUnavailable);
+}
+
+// The header of a checkpoint says how far each product of its frame is, without
+// a pixel of it.
+TEST(CheckpointFileTest, ReadsTheFrameWithoutThePixels) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint.1001").string();
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
+
+  const auto header = ReadCheckpointHeader(path);
+
+  ASSERT_TRUE(header.has_value()) << header.error().message();
+  ExpectSameIdentity(header->identity, RunIdentity());
+  EXPECT_EQ(header->frame.time_code, base::quantity::TimeCode(1001.0));
+  ASSERT_EQ(header->frame.products.size(), 3U);
+  EXPECT_EQ(LeastPassesOf(header->frame.products.at(0)).Value(), 8U);
+  EXPECT_EQ(LeastPassesOf(header->frame.products.at(1)).Value(), 8U);
+  EXPECT_EQ(LeastPassesOf(header->frame.products.at(2)).Value(), 0U);
+  EXPECT_TRUE(header->frame.products.at(0).samples.empty());
 }
 
 // RemoveCheckpoint removes the checkpoint and its temporary file, and keeps

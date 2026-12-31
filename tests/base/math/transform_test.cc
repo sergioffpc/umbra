@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the transforms of include/umbra/base/math/transform.h on values worked
-// by hand:
+// Checks transforms, which carry points, vectors and normals from one space to
+// another (include/umbra/base/math/transform.h), on values worked by hand:
 //
 // - A point takes the translation, and a vector does not.
-// - A normal stays perpendicular to its surface under a non-uniform scale.
-//   The same numbers, carried as a vector, tilt off the surface.
+// - A normal stays at a right angle to its surface under a scale that differs
+//   between axes. The same numbers, carried as a vector, lean off it.
 // - A normal stays defined under a transform that flattens space onto a
 //   plane.
 // - Transforms compose left to right, and the inverse undoes.
@@ -16,15 +16,16 @@
 // - The determinant is that of the linear part.
 // - The image of a box bounds the images of its corners.
 // - Areas and solid angles grow as worked by hand for known shapes.
-// - The solid angles over all directions add up to the sphere's 4π. An
-//   invertible transform maps the sphere of directions onto itself.
+// - The solid angles of all directions together are 4π, the whole sphere, and
+//   still are after a transform that can be undone. Such a transform only moves
+//   the directions about on the sphere.
 //
-// A property test covers every invertible transform and point of the
-// domains in tests/base/math/property_domains.h. It checks that the inverse
-// takes the image of a point back to the point, within a bound in ulps.
-// Every ray a device carries into an instance's space relies on this, and
-// so does every hit it carries back out. A miss larger than rounding means
-// an inverse computed wrong.
+// A property test covers the transforms and the points of the domains in
+// tests/base/math/property_domains.h. It checks that the inverse takes the
+// image of a point back to the point, but for rounding. Every ray a device
+// carries into an instance's space relies on this, and so does every hit it
+// carries back out. A miss larger than rounding means an inverse computed
+// wrong.
 
 #include "umbra/base/math/transform.h"
 
@@ -83,8 +84,9 @@ TEST(TransformTest, TranslatesAPointAndNotAVector) {
   ExpectNear(transform(Vectord<Object>(1.0, 1.0, 1.0)), {2.0, 3.0, 4.0});
 }
 
-// A normal stays perpendicular to its surface under a non-uniform scale.
-// The case scales y by 4 and carries the plane x + y = 0.
+// A normal stays at a right angle to its surface under a scale that differs
+// between axes. Two values at a right angle have a dot product of 0. The case
+// scales y by 4 and carries the plane x + y = 0.
 TEST(TransformTest, KeepsANormalPerpendicularUnderANonUniformScale) {
   const ObjectToWorld transform =
       ScaleThenTranslate({1.0, 4.0, 1.0}, {5.0, 0.0, 0.0});
@@ -96,7 +98,7 @@ TEST(TransformTest, KeepsANormalPerpendicularUnderANonUniformScale) {
   const Normald<World> world_normal = transform(normal);
   EXPECT_NEAR(Dot(world_normal, world_tangent), 0.0, 1e-12);
   EXPECT_NEAR(Length(world_normal.AsVector()), 1.0, 1e-12);
-  // The same numbers, carried as a vector, tilt off the plane.
+  // The same numbers, carried as a vector, lean off the right angle.
   EXPECT_GT(std::abs(Dot(transform(normal.AsVector()), world_tangent)), 1.0);
 }
 
@@ -246,11 +248,13 @@ TEST(TransformTest, GivesTheGrowthOfASolidAngle) {
   EXPECT_DOUBLE_EQ(SteradianScale(stretch, right), 2.0);
 }
 
-// The images of all directions cover the sphere once. So their grown
-// solid angles add up to 4π. The test sums them by the midpoint rule over z
-// and the azimuth φ, in which dω = dz dφ. The rows are fine because the
-// growth peaks sharply at the poles. The error falls as one over the
-// square of the number of rows.
+// The images of all directions cover the sphere once. So the solid angles of
+// the images add up to 4π, that of the whole sphere. The test cuts the sphere
+// into 2000 rows by height z, and each row into 100 cells around the z axis.
+// All the cells have the same solid angle. For each, the test takes the factor
+// at the middle of the cell for the factor of the whole cell. It then adds up
+// what the cells grow to. The rows are many because the factor changes fast
+// near the poles. Twice as many rows leave a quarter of the error.
 TEST(TransformTest, KeepsTheSolidAngleOfTheSphere) {
   constexpr int kRows = 2000;
   constexpr int kColumns = 100;
@@ -289,12 +293,14 @@ TEST(TransformTest, BoundsTheImageOfABox) {
   EXPECT_NEAR(turned.Max().y(), 1.0, 1e-12);
 }
 
-// The bound on how far a round trip may move a point from where it started.
-// It counts ulps of the largest coordinate along the way, per unit of the
-// transform's condition number κ. Three sources of error add up:
+// The bound on how far a round trip may move a point from where it started. It
+// is counted in ulps. An ulp is the gap between a number and the next one that
+// its type can hold, here at the largest coordinate along the way. The bound is
+// per unit of the transform's condition number κ
+// (tests/base/math/property_domains.h). Three sources of error add up:
 //
-// 1. The forward image rounds every coordinate. Each coordinate is a 3-term
-//    dot product and a sum, a few ulps each.
+// 1. The forward image rounds every coordinate. Each coordinate is the sum of
+//    three products and of the translation, a few ulps each.
 // 2. The inverse's image rounds the same way.
 // 3. Imath finds the inverse's numbers by elimination. They are accurate to
 //    a few κ ulps. The inverse's image magnifies that error by up to the

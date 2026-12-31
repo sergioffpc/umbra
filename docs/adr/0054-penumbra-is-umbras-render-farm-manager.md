@@ -1,5 +1,13 @@
 # penumbra is umbra's render farm manager
 
+Revised by
+docs/adr/0089-a-penumbra-job-uses-one-kind-of-device.md: a job
+renders on CPUs or on GPUs, and a host takes only the tasks it can render.
+
+Revised by
+docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md: a job
+renders or denoises, and may follow another job by its number.
+
 A render farm runs `umbra render --frames=A..B` on many machines. Each
 machine renders frames of its own, in a run directory of its own
 (docs/adr/0030-a-run-writes-into-its-own-directory.md). Something has to

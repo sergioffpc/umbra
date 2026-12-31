@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the 2D values of include/umbra/base/math/plane.h.
+// Checks the points and vectors in two dimensions
+// (include/umbra/base/math/plane.h).
 //
 // At compile time, two points do not add, and values of two planes do not
 // mix. At run time, on values worked by hand:
@@ -9,7 +10,7 @@
 // - The difference of two points is a vector.
 // - A point plus a vector is a point.
 // - Vectors add and scale.
-// - A vector's length is its Euclidean norm.
+// - A vector's length is the one Pythagoras gives.
 // - A point of the unit square is told from a point outside.
 
 #include "umbra/base/math/plane.h"
@@ -53,7 +54,8 @@ TEST(PlaneTest, AddsAndScalesVectors) {
   EXPECT_EQ(2.0 * Vector2d<Lens>(1.0, -3.0), Vector2d<Lens>(2.0, -6.0));
 }
 
-// A vector's length is its Euclidean norm. The vector (3, 4) has length 5.
+// A vector's length is the one Pythagoras gives. The vector (3, 4) has length
+// √(3² + 4²) = 5.
 TEST(PlaneTest, GivesAVectorsLength) {
   EXPECT_DOUBLE_EQ(Length(Vector2d<Raster>(3.0, 4.0)), 5.0);
 }

@@ -15,8 +15,18 @@ Later ADRs revise it:
   the commit of a frame when it moves to that frame.
 - docs/adr/0035-only-the-render-node-renders.md. The coordinator of a
   distributed render has no devices.
-- Last, docs/adr/0036-frames-render-one-after-another.md, which supersedes
+- docs/adr/0036-frames-render-one-after-another.md, which supersedes
   ADR 0027. Every device commits a frame once the coordinator announces it.
+- docs/adr/0086-nothing-on-the-hot-path-waits.md. A CPU device reads the texture
+  tiles its texture caches miss off the hot path, and sets aside the paths that
+  need them.
+- docs/adr/0088-an-image-tile-renders-all-its-passes-in-one-go.md, on what the
+  devices take from their counter, and on when a thread writes what the threads
+  share. The devices take zones of image tiles, and no longer batches of sample
+  passes. A thread of a CPU device writes what the threads share after each
+  step of an image tile.
+- docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md, which holds
+  the zones and the step of an image tile since ADR 0088 is superseded.
 
 Under ADR 0036, a device can run out of memory at its commit. It then says
 so (`kResourceExhausted`) and sits out the rest of the run, which is no
@@ -40,9 +50,20 @@ two moments:
 - when a render product is rendered, when their films are merged into the
   render buffers.
 
-While a product renders, the devices also share the counter they take
-sample passes from
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+One thing that a device's hot path reads is not the device's own: the program's
+constants. They are the tables that the compiler computes and builds into the
+program, and that nothing writes. The pixel filter's start table is one, of 1
+KiB (`include/umbra/render/backend/pixel/pixel_filter.h`). The CPU devices of
+every NUMA node read the program's one copy of a constant, wherever the
+operating system placed it. A GPU reads the copy in its module's global memory.
+A constant is never written, so no device waits for another to read it. This is
+the one exception to a hot path that reads only its device's memory.
+
+While a product renders, the devices also share the counter they take zones of
+image tiles from
+(docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md). ADR 0021 first
+gave them one counter, of sample passes. ADR 0088 made it a counter of image
+tiles, and ADR 0094, which supersedes both, holds it.
 
 ## Sync, then commit
 
@@ -150,23 +171,23 @@ material's network as the render delegate translated it
 texture's file and color space, with no texel.
 
 Each CPU device reads textures through its own OpenImageIO `TextureSystem`,
-whose tile cache is in its node's memory. For GPUs, the host reads, at the
-commit, each texture that a compiled material references for the first time. It
-reads the texture's mip pyramid, in the file's format and color space. The
+whose texture tile cache is in its node's memory. For GPUs, the host reads, at
+the commit, each texture that a compiled material references for the first time.
+It reads the texture's mip pyramid, in the file's format and color space. The
 change set carries those texels, under the texture's id. Each GPU uploads them
 into its own memory. A texture that several materials share is read once. The
 conversion of texels to ACEScg happens as they are sampled
 (docs/adr/0007-spectral-rendering-from-acescg.md), on either kind of device.
 
-Ptex textures (#61), which hold a texture per face of a mesh, follow the
-same split. Each CPU device reads them through its own `PtexCache`, in its
-node's memory, as it reads other textures through its own `TextureSystem`.
-The Ptex library runs on the CPU only. So for GPUs, the host reads each
-Ptex texture whole at the commit, into a layout a GPU can sample. That
-layout holds the faces' data with the borders their filtering needs. The
-change set carries it as it carries other texels. A stage whose textures do
-not fit in a GPU's memory fails at the commit, with an error that says so.
-GPUs stream no tiles, of Ptex or of other textures.
+Ptex textures (#61), which hold a texture per face of a mesh, follow the same
+split. Each CPU device reads them through its own `PtexCache`, in its node's
+memory, as it reads other textures through its own `TextureSystem`. The Ptex
+library runs on the CPU only. So for GPUs, the host reads each Ptex texture
+whole at the commit, into a layout a GPU can sample. That layout holds the
+faces' data with the borders their filtering needs. The change set carries it as
+it carries other texels. A stage whose textures do not fit in a GPU's memory
+fails at the commit, with an error that says so. GPUs stream no texture tiles,
+of Ptex or of other textures.
 
 ## The GPU module
 
@@ -188,8 +209,8 @@ nor OpenImageIO.
   shading. A host copy would persist beside each GPU's upload.
 - **A persistent host copy beside the devices' copies.** Nothing reads it
   after the commit, and a desktop would hold its geometry twice.
-- **One `TextureSystem` shared by every CPU device.** Its tile cache would
-  live on one node. The others would read it remotely in every texture
+- **One `TextureSystem` shared by every CPU device.** Its texture tile cache
+  would live on one node. The others would read it remotely in every texture
   lookup.
 - **Prims calling the devices from `Sync`.** Every device would have to be
   thread-safe against Hydra's parallel sync. A GPU would receive many small
@@ -227,12 +248,19 @@ nor OpenImageIO.
   `OptixMatrixMotionTransform` between the IAS and its GAS. That adds a
   level to the traversable graph (depth 3) for those instances. Embree
   takes the motion of instances directly.
-- Each CPU device's texture cache holds the tiles it reads. A tile that
-  several nodes sample is in memory once per node. Its file is read once
-  per node.
-- GPUs load whole textures, with no streaming of tiles.
+- Each CPU device's texture cache holds the texture tiles it reads. A texture
+  tile that several nodes sample is in memory once per node. Its file is read
+  once per node.
+- GPUs load whole textures, with no streaming of texture tiles.
 - Splitting work between devices cannot rely on per-sample synchronization
   across them, such as a shared atomic counter that every sample touches.
-  Devices take work in large blocks, outside the hot path. ADR 0021 has them
-  take batches of sample passes from one counter, touched once per batch.
+  Devices take work in large blocks, outside the hot path. They take zones of
+  image tiles from one counter, touched once per zone. A thread of a CPU device
+  also writes what the threads share once after each step of an image tile,
+  outside the hot path: the passes that it rendered, for the progress, and the
+  samples and the time of the step, for its device's rate. A step is 16 passes
+  of an image tile, about 4096 samples. ADR 0088 revises this: ADR 0021 had the
+  devices take batches of sample passes from one counter, touched once per
+  batch. docs/adr/0094-a-product-is-rendered-in-zones-of-image-tiles.md
+  supersedes both, and holds the zones and the step.
 - Every commit copies what changed once per device, whatever its kind.

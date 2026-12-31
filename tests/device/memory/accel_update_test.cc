@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the decision to keep, refit or rebuild a prototype's
-// acceleration structure at an update
-// (include/umbra/device/memory/accel_update.h). A refit is sound only when the
-// tree's leaves still match the triangles and their points. It is cheap only
-// while the boxes stay tight.
+// Tests of the decision to keep, refit or rebuild a prototype's acceleration
+// structure when the prototype changes. The structure is a tree of boxes around
+// the prototype's triangles. A refit resizes the boxes, and a rebuild sorts the
+// triangles into boxes afresh (include/umbra/device/memory/accel_update.h).
 //
-// Each test takes one reason in the decision's order, and checks its
-// answer. The decision refits exactly when all of these hold:
+// A wrong decision has a price either way. A refit after the triangles changed
+// leaves boxes around triangles that are gone, and the image is wrong. A
+// rebuild where a refit would do costs time. So a device refits exactly when
+// all of these hold:
 //
-// - The structure can be refitted.
-// - The triangles are unchanged.
+// - The points changed, and the triangles did not.
+// - The structure was built to be refitted.
 // - The number of motion samples and of points is unchanged.
 // - Fewer than kMaxRefits refits came before.
 //
-// So no device refits a tree that a refit cannot follow. No device lets its
-// bounds loosen without end.
+// The tests of PlanAccelUpdate break one of these at a time, and check the
+// answer. One test breaks none.
 
 #include "umbra/device/memory/accel_update.h"
 
@@ -26,9 +27,9 @@
 #include <span>
 
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/prototype.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/prototype.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::memory {
 namespace {
@@ -36,7 +37,7 @@ namespace {
 // The points of a prototype that moves: two motion samples of three points.
 constexpr AccelPoints kPoints{
     .motion_samples = base::quantity::MotionSampleCount(2),
-    .count = contract::prim::PointCount(3),
+    .count = shared::prim::PointCount(3),
 };
 
 // A refittable acceleration structure built from kPoints, and refitted
@@ -52,25 +53,25 @@ HeldAccel RefittableAfter(RefitCount refits) {
 // AccelPointsOf counts both numbers a refit needs unchanged. Two motion
 // samples of three points give kPoints.
 TEST(AccelPointsOfTest, CountsTheMotionSamplesAndThePointsOfEach) {
-  const std::array<contract::prim::Float3, 3> first{};
-  const std::array<contract::prim::Float3, 3> second{};
-  const std::array<std::span<const contract::prim::Float3>, 2> samples = {
-      first, second};
-  contract::prim::Prototype prototype;
+  const std::array<shared::prim::Float3, 3> first{};
+  const std::array<shared::prim::Float3, 3> second{};
+  const std::array<std::span<const shared::prim::Float3>, 2> samples = {first,
+                                                                        second};
+  shared::prim::Prototype prototype;
   prototype.points = samples;
   EXPECT_EQ(AccelPointsOf(prototype), kPoints);
 }
 
 // A prototype with no points counts no motion sample and no point.
 TEST(AccelPointsOfTest, CountsNothingWithoutPoints) {
-  EXPECT_EQ(AccelPointsOf(contract::prim::Prototype{}), AccelPoints{});
+  EXPECT_EQ(AccelPointsOf(shared::prim::Prototype{}), AccelPoints{});
 }
 
-// An update that moves no point keeps the structure. A primvar changes no
-// box, so the device touches no structure.
+// An update that moves no point keeps the structure. The update here changes a
+// primvar, a value given on the surface, and no box depends on it.
 TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
-                            contract::prim::ChangeFlags::kPrimvars, kPoints),
+                            shared::prim::ChangeFlags::kPrimvars, kPoints),
             AccelUpdate::kKeep);
 }
 
@@ -78,8 +79,8 @@ TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
 // with new points, and the topology wins over the points.
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheTopologyChanges) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
-                            contract::prim::ChangeFlags::kTopology |
-                                contract::prim::ChangeFlags::kPoints,
+                            shared::prim::ChangeFlags::kTopology |
+                                shared::prim::ChangeFlags::kPoints,
                             kPoints),
             AccelUpdate::kRebuildTopology);
 }
@@ -92,19 +93,18 @@ TEST(PlanAccelUpdateTest, RebuildsAStaticOneToBeRefitted) {
       .points = kPoints,
       .refits = RefitCount(),
   };
-  EXPECT_EQ(
-      PlanAccelUpdate(held, contract::prim::ChangeFlags::kPoints, kPoints),
-      AccelUpdate::kRebuildToRefit);
+  EXPECT_EQ(PlanAccelUpdate(held, shared::prim::ChangeFlags::kPoints, kPoints),
+            AccelUpdate::kRebuildToRefit);
 }
 
 // A refittable structure whose points move is refitted. This holds from
 // the first refit up to the last one kMaxRefits allows.
 TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(RefitCount()),
-                            contract::prim::ChangeFlags::kPoints, kPoints),
+                            shared::prim::ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRefit);
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(kMaxRefits - RefitCount(1)),
-                            contract::prim::ChangeFlags::kPoints, kPoints),
+                            shared::prim::ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRefit);
 }
 
@@ -113,9 +113,9 @@ TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheMotionSamplesChange) {
   EXPECT_EQ(
       PlanAccelUpdate(RefittableAfter(RefitCount()),
-                      contract::prim::ChangeFlags::kPoints,
+                      shared::prim::ChangeFlags::kPoints,
                       {.motion_samples = base::quantity::MotionSampleCount(1),
-                       .count = contract::prim::PointCount(3)}),
+                       .count = shared::prim::PointCount(3)}),
       AccelUpdate::kRebuildPoints);
 }
 
@@ -124,17 +124,17 @@ TEST(PlanAccelUpdateTest, RebuildsItWhenTheMotionSamplesChange) {
 TEST(PlanAccelUpdateTest, RebuildsItWhenThePointCountChanges) {
   EXPECT_EQ(
       PlanAccelUpdate(RefittableAfter(RefitCount()),
-                      contract::prim::ChangeFlags::kPoints,
+                      shared::prim::ChangeFlags::kPoints,
                       {.motion_samples = base::quantity::MotionSampleCount(2),
-                       .count = contract::prim::PointCount(4)}),
+                       .count = shared::prim::PointCount(4)}),
       AccelUpdate::kRebuildPoints);
 }
 
-// The bounds loosen with each refit, so their loss is bounded. After
-// kMaxRefits refits in a row, the device rebuilds.
+// The number of refits in a row has a limit, since the boxes may become looser
+// with each. After kMaxRefits refits, the device rebuilds.
 TEST(PlanAccelUpdateTest, RebuildsItAfterMaxRefits) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(kMaxRefits),
-                            contract::prim::ChangeFlags::kPoints, kPoints),
+                            shared::prim::ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRebuildAfterRefits);
 }
 

@@ -4,20 +4,24 @@
 // Tests of the points drawn on the lights' shapes (see
 // include/umbra/render/backend/light/shape_sampling.h).
 //
-// Each point comes with the density it was drawn with. A wrong density
-// renders the light too bright or too dark, and nothing else looks amiss. So
-// the chi-square test of tests/render/backend/integrator/chi_square.h compares
-// the points with their density, for each shape. It needs a flat chart on which
-// equal areas of the surface stay equal:
+// Each point comes with the density it was drawn with: how thickly the points
+// fall there. A wrong density renders the light too bright or too dark, and
+// nothing else looks amiss. So a test draws a million points on each shape,
+// counts how many fall in each cell of a grid, and compares the counts with
+// those that the density foretells. That is the chi-square test of
+// tests/render/backend/integrator/chi_square.h. Its grid is flat, so each
+// surface is laid out flat first, in a chart that keeps equal areas equal:
 //
-// - a rect and a disk are charted in their own plane;
-// - a sphere by its height z and the angle φ around it, with dA = R dz dφ;
-// - a cylinder by its length x and the angle φ around it, with dA = R dx dφ.
+// - a rect and a disk are flat already;
+// - a sphere is laid out by the height z and the angle φ around it. A cell of
+//   height dz and angle dφ holds the area dA = R dz dφ;
+// - a cylinder is laid out by the length x along it and the angle φ around it,
+//   with dA = R dx dφ.
 //
 // Other tests check that each point lies on the surface, with the normal of
-// the side that emits. They include the corners of the unit square, where a
-// root or a division breaks first. The last test tells a shape without an area
-// from one that can be sampled.
+// the side that emits. They include the corners of the unit square, where the
+// random numbers are exactly 0 or 1. The last test tells a shape without an
+// area from one that can be sampled.
 
 #include "umbra/render/backend/light/shape_sampling.h"
 

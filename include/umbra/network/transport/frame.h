@@ -1,40 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a message crosses a connection between a coordinator node and a render
-// node. Each message crosses as a frame: a header, then the payload. The
-// header holds the payload's length and the message's kind
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
+// How a message crosses a connection: inside a frame, which says how long the
+// message is and what it is. This file owns message framing, and the order of
+// the bytes of every number that crosses.
 //
-// A TCP connection is a stream of bytes, not of messages (RFC 9293,
-// section 2.2). One send may arrive in several reads, and several sends in
-// one read. So the receiver finds where each message ends from its header:
+// The problem. A coordinator node and a render node speak in messages, such as
+// "here are passes to render". But a TCP connection carries a stream of bytes
+// (include/umbra/network/transport/transport.h). It keeps the bytes in order,
+// and does not remember where one write ended and the next began (RFC 9293,
+// section 2.2). One message may arrive in several pieces, and one piece may
+// hold the end of a message and the start of the next.
 //
-//   offset  bytes  field
-//   0       8      length of the payload, in bytes, unsigned
-//   8       4      kind (include/umbra/network/transport/message.h), unsigned
-//   12      length payload
+// The solution. A header of 12 bytes goes before each message. The rest of the
+// message is its payload. The two together are a frame:
 //
-// Every integer of the protocol is little-endian. That is the byte order of
-// every machine umbra builds for, so neither end swaps bytes. The length is
-// 64 bits wide. The header is the same in every build. So two builds can
-// always read each other's greeting, and refuse each other with both
-// builds named (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+//   offset  bytes   field
+//   0       8       the length of the payload, in bytes
+//   8       4       the kind of the message
+//   12      length  the payload
 //
-// A FrameReader rebuilds the messages from the stream, a piece at a time.
-// It says where the next bytes go: into the rest of the header, or of the
-// payload. It checks the header as soon as the header is whole.
+// The kind is a number that says what the message is
+// (include/umbra/network/transport/message.h). The receiver reads 12 bytes, and
+// then knows how many more belong to this message. The byte after them starts
+// the next header.
 //
-// The FrameReader holds the payload in a buffer that it reuses from one
-// message to the next. So a connection allocates only for a message larger
-// than any before it. The buffer grows as the payload arrives. Each growth
-// is to the larger of 64 KiB and twice what has arrived, and never beyond
-// the payload's length. Say a peer's header claims a payload of a
-// terabyte, and sends none of it. That peer costs no more memory than the
-// bytes it sends.
+// An example. A coordinator node sends a welcome of 26 bytes, and then a
+// challenge of 36. With their headers they take 38 and 48 bytes. The network
+// may deliver those 86 bytes in three pieces, of 20, 40 and 26 bytes:
 //
-// Sources: W. Eddy (ed.), "Transmission Control Protocol (TCP)", RFC 9293,
-// IETF, 2022, https://www.rfc-editor.org/rfc/rfc9293, section 2.2.
+//   sent       12     26       12      36
+//           ├─────┼────────────┼─────┼─────────────────┤
+//   byte    0     12           38    50                86
+//           ├─────────┼───────────────────┼────────────┤
+//   arrive       20            40               26
+//
+// The first piece holds the header of the welcome and 8 bytes of its payload.
+// The second holds the other 18, the header of the challenge, and the first 10
+// bytes of its payload. The third holds the last 26.
+//
+// The order of a number's bytes. A number of 8 bytes can be written with its
+// lowest byte first or its highest byte first, and both ends must agree. Every
+// number that umbra sends has its lowest byte first, which is called
+// little-endian. The header of that welcome, a payload of 26 bytes and the kind
+// 2, is
+//
+//   1a 00 00 00 00 00 00 00  02 00 00 00
+//
+// The machines that umbra runs on keep numbers in memory in this order too. So
+// neither end rearranges any bytes.
+//
+// The header is the same in every build of umbra. So two different builds can
+// read each other's first message, and refuse each other with an error that
+// names both (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+//
+// Reading the frames. A FrameReader puts the messages together again, one at a
+// time. It says where the next bytes go: into the rest of the header, or into
+// the payload. It never asks for a byte beyond the message that it reads. As
+// soon as the header is whole, it checks that the kind exists and that the
+// length is within the kind's limit.
+//
+// Memory. The reader keeps the payload in a buffer, and uses the same one for
+// message after message. So it allocates only for a message larger than all
+// those before it. The buffer also grows only as bytes arrive: first to 64 KiB,
+// then to twice its size whenever it is full, and never beyond the payload's
+// length. Suppose that a peer claims a payload of 1 MiB, and sends none of it.
+// That costs the receiver 64 KiB, and not the 1 MiB.
+//
+// Source: W. Eddy (ed.), "Transmission Control Protocol (TCP)", RFC 9293, IETF,
+// 2022, https://www.rfc-editor.org/rfc/rfc9293; section 2.2, the byte stream.
 
 #pragma once
 

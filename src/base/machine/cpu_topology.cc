@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file reads the machine's CPU topology from the text files of sysfs
-// and procfs, with no library. On amd64 the vector ISA comes from CPUID,
-// through the compiler's builtins. On arm64 it is NEON. NUMA, and why a
-// renderer works per node, are in include/umbra/base/machine/cpu_topology.h.
+// Reads the NUMA nodes, cores and caches of the machine. What they are, and
+// why a renderer works per node, is in
+// include/umbra/base/machine/cpu_topology.h.
+//
+// Linux describes the hardware in small text files: sysfs, under /sys, holds
+// one value per file, and procfs, under /proc, holds longer texts. This file
+// reads them with no library. The vector instructions are the exception. On
+// amd64 the processor itself says which it has, through its instruction
+// CPUID. On arm64 they are always NEON.
 //
 // 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
 //    cpulist. With no node, take one node 0 with every online CPU. A node
@@ -40,6 +45,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -566,6 +572,26 @@ std::expected<std::vector<CpuNode>, core::Error> ReadCpuNodes(
     result.push_back(ReadNode(root, node, cpus, models));
   }
   return result;
+}
+
+std::expected<std::vector<int>, core::Error> CpusOfNodes(
+    std::span<const identity::NumaNode> nodes,
+    const std::filesystem::path& root) {
+  const auto read = NodeCpus(root);
+  if (!read.has_value()) {
+    return std::unexpected(read.error());
+  }
+  std::set<int> cpus;
+  for (const identity::NumaNode node : nodes) {
+    const auto found = read->find(node);
+    if (found == read->end()) {
+      return std::unexpected(core::Error(
+          core::ErrorCode::kInvalidArgument,
+          std::format("the machine has no NUMA node {} with CPUs", node)));
+    }
+    cpus.insert(found->second.begin(), found->second.end());
+  }
+  return std::vector<int>(cpus.begin(), cpus.end());
 }
 
 #ifdef __x86_64__

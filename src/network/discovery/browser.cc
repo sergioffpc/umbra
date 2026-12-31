@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render node's search for its coordinator node, as a state machine.
-// include/umbra/network/discovery/browser.h explains querying, the coordinator
-// node's records, the build and the backoff.
+// How the browser updates what it knows of the coordinator node.
+// include/umbra/network/discovery/browser.h explains the search, the records
+// and the backoff.
 //
 // How the browser takes in a response:
 //
-// 1. A goodbye of the cluster's instance ends there. A goodbye is the
-//    instance's PTR, SRV or TXT record at a TTL of 0. The browser forgets the
-//    coordinator node known when the goodbye is that coordinator node's. It
-//    matches by the SRV record's host and port, or by the source without an SRV
-//    record.
-// 2. Otherwise the browser picks out the instance's SRV record. The TXT
-//    record says nothing that the render node reads.
-//    a. An SRV record that names another host or port than the coordinator node
-//       known replaces what is known.
-//    b. An SRV record of the coordinator node known refreshes it. The address
-//       stays the first one heard.
-// 3. The browser reports a coordinator node not known until then as found. That
-//    coordinator node is ready at once, and the wait goes back to 1 s.
+// 1. Is it a goodbye of the cluster's instance? It is when it holds the
+//    instance's PTR, SRV or TXT record at a TTL of 0. The browser then forgets
+//    the coordinator node it knows, if the goodbye is that one's, and is done.
+//    The goodbye is that one's when its SRV record names the same host and
+//    port. Without an SRV record, it has to come from the same address.
+// 2. Otherwise the browser looks for the instance's SRV record. A response
+//    without one changes nothing.
+//    a. The record names the host and port of the coordinator node known. Its
+//       TTL starts again. The address stays the first one heard.
+//    b. The record names another host or port. The browser forgets the old
+//       coordinator node, if it knew one, and reports the new one as found.
+//       The new one is ready at once, and the wait after a failed try goes
+//       back to 1 s.
 
 #include "umbra/network/discovery/browser.h"
 
@@ -72,8 +72,8 @@ constexpr std::array<base::quantity::Fraction, kRefreshes.Value()>
         base::quantity::Fraction(0.90F),
         base::quantity::Fraction(0.95F),
 };
-// The wait after the first failed try to connect, and the longest wait. The
-// wait doubles after each failed try
+// The wait after the first failed try of a coordinator node, and the longest
+// wait. The wait doubles after each failed try
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 constexpr seconds kFirstBackoff{1};
 constexpr seconds kMaxBackoff{30};
@@ -292,6 +292,7 @@ std::optional<CoordinatorNode> Browser::Ready(Clock::time_point now) const {
 }
 
 void Browser::Failed(Clock::time_point now) {
+  joined_.reset();
   next_try_ = now + backoff_;
   backoff_ = std::min<Clock::duration>(2 * backoff_, kMaxBackoff);
 }
@@ -304,7 +305,6 @@ void Browser::Refused() {
 
 void Browser::Joined(const CoordinatorNode& coordinator_node) {
   joined_ = coordinator_node;
-  backoff_ = kFirstBackoff;
 }
 
 void Browser::Left(Clock::time_point now) {

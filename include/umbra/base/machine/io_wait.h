@@ -1,57 +1,96 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file measures the IO of the phases that read or write files: loading
-// the stage and writing each render product
-// (docs/adr/0023-phases-are-timed-and-reported.md). It gives how much of a
-// phase's time was spent waiting on the disk. It also gives how much IO
-// umbra itself caused meanwhile. A slow load may be the parser's work or
-// the disk's. These figures tell the two apart.
+// Measures how long a phase waited for files, and how much umbra read and wrote
+// meanwhile. This file owns what pressure stall information is, and what the
+// page cache is.
 //
-// Neither phase does its own IO. OpenUSD memory-maps a .usdc layer, so its
-// reads happen as page faults inside the parser. OpenImageIO writes the
-// OpenEXR file through its own calls. So the figures come from the kernel.
-// The meter reads the kernel's counters once as the phase starts and once
-// as it ends. Each figure is the growth of a counter between the two reads:
+// The problem. Loading a scene took 40 s. Either umbra was busy for 40 s making
+// sense of the files, or it stood still while a disk delivered them. The clock
+// shows the same 40 s for both, and the remedies differ: a faster processor for
+// one, a faster disk for the other. The phases measured here are those that
+// read or write files: loading the stage, writing a render product and writing
+// a checkpoint (docs/adr/0023-phases-are-timed-and-reported.md). Reading and
+// writing files is input and output, IO for short.
 //
-// - Blocked time comes from the pressure stall information (PSI) of umbra's
-//   cgroup v2. The `some` line of its `io.pressure` file counts a wall time
-//   in µs. During that time, at least one task of the cgroup was stalled
-//   waiting for IO to complete.
-//   - A thread idle on a condition variable or a lock is not stalled on IO.
-//     It adds nothing. A thread whose page fault waits on the disk adds.
-//   - The cgroup is the one /proc/self/cgroup names, under /sys/fs/cgroup.
-//     In a container, it is the container's, so the figure is umbra's own
-//     IO. Outside one, it is the user's session, so other processes' IO
-//     counts too.
-//   - Without cgroup v2, with PSI disabled, or with the file unreadable, the
-//     blocked time is absent. It is never estimated.
-// - umbra's own counts come from getrusage(RUSAGE_SELF), over all its
-//   threads.
-//   - The major page faults: those that read their page from the disk,
-//     not the page cache.
-//   - The blocks read from and written to the block layer, in 512-byte
-//     units. A read the page cache serves does not count.
-//   - A write counts as its pages are dirtied, before the kernel writes
-//     them back. So a written file counts its bytes whether or not its
-//     write was waited on.
-// - The bytes read from and written to the machine's NFS and SMB mounts
-//   come from their own counters (include/umbra/base/machine/network_mounts.h).
-//   A network file system never reaches the block layer, so getrusage misses
-//   them. They are the whole machine's, every process and every such mount
-//   summed. Without such a mount, they are absent.
-// - The time blocked on a FUSE mount comes from samples of umbra's own
-//   threads (include/umbra/base/machine/wait_sampler.h). PSI misses most of
-//   the wait on a FUSE server, virtiofs included. So the meter has the
-//   process's wait sampler sample every 10 ms while the meter lives. A
-//   sample counts toward the disk for a virtiofs mount, and toward the
-//   network for a FUSE network mount. Without a readable system call, the
-//   sampled times are absent.
+// umbra cannot time the reads itself, because other libraries make them.
+// OpenUSD reads the scene, and OpenImageIO writes the images. So the figures
+// come from the kernel, which every read and write goes through. The kernel
+// keeps counters that only grow. The meter reads them as the phase starts and
+// again as it ends, and the difference is the phase's
+// (include/umbra/base/machine/machine_sample.h).
 //
-// The two together tell two kinds of load apart. A load that waited on a
-// cold or throttled disk has blocked time near the phase's, and many bytes
-// read and major faults. A load that only parsed, from a warm page cache,
-// has both near zero.
+// The page cache. A disk is far slower than memory. So when Linux reads a part
+// of a file, it keeps that part in memory that no program is using. This is the
+// page cache, since Linux handles memory in blocks called pages
+// (include/umbra/base/machine/memory_policy.h). A later read of the same part
+// is served from memory, and no disk is involved. This is why the second load
+// of a scene is often much faster than the first. The kernel empties the cache
+// when a program needs the memory.
+//
+// Page faults. A program can also read a file with no call to read it. It maps
+// the file: the kernel gives it a range of addresses that stands for the file's
+// contents. OpenUSD maps the .usdc files of a scene. There is no data behind
+// the addresses at first. When a thread reads one whose page is not there, the
+// processor stops the thread and calls the kernel, which brings the page. That
+// is a page fault. There are two kinds:
+//
+// - in a minor fault, the page is already in memory, as in the page cache;
+// - in a major fault, the kernel has to read the page from the disk first, and
+//   the thread waits for it.
+//
+// So many major faults mean that a phase read cold data from a disk.
+//
+// Pressure stall information. The kernel itself measures how long threads stand
+// still for want of a resource: IO, memory or a processor. This is pressure
+// stall information, PSI. For each group of processes, such as a container
+// (src/base/machine/cgroup.h), it keeps a total of the time during which at
+// least one thread was stalled. Linux calls that total `some`. Take two
+// threads, where `█` runs, `░` waits for a disk, and each column is 1 ms:
+//
+//   thread A   ███░░░░░███████████     waits  5 ms
+//   thread B   ██████░░░░░████░░██     waits  7 ms
+//   some          └──────┘    └┘       grows 10 ms
+//
+// `some` grows by 10 ms and not by 12, because the 2 ms that both wait count
+// once. So it is a time of the clock on the wall, and it can be compared with
+// the time of the phase. A phase of 40 s in which `some` grew by 36 s spent 90%
+// of its time with a thread waiting for IO.
+//
+// - Only a wait for IO counts here. A thread that waits for another thread, or
+//   for work to do, adds nothing.
+// - In a container, the figure is the container's, which is umbra's own.
+//   Outside one, the group is the user's session, so other programs' waits
+//   count too.
+// - Some systems have no PSI. The blocked time is then absent. It is never
+//   estimated.
+//
+// Waits that PSI misses. Some file systems are served by a program outside the
+// kernel (FUSE), or by the host of a virtual machine (virtiofs). PSI misses
+// most of the time spent waiting on them, for a reason that
+// include/umbra/base/machine/thread_wait.h gives. So while a meter lives, a
+// thread of umbra looks at the others every 10 ms, and counts those it finds
+// waiting on such a file (include/umbra/base/machine/wait_sampler.h). A wait on
+// virtiofs counts toward the disk, and a wait on a FUSE network mount toward
+// the network. Where the kernel hides what threads wait on, these times are
+// absent.
+//
+// How much was read and written. Two more sources count it:
+//
+// - getrusage(RUSAGE_SELF) counts for umbra alone, over all its threads: its
+//   major faults, and the blocks of 512 bytes it read from and wrote to disks.
+//   A read that the page cache serves does not count. A write counts when the
+//   data goes into the page cache, before the kernel puts it on the disk. So a
+//   written file counts in full, whether or not umbra waited for it.
+// - getrusage does not count files on an NFS or SMB server, across a network.
+//   Their bytes come from counters of the network mounts, which cover every
+//   program of the machine (include/umbra/base/machine/network_mounts.h). They
+//   are absent on a machine with no such mount.
+//
+// Together the figures tell the two loads of the example apart. A load that
+// waited on a disk has a blocked time near the phase's own, many major faults
+// and many bytes read. A load that was busy with files already in the page
+// cache has all of them near zero.
 //
 //   const IoMeter io;
 //   ... the phase ...
@@ -82,11 +121,11 @@ struct IoFigures {
   std::optional<std::chrono::duration<double>> blocked;
   // The page faults of umbra's threads that read their page from the disk.
   MajorFaultCount major_faults;
-  // The bytes umbra's threads read from the block layer. Reads the page
-  // cache served do not count.
+  // The bytes umbra's threads read from disks. Reads the page cache served
+  // do not count.
   quantity::Bytes read_bytes{0};
-  // The bytes umbra's threads wrote to the block layer, counted as their
-  // pages were dirtied.
+  // The bytes umbra's threads wrote to disks, counted as they went into
+  // the page cache.
   quantity::Bytes written_bytes{0};
   // The bytes the machine read from its NFS and SMB servers. None when the
   // machine has no such mount.

@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator node's announcement of its cluster over the network, declared
-// in include/umbra/network/discovery/announcer.h.
+// How the Announcer claims a cluster's name, keeps it announced, and withdraws
+// it. include/umbra/network/discovery/announcer.h says what it is for.
 //
 // How Start claims the name:
 //
 // 1. It reads the machine's host name, up to its first dot, for the SRV
-//    record's host.
-// 2. It encodes each socket's probe, announcement and goodbye once. Each
-//    encoding holds the instance with the socket's own address.
-// 3. It exchanges messages on the caller's thread until the responder leaves
-//    probing. A conflict fails the start, and names the machine. Otherwise
-//    the first announcement is out.
-// 4. It starts the thread. The thread goes on exchanging until it is stopped:
-//    first the second announcement, then the answers.
+//    record.
+// 2. It encodes the three messages of each socket once: the probe, the
+//    announcement and the goodbye. The sockets' announcements differ in the
+//    address that they give.
+// 3. It exchanges messages on the caller's thread until the responder stops
+//    probing. If another machine has the name, Start fails and says which.
+//    Otherwise the first announcement is out.
+// 4. It starts the Announcer's thread. The thread goes on exchanging messages
+//    until it is stopped: first it sends the second announcement, then the
+//    answers.
 //
-// The destructor stops the thread first. Only then does it send the goodbyes
-// on the sockets that the thread used.
+// One exchange, in either thread, sends what is due, waits for a message or for
+// the next time that something is due, and hands the responder what arrived.
+//
+// The destructor stops the thread first, and then sends the goodbyes. So only
+// one thread uses the sockets at a time, and no answer follows a goodbye.
 
 #include "umbra/network/discovery/announcer.h"
 
@@ -67,8 +72,8 @@ Instance InstanceOf(const Service& service,
   };
 }
 
-// Encodes the messages of `instance` as `socket` sends them, with the
-// socket's interface address as the A record.
+// Encodes the messages of `instance` as `socket` sends them. The announcement
+// gives the address of the socket's interface.
 std::expected<Announcer::Encoded, Error> EncodeFor(const Socket& socket,
                                                    Instance instance) {
   instance.addresses = {socket.address()};

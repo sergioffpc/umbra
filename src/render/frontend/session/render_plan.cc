@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the render plan of a stage is read from its layers, before the stage
-// is loaded and without Hydra. The contract is ReadRenderPlan's, in
-// include/umbra/render/frontend/session/session.h.
+// How the render plan of a stage is read, before the stage is loaded.
+// include/umbra/render/frontend/session/session.h says what a render plan is
+// for.
+//
+// The reading is quick for two reasons. It opens the stage without its
+// payloads, the parts that a program may leave out. They may hold most of a
+// large scene (include/umbra/base/bridge/usd/stage.h). And it builds nothing of
+// Hydra, so it converts no prim.
 //
 // 1. FindRenderSettings opens the stage without its payloads, and finds
 //    the RenderSettings prim by its name.
 // 2. ReadRenderPlan opens the stage without its payloads again.
-// 3. It loads the settings' prim and its products' prims alone, in case
-//    payloads hold them.
-// 4. It reads the products' names through UsdRender, and the stage's time
-//    codes. Nothing of Hydra is involved.
+// 3. The settings, their products and their vars may lie in a payload. So
+//    ReadRenderPlan loads each of these prims alone, without the prims below
+//    it, before it reads it.
+// 4. It reads the products' names and vars through UsdRender, OpenUSD's schema
+//    of render settings, and the stage's time codes.
 
 #include <pxr/base/tf/token.h>
 #include <pxr/pxr.h>
@@ -25,6 +31,7 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,9 +42,11 @@
 #include "umbra/base/bridge/usd/settings_prim.h"
 #include "umbra/base/bridge/usd/stage.h"
 #include "umbra/base/core/error.h"
+#include "umbra/base/quantity/time_code.h"
 #include "umbra/render/frontend/commit/commit_products.h"
 #include "umbra/render/frontend/delegate/edge.h"
 #include "umbra/render/frontend/session/session.h"
+#include "umbra/shared/product/render_product.h"
 
 namespace umbra::render::frontend::session {
 
@@ -146,6 +155,45 @@ std::expected<RenderPlan, Error> ReadRenderPlanOf(
   };
 }
 
+// See ReadPlannedSettings.
+std::expected<std::vector<base::bridge::usd::SettingsPrim>, Error>
+ReadPlannedSettingsOf(
+    std::string_view path, std::string_view settings_path,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  const auto stage = base::bridge::usd::OpenStage(
+      std::string(path), base::bridge::usd::Payloads::kUnloaded);
+  if (!stage.has_value()) {
+    return std::unexpected(stage.error());
+  }
+  const pxr::SdfPath settings(std::string{settings_path});
+  (*stage)->Load(settings, pxr::UsdLoadWithoutDescendants);
+  const pxr::UsdRenderSettings prim =
+      pxr::UsdRenderSettings::Get(*stage, settings);
+  if (!prim) {
+    return std::unexpected(
+        Error(ErrorCode::kNotFound,
+              std::format("no RenderSettings prim at {}", settings_path)));
+  }
+  // PlannedProducts loads the prims of the products and of their vars.
+  static_cast<void>(PlannedProducts(**stage, prim));
+  std::vector<base::bridge::usd::SettingsPrim> read;
+  read.reserve(time_codes.size());
+  for (const std::optional<base::quantity::TimeCode>& time_code : time_codes) {
+    auto one = base::bridge::usd::ReadRenderSettings(
+        **stage, settings_path, time_code,
+        {
+            .samples = shared::product::kSamplesPerPixelName,
+            .guiding = shared::product::kPathGuidingName,
+            .image_tile_order = {},
+        });
+    if (!one.has_value()) {
+      return std::unexpected(one.error());
+    }
+    read.push_back(*std::move(one));
+  }
+  return read;
+}
+
 }  // namespace
 
 std::expected<ChosenSettings, Error> FindRenderSettings(std::string_view path,
@@ -158,6 +206,15 @@ std::expected<RenderPlan, Error> ReadRenderPlan(
     std::string_view path, std::string_view settings_path) {
   return delegate::AtEdge(
       "OpenUSD", [&] { return ReadRenderPlanOf(path, settings_path); });
+}
+
+std::expected<std::vector<base::bridge::usd::SettingsPrim>, Error>
+ReadPlannedSettings(
+    std::string_view path, std::string_view settings_path,
+    std::span<const std::optional<base::quantity::TimeCode>> time_codes) {
+  return delegate::AtEdge("OpenUSD", [&] {
+    return ReadPlannedSettingsOf(path, settings_path, time_codes);
+  });
 }
 
 }  // namespace umbra::render::frontend::session

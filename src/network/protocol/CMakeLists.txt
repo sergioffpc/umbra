@@ -5,6 +5,9 @@ umbra_add_module(
   network/protocol
   SOURCES
   figures_wire.cc
+  film_sender.cc
+  learning_messages.cc
+  named_figures.cc
   protocol.cc
   DEPENDS
   base::core
@@ -12,8 +15,9 @@ umbra_add_module(
   base::machine
   base::math
   base::quantity
-  contract::film
-  contract::metric
-  contract::product
-  contract::provenance
-  network::transport)
+  network::transport
+  shared::film
+  shared::metric
+  shared::pass
+  shared::product
+  shared::stage_identity)

@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the CUDA bridge allocates, fills and frees memory on a GPU, and
-// creates and destroys streams.
+// How the CUDA bridge allocates, fills and frees memory on a GPU, and creates
+// and destroys streams.
 //
 // 1. An allocation of 0 bytes makes an empty buffer, without a call to the
 //    runtime.
-// 2. A write or a copy checks its bounds on the host first. Then it queues
-//    an asynchronous copy on the stream.
-// 3. A release in a destructor cannot fail the caller, so it logs a
-//    warning. If formatting the warning throws, the release logs the
-//    exception's message instead.
+// 2. A write or a copy first checks that it fits the buffer. Then it queues the
+//    copy on the stream, and returns before the copy runs.
+// 3. A destructor has nobody to return a failure to, so it logs a warning. If
+//    making the text of the warning throws, it logs the exception's message
+//    instead.
 // 4. The buffers count their bytes per GPU:
-//    a. An allocation records the current GPU's ordinal in the buffer. It
-//       adds its bytes to that GPU's held bytes.
+//    a. An allocation records the current GPU's ordinal in the buffer. It adds
+//       its bytes to that GPU's held bytes.
 //    b. A free takes the bytes off, whether or not the runtime frees them.
 //    c. A write from the host adds its bytes to the GPU's uploaded bytes.
-//    d. The counts are relaxed atomics, which order nothing else.
+//    d. The counts are relaxed atomics. Several threads may add to one at once,
+//       and none is lost. They say nothing about the order of other work.
 
 #include "umbra/base/bridge/cuda/owners.h"
 
@@ -24,6 +25,7 @@
 #include <cuda_runtime_api.h>
 #include <driver_types.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -69,8 +71,8 @@ quantity::Bytes SizeOf(std::span<const std::byte> bytes) {
 // The counts of one GPU's buffers, as atomics. Threads of several devices
 // may then count at the same time.
 struct AtomicCounts {
-  // See BufferCounts::held_bytes.
-  std::atomic<std::uint64_t> held_bytes{0};
+  // See BufferCounts::held_by_account. Their sum is BufferCounts::held_bytes.
+  std::array<std::atomic<std::uint64_t>, kBufferAccounts> held_by_account{};
   // See BufferCounts::uploaded_bytes.
   std::atomic<std::uint64_t> uploaded_bytes{0};
 };
@@ -91,6 +93,17 @@ AtomicCounts* UMBRA_NULLABLE CountsAt(identity::CudaOrdinal ordinal) {
               .front();
 }
 
+// The held bytes of `account` among `counts`. An account beyond the last
+// counts in the last.
+std::atomic<std::uint64_t>& HeldOf(AtomicCounts& counts,
+                                   BufferAccount account) {
+  const std::size_t position =
+      std::min(account.Position(), kBufferAccounts - 1);
+  // The min above keeps `position` in range. The hardened span aborts
+  // otherwise.
+  return std::span(counts.held_by_account).subspan(position, 1).front();
+}
+
 }  // namespace
 
 BufferCounts CountsOf(identity::CudaOrdinal ordinal) {
@@ -98,19 +111,26 @@ BufferCounts CountsOf(identity::CudaOrdinal ordinal) {
   if (counts == nullptr) {
     return {};
   }
-  return {
-      .held_bytes =
-          quantity::Bytes(counts->held_bytes.load(std::memory_order_relaxed)),
+  BufferCounts read{
+      .held_bytes = {},
+      .held_by_account = {},
       .uploaded_bytes = quantity::Bytes(
           counts->uploaded_bytes.load(std::memory_order_relaxed)),
   };
+  for (std::size_t account = 0; account < kBufferAccounts; ++account) {
+    const quantity::Bytes held(
+        counts->held_by_account.at(account).load(std::memory_order_relaxed));
+    read.held_by_account.at(account) = held;
+    read.held_bytes += held;
+  }
+  return read;
 }
 
 void DeviceBuffer::Free(Memory memory) {
   if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(memory.ordinal);
       counts != nullptr) {
-    counts->held_bytes.fetch_sub(memory.size.Value(),
-                                 std::memory_order_relaxed);
+    HeldOf(*counts, memory.account)
+        .fetch_sub(memory.size.Value(), std::memory_order_relaxed);
   }
   if (cudaFree(PointerOf(memory.address)) != cudaSuccess) {
     try {
@@ -124,7 +144,8 @@ void DeviceBuffer::Free(Memory memory) {
   }
 }
 
-Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size) {
+Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size,
+                                            BufferAccount account) {
   if (size == quantity::Bytes()) {
     return DeviceBuffer();
   }
@@ -145,18 +166,20 @@ Result<DeviceBuffer> DeviceBuffer::Allocate(quantity::Bytes size) {
   const identity::CudaOrdinal ordinal{current};
   if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
       counts != nullptr) {
-    counts->held_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    HeldOf(*counts, account).fetch_add(bytes, std::memory_order_relaxed);
   }
   return DeviceBuffer(Memory{
       .address = std::bit_cast<CUdeviceptr>(pointer),
       .size = size,
       .ordinal = ordinal,
+      .account = account,
   });
 }
 
 Result<DeviceBuffer> DeviceBuffer::Upload(std::span<const std::byte> bytes,
+                                          BufferAccount account,
                                           cudaStream_t stream) {
-  auto buffer = Allocate(SizeOf(bytes));
+  auto buffer = Allocate(SizeOf(bytes), account);
   if (!buffer.has_value()) {
     return buffer;
   }

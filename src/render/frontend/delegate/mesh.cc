@@ -1,29 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// ConvertMesh turns a polygon mesh that Hydra gives into its host copy.
-// Triangulation, winding, primvar rates and smooth normals are explained in
-// include/umbra/render/frontend/delegate/mesh.h. Reading a primvar is in
-// include/umbra/render/frontend/delegate/primvar.h. Stage units are in
-// include/umbra/render/frontend/delegate/meters.h.
+// How a mesh made of polygons becomes its host copy.
+// include/umbra/render/frontend/delegate/mesh.h explains faces, triangles, the
+// front, primvars and normals. include/umbra/render/frontend/delegate/primvar.h
+// says how a primvar is read, and
+// include/umbra/render/frontend/delegate/meters.h how lengths become meters.
 //
-// 1. The points, which must be point3f[], are scaled to meters.
-// 2. The topology is checked. Every face has three points or more, the
-//    counts add up to the indices, and every index names a point.
-// 3. The faces are fanned into triangles. Holes are skipped, and leftHanded
-//    fans are flipped. Each triangle corner remembers its face-vertex, for
-//    faceVarying primvars.
-// 4. Each primvar is classified. Its rate comes from its interpolation. Its
-//    numbers come from its type: scalars, vectors and 4 × 4 matrices of
-//    float, double, half or int. Ints stay ints, and the rest become float.
-//    A primvar umbra cannot take is dropped with a debug message. A primvar
-//    whose count does not match its rate fails the mesh.
-// 5. Indexed values are resolved into elements. A faceVarying primvar is the
-//    exception. Its face-vertex indices become three per triangle, through
-//    the corners.
-// 6. The normals are the authored ones when usable. Otherwise they are
-//    smooth normals from the points at the frame.
-// 7. The points are one array per motion sample, or the frame's alone.
+// 1. Convert the points to meters. They must be point3f[], three floats each.
+// 2. Check the topology. Every face has three points or more, the counts add up
+//    to the number of indices, and every index names a point.
+// 3. Cut the faces into fans of triangles. Leave out the holes, and turn the
+//    triangles of a leftHanded mesh around. Remember which face-vertex each
+//    corner of a triangle came from, for the faceVarying primvars.
+// 4. Read each primvar. Its interpolation gives its rate, and its type gives
+//    its numbers. Integers stay integers, and any other number becomes a float.
+//    A primvar of a type that umbra does not take is dropped, with a debug
+//    message. One with the wrong number of values fails the mesh.
+// 5. Replace indices by the values they pick. A faceVarying primvar keeps its
+//    indices, as three per triangle, found through the corners of step 3.
+// 6. Take the normals that the scene gives, if they are usable. Otherwise
+//    compute smooth ones, from the points at the frame.
+// 7. Store the points as one array per motion sample, or as the frame's alone.
 
 #include "umbra/render/frontend/delegate/mesh.h"
 
@@ -51,11 +49,11 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/values.h"
-#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/gf.h"
 #include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/prototype.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -144,8 +142,7 @@ void Fan(const pxr::HdMeshTopology& topology,
 // Checks the topology of a mesh of `point_count` points and fans it into
 // triangles.
 std::expected<Triangulation, std::string> Triangulate(
-    const pxr::HdMeshTopology& topology,
-    contract::prim::PointCount point_count) {
+    const pxr::HdMeshTopology& topology, shared::prim::PointCount point_count) {
   auto polygons = CheckTopology(topology, point_count);
   if (!polygons.has_value()) {
     return std::unexpected(polygons.error());
@@ -290,7 +287,7 @@ scene::Primvar SmoothNormals(const HostBuffer<scene::Float3>& points,
   return {
       .name = "normals",
       .rate = scene::PrimvarRate::kPerVertex,
-      .components = contract::prim::ComponentCount(3),
+      .components = shared::prim::ComponentCount(3),
       .values = std::move(numbers),
       .indices = {},
   };
@@ -301,7 +298,7 @@ scene::Primvar SmoothNormals(const HostBuffer<scene::Float3>& points,
 // direction. So it is not taken.
 bool IsNormals(const scene::Primvar& primvar) {
   return primvar.rate != scene::PrimvarRate::kConstant &&
-         primvar.components == contract::prim::ComponentCount(3) &&
+         primvar.components == shared::prim::ComponentCount(3) &&
          std::holds_alternative<HostBuffer<float>>(primvar.values);
 }
 
@@ -355,22 +352,22 @@ std::expected<std::optional<scene::Primvar>, std::string> ConvertPrimvars(
 
 }  // namespace
 
-std::expected<contract::prim::PointCount, std::string> CountPoints(
+std::expected<shared::prim::PointCount, std::string> CountPoints(
     std::span<const scene::Float3> points) {
   if (points.size() > std::numeric_limits<std::uint32_t>::max()) {
     return std::unexpected(std::string("more than 2^32 points"));
   }
-  return contract::prim::PointCount(static_cast<std::uint32_t>(points.size()));
+  return shared::prim::PointCount(static_cast<std::uint32_t>(points.size()));
 }
 
-contract::prim::FaceCount FacesOf(
+shared::prim::FaceCount FacesOf(
     std::span<const std::uint32_t> face_vertex_counts) {
-  return contract::prim::FaceCount(
+  return shared::prim::FaceCount(
       static_cast<std::uint32_t>(face_vertex_counts.size()));
 }
 
 std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
-                                   contract::prim::FaceCount face_count) {
+                                   shared::prim::FaceCount face_count) {
   std::vector<std::uint32_t> faces;
   for (const int hole : holes) {
     if (std::cmp_greater_equal(hole, 0) &&
@@ -382,8 +379,7 @@ std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
 }
 
 std::expected<Polygons, std::string> CheckTopology(
-    const pxr::HdMeshTopology& topology,
-    contract::prim::PointCount point_count) {
+    const pxr::HdMeshTopology& topology, shared::prim::PointCount point_count) {
   const pxr::VtIntArray& face_vertex_indices = topology.GetFaceVertexIndices();
   auto counts =
       CheckedCounts(topology.GetFaceVertexCounts(), face_vertex_indices.size());

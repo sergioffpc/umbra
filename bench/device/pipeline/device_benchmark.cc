@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Benchmarks of the merge of the films of the devices of a render (TakeFilms,
+// include/umbra/shared/film/host_film.h).
+//
+// The merge. Each device averages its own samples in a film of its own. The
+// merge folds the films of all the devices into one, a mean weighted by each
+// film's samples. A render node runs it for every partial film that it sends
+// its coordinator node (include/umbra/shared/pass/product_passes.h). Its cost
+// grows with the pixels, the render vars and the devices, never with the scene.
+// So on a large film, the merge is the part of a frame that more devices make
+// longer.
+//
+// BM_TakeFilms merges K films (bench/fixtures/films.h):
+//
+// - Each film has a window of 1080p, 4K or 8K, and holds 1 or 4 vars.
+// - Each film is the mean of 16 passes of an image tile of its own. That is
+//   what a device film holds when K devices share a product: each renders its
+//   own zones.
+// - With zones, the merge also gathers how many passes the merged films hold in
+//   each zone, as a render node does for a partial film. Without zones, it only
+//   counts them.
+//
+// The timed loop reads memory that is already in use: the films are written,
+// and the buffers they merge into are filled, before the loop. A take empties
+// each film it merges of its passes, and leaves its means in memory. So each
+// iteration first hands every film its passes back, untimed. The hand-back
+// copies no byte (HostFilm::Write with nothing to write). The take then reads
+// the same means again.
+//
+// BM_TakeFilms reports three figures:
+//
+// - the time per merge;
+// - the bytes of films read per second;
+// - that rate as a share of the roofline, the rate of a plain copy of the same
+//   films into the same buffers (bench/fixtures/films.h).
+//
+// The quick suite merges K of 1, 2 and 4 films at 1080p, without zones. The
+// full suite adds K of 1, 2, 8 and 64 at 4K and 8K, with and without zones
+// (bench::FullSuite). A case whose films and buffers do not fit in half the
+// available memory is skipped with a message.
+
+#include <benchmark/benchmark.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+#include "fixtures/films.h"
+#include "micro.h"
+#include "umbra/base/core/error.h"
+#include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
+#include "umbra/device/pipeline/device.h"
+#include "umbra/shared/film/film_layout.h"
+
+namespace umbra::device::pipeline {
+namespace {
+
+// The passes a film holds.
+constexpr base::quantity::PassCount kPasses(16);
+
+// Measures the time of a merge of films and its share of the copy rate. The
+// arguments are the films, the window height, the vars, and whether the merge
+// gathers the zone passes (1) or not (0).
+void BM_TakeFilms(benchmark::State& state) {
+  const auto count = static_cast<std::uint32_t>(state.range(0));
+  const shared::film::FilmLayout layout =
+      fixtures::FilmLayoutOf(static_cast<std::uint32_t>(state.range(1)),
+                             static_cast<std::uint32_t>(state.range(2)));
+  const bool with_zones = state.range(3) != 0;
+  const base::quantity::Bytes film_bytes =
+      base::quantity::BytesOf<float>(layout.floats.Value());
+  if (!fixtures::Affordable((count + 1U) * film_bytes)) {
+    state.SkipWithMessage("its films do not fit in half the memory available");
+    return;
+  }
+  std::vector<shared::film::HostFilm> films(count);
+  std::vector<shared::film::ZonePasses> held(count);
+  for (std::uint32_t index = 0; index < count; ++index) {
+    const float value = 0.25F * static_cast<float>(index + 1);
+    // Each film's zone is an image tile of its own: the merge copies the
+    // films whatever their zones.
+    const base::quantity::ImageTileIndex tile(index);
+    held[index] = shared::film::ZonePasses(
+        {.first = tile, .end = tile + base::quantity::ImageTileCount(1)},
+        kPasses);
+    const auto samples = static_cast<float>(kPasses.Value());
+    const std::expected<void, base::core::Error> written =
+        films[index].Write(layout, held[index], [&](std::span<float> into) {
+          std::ranges::fill(into.first(layout.pixels.Value()), samples);
+          std::ranges::fill(into.subspan(layout.pixels.Value()), value);
+          return std::expected<void, base::core::Error>();
+        });
+    if (!written.has_value()) {
+      state.SkipWithError("a film could not be written");
+      return;
+    }
+  }
+  std::vector<float> buffers(layout.floats.Value());
+  const std::vector<shared::product::FilmVar> vars =
+      fixtures::FilmVarsOver(layout, buffers);
+  const shared::film::FilmBuffers into{
+      .counts = std::span(buffers).first(layout.pixels.Value()),
+      .vars = vars,
+  };
+
+  // Hands each film its passes back, its means as they are.
+  const auto unchanged = [](std::span<float>) {
+    return std::expected<void, base::core::Error>();
+  };
+  // The time of the takes, without the hand-backs.
+  std::chrono::duration<double> loop{0.0};
+  for (auto _ : state) {
+    state.PauseTiming();
+    for (std::uint32_t index = 0; index < count; ++index) {
+      benchmark::DoNotOptimize(
+          films[index].Write(layout, held[index], unchanged).has_value());
+    }
+    state.ResumeTiming();
+    const auto start = std::chrono::steady_clock::now();
+    shared::film::ZonePasses passes;
+    base::quantity::ImageTilePassTotal merged = shared::film::TakeFilms(
+        films, layout, into, with_zones ? &passes : nullptr);
+    benchmark::DoNotOptimize(merged);
+    benchmark::ClobberMemory();
+    loop += std::chrono::steady_clock::now() - start;
+  }
+
+  // The roofline copies the same films into the same buffers. It reads a
+  // film's means under the film's lock, as the merge reads them.
+  std::vector<std::span<const float>> means;
+  for (const shared::film::HostFilm& film : films) {
+    film.Read([&](const shared::film::FilmView& view) {
+      means.push_back(view.means);
+    });
+  }
+  fixtures::ReportMergeRates(state, count * film_bytes, loop,
+                             fixtures::CopyRate(means, buffers));
+}
+
+// Registers the cases of the suite that runs. Each count of films runs with
+// each window height, var count and zones setting of the suite.
+void Cases(benchmark::Benchmark* benchmark) {
+  benchmark->ArgNames({"films", "height", "vars", "zones"})
+      ->ArgsProduct({{1, 2, 4}, {fixtures::k1080p}, {1, 4}, {0}});
+  if (bench::FullSuite()) {
+    benchmark->ArgsProduct(
+        {{1, 2, 8, 64}, {fixtures::k4K, fixtures::k8K}, {1, 4}, {0, 1}});
+  }
+  benchmark->Unit(benchmark::kMillisecond)->UseRealTime()->Apply(bench::Micro);
+}
+
+BENCHMARK(BM_TakeFilms)->Apply(Cases);
+
+}  // namespace
+}  // namespace umbra::device::pipeline

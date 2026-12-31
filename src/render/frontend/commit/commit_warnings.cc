@@ -5,13 +5,12 @@
 // include/umbra/render/frontend/commit/commit_warnings.h says why they are
 // tallied rather than logged per prim.
 //
-// 1. A tally counts the prims at fault, and keeps the first with its
-//    detail.
-// 2. Each warning is a sentence. It gives the count, then its noun and verb
-//    in the singular or the plural, then the first prim. The first prim
-//    reads "first /a" when there are more.
-// 3. The ledger's set of warnings logged makes logging idempotent. A
-//    warning already in the set is not logged again.
+// 1. A tally counts the prims at fault, and keeps the first with its detail.
+// 2. Each warning is a sentence. It gives the count, then its noun and verb in
+//    the singular or the plural, then the first prim. When there are more, the
+//    word "first" comes before its path: "first /World/fluid".
+// 3. The ledger keeps the set of warnings logged. A warning already in the set
+//    is not logged again.
 
 #include "umbra/render/frontend/commit/commit_warnings.h"
 

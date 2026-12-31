@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A Connection over a TCP socket, and the socket calls that open one. This
-// file also sets the socket options of a render node's connection:
-// keepalive, TCP_NODELAY and the buffers.
-// include/umbra/network/transport/tcp_transport.h explains these options.
+// A Connection over a TCP socket, and the calls to the operating system that
+// open one. A socket is one end of a connection, as a program holds it. This
+// file also sets the options of a render node's connection: keepalive,
+// TCP_NODELAY, the limit on the bytes not yet sent and the size of the buffers.
+// include/umbra/network/transport/tcp_transport.h explains them.
 
 #pragma once
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -34,9 +36,25 @@ namespace umbra::network::transport {
 // nonblocking and closes on exec.
 [[nodiscard]] std::expected<int, base::core::Error> OpenSocket();
 
+// Why a socket cannot listen, for a caller that may choose another port.
+enum class ListenFault : std::uint8_t {
+  // Another socket has the port at that address (EADDRINUSE).
+  kPortTaken,
+  // Anything else. Another port may not help.
+  kOther,
+};
+
+// A failure to listen: why, and the error that explains it.
+struct ListenFailure {
+  // Why the socket cannot listen.
+  ListenFault fault = ListenFault::kOther;
+  // The error, for a person.
+  base::core::Error error;
+};
+
 // Binds `socket` to `where`, listens on it, and returns the bound port.
 // When the port of `where` is kAnyPort, the system chooses the port.
-[[nodiscard]] std::expected<base::identity::Port, base::core::Error> Listen(
+[[nodiscard]] std::expected<base::identity::Port, ListenFailure> Listen(
     int socket, const Endpoint& where);
 
 // Waits at most `wait` for `socket` to have something to read. For a
@@ -58,8 +76,10 @@ FirstReadableWithin(std::span<const int> sockets,
     int socket, const Endpoint& endpoint, std::chrono::milliseconds timeout);
 
 // Sets the options of a render node's connection on `socket`: TCP
-// keepalive, TCP_NODELAY and the buffers. The buffers grow as far as the
-// kernel's limits allow. The render node calls this before it connects.
+// keepalive, TCP_NODELAY, the limit on the bytes not yet sent and the
+// buffers. The buffers grow as far as the kernel's limits allow. A kernel that
+// refuses the limit leaves the bytes not yet sent unlimited, and the call
+// still succeeds. The render node calls this before it connects.
 // The coordinator node calls it once it reads an accepted connection's hello.
 [[nodiscard]] std::expected<void, base::core::Error> SetLinkOptions(int socket);
 
@@ -79,8 +99,9 @@ class TcpConnection final : public Connection {
   // Closes the socket.
   ~TcpConnection() override;
 
-  // See Connection. The figures come from the socket's TCP_INFO. The
-  // buffers' ceilings come from this machine's limits.
+  // See Connection. The figures, the bytes not yet sent among them, come
+  // from the socket's TCP_INFO. The buffers' ceilings come from this
+  // machine's limits.
   [[nodiscard]] std::optional<LinkFigures> link() const override;
 
  private:

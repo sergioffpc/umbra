@@ -16,15 +16,33 @@
 #     and Release compute identical results;
 #   - Release adds -O3 (CMake's default), full LTO, whole-program vtables,
 #     hidden visibility, no semantic interposition and no PLT;
-#   - hidden visibility tells LTO that a class is whole inside umbra, so
-#     whole-program vtables devirtualize its virtual calls, and gives its
-#     type_info a copy of umbra's own. Both are wrong for the classes of a
-#     third-party library, whose shared objects hold subclasses umbra never
-#     sees and the type_info that libc++ compares by address. The bridges and
-#     those modules of the render frontend, the only code that includes
-#     third-party headers, keep the default visibility
-#     (umbra_enable_exceptions), as Debug does; the rest of umbra keeps both
-#     for its own classes;
+#   - hidden visibility tells LTO that a class is whole inside umbra: umbra
+#     sees every subclass of it. Whole-program vtables then turn a virtual
+#     call into a direct call when umbra holds one override of the function,
+#     and hidden visibility gives a class's type_info a copy of umbra's own.
+#     Both are wrong for a third-party class whose shared object makes
+#     objects of subclasses umbra never sees, and holds the type_info that
+#     libc++ compares by address;
+#   - oneTBB is such a library. tbb::task_group counts its running tasks in
+#     a d1::wait_tree_vertex_interface, a class with virtual reserve and
+#     release. The group's own counter is a wait_context_vertex, the one
+#     subclass in oneTBB's headers, but each task is counted through the
+#     thread_reference_vertex that libtbb returns from
+#     r1::get_thread_reference_vertex, a subclass inside libtbb. Under the
+#     Release flags, LTO calls wait_context_vertex::reserve on it: the
+#     group's counter is never raised, and task_group::wait returns before
+#     its tasks run. tbb::parallel_for counts its tasks without a virtual
+#     call, and a task_scheduler_observer's virtual functions are called by
+#     libtbb alone, so neither breaks. OpenSubdiv's classes are not affected
+#     either: OpenSubdiv's own code makes every call through their vtables;
+#   - so the code that includes third-party C++ headers keeps the default
+#     visibility in Release, as Debug does: the bridges and the modules built
+#     with exceptions as whole targets (umbra_enable_exceptions), and in
+#     every other target the files whose includes reach oneTBB, directly or
+#     through umbra's headers or OpenUSD's, one by one
+#     (umbra_keep_default_visibility). `forge lint --only visibility` checks
+#     that those files, and no others, are marked. The rest of umbra keeps
+#     hidden visibility and whole-program vtables for its own classes;
 #   - Release keeps the frame pointers, including in leaf functions, so that
 #     profilers (perf) unwind call stacks cheaply and reliably; the cost is
 #     about 1%, and the major Linux distributions build this way too;
@@ -93,13 +111,32 @@ option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
 # sanitizers/ubsan_ignorelist.txt would leave the cached objects, compiled
 # without it, in use. extra_files_to_hash puts the file's content in every
 # object's key.
+#
+# ccache caches a compile that loads a precompiled header
+# (UmbraPrecompiledHeaders.cmake) only with the sloppiness pch_defines and
+# time_macros. Its key then holds the precompiled header's content, which
+# holds every macro the header defines and no time of its build. A
+# sloppiness on the command line replaces the one of the environment, so the
+# launcher adds the environment's at configure time: CI's
+# (.github/workflows/ci.yml) lets ccache look a compile up by its direct key
+# after a checkout, the only key a compile that loads a precompiled header
+# has.
+set(umbra_ccache_sloppiness pch_defines time_macros)
+if(DEFINED ENV{CCACHE_SLOPPINESS})
+  string(REPLACE "," ";" umbra_environment_sloppiness
+         "$ENV{CCACHE_SLOPPINESS}")
+  list(APPEND umbra_ccache_sloppiness ${umbra_environment_sloppiness})
+endif()
+list(REMOVE_DUPLICATES umbra_ccache_sloppiness)
+list(JOIN umbra_ccache_sloppiness "," umbra_ccache_sloppiness)
 find_program(UMBRA_CCACHE ccache)
 if(UMBRA_CCACHE)
   foreach(language IN ITEMS CXX CUDA)
     if(NOT DEFINED CMAKE_${language}_COMPILER_LAUNCHER)
       set(CMAKE_${language}_COMPILER_LAUNCHER
           "${UMBRA_CCACHE}"
-          "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
+          "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt"
+          "sloppiness=${umbra_ccache_sloppiness}")
     endif()
   endforeach()
 endif()

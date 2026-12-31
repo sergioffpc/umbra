@@ -1,47 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file reads the bytes the machine's network mounts moved. A network
-// file system, NFS or SMB, is no block device. Its reads and writes never
-// reach the block layer that getrusage counts
-// (include/umbra/base/machine/io_wait.h). So a stage loaded from NFS shows no
-// bytes read there, though its load waits on the network. The kernel counts
-// those bytes per mount instead:
+// Reads how many bytes the machine moved to and from its file servers.
 //
-// - NFS: /proc/self/mountstats holds a block per mount. An nfs or nfs4
-//   mount's block has a `bytes:` line of eight counters. The fifth and
-//   sixth are the bytes read from and written to the server:
+// The problem. A directory may be on a server across the network, through NFS
+// or SMB, the two common ways to share one. A read there never goes to a disk
+// of this machine, so the counters of disk traffic do not see it
+// (include/umbra/base/machine/io_wait.h). A scene loaded from NFS would show
+// 0 bytes read, though the load waits on the network. But the kernel also
+// counts the bytes of each network mount. This file reads those counters. What
+// a mount is, is in include/umbra/base/machine/file_system.h.
 //
-//     device fileserver:/scenes mounted on /mnt/scenes with fstype nfs4 ...
-//         bytes:  1000 200 30 4 5000 600 2 1
+// NFS. /proc/self/mountstats has a block of lines per mount. The line `bytes:`
+// of an nfs or nfs4 mount holds eight counters:
 //
-//   The first four count what processes read and wrote, the page cache
-//   included. The server bytes count what crossed the network, as the
-//   block counts count what reached the disk.
-//   Each request kind has a line too. The eighth counter of the READ and
-//   WRITE lines is the time, in ms, the server took on them: the time the
-//   mount kept its readers and writers waiting.
-// - SMB: /proc/fs/cifs/Stats holds a block per share, when the kernel has
-//   the cifs module. SMB2 and later print each share's bytes on one line:
+//   device fileserver:/scenes mounted on /mnt/scenes with fstype nfs4 ...
+//       bytes:  1000 200 30 4 5000 600 2 1
 //
-//     1) \\fileserver\scenes
-//     SMBs: 81
-//     Bytes read: 104857600  Bytes written: 0
+// - The first four are what programs read and wrote. A read served from memory
+//   counts there too.
+// - The fifth and the sixth are what crossed the network: here, 5000 bytes read
+//   from the server and 600 written to it. These are the two this file takes.
 //
-// Each counter belongs to the mount's superblock, not to a process. So the
-// bytes are the whole machine's: another process reading the same mount
-// adds to them. mountstats lists only the mounts of umbra's mount
-// namespace, a container's own in a container. The same NFS export mounted
-// twice shares one superblock by default, so an export counts once. An SMB
-// share used by several sessions lists each session's counters, which add.
+// The block also has a line per kind of request. On the lines READ and WRITE,
+// the eighth counter is the time, in ms, that the requests took, from when each
+// was made until it was done. So it tells how long the mount kept its readers
+// and writers waiting. Requests overlap, and each one counts its own time.
 //
-// Any other file system, FUSE and virtiofs among them, has no such counter.
-// Then no mount is read, and the bytes are absent.
+// SMB. /proc/fs/cifs/Stats has a block per share, when the kernel has the
+// module for SMB, called cifs. Since version 2 of SMB, one line holds the
+// bytes:
+//
+//   1) \\fileserver\scenes
+//   SMBs: 81
+//   Bytes read: 104857600  Bytes written: 0
+//
+// Whose bytes. The counters belong to the mount, not to a program. So another
+// program that reads the same mount adds to them. Three details follow from how
+// Linux keeps them:
+//
+// - The NFS file lists only the mounts that umbra sees. In a container, those
+//   are the container's.
+// - A directory of an NFS server that is mounted twice usually has one set of
+//   counters, listed twice. So it counts once.
+// - A share of an SMB server used through several sessions has counters for
+//   each session, which add up.
+//
+// Other file systems, FUSE and virtiofs among them, have no such counters. On a
+// machine with neither NFS nor SMB, the bytes are absent.
 //
 //   const NetworkMountBytes start = ReadNetworkMounts();
 //   ... the phase ...
-//   const auto bytes = NetworkGrowth(start,
-//   ReadNetworkMounts());
+//   const auto bytes = NetworkGrowth(start, ReadNetworkMounts());
 
 #pragma once
 
@@ -78,9 +88,9 @@ using NetworkMountBytes = std::map<std::string, MountBytes, std::less<>>;
 [[nodiscard]] NetworkMountBytes ParseNfsMountStats(std::string_view text);
 
 // Returns the time the servers of a /proc/self/mountstats text's nfs and
-// nfs4 mounts took on READ and WRITE requests, summed over the mounts: the
-// execute time of those requests' lines. It returns none without an NFS
-// mount.
+// nfs4 mounts took on READ and WRITE requests, summed over the requests and
+// the mounts. The kernel calls it the execute time. It returns none without
+// an NFS mount.
 [[nodiscard]] std::optional<std::chrono::milliseconds> ParseNfsExecuteTime(
     std::string_view text);
 

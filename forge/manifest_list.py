@@ -2,16 +2,27 @@
 # Copyright The Umbra Authors
 """Joins the platform images of a layer image into one manifest list.
 
-A layer image is built natively once per architecture, on a runner of that
+The problem. An image holds compiled programs, and a program compiled for one
+architecture does not run on another. So a layer image
+(forge/layer_image.py) is built once per architecture, on a machine of that
 architecture (docs/adr/0029-linux-arm64-is-a-native-target.md). Each build is
 pushed as its platform image, ``REF-<arch>`` (``layer_image.platform_ref``).
+But whoever uses the image wants one name for it, on any machine.
 
-A manifest list, or image index, is a manifest that names one image manifest
-per platform. This command pushes, as ``REF``, the list of the platform
-images of every architecture in ``layer_image.ARCHES``. ``docker pull REF``
-and ``podman pull REF`` then take the image of the machine they run on. So
-does the devcontainer that pins ``REF``. No image is copied, since the list
-refers to the platform images by digest.
+The solution. In a registry, an image is a manifest, a document that lists
+what the image is made of. A manifest list, or image index, is a manifest
+that names other manifests, one per architecture:
+
+                          ┌─ linux/amd64 ──▶ REF-amd64
+  REF, the manifest list ─┤
+                          └─ linux/arm64 ──▶ REF-arm64
+
+``docker pull REF`` and ``podman pull REF`` read the list, and take the image
+of the machine they run on. So does the devcontainer that pins ``REF``.
+
+This command pushes, as ``REF``, the list of the platform images of every
+architecture in ``layer_image.ARCHES``. It copies no image, since the list
+names each by its digest, the code computed from its manifest.
 
 The command then reads the pushed list back. It fails unless the list names
 a ``linux/<arch>`` image for every architecture. The command needs docker with

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the relay of another process's stderr (apps/umbra/stderr_relay.h).
-// The tests check that:
+// Checks the relay of another process's stderr (apps/umbra/stderr_relay.h). The
+// other process writes into a pipe, and its text arrives in chunks that may end
+// in the middle of a line. The tests check that:
 // - a stream of bytes is cut into whole lines, wherever its chunks end;
 // - bytes with no newline yet wait for it, and end the stream as a last
 //   line;
 // - the relay writes on stderr the whole lines that a pipe carries, and the
 //   last line when the pipe ends or the relay finishes.
-// The relay's tests write into a pipe of their own, and read stderr back
-// from a file in memory (stderr_capture.h).
+// A test of the relay writes into a pipe of its own, in place of the other
+// process. It reads stderr back from a file in memory (stderr_capture.h).
 
 #include "stderr_relay.h"
 
@@ -66,10 +67,13 @@ class Pipe {
   }
 
  private:
+  // The read end. The relay under test closes it.
   int read_ = -1;
+  // The write end, or -1 once it is closed.
   int write_ = -1;
 };
 
+// A chunk of two whole lines gives both, with their newlines.
 TEST(WholeLines, GivesTheLinesAChunkCompletes) {
   WholeLines lines;
 
@@ -86,6 +90,8 @@ TEST(WholeLines, HoldsTheBytesWithNoNewlineUntilItComes) {
   EXPECT_EQ(lines.Take("ing\nwrote"), "rendering\n");
 }
 
+// A stream may end in the middle of a line. TakeLast gives those bytes a
+// newline, and gives them once.
 TEST(WholeLines, EndsTheStreamWithTheBytesHeldAsALastLine) {
   WholeLines lines;
   ASSERT_EQ(lines.Take("joined\nfatal: out of mem"), "joined\n");
@@ -102,6 +108,7 @@ TEST(WholeLines, AddsNoLineToAStreamThatEndsWithANewline) {
   EXPECT_EQ(lines.TakeLast(), "");
 }
 
+// What the other process writes comes out on stderr, whole and in order.
 TEST(StderrRelay, WritesTheLinesThePipeCarries) {
   const StderrCapture capture;
   Pipe pipe;

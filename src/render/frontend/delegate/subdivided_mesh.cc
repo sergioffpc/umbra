@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// RefineMesh turns a mesh that stands for its limit surface into its host
-// copy. It reads the cage, refines it (subdivision::Refine) and assembles
-// the result. Subdivision surfaces are explained in
-// include/umbra/render/frontend/subdivision/subdivision.h.
+// How a mesh that stands for a smooth surface becomes its host copy. The mesh
+// gives a coarse cage, and
+// include/umbra/render/frontend/subdivision/subdivision.h explains how the
+// surface follows from it.
 //
-// 1. RefineMesh reads the cage and checks it as a polygon mesh's topology.
-//    It keeps the holes, creases and corners that name a face or a point.
-// 2. It sorts the primvars:
-//    a. Constant and uniform primvars are kept as they are, per whole mesh
-//       and per source face.
-//    b. Vertex, varying and faceVarying primvars of floats are refined.
-//    c. Authored normals, skinning inputs, and integer primvars that would
-//       need refining are left out.
-// 3. It dices the cage for the view of its closest instance, and refines it
-//    (subdivision::Refine).
-// 4. It assembles the refinement into the host copy. The normals and the
-//    faceVarying primvars are per corner.
+// 1. Read the cage. It is checked like any mesh made of polygons. Creases and
+//    corners, the places that stay sharp, are kept when they name points that
+//    exist, and holes when they name faces that exist.
+// 2. Sort the primvars (include/umbra/render/frontend/delegate/mesh.h):
+//    a. One value for the mesh, or one per face, needs no work. It is kept.
+//    b. Values per point or per face-vertex need values at the new points
+//       between. Those made of floats are refined with the surface.
+//    c. The scene's normals are left out, since the smooth surface has its own.
+//       So are the inputs of skinning, and integers that would need refining:
+//       there is no value between two integers.
+// 3. Refine the cage into triangles small enough for the instance that looks
+//    largest (subdivision::Refine).
+// 4. Put the result together as a host copy. The normals and the faceVarying
+//    primvars have one value per corner of a triangle.
 
 #include "subdivided_mesh.h"
 
@@ -44,14 +46,14 @@
 #include "umbra/base/diagnostic/log.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/contract/prim/primvar.h"
-#include "umbra/contract/prim/prototype.h"
 #include "umbra/render/frontend/delegate/mesh.h"
 #include "umbra/render/frontend/delegate/meters.h"
 #include "umbra/render/frontend/delegate/primvar.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
 #include "umbra/render/frontend/subdivision/subdivision.h"
+#include "umbra/shared/prim/primvar.h"
+#include "umbra/shared/prim/prototype.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -66,7 +68,7 @@ struct RefinedPrimvar {
   scene::PrimvarRate rate = scene::PrimvarRate::kPerVertex;
   // kLinear for varying, kSmooth for vertex. Unused per corner.
   subdivision::Smoothness smoothness = subdivision::Smoothness::kSmooth;
-  contract::prim::ComponentCount components{1};
+  shared::prim::ComponentCount components{1};
   // One element per point, with indices applied. For a faceVarying primvar,
   // the distinct values.
   HostBuffer<float> numbers;
@@ -275,9 +277,9 @@ std::vector<subdivision::Crease> CreaseEdges(const CreaseTags& tags,
       continue;
     }
     edges.push_back({
-        .from = contract::prim::PointIndex(
+        .from = shared::prim::PointIndex(
             static_cast<std::uint32_t>(tags.indices.at(edge - 1))),
-        .to = contract::prim::PointIndex(
+        .to = shared::prim::PointIndex(
             static_cast<std::uint32_t>(tags.indices.at(edge))),
         .sharpness = tags.weights.at(weight),
     });
@@ -318,8 +320,7 @@ std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
     const int point = indices.at(corner);
     if (IsPoint(point, points)) {
       corners.push_back({
-          .point =
-              contract::prim::PointIndex(static_cast<std::uint32_t>(point)),
+          .point = shared::prim::PointIndex(static_cast<std::uint32_t>(point)),
           .sharpness = weights.at(corner),
       });
     }
@@ -405,8 +406,8 @@ std::expected<void, std::string> ReadCage(const SourceMesh& source,
 }
 
 // What `view` dices a surface for, given its points `frame` at the frame.
-// The viewpoint is the closest of `instances`, over every motion sample of
-// each instance and of the camera. See
+// The viewpoint is that of the largest-looking of `instances`, over every
+// motion sample of each instance and of the camera. See
 // include/umbra/render/frontend/subdivision/dicing.h.
 subdivision::Dicing DicingOf(const subdivision::DicingView& view,
                              std::span<const scene::Float3> frame,
@@ -420,7 +421,8 @@ subdivision::Dicing DicingOf(const subdivision::DicingView& view,
   }
   return {
       .scale = view.scale,
-      .viewpoint = subdivision::ClosestViewpoint(frame, transforms, view.eyes),
+      .viewpoint = subdivision::LargestViewpoint(view.scale, frame, transforms,
+                                                 view.eyes),
       .rate = view.rate,
   };
 }
@@ -476,7 +478,7 @@ ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
   mesh.normals = {
       .name = "normals",
       .rate = scene::PrimvarRate::kPerCorner,
-      .components = contract::prim::ComponentCount(3),
+      .components = shared::prim::ComponentCount(3),
       .values = std::move(refinement.normals),
       .indices = std::move(refinement.corners),
   };

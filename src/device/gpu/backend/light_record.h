@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A light's parameters as the GPU's programs read them, and how they are
-// made from the light that a commit hands over. A program can read neither
-// a std::variant nor a span of the host's memory. The light is thus
-// flattened into one plain record, the same for every shape. The record has
-// a field for what any shape has. light.h uploads it. This file is host
-// code that needs neither CUDA nor OptiX.
+// A light's parameters as the GPU's programs read them, and how they are made
+// from the light that a commit hands over.
+//
+// The commit gives a light in C++ types: a std::variant for its shape, spans of
+// the host's memory, a std::optional for its color temperature. A program on
+// the GPU can read none of them. So the light is flattened into one plain
+// record of numbers, the same for every shape. The record has a field for all
+// that any shape has, and a shape leaves alone the fields that are not its own.
+//
+// light.h uploads the record. This file is host code that needs neither CUDA
+// nor OptiX.
 
 #pragma once
 
@@ -18,7 +23,7 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/prim/render_data.h"
+#include "umbra/shared/prim/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -39,23 +44,23 @@ enum class Tint : std::uint8_t {
   kBlackbody,
 };
 
-// A light's parameters, in a GPU's memory. It is contract::prim::Light without
+// A light's parameters, in a GPU's memory. It is shared::prim::Light without
 // its variant and spans, in plain fields that a program can read. Each field
-// has one unit, whatever the shape. See contract::prim::Light
-// (include/umbra/contract/prim/light.h) for each field's meaning.
+// has one unit, whatever the shape. See shared::prim::Light
+// (include/umbra/shared/prim/light.h) for each field's meaning.
 struct LightRecord {
-  // The index of the light's shape in contract::prim::Light::Shape.
+  // The index of the light's shape in shared::prim::Light::Shape.
   std::uint32_t shape = 0;
   // The texture of a rect or a dome, or kNoTexture.
   std::uint32_t texture = kNoTexture;
   // Whether the emission is divided by the light's area. A distant light's
   // emission is divided by its solid angle instead.
-  contract::prim::Normalization normalization =
-      contract::prim::Normalization::kUnnormalized;
+  shared::prim::Normalization normalization =
+      shared::prim::Normalization::kUnnormalized;
   // How a dome's texture maps onto directions. Other shapes leave it
   // unused.
-  contract::prim::DomeTextureFormat dome_format =
-      contract::prim::DomeTextureFormat::kAutomatic;
+  shared::prim::DomeTextureFormat dome_format =
+      shared::prim::DomeTextureFormat::kAutomatic;
   // Whether `color_temperature` holds the light's temperature.
   Tint tint = Tint::kNone;
   // The light's two sizes:
@@ -91,7 +96,7 @@ static_assert(std::is_trivially_copyable_v<LightRecord>);
 
 // Makes the record of `light`. A light without a color temperature gets a
 // tint of kNone.
-[[nodiscard]] LightRecord RecordOf(const contract::prim::Light& light);
+[[nodiscard]] LightRecord RecordOf(const shared::prim::Light& light);
 
 }  // namespace umbra::device::gpu::backend
 

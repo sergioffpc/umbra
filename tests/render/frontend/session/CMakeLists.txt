@@ -11,6 +11,9 @@ umbra_add_test(
   umbra_render_frontend_session_tests
   SOURCES
   frames_in_progress_test.cc
+  full_gpu.cc
+  learning_render_test.cc
+  memory_hints_test.cc
   render_settings_reader_test.cc
   session_test.cc
   stage_render.cc
@@ -22,17 +25,19 @@ umbra_add_test(
   base::diagnostic
   base::identity
   base::quantity
-  contract::film
-  contract::pass
-  contract::prim
-  contract::product
-  contract::provenance
   coordinator::run
   device::cpu
   device::pipeline
   render::backend::spectrum
   render::frontend::delegate
-  render::frontend::session)
+  render::frontend::session
+  render::frontend::subdivision
+  shared::film
+  shared::pass
+  shared::prim
+  shared::product
+  shared::stage_digest
+  shared::stage_identity)
 target_link_libraries(umbra_render_frontend_session_tests PRIVATE
                       umbra_base_diagnostic_test_support
                       umbra_render_backend_integrator_test_support)
@@ -44,6 +49,11 @@ target_include_directories(umbra_render_frontend_session_tests PRIVATE
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_render_frontend_session_tests PRIVATE work sdf usd)
 umbra_enable_exceptions(umbra_render_frontend_session_tests)
+# The device that runs out of memory derives from a device, and is built as the
+# devices are, without exceptions and RTTI (full_gpu.h).
+set_source_files_properties(
+  full_gpu.cc TARGET_DIRECTORY umbra_render_frontend_session_tests
+  PROPERTIES COMPILE_OPTIONS "-fno-exceptions;-fno-rtti")
 
 # The render end to end on a GPU, against the same render on the CPU,
 # through the GPU module of the build tree: it needs a GPU. It renders the
@@ -62,15 +72,16 @@ if(UMBRA_GPU_ENABLED)
     base::core
     base::identity
     base::quantity
-    contract::film
-    contract::pass
-    contract::product
-    contract::provenance
     device::cpu
     device::gpu
     device::pipeline
     render::frontend::delegate
     render::frontend::session
+    shared::film
+    shared::pass
+    shared::product
+    shared::stage_digest
+    shared::stage_identity
     LABELS
     gpu)
   target_link_libraries(umbra_render_frontend_session_gpu_tests PRIVATE

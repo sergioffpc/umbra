@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// This file gives the calling thread its alternate signal stack, as
-// include/umbra/base/thread/signal_stack.h describes:
+// How a thread gets its alternate signal stack, and gives it back.
+// include/umbra/base/thread/signal_stack.h explains what the stack is for.
 //
-// 1. Leave a thread that has one already as it is. A sanitizer's runtime,
-//    for one, gives each thread its own.
-// 2. Map the stack with an inaccessible guard page below it. An overflow
-//    of the handler itself then faults instead of writing over the memory
+// 1. Ask the kernel whether the thread has such a stack already. If it does,
+//    leave it. A sanitizer's runtime, for one, gives each thread its own.
+// 2. Ask the kernel for memory: the stack, and one page more below it.
+// 3. Forbid all access to that page. It is the guard. If the handler itself
+//    overflows this stack, it stops there, instead of writing over the memory
 //    below.
-// 3. Make the mapping the thread's alternate stack (sigaltstack(2)). As the
-//    thread ends, disable the stack, then unmap it. In that order, no
-//    signal is delivered onto unmapped memory.
+// 4. Tell the kernel to run the thread's signal handlers on the stack
+//    (sigaltstack(2)).
+// 5. As the thread ends, take the stack away from the kernel first, and free
+//    the memory after. In the other order, a signal between the two would run
+//    its handler on memory that is gone.
 
 #include "umbra/base/thread/signal_stack.h"
 
@@ -36,9 +39,9 @@ namespace {
 // frames, the unwinder's cursor and dladdr, with room to spare.
 constexpr quantity::Bytes kSignalStackSize = 64U * quantity::kKiB;
 
-// The calling thread's alternate stack. The thread's first configuration
-// maps it, with a guard page below it, unless the thread has one already.
-// The stack is unmapped when the thread ends.
+// The calling thread's alternate stack. Making the object gives the thread the
+// stack, unless it has one already. Destroying the object, as the thread ends,
+// takes it back.
 // NOLINTBEGIN(misc-include-cleaner): glibc's <signal.h> declares stack_t
 // through an internal header.
 class SignalStack {
@@ -87,15 +90,16 @@ class SignalStack {
   }
 
  private:
-  // The size of a page, the guard's.
+  // The size of a page, in bytes: the smallest piece of memory that the kernel
+  // can forbid access to. The guard is one page.
   static std::size_t Page() {
     return static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
   }
-  // The size of the mapping: the guard page and the stack.
+  // The size of the mapping, in bytes: the guard page and the stack.
   static std::size_t Size() { return Page() + kSignalStackSize.Value(); }
 
-  // The mapping, or null when the thread kept another stack or no stack
-  // could be mapped.
+  // The start of the memory, where the guard page lies. It is null when the
+  // thread kept another stack, or when the kernel gave none.
   void* UMBRA_NULLABLE mapping_ = nullptr;
 };
 // NOLINTEND(misc-include-cleaner)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Syncs a Material prim. include/umbra/render/frontend/delegate/material_prim.h
-// describes the prim.
+// How a material prim syncs.
+// include/umbra/render/frontend/delegate/material_prim.h says what it is.
 
 #include "umbra/render/frontend/delegate/material_prim.h"
 
@@ -22,10 +22,10 @@
 #include "scene_index.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/render/frontend/delegate/material.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::render::frontend::delegate {
 namespace {
@@ -58,7 +58,7 @@ pxr::HdDirtyBits MaterialPrim::GetInitialDirtyBitsMask() const {
 void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                         pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                         pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, contract::metric::PrimType::kMaterial);
+  const SyncTimer timer(counter_, shared::metric::PrimType::kMaterial);
   *dirty_bits = pxr::HdMaterial::Clean;
   // A fallback prim translates nothing.
   if (counter_ == nullptr) {

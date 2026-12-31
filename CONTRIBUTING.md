@@ -21,6 +21,9 @@ are written in English.
   - [GPU hosts](#gpu-hosts)
   - [Apple silicon](#apple-silicon)
   - [Viewing images](#viewing-images)
+  - [Clipboard](#clipboard)
+  - [Reading movies](#reading-movies)
+  - [Playing movies](#playing-movies)
 - [Daily commands](#daily-commands)
 - [Writing code](#writing-code)
   - [Safety rules](#safety-rules)
@@ -62,12 +65,15 @@ step links to the reference section that explains it in full.
    podman login ghcr.io --compat-auth-file ~/.docker/config.json
    ```
 
-3. **Clone and open the devcontainer.** Clone the repository, open it in VS
+3. **Clone and open the devcontainer.** Create `/srv/assets` on the host:
+   the devcontainer mounts it, and does not start without it
+   (see [Environment](#environment)). Clone the repository, open it in VS
    Code, and run "Dev Containers: Reopen in Container". The first start
    pulls the image and configures the debug build. It also sets up the git
    hooks and commit signing for you.
 
    ```sh
+   sudo install -d -o "$USER" /srv/assets
    git clone https://github.com/sergioffpc/umbra.git
    ```
 
@@ -90,16 +96,11 @@ step links to the reference section that explains it in full.
    The render writes `cornell_box.exr` in the repository's root, which git
    ignores. Open it with any OpenEXR viewer on the host.
 
-   > Want to watch renders in tev, inside the devcontainer? Give it your
-   > display: see [Viewing images](#viewing-images).
+   > Want to watch renders in tev as they render? Install it on the host:
+   > see [Viewing images](#viewing-images).
    >
    > Have an NVIDIA GPU? Set up the host so the devcontainer sees it, and
    > `umbra devices` lists `gpu0`: see [GPU hosts](#gpu-hosts).
-   >
-   > New to umbra's design? The onboarding course in
-   > [`docs/course/`](docs/course/en/index.html) teaches where each part
-   > lives and why, with exercises. Open `docs/course/en/index.html` in a
-   > browser.
 
 6. **Pick an issue and branch.** Choose an issue. For anything beyond a
    small fix, open one first. Then branch from `develop` with a git flow
@@ -154,24 +155,24 @@ repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable. `main.cc` holds the global options and the dispatch to a command. `command_line.{h,cc}` is the parser. `commands/` has one file per command, with its options and its run. `render` has its request (`render_request`) and its plan (`run_plan`) beside it. Beside them are the parts the commands share: devices, frames, report, tev, movies and the render node's stage. The run directory belongs to the module `directory` (`src/coordinator/directory/`), and the checkpoint file to `checkpoint` (`src/coordinator/checkpoint/`) |
+| `apps/umbra/` | The `umbra` executable. `main.cc` holds the global options and the dispatch to a command. `command_line.{h,cc}` is the parser. `commands/` has one file per command, with its options and its run. `render` has its request (`render_request`) and its plan (`run_plan`) beside it. Beside them are the parts the commands share: devices, report, tev, movies and the render node's stage. The run directory belongs to the module `directory` (`src/coordinator/directory/`), and the checkpoint file to `checkpoint` (`src/coordinator/checkpoint/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager. It is a Python project (`pyproject.toml`) with its package `penumbra/`. Its dependencies are pinned by hash (`requirements.txt`). Its tests are in `tests/`, as unittest modules `*_test.py`. CMake does not configure it, and the C++ checks leave it out |
 | `tests/<group>/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. The test doubles and helpers they share live here too, never in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/base/bridge/` have no tests of their own: the tests of the modules that call them exercise them. Code of a bridge that two modules share is tested under `tests/base/bridge/<dependency>/`, such as the OpenUSD bridge's render settings reader. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of umbra's own parsers, with their seed corpora |
-| `benchmarks/<group>/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `benchmarks/fixtures/` holds their synthetic scenes. `benchmarks/README.md` says how they are run and compared |
+| `bench/<group>/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree. `bench/fixtures/` holds their synthetic scenes. `bench/README.md` says how they are run and compared |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
-| `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
+| `checks/` | Validators shared by the git hooks and CI, and the drivers of the linters |
 | `forge/` | Developer and CI commands over the CMake presets and the checks |
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
 | `docker/` | Container image definitions |
-| `docs/` | The architecture and the ADRs (`docs/adr/`). How the repository is maintained (`docs/maintaining.md`: CI, dependencies, releases). The security requirements and assurance case (`docs/security.md`). The rendering references and the research notes (`docs/research/`). The architecture review (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
+| `docs/` | The architecture and the ADRs (`docs/adr/`). How the repository is maintained (`docs/maintaining.md`: CI, dependencies, releases). The security requirements and assurance case (`docs/security.md`). The rendering references (`docs/references.md`). The architecture review and the property reviews (`docs/reviews/`) and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
 | `.clusterfuzzlite/` | The ClusterFuzzLite build of the fuzz targets |
 | `.github/` | Workflows, issue forms and repository metadata |
-| `.claude/` | Claude Code's project settings and the architecture review's skill (see [Claude Code settings](#claude-code-settings)) |
+| `.claude/` | Claude Code's project settings, and the skills of the architecture review and the property review (see [Claude Code settings](#claude-code-settings)) |
 | `.vscode/` | VS Code's settings, tasks and launch configurations |
 | `.out-of-scope/` | The requests decided against, one file each, with the reason |
 
@@ -203,23 +204,24 @@ it up.
 
 The devcontainer pulls a prebuilt image, pinned by content hash in
 `.devcontainer/`. Every machine and every CI run thus uses the same LLVM
-23.1.7 toolchain (clang, libc++, compiler-rt, libunwind, lld, lldb). They
+toolchain (clang, libc++, compiler-rt, libunwind, lld, lldb). Its version
+is the tag of the `llvm-project` row of `third_party/versions.md`. They
 also use the same third-party libraries. You never compile the toolchain
-locally. The pinned tag is a manifest list of two images, `linux/amd64`
-and `linux/arm64`. The deps workflow builds each natively, and Podman
-pulls the one of your machine's architecture.
+locally. The image's build tools are CMake, Ninja, ccache and
+pkg-config. `PKG_CONFIG_PATH` points pkg-config at the `.pc` files of
+`/opt/umbra`, so `pkg-config --cflags --libs OpenImageIO` gives a
+library's flags. The pinned tag is a manifest list of two images,
+`linux/amd64` and `linux/arm64`. The deps workflow builds each natively,
+and Podman pulls the one of your machine's architecture.
 
 Nothing depends on a GCC runtime. CI fails when any binary of the
 toolchain, of the dependencies or of an umbra build tree needs libstdc++,
 libgcc_s or GCC's libatomic (`python3 -m forge audit --no-gcc-runtime`).
-The prebuilt tools of the image, such as tev in `/opt/tev`, are outside
-that rule: umbra does not use them
-(docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 
 The image also carries the NVIDIA development stack under `/opt/cuda`, on
-both architectures: CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1
-headers. They come from NVIDIA's `linux-x86_64` archives on amd64 and
-`linux-sbsa` on arm64
+both architectures: CUDA 13.5 (nvcc, cudart, CCCL), the OptiX 9.1
+headers and the OptiX Toolkit's shader utilities. They come from NVIDIA's
+`linux-x86_64` archives on amd64 and `linux-sbsa` on arm64
 ([ADR 0062](docs/adr/0062-gpu-devices-on-both-architectures.md)). nvcc
 compiles device code only, with clang as its host compiler. The GPU
 backend is a module, `libumbra-gpu.so`, that umbra loads at run time. CI
@@ -259,13 +261,19 @@ When it is created it:
 - enables SSH commit and tag signing in the repository's local configuration
   (`gpg.format ssh`, `commit.gpgsign`, `tag.gpgsign`);
 - configures the debug CMake preset;
-- installs the GitHub CLI (`gh`, pinned devcontainer feature) and Claude Code
-  (Anthropic's native installer), with the `mattpocock-skills` plugin that
-  `.claude/settings.json` enables. These developer tools are never part of
-  the CI images.
+- installs the GitHub CLI (`gh`, a release pinned by version and SHA-256, in
+  `~/.local/bin`) and Claude Code (Anthropic's native installer), with the
+  `mattpocock-skills` plugin that `.claude/settings.json` enables. These
+  developer tools are never part of the CI images.
 
 Your Claude Code and `gh` logins live in the named volumes `umbra-claude` and
 `umbra-gh`, so they survive rebuilds.
+
+The devcontainer mounts the host's `/srv/assets` at the same path, for
+reading and writing. It is the place for the scenes and textures kept
+outside the repository: a path under it names the same file on the host and
+in the container. The directory must exist on the host. Without it, the
+devcontainer stops before it starts, and says how to create it.
 
 umbra requires `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`. Without it,
 OpenUSD may name a stage's native instance prototypes differently in each
@@ -388,58 +396,61 @@ while the pin is not the image of the current inputs.
 
 ### Viewing images
 
-The image carries tev, an HDR image viewer built for comparing renders.
-`tev image.exr` opens every channel and layer of an EXR, and
-`tev a.exr b.exr` lets you diff the two. A program in the container can
-also stream images into a running tev over its TCP protocol (port 14158).
+The image carries no image viewer
+([ADR 0082](docs/adr/0082-viewers-run-on-the-host.md)). If you want one,
+install [tev](https://github.com/Tom94/tev) on the host, from its releases
+or your system's packages. tev is an HDR image viewer built for comparing
+renders. The devcontainer shares the repository with the host, so tev opens
+the files of `output/` where they are. `tev image.exr` opens every channel
+and layer of an EXR, and `tev a.exr b.exr` lets you diff the two.
 
-tev opens a window on the host's display. On an X11 host, VS Code's Dev
-Containers extension forwards the display on its own. It sets `DISPLAY` and
-copies the X server's cookie into `~/.Xauthority`, so tev opens with no
-further setup. The same display gives the terminal a clipboard, through
-`xclip`.
+umbra in the container streams the frames to a tev on the host while they
+render. [Watching a render](apps/umbra/README.md#watching-a-render) says
+how to reach the host's tev from a container.
 
-On a Wayland session, give tev the Wayland display. The extension forwards
-XWayland's display too, but copies the cookie of `$DISPLAY` alone. GNOME's
-XWayland writes its cookie with no display number, which that cookie does
-not match. The container then has no `~/.Xauthority`, and tev fails with
-"Authorization required" and "Could not initialize GLFW".
+### Clipboard
 
-For a Wayland session, or X11 without the extension's forwarding, the
-devcontainer does not mount the display. The mount would stop it from
-starting on a host without one. Give your rootless Podman containers your
-display in `~/.config/containers/containers.conf`, next to the GPU's
-`devices` if you have them. For a Wayland session, replace `1000` with your
-uid (`id -u`) and `wayland-0` with your `$WAYLAND_DISPLAY`:
+The terminal has a clipboard through `xclip`, which the image carries. On
+an X11 host, VS Code's Dev Containers extension forwards the display. It
+copies the X server's cookie into `~/.Xauthority`, so `xclip` works with no
+further setup.
 
-```toml
-[containers]
-volumes = ["/run/user/1000/wayland-0:/run/user/1000/wayland-0"]
-env = ["XDG_RUNTIME_DIR=/run/user/1000", "WAYLAND_DISPLAY=wayland-0"]
+### Reading movies
+
+The image carries ffprobe, which reads the movies `umbra encode` writes.
+It shows a movie's streams and container: the codec, the size, the rate,
+the frame count and the color metadata.
+
+```sh
+ffprobe -v error -show_streams -show_format output/shot/final/shot-beauty.mp4
 ```
 
-tev then warns that it cannot create its lock file, and that file dialogs
-will not work. The container's runtime directory holds the display's socket
-alone, and no portal answers there. Open images from the command line.
+ffprobe reads MP4 and AV1 alone, and decodes no frame. The dependency build
+makes it with FFmpeg's libraries, as it makes oiiotool with OpenImageIO's
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
 
-For an X11 session, mount the X server's sockets and name the display
-(your `$DISPLAY`):
+### Playing movies
 
-```toml
-[containers]
-volumes = ["/tmp/.X11-unix:/tmp/.X11-unix"]
-env = ["DISPLAY=:0"]
+The image carries no movie player
+([ADR 0082](docs/adr/0082-viewers-run-on-the-host.md)). If you want one,
+install [mpv](https://mpv.io/installation/) on the host, from your system's
+packages. It plays the AV1 movie that `umbra encode` writes, from `output/`
+on the host:
+
+```sh
+mpv --loop-file=inf output/shot/final/shot-beauty.mp4
 ```
 
-The container's `dev` user is your host user, so the display accepts it
-when it accepts you. With this mount, an X server that checks clients by
-user needs `xhost +SI:localuser:$USER` on the host. Like the GPU's devices,
-these settings apply to every container of your user. Rebuild the
-devcontainer afterwards.
+These keys and options help judge a path-traced movie:
 
-tev draws with Mesa's software renderer. The devcontainer selects it with
-`__GLX_VENDOR_LIBRARY_NAME=mesa` and `LIBGL_ALWAYS_SOFTWARE=1`, because on
-a GPU host the NVIDIA driver's OpenGL hangs creating tev's window.
+- `i` shows the stats: the codec, the pixel format, the primaries and the
+  transfer, the rate and the dropped frames.
+- `.` and `,` step one frame forward and back. `--pause --start=<time>`
+  opens on one frame. Noise that a denoiser leaves then shows as it crawls
+  from frame to frame.
+- `--loop-file=inf` replays a short shot.
+
+On an SDR display, mpv tone-maps the movie's HDR10 to the display.
 
 ## Daily commands
 
@@ -522,7 +533,8 @@ fields:
     `commit_message`;
   - `formatting`;
   - a clang-tidy check, such as `bugprone-unused-return-value`;
-  - a clang-query rule, such as `umbra-bool-parameter`;
+  - one of umbra's rules, a custom check of clang-tidy, such as
+    `custom-umbra-bool-parameter`;
   - a pylint symbol or an actionlint rule;
   - the name of a tool that failed without a finding, such as `clang-tidy`;
 - `message`: what is wrong.
@@ -574,7 +586,17 @@ worktree then takes the objects another tree compiled. The compiler sees
 those relative paths too. Its errors name `../../src/...` from the build
 tree, while the debug info and the logs name `src/...` from the root.
 clang-tidy's cache strips the tree's root the same way. `ccache
---show-stats` shows its hits and size.
+--show-stats` shows its hits and size. The devcontainer gives the cache
+30 GB, room for the builds of several worktrees and presets.
+
+Every preset also loads the standard library's headers precompiled
+(`cmake/UmbraPrecompiledHeaders.cmake`). The build parses them once, and
+each compile loads the result instead of parsing them again: a debug build
+from nothing takes about a third less time. A source still includes every
+header it uses. The compiler does not notice a missing `#include` of the
+standard library, but clang-tidy's misc-include-cleaner does, since the
+linters read the commands without the precompiled headers.
+`-DUMBRA_PRECOMPILE_HEADERS=OFF` builds without them.
 
 CI runs through forge too: every step of the workflows that runs a command
 is one forge command.
@@ -588,8 +610,8 @@ request runs.
 
 Umbra aims for as many safety guarantees as C++ allows: memory, thread,
 lifetime, nullability, integer and conversion safety, and explicit
-ownership. Compiler errors, clang-tidy, clang-query, the hooks and CI
-enforce these rules.
+ownership. Compiler errors, clang-tidy, the hooks and CI enforce these
+rules.
 
 #### Errors and language features
 
@@ -605,6 +627,18 @@ enforce these rules.
     `include/umbra/base/bridge/`);
   - the modules of the render frontend that include OpenUSD: `delegate`,
     `ies`, `commit` and `session` (under `src/render/frontend/`).
+- A file whose includes reach oneTBB, directly or through umbra's own
+  headers or OpenUSD's, keeps the default visibility in Release. Its `CMakeLists.txt`
+  marks it with `umbra_keep_default_visibility(<target> <file>...)`.
+  - Release compiles umbra with hidden visibility and whole-program
+    vtables. Under them, `tbb::task_group::wait` returns before its tasks
+    have run. `cmake/UmbraCompiler.cmake` says why.
+  - The two kinds of module above keep the default visibility for every
+    file, and need no mark.
+  - `checks/default_visibility.py`, among the shared validators, fails a
+    file that reaches oneTBB and is not marked, and a mark that is not
+    needed. `python3 -m forge lint --only visibility` runs it alone. Pull
+    requests build Debug alone, where a missing mark does not show.
 - docs/adr/0032-a-bridge-is-not-a-gateway.md decides who may call a
   dependency. docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md
   decides what a bridge holds. `src/base/bridge/README.md` describes the bridges
@@ -644,6 +678,23 @@ enforce these rules.
 - Clang Thread Safety Analysis is an error. Annotate locks and guarded data
   with the capability, guarded-by, requires, excludes and acquire/release
   macros. ThreadSanitizer in CI is the runtime backstop.
+- A field that a lock guards says so with the guarded-by macro. A function
+  that needs the lock held carries the requires macro, and one that takes it
+  the excludes macro.
+- A field that a thread reads or writes without its lock says why that is
+  sound, in its comment. Where the analysis sees such an access, the access
+  goes through the smallest function that carries the
+  no-thread-safety-analysis macro, so the analysis still checks every other
+  access.
+- Two locks nest when a thread takes one while it holds the other. They have
+  a lock order, which the safety header explains, and the lock taken first
+  says it. When one class or one header holds both locks, the lock declares
+  the order with the acquired-before macro, and the analysis checks every
+  function that takes both. Otherwise the lock's comment says which locks
+  come after it. The comment names the file of each, or of the interface
+  that hides it. The analysis reads one function at a time, so it does not
+  check a call that takes the other lock inside. ThreadSanitizer reports two
+  locks that the tests take in both orders.
 - ThreadSanitizer targets umbra's own code. `sanitizers/tsan.supp`
   suppresses only reports from uninstrumented dependencies proven to cause
   false positives (`called_from_lib`). A comment before each entry
@@ -684,6 +735,9 @@ enforce these rules.
     other components share, are in `include/umbra/base/quantity/numbered.h`.
     A tag that one module counts lives beside its concept, in that module;
   - a share is a `Fraction` (`include/umbra/base/quantity/fraction.h`);
+  - a uniform number, the sampler's draw that an inversion turns into a
+    choice, is a `UniformNumber`
+    (`include/umbra/base/quantity/uniform_number.h`). It is not a share;
   - a duration of the host is a `std::chrono` duration. `.count()` appears
     only at a boundary;
   - a time of the devices' code is a `ShutterFraction` or a `FrameOffset`
@@ -705,20 +759,20 @@ enforce these rules.
   encoders of the wire and of the files.
 - A dependency with a bridge is fed typed values, which the bridge
   converts. No module but the bridges calls `.Value()` for it.
-- The clang-query rules warn of a raw member, parameter or return type
-  whose name says a unit or a role. `umbra-unit-geometry` warns of an angle
-  or a length. `umbra-unit-time` warns of a duration or a time.
-  `umbra-unit-field`, `umbra-unit-parameter` and `umbra-unit-return` warn
-  of the others. They exempt the bridges and the encoders. They do not fail
-  `forge lint`, with three exceptions:
+- umbra's unit rules, custom checks of clang-tidy, warn of a raw member,
+  parameter or return type whose name says a unit or a role.
+  `umbra-unit-geometry` warns of an angle or a length. `umbra-unit-time`
+  warns of a duration or a time. `umbra-unit-field`, `umbra-unit-parameter`
+  and `umbra-unit-return` warn of the others. They exempt the bridges and
+  the encoders. They do not fail `forge lint`, with three exceptions:
   - `umbra-unit-geometry` fails in `math`, the render backend but
     `material`, the render frontend, and the frame render of `pipeline`;
   - `umbra-unit-time` fails in `src/`, `include/umbra/` and `apps/`;
   - `umbra-unit-identity` fails on a raw integer named for a frame, a pass,
     a product, the samples per pixel, an index, an ordinal, a session, a
-    render node or a NUMA node. It does so in the `contract` modules but
-    `provenance`, the `coordinator` modules, the devices, and the `network`
-    modules but `discovery`.
+    render node or a NUMA node. It does so in the `shared` modules but
+    `stage_identity` and `stage_digest`, the `coordinator` modules, the devices,
+    and the `network` modules but `discovery`.
 
   An exception is a `NOLINT` with its reason.
 - `umbra-raw-arithmetic` fails on every raw arithmetic member or parameter
@@ -726,9 +780,9 @@ enforce these rules.
   arithmetic type is a builtin number or a reference to one, character
   types included; `bool` has its own rules. The rule exempts the bridges,
   `base/quantity` and the encoders of the wire and of the files. Its other
-  exceptions are listed in `checks/queries/umbra-raw-arithmetic.query`,
-  each with its reason. A `NOLINT` does not suppress it: a new exception is
-  a new entry in that list, reviewed with its pull request.
+  exceptions are listed in its query in `.clang-tidy`, each with its
+  reason. A `NOLINT` does not suppress it: a new exception is a new entry
+  in that list, reviewed with its pull request.
 
 #### Shadowed names
 
@@ -791,7 +845,7 @@ Review checks these rules; no tool does
      `FrameFeeds`' `Due` and `FilmRelease`;
   3. what a caller owes a module that the compiler cannot see, such as
      `Members::Begin` before the first `Next`;
-  4. the arithmetic of passes and films: ranges sorted and disjoint, a
+  4. the arithmetic of passes and films: zones sorted and disjoint, a
      chunk within its film, counts that add up.
 - Assertions are not for input or failures of the system (bytes from the
   network, files, OpenUSD), which stay `std::expected`. They are not for
@@ -833,8 +887,9 @@ give. Review checks these rules; no tool does
   ```
 
 - It expects:
-  1. a uniform number within [0, 1]. The sampler draws from [0, 1), and a
-     function that cannot take 1 expects less than 1;
+  1. a pair of uniform numbers within the unit square. A single uniform
+     number is a `UniformNumber`, whose constructor expects it within
+     [0, 1);
   2. an index within its table: a light's, a material's, an entry of a
      cumulative distribution;
   3. a number that is finite, positive or within a range, where any other
@@ -878,22 +933,43 @@ it is different: `#pragma once` below.
 
 - Formatting is clang-format with Google style. Pointers bind to the type
   (`int* p`), as in Google style.
-- clang-tidy and the clang-query rules analyze umbra's own code: the
-  translation units of `apps/` and `src/`, and through them the headers of
-  `include/`. Tests and benchmarks are not linted. The formatters and the
+- A 4 × 4 matrix written inline has 4 rows of 4 numbers, one row a line.
+  Each of its first three rows ends with an empty `//` comment. clang-format
+  keeps a line that ends with a comment, so it does not pack the numbers
+  again, and it still aligns the columns:
+
+  ```cpp
+  const std::array<T, 16> numbers{
+      x_factor, T{0},     T{0},     T{0},  //
+      T{0},     y_factor, T{0},     T{0},  //
+      T{0},     T{0},     z_factor, T{0},  //
+      T{0},     T{0},     T{0},     T{1},
+  };
+  ```
+
+  Where a number is a long expression, a local names it, so that each row
+  fits a line. `// clang-format off` is not used for it: the columns and
+  the line length would then be kept by hand.
+- clang-tidy analyzes umbra's own code: the translation units of `apps/`
+  and `src/`, and through them the headers of `include/`. Tests and benchmarks are not linted. The formatters and the
   shared validators still check them.
 - clang-tidy runs the google, bugprone, cert, cppcoreguidelines,
   clang-analyzer, concurrency, misc, modernize, performance, portability
   and readability families, all as errors.
+- clang-tidy runs umbra's own rules too, in the same parse. Each is a
+  custom check of `.clang-tidy`, a query of clang-query's matchers, which
+  clang-tidy names `custom-umbra-<rule>`. clang-tidy runs them only with
+  `--experimental-custom-checks`, which `checks/clang_tidy_cache.py` adds.
+  They fail, except the unit rules that only warn ([Integers, conversions
+  and booleans](#integers-conversions-and-booleans)).
+  `checks/umbra_rules.py` lists the rules and says where each decision
+  lives.
 - clang-tidy runs through
   [ctcache](https://github.com/matus-chochlik/ctcache), pinned in the
   devcontainer image. ctcache skips a translation unit whose inputs match
-  an earlier clean run. `checks/lint.py` describes what it compares and
-  where the cache lives. CI keeps the cache between runs.
-- The clang-query rules run through a cache of their own. It skips a
-  translation unit whose preprocessed source, compile command, rules and
-  clang-query match an earlier clean run. `checks/clang_query_cache.py`
-  describes it. CI keeps it beside clang-tidy's.
+  an earlier run, and prints again what that run printed, warnings
+  included. `checks/lint.py` describes what it compares and where the
+  cache lives. CI keeps the cache between runs.
 - Google naming: `CamelCase` types and functions, `lower_case` variables,
   trailing underscore for class members, `kConstants`, `UMBRA_` macros.
 - Every header, device code's `.cuh` included, is included once by
@@ -914,7 +990,7 @@ it is different: `#pragma once` below.
   - 800 lines for a `.cc` or `.cu` of `src/` and `apps/umbra/`;
   - 500 lines for a header of `include/` and `src/`. A `.in` template
     counts as the file a build configures from it;
-  - no limit in `tests/`, `benchmarks/` and `fuzz/`.
+  - no limit in `tests/`, `bench/` and `fuzz/`.
 
   Every line counts, comments and blank lines included, since a reader
   takes them all in. A file read in pieces loses the invariants of the
@@ -924,14 +1000,14 @@ it is different: `#pragma once` below.
   file is an exception, listed with its reason in `EXCEPTIONS` of
   `checks/file_length.py`.
 - Every `NOLINT` names the check and gives a reason, for example
-  `// NOLINT(bugprone-narrowing-conversions): <reason>`. The clang-query
-  rules are in `checks/queries/`: `umbra-bool-parameter`,
+  `// NOLINT(bugprone-narrowing-conversions): <reason>`. umbra's rules
+  are the custom checks of `.clang-tidy`: `umbra-bool-parameter`,
   `umbra-bool-field`, `umbra-predicate-name`, the unit rules,
-  `umbra-unit-*`, and `umbra-raw-arithmetic`. They honor
-  `NOLINT(umbra-<rule>)` on the line, or `NOLINTNEXTLINE(umbra-<rule>)` on
-  the line above. They honor it only when it carries a reason.
-  `umbra-raw-arithmetic` honors none: its exceptions are listed in its
-  query file.
+  `umbra-unit-*`, and `umbra-raw-arithmetic`. A `NOLINT` names one by
+  clang-tidy's name for it, such as
+  `// NOLINTNEXTLINE(custom-umbra-bool-parameter): <reason>`.
+  `umbra-raw-arithmetic` takes none: its exceptions are listed in its
+  query, and `checks/nolint.py` rejects a `NOLINT` that names it.
 - Comments and documents say what the code is ([Writing](#writing)).
   `checks/tense.py`, one of the shared validators, checks it. It fails on:
   - an issue number in a C++ or Python comment or docstring;
@@ -1004,23 +1080,42 @@ it is different: `#pragma once` below.
   (docs/adr/0075-modules-are-grouped-by-component.md).
 - The module graph is acyclic. A module reaches its own group and the
   groups under it: `render/frontend` over `device` over `render/backend`,
-  `coordinator` over `network`, and all over `contract` over `base`. No
+  `coordinator` over `network`, and all over `shared` over `base`. No
   module reaches a target that the rules of `docs/architecture.md`
   (*Level 1*) keep it apart from:
   - no Hydra but in `delegate`, `commit` and `session`;
   - no OpenUSD under the render frontend, but in `bridge::usd` and `run`;
   - no bridge under the render backend, `validation`, `memory`, or what a
-    device reads of `contract`;
+    device reads of `shared`;
   - nothing of `render` or `device` under `network` and `coordinator`.
 - `python3 -m forge lint --only modules` checks all of these, and CI runs
   it. Its tables are `BELOW`, the order of the groups, and `APART`, in
   `forge/modules.py`. It fails on an `#include "umbra/<module>/..."`, in
   `src/<module>/` or `include/umbra/<module>/`, of a module that is neither
-  the file's own nor one it depends on directly. A rule that names no
+  the file's own nor one it depends on directly. It holds the files of
+  `apps/umbra/` to the same rule, each by the target that compiles it:
+  `umbra`, `umbra_app_diagnostics` or `umbra_app_stats`. A header goes with
+  the source file of its name, and a header without one with `umbra`. Those
+  targets stand above every group and may reach any module, but each names
+  the modules it includes. A rule that names no
   target fails it, and so do `HEADERS` that name no module. It also fails
   when a target other than a test or a benchmark reaches a test-support
   library (see [Testing policy](#testing-policy)).
 - Each module has a short README stating its single responsibility.
+
+#### Dependencies
+
+- Where NVIDIA ships a library that does what umbra needs, umbra uses it,
+  rather than code of its own. Code of umbra's that such a library covers
+  is replaced by it. Before writing GPU code, search the CUDA Toolkit's
+  libraries, CCCL, the OptiX SDK and the OptiX Toolkit
+  (docs/adr/0091-nvidias-libraries-are-used-where-they-exist.md).
+- Such a library comes in as the rest of the NVIDIA stack does: a download
+  pinned by version and SHA-256
+  (see [Third-party dependencies](docs/maintaining.md#third-party-dependencies)).
+  Its license must let umbra ship what umbra compiles from it.
+- Its API is called directly, as any dependency's may be, with umbra's
+  rules at the call (docs/adr/0032-a-bridge-is-not-a-gateway.md).
 
 #### Licensing
 
@@ -1036,12 +1131,13 @@ it is different: `#pragma once` below.
 - `LGPL-2.1-or-later` is allowed for FFmpeg (`third_party/FFmpeg`) only.
   The check refuses it for any other submodule
   (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
-- A tool of the deps image may instead be taken prebuilt from its release,
-  such as tev. Such a tool is a program that umbra neither links nor loads
-  nor runs. It goes into `/opt/<tool>`, pinned by version and SHA-256. It
-  may then have a copyleft license. It is listed under **Prebuilt tools**
-  in the versions manifest, and never enters a release image
-  (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
+- `LGPL-3.0-only` is allowed for psycopg, in penumbra only, with the
+  `LGPL-2.1-or-later` libraries that `psycopg-binary` contains
+  (docs/adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md).
+  penumbra's Python packages are not submodules, so review checks their
+  licenses, which `third_party/versions.md` lists.
+- No image carries a viewer, whatever its license: tev and mpv run on the
+  host (docs/adr/0082-viewers-run-on-the-host.md).
 
 ### Math
 
@@ -1102,20 +1198,24 @@ docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). Review
 checks these rules; the `lint-cpp` job checks only that every file has a
 description block. How to write the prose is in [Writing](#writing).
 
-- **Reader.** The reader knows modern C++. They know nothing of computer
-  graphics, and nothing of umbra's design. Comments teach the theory (the
-  mathematics, the physics of light, the algorithms) and the design. They
-  never teach the language: `std::expected`, attributes and move semantics
-  are not explained.
+- **Reader.** The reader knows modern C++ and the mathematics of secondary
+  school: fractions, averages, percentages, angles, distances and
+  Pythagoras. They do not know calculus, probability densities, vectors or
+  coordinate spaces. They know nothing of computer graphics, and nothing of
+  umbra's design. Comments teach the theory (the mathematics, the physics
+  of light, the algorithms) and the design, in plain words first (rule 4
+  of [Writing](#writing)). They never teach the language: `std::expected`,
+  attributes and move semantics are not explained.
 - **Scope.** The C++ in `src/`, `include/`, `apps/`, `tests/` and
-  `benchmarks/`. Python, CMake, shell, Docker and YAML follow their own
+  `bench/`. Python, CMake, shell, Docker and YAML follow their own
   rules above; `third_party/` and its patches are out.
 - **The theory lives in the code.** A file's description holds the full
   theory of what it implements; there is no separate theory document.
 - **Owner file.** A concept several files share (the camera model, the
   units of light, the color spaces, ...) has one owner file, usually where
-  it is implemented, which explains it in full. Every other file summarizes
-  it in one or two sentences and points at the owner by path
+  it is implemented, which explains it in full (rule 6 of
+  [Writing](#writing)). Every other file summarizes it in one or two
+  sentences, and points at the owner by path
   (`See include/umbra/render/backend/camera/camera_rays.h.`).
 - **Header and source.** The `.h` says *what and why*: the theory, the
   module's role in a render, and the contract of every public class,
@@ -1180,7 +1280,8 @@ description block. How to write the prose is in [Writing](#writing).
   (radiance, BSDF, PDF, Monte Carlo estimator, tangent space) are defined in
   full in their owner file. Another file defines such a term in one sentence
   where it first uses it, with a pointer to the owner. `GLOSSARY.md` holds
-  umbra's domain, and what the acronyms of umbra's documents and code stand for.
+  umbra's domain, what the acronyms of umbra's documents and code stand for,
+  and what each concept is, in a sentence or two, with its owner file.
 - **Names.** Code names follow `GLOSSARY.md` too, and so do test names.
   A name never uses a term of an `_Avoid:_` list. A pull request that only
   rewrites prose renames nothing. When it finds a name against the
@@ -1190,8 +1291,9 @@ description block. How to write the prose is in [Writing](#writing).
   this order:
   1. *What it is*: one or two sentences on the file's role in a render.
   2. *Theory*: the full concept if the file owns it, otherwise the summary
-     and the pointer. Formulas in Unicode, every symbol defined with its
-     units.
+     and the pointer. It follows rule 4 of [Writing](#writing): the
+     concept in plain words, then the formulas, in Unicode, every symbol
+     defined with its units.
   3. *How* (`.cc` only): the algorithm in numbered steps.
   4. *Sources*: the citations, when there are any.
 
@@ -1222,14 +1324,25 @@ A file description that teaches, in a header that owns its concept:
 // pixel each sample lands, so that the pixel's value is the image filtered
 // by a Blackman-Harris window rather than a box. ...
 //
-// Reconstruction. The radiance L reaching the film is a continuous image;
-// a pixel is one value of it. ... A pixel's value is instead a weighted
-// average of L around its center,
+// Reconstruction. A pixel is a small square of the film, and holds one
+// color. But the light that reaches the film changes color inside that
+// square. A pixel that averages only its own square draws slanted edges as
+// stairs. So each pixel also takes in a little of the light just outside
+// its square. It counts the light near its center more than the light far
+// from it:
+//
+//   weight
+//     ▲      ▄█▄
+//     │    ▄█████▄
+//     │ ▁▄▇███████▇▄▁
+//     └───────┼───────▶ distance
+//          center
+//
+// The filter is that curve of weights. With L the light reaching the film,
+// x a point of the film and c the pixel's center, both in pixels, and f
+// the filter, unitless, the pixel's value is
 //
 //   I = ∫ f(x − c) L(x) dx / ∫ f(x) dx
-//
-// with x a point of the film and c the pixel's center, both in pixels, and
-// f the filter, unitless, which falls to 0 a little way from the center.
 ```
 
 and one that only restates the file name:
@@ -1254,29 +1367,49 @@ double focus_distance = 0.0;
 
 ### Writing
 
-Every comment and document is plain, short and in the present tense
+Every comment and document is plain, easy to read and in the present tense,
+and explains each concept in plain words before its formula
 (docs/adr/0072-comments-and-documents-are-plain-and-say-what-is.md). These
 rules cover C++ comments, Python comments and docstrings, and Markdown. They
 write for the reader of [Documentation](#documentation): someone who knows
-modern C++ and nothing of graphics or of umbra's design.
+modern C++ and school mathematics, and nothing of graphics or of umbra's
+design.
 
 1. **Present tense.** Say what the code is. History lives in git,
    `CHANGELOG.md` and the ADRs. Plans live in issues and `ROADMAP.md`.
    State a limit as a fact: "Volumes are not rendered.", not "not yet".
    Code names no issue numbers.
-2. **One idea a sentence.** Aim for 20 words or fewer. Split any sentence
-   over 30. Do not chain clauses with semicolons.
+2. **Easy to read.** A reader who knows nothing of graphics understands each
+   paragraph on the first read. Explain the idea before you name it. Let
+   sentences be as long as the idea needs, and vary their length. Split a
+   sentence when it makes the reader go back, not when it reaches a count.
 3. **Answer first.** The first sentence says what the thing is or does.
-4. **Intuition before formula.** Give one plain sentence, then the math,
-   then an example with numbers.
+4. **Plain words first, formula last.** Explain a concept in this order:
+   1. what it is, and what problem it solves, in plain words;
+   2. how it works, one step at a time, tied to what the code does;
+   3. the formula, only when the code computes it, in a block of its own.
+      It lets a reader match a line of code to the mathematics. The
+      explanation never depends on it;
+   4. an example with numbers, when it helps.
+
+   Explain a concept as to someone who has never met it and skips nothing.
+   Write every step, even one that seems too plain to write. Bring in one
+   new idea at a time, and use it before the next one arrives. Never write
+   "obviously", "simply", "just" or "it is easy to see": what is plain to
+   the writer is the step the reader is missing.
 5. **Name the subject, in the active voice.** "The coordinator node sends the
    block." Not "the block is let go". Repeat the noun rather than chain "it"
    and "its".
-6. **Define a term where it is first used.** The owner file defines it in
-   full. Other files define it in one sentence and point at the owner.
-7. **Shape for sequences and comparisons.** Use numbered steps, tables, and
-   diagrams in plain text for state machines. A diagram may use
-   box-drawing characters.
+6. **One owner per concept.** The owner file defines the concept in full.
+   `GLOSSARY.md` defines it in a sentence or two, and names the owner. Other
+   files define it in one sentence, and point at the owner.
+7. **Draw what has a shape.** A concept with a shape in space, in time or
+   in a distribution gets a small drawing in plain text next to its
+   explanation: a grid of samples, a ray striking a surface, a timeline of
+   passes. Use numbered steps and tables for sequences and comparisons,
+   and diagrams for state machines. A drawing may use box-drawing and
+   block characters. It fits on a screen without scrolling, and never
+   replaces the words.
 8. **Concise is not compressed.** Cut filler and repetition. Keep the
    articles, verbs and subjects that make a sentence parse.
 
@@ -1293,11 +1426,11 @@ say what the code used to do.
   each product frame." The function is the subject.
 - **Lists.** A list item is a sentence or a fragment. Fragments may end
   with a semicolon, and the last with a period. That is a list, not a chain
-  of clauses. A long list of parameters is a list too, one fragment a
+  of clauses. A long list of parameters is a list too, one fragment per
   parameter.
 - **Lists in comments.** Start a list item or a numbered step at the `//`:
   `// 1.` or `// -`. An indented block after a blank `//` line is a
-  formula, and the readability report skips it.
+  formula.
 - **Lists in a member's comment.** The list sits at the comment's
   indentation:
   - the sentence that introduces it ends with `:`. The list follows with no
@@ -1314,16 +1447,19 @@ say what the code used to do.
     // - its commit, and each device's commit with its fit;
     // - each product's render, with the passes, the time and the waits of
     //   each device.
-    virtual contract::metric::FrameStatistics FrameFigures() const;
+    virtual shared::metric::FrameStatistics FrameFigures() const;
   ```
 - **Sub-steps.** Letter the sub-steps of a numbered step: a, b, c. Other
   comments can then cite "step 2b". When a step's number changes, every
   comment that cites the step changes with it.
 - **Formulas, tables, diagrams and output.** In a comment, give each its
   own lines, after a blank `//` line and indented by two spaces. A sample
-  of a program's output takes the same shape. The readability report skips
-  them. A sentence built around a long formula
-  names it, and the formula follows on its own lines.
+  of a program's output takes the same shape. A sentence built around a
+  long formula names it, and the formula follows on its own lines.
+- **Rates.** A rate says "per": "539 ms per frame", "3.6 rays per
+  sample", "once per second". It never says "539 ms a frame". "A" stays an
+  article, as in "the passes a device loses", and in a duration, as in "a
+  second or more".
 - **Line breaks.** Keep a short expression, an interval, or a number and
   its unit on one line: "[0, 1)", "256 × 256", "2 m". A `//` line never
   ends with `\`, which splices the next line into the comment.
@@ -1359,24 +1495,26 @@ say what the code used to do.
 - `third_party/` is out of scope.
 - `CODE_OF_CONDUCT.md` is out of scope. It is the Contributor Covenant's
   text.
-- `docs/research/` and `docs/reviews/` are out of scope. They are dated
-  records that their own skills write.
+- `docs/reviews/` is out of scope. It holds dated records that their own
+  skill writes.
 - String literals are code, such as the messages of logs, errors and
   asserts. A pull request that only rewrites prose leaves them as they are.
 - Comments in CMake, shell, Docker and YAML follow their own rules above.
-  The comment-only guard does not accept a change to them.
+  Of these, the comment-only guard accepts a change to CMake comments alone.
 
 **Checks.**
 
 | Command | What it does | Fails |
 |---|---|---|
 | `python3 -m forge lint --only tense` | Finds issue numbers in code, phrases about the past or the future, and `TODO` markers ([Style and lint](#style-and-lint)). The pre-commit hook and CI run it too. | Yes |
-| `python3 -m forge lint --only readability` | Reports the length of the sentences, by group and by file. With `--long`, it also lists every sentence over 30 words, one a line, as `path:line: N words: <its first 12 words>…`. `python3 -m checks.readability --files all --long <path>...` reports given files, each one listed. | Never: review applies the 30-word limit |
-| `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, or a Python file's syntax tree without its docstrings. So does a change to any file but Markdown. | Yes |
+| `python3 -m forge lint --only comment-only --since origin/develop` | Compares the branch with its merge base. Any change to code fails it: a C++ file's tokens, a Python file's syntax tree without its docstrings, or a CMake file's code without its comments. So does a change to any other file but Markdown. | Yes |
 
 A pull request that only rewrites prose runs the comment-only guard. Its
-description gives the readability report of the files it rewrote, before
-and after.
+description lists each concept it explains, with its drawing if it has one.
+
+Review judges whether prose is easy to read, with one question: does a
+newcomer understand each concept on the first read, without the formula?
+No tool reports a score.
 
 One step of an algorithm, compressed into one sentence of about 70 words:
 
@@ -1386,7 +1524,7 @@ One step of an algorithm, compressed into one sentence of about 70 words:
 //    chunks fold into it, and once whole its passes are no more its render
 //    node's to hold, the render node is measured from it, the next film is
 //    let go, and the product frame ends once every pass of it is folded,
-//    which an empty block tells every render node.
+//    which an empty zone tells every render node.
 ```
 
 and the same step, plain:
@@ -1402,7 +1540,7 @@ and the same step, plain:
 //       passes. The coordinator node measures the render node's rate from the
 //       film, and grants the next film.
 //    d. When every pass of the product is folded, the product frame ends.
-//       The coordinator node sends every render node an empty block to say so.
+//       The coordinator node sends every render node an empty zone to say so.
 ```
 
 ### Testing policy
@@ -1491,8 +1629,11 @@ and the same step, plain:
   The formatters and the shared validators still check them (see
   [Style and lint](#style-and-lint)).
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
-  mostly glues what they offer together. So it has no benchmarks of its own
-  parts. It has unit tests only of the parts it owns beyond the glue:
+  glues what they offer together. Logic with rules of its own, such as the
+  parse of an option, the choice of devices or the plan of a movie, lives
+  in the module of `src/` that owns its subject, and is tested there. So
+  the program has no benchmarks of its own parts. It has unit tests only of
+  the parts it owns beyond the glue:
   - how it presents the diagnostics the libraries report through `diagnostic`
     (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). Its
     log and progress outputs on stderr are built as the library
@@ -1550,7 +1691,7 @@ and the same step, plain:
     change at every rewrite.
   - A feature that moves pixels adds a scene of its own, with its reference
     image.
-  - The reference images' budget is 64 KiB a file and 1 MiB in all.
+  - The reference images' budget is 64 KiB per file and 1 MiB in all.
     `checks/reference_budget.py` validates it, among the shared validators.
 - penumbra (`apps/penumbra/`) is an application of its own, in Python, and
   has tests of its own. They are unittest modules `*_test.py` in
@@ -1558,6 +1699,21 @@ and the same step, plain:
   against penumbra's pinned dependencies, installed in
   `build/penumbra/site-packages`. CI's `check-penumbra` job runs them on
   every pull request that changes penumbra, and in the nightly run.
+
+  They run on SQLite, which needs no server. To run them on PostgreSQL or
+  MariaDB, name an empty database of a server in `PENUMBRA_TEST_DATABASE`.
+  Each test deletes every table of that database, so its name has to have
+  `test` in it:
+
+  ```sh
+  PENUMBRA_TEST_DATABASE=postgresql+psycopg://penumbra:secret@localhost/penumbra_test \
+    python3 -m forge check --penumbra
+  PENUMBRA_TEST_DATABASE=mariadb+pymysql://penumbra:secret@localhost/penumbra_test \
+    python3 -m forge check --penumbra
+  ```
+
+  In the nightly run, and for a release, the `check-penumbra-databases` job
+  does both.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests: use validates it. The validators of `checks/` are infrastructure
   too.
@@ -1601,11 +1757,11 @@ and the same step, plain:
 
 #### Benchmarks
 
-The Google Benchmark cases of `benchmarks/` measure umbra's
+The Google Benchmark cases of `bench/` measure umbra's
 performance-critical paths. They are informative only, as coverage is: no
 number has a threshold. A crash or an error fails a run, but a slower
 number never does. `python3 -m forge bench` runs them.
-[benchmarks/README.md](benchmarks/README.md) says how they are laid out,
+[bench/README.md](bench/README.md) says how they are laid out,
 run, compared and kept as a baseline.
 
 #### Fuzz targets
@@ -1851,7 +2007,7 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
   - formatting (git-clang-format, pyink, isort);
   - the shared validators;
   - the staged `CLAUDE.md` against what it copies;
-  - clang-tidy in parallel, and the clang-query rules, on the affected
+  - clang-tidy in parallel, with umbra's rules, on the affected
     translation units, those that include a staged file;
   - pylint on staged Python files;
   - actionlint and the embedded Python checks on staged workflows.
@@ -1879,7 +2035,7 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
   built again. Each check skipped is printed with why.
 
 The hooks use LLVM's own tools (git-clang-format, run-clang-tidy,
-clang-query) rather than reimplementations.
+clang-tidy) rather than reimplementations.
 
 The hooks check the working tree git runs them in, with that tree's
 `build/debug`. A commit from a git worktree is checked against the worktree's
@@ -1911,7 +2067,7 @@ file outside the checkout, in a submodule or ignored by git. A file of
 another checkout, such as a git worktree, is checked by that checkout's own
 copy of the module. The hook builds nothing and runs no static analysis, so
 it answers within about a second. `python3 -m forge lint --since` remains
-the way to clang-tidy and the clang-query rules.
+the way to clang-tidy and umbra's rules.
 
 The allow list names the flavors an agent may run without a prompt, never a
 whole program:
@@ -1962,7 +2118,7 @@ A pull request keeps the documents in step with the code it changes:
 - When it changes a CI job, how a dependency is kept or how a release is
   made, it updates [docs/maintaining.md](docs/maintaining.md).
 - When it changes how the benchmarks run, it updates
-  [benchmarks/README.md](benchmarks/README.md).
+  [bench/README.md](bench/README.md).
 - A module's README follows its module.
 - `CLAUDE.md` is the agents' page for the daily work. It holds the daily
   commands, the rules that most often fail the build, and the ADRs that
@@ -1974,9 +2130,14 @@ A pull request keeps the documents in step with the code it changes:
     the pre-commit hook run it. It fails when a function limit differs
     from `.clang-tidy`, or when a forge command line it cites is one forge
     refuses. It also fails when an ADR it cites does not exist or has
-    another title, and when an ADR is in no entry of its index.
+    another title, and when an ADR is in no entry of its index. And it
+    fails when an entry's "revised by" note names other ADRs than the
+    header of that ADR names.
   - A pull request that adds an ADR adds it to the index, under each
     module it governs.
+  - An ADR that revises another says so in the header of the other:
+    "Revised by docs/adr/<file>.md", and what changes. Each entry of the
+    other in the index then names it: "NNNN *Title*, revised by MMMM".
 - When it changes a reference image (`tests/references/*.exr`; see
   [Testing policy](#testing-policy)), its description names each one by
   its path and says why it changed. The old image, the new one and their
@@ -2026,10 +2187,10 @@ CI runs these checks, by event:
   `develop` holds more than documents since the last night that passed. On
   both architectures, it runs every test in the debug build, in the release
   build and under ASan, TSan and RTSan. It lints every file, and builds the
-  release images. It also runs penumbra's tests, coverage, bench, the
-  repeatable build, fuzz and vulnerabilities. A night that fails opens an
-  issue labelled `nightly`. The issue names the failed jobs and the commits
-  since the last night that passed.
+  release images. It also runs penumbra's tests on each database, coverage,
+  bench, the repeatable build, fuzz and vulnerabilities. A night that fails
+  opens an issue labelled `nightly`. The issue names the failed jobs and the
+  commits since the last night that passed.
 - **A release or hotfix pull request into `main`** needs every job of CI:
   `ci-gate` then waits for the checks of the nightly run and for
   `release-branch`. Its ruleset requires `release-branch`, and

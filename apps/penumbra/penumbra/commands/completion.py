@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""``penumbra completion bash`` prints the bash completion of penumbra.
+"""``penumbra completion bash`` prints the script that completes penumbra.
 
-The script completes penumbra's commands and their options, as ``umbra
-completion bash`` does for umbra's. The command writes the script from the
-parser itself, so the script completes whatever options penumbra has.
-Source it from ~/.bashrc:
+bash can complete a command when the user presses Tab, if a script tells it
+the words. This command writes that script. With it, ``penumbra st`` and Tab
+offers ``status`` and ``stop``. The command takes the words from the parser
+of the command line itself, so the script always knows the options that this
+penumbra has.
+
+To use it, bash has to read the script as it starts:
 
     penumbra completion bash > ~/.local/share/penumbra/penumbra.bash
     echo 'source ~/.local/share/penumbra/penumbra.bash' >> ~/.bashrc
@@ -13,6 +16,7 @@ Source it from ~/.bashrc:
 
 import argparse
 
+# The script. Its double braces are bash's own, and print as single ones.
 SCRIPT = """\
 # bash completion of penumbra, written by `penumbra completion bash`.
 _penumbra() {{

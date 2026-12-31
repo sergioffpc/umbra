@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Alembic's environment for the engine's migrations.
+"""What Alembic runs to apply the migrations.
 
-penumbra.engine.database runs it. The configuration's ``connection``
-attribute holds the connection to migrate. The environment never connects
-on its own.
+Alembic, the library that brings the tables up to date, loads this file and
+runs it (penumbra.engine.database). It works on the connection that
+penumbra.engine.database gives it, in the configuration's ``connection``
+attribute. It never connects on its own.
 """
 
 from alembic import context

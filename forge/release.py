@@ -2,15 +2,20 @@
 # Copyright The Umbra Authors
 """The version, changelog and tags of a release or hotfix branch.
 
-The branch name, release/X.Y.Z or hotfix/X.Y.Z, gives the version. The
-command checks four rules:
+A release gets its version from the name of its branch: release/X.Y.Z, or
+hotfix/X.Y.Z for a release that only repairs one. The same version stands in
+other places too, written by hand. This command finds the one that somebody
+forgot, before the release is made. It checks these rules:
 
-- The version equals the CMake project version and git-cliff's bumped
-  version.
-- The version has no tag.
+- The version equals the CMake project version, which umbra prints.
+- The version equals the one that git-cliff computes. git-cliff writes the
+  changelog from the messages of the commits. A new feature or a breaking
+  change in them asks for another version than a fix does.
+- The version has no tag, so it is not released already.
 - CHANGELOG.md has a dated section for the version.
 - Every release tag is signed. The command checks only that a signature is
-  there, since no allowed-signers file is committed.
+  there. To check whose it is would take a file of the allowed signers, and
+  none is committed.
 
 The branch is --branch. In GitHub Actions, it is by default the head of the
 pull request, or the branch of the run. The command needs the whole history,
@@ -35,6 +40,7 @@ PROJECT_VERSION = re.compile(
     r".*project\(\s*umbra\s[^)]*VERSION\s+(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"
 )
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# The line that starts the signature in a signed tag.
 SIGNATURE = re.compile(r"^-----BEGIN (SSH|PGP) SIGNATURE-----$", re.MULTILINE)
 RELEASE_TAGS = "v[0-9]*.[0-9]*.[0-9]*"
 
@@ -140,6 +146,9 @@ def changelog_errors(version: str) -> list[str]:
 
 def signature_error(tag: str) -> str:
     """Returns why a release tag is not signed, or an empty string.
+
+    A lightweight tag is a name for a commit and nothing more, so it can hold
+    no signature. An annotated tag is an object of its own, which can.
 
     Args:
         tag: The tag's name, which exists in the repository.

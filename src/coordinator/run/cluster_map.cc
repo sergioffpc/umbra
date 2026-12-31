@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the coordinator node reads the cluster map from the frames' reports. The
-// map is described in include/umbra/coordinator/run/cluster_map.h.
+// How the coordinator node adds the reports of the frames up into the cluster
+// map. The map is in include/umbra/coordinator/run/cluster_map.h.
 //
-// 1. Each render node's row gathers, frame after frame:
-//    a. the passes folded from its films;
-//    b. the frames in which a device sat out, and whether it is lost;
-//    c. from each frame's figures, when it sent them: its sync, commit, peak
-//       RSS and devices' held memory, and each device's passes, time and
-//       waits.
-//    The render node's time in a frame is its longest device's time. Without
-//    figures, it is the frame's render.
-// 2. The render nodes' passes give their percentages of the render's.
-// 3. Each render node's passes split between its devices as the devices'
-//    figures do. Then its percentage splits between them too. Hamilton's
-//    method does each split, so the rows add up.
+// 1. Go through the frames, and gather for each render node:
+//    a. the passes in its films;
+//    b. the frames that a device sat out, and whether the render node is lost;
+//    c. from its figures of the frame, if it sent them: its sync, commit and
+//       peak RSS, and for each device the memory, the passes, the time and the
+//       waits;
+//    d. its time in the frame, which is that of its longest device. Without
+//       figures, it is that of the frame's render.
+// 2. Give each render node its percentage of all the passes.
+// 3. Split the passes of each render node between its devices, in the
+//    proportion of the passes in their figures. Split its percentage in the
+//    same way.
+//
+// Steps 2 and 3 round with Hamilton's method, so the parts add up to the whole
+// (include/umbra/base/quantity/apportion.h).
 
 #include "umbra/coordinator/run/cluster_map.h"
 
@@ -36,24 +39,24 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/metric/frame_statistics.h"
 #include "umbra/coordinator/run/frame_report.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
 
 namespace umbra::coordinator::run {
 namespace {
 
 // The share `part` is of `whole`. 0 when `whole` is empty.
-base::quantity::Fraction ShareOf(contract::metric::PhaseTime part,
-                                 contract::metric::PhaseTime whole) {
+base::quantity::Fraction ShareOf(shared::metric::PhaseTime part,
+                                 shared::metric::PhaseTime whole) {
   return base::quantity::ShareOf(part.count(), whole.count());
 }
 
 // `passes` per second of `time`. None when `time` is 0.
 std::optional<double> RateOf(base::quantity::PassTotal passes,
-                             contract::metric::PhaseTime time) {
+                             shared::metric::PhaseTime time) {
   if (time.count() <= 0.0) {
     return std::nullopt;
   }
@@ -78,15 +81,16 @@ struct DeviceSums {
 struct NodeSums {
   // The render node's row so far.
   RenderNodeRow row;
-  // The hundredths of the render's passes that Hamilton's method gives the
-  // render node. Its devices split them.
+  // The render node's percentage of the render's passes, a whole number.
+  // Hamilton's method calls each hundredth a seat. The devices split it.
   std::uint64_t seats = 0;
   // The render node's devices, as the map gathers them.
   std::vector<DeviceSums> devices;
-  // The sum of the render node's sync over the frames it sent figures of.
-  contract::metric::PhaseTime sync{};
-  // The sum of the render node's commit over the same frames.
-  contract::metric::PhaseTime commit{};
+  // The time of the render node's syncs, added up over the frames that it sent
+  // figures of.
+  shared::metric::PhaseTime sync{};
+  // The time of its commits, added up over the same frames.
+  shared::metric::PhaseTime commit{};
 };
 
 // The device of `node` named `name`. A device the join did not name is
@@ -124,10 +128,10 @@ NodeSums& NodeOf(std::vector<NodeSums>& nodes, const RenderNodeFrame& frame) {
 // Adds the device of `figures` to `sums`: its passes, its time on each
 // product and its waits. The waits after its last product add to its time.
 // Returns the device's time in the frame.
-contract::metric::PhaseTime Add(
-    DeviceSums& sums, const network::protocol::DeviceFigures& figures) {
-  contract::metric::PhaseTime time{};
-  contract::metric::PhaseTime waiting_in_products{};
+shared::metric::PhaseTime Add(DeviceSums& sums,
+                              const network::protocol::DeviceFigures& figures) {
+  shared::metric::PhaseTime time{};
+  shared::metric::PhaseTime waiting_in_products{};
   for (const network::protocol::DeviceProductFigures& product :
        figures.products) {
     sums.reported += base::quantity::TotalOf(product.passes);
@@ -135,7 +139,7 @@ contract::metric::PhaseTime Add(
     waiting_in_products += product.waiting;
   }
   time += std::max(figures.waiting - waiting_in_products,
-                   contract::metric::PhaseTime{});
+                   shared::metric::PhaseTime{});
   sums.row.time += time;
   sums.row.waiting += figures.waiting;
   return time;
@@ -156,7 +160,7 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
        std::ranges::any_of(frame.figures->devices,
                            [](const network::protocol::DeviceFigures& device) {
                              return device.fit ==
-                                    contract::metric::CommitFit::kSatOut;
+                                    shared::metric::CommitFit::kSatOut;
                            }));
   if (sat_out) {
     row.sat_out.push_back(report.time_code);
@@ -166,7 +170,11 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
     return;
   }
   const network::protocol::RenderNodeFigures& figures = *frame.figures;
-  contract::metric::PhaseTime longest{};
+  if (figures.compile.has_value()) {
+    row.compile =
+        row.compile.value_or(shared::metric::PhaseTime{}) + *figures.compile;
+  }
+  shared::metric::PhaseTime longest{};
   row.frames_with_figures += base::quantity::FrameCount(1);
   sums.sync += figures.sync.time;
   sums.commit += figures.commit;
@@ -179,9 +187,8 @@ void Add(NodeSums& sums, const RenderNodeFrame& frame,
   row.render += longest;
 }
 
-// The finished row of `sums`. It takes the means of sync and commit. It
-// splits the passes and the percentage between the devices, as the devices'
-// figures split their passes.
+// The finished row of `sums`: the mean sync and commit per frame, and the
+// passes and the percentage split between the devices.
 RenderNodeRow Finished(NodeSums sums) {
   RenderNodeRow row = std::move(sums.row);
   if (const std::uint32_t frames = row.frames_with_figures.Value();
@@ -243,6 +250,10 @@ std::string NodeLines(const RenderNodeRow& row) {
       row.lost == RenderNodeRow::Lost::kYes ? ", lost" : "",
       base::diagnostic::FormatCount(row.passes.Value()), row.share,
       RateText(row.Rate()));
+  if (row.compile.has_value()) {
+    lines += std::format("    compile: {}, before the first frame\n",
+                         base::diagnostic::FormatDuration(*row.compile));
+  }
   if (row.frames_with_figures > base::quantity::FrameCount()) {
     lines += std::format(
         "    per frame: sync {}, commit {}\n"
@@ -272,7 +283,7 @@ std::string DeviceLine(const DeviceRow& device, const RenderNodeRow& node) {
   const std::string name =
       device.kind.has_value()
           ? std::format("{} ({})", device.name,
-                        contract::metric::DeviceKindName(*device.kind))
+                        shared::metric::DeviceKindName(*device.kind))
           : device.name;
   if (node.frames_with_figures == base::quantity::FrameCount() ||
       !IsSplit(node)) {
@@ -302,8 +313,8 @@ std::optional<double> RenderNodeRow::Rate() const {
   return RateOf(passes, render);
 }
 
-contract::metric::PhaseTime RenderNodeRow::Waiting() const {
-  contract::metric::PhaseTime waiting{};
+shared::metric::PhaseTime RenderNodeRow::Waiting() const {
+  shared::metric::PhaseTime waiting{};
   for (const DeviceRow& device : devices) {
     waiting += device.waiting;
   }
@@ -311,7 +322,7 @@ contract::metric::PhaseTime RenderNodeRow::Waiting() const {
 }
 
 base::quantity::Fraction RenderNodeRow::WaitingShare() const {
-  contract::metric::PhaseTime time{};
+  shared::metric::PhaseTime time{};
   for (const DeviceRow& device : devices) {
     time += device.time;
   }

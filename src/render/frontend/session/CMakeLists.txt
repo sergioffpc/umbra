@@ -10,27 +10,33 @@ umbra_add_module(
   EXCEPTIONS
   SOURCES
   device_lines.cc
+  frame_estimate.cc
   frames_in_progress.cc
+  learning_render.cc
+  memory_hints.cc
   render_plan.cc
   render_task.cc
   session.cc
   sync_lines.cc
   DEPENDS
+  base::bridge::openpgl
   base::bridge::usd
   base::core
   base::diagnostic
   base::machine
   base::quantity
-  contract::metric
-  contract::pass
-  contract::prim
-  contract::product
-  contract::provenance
   device::pipeline
+  render::backend::guiding
   render::frontend::commit
   render::frontend::delegate
   render::frontend::ies
   render::frontend::scene
+  render::frontend::subdivision
+  shared::metric
+  shared::pass
+  shared::prim
+  shared::product
+  shared::stage_identity
   LINK
   tf
   gf

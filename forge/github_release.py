@@ -2,9 +2,13 @@
 # Copyright The Umbra Authors
 """The GitHub Release of a release tag.
 
-The command creates the release of the tag vX.Y.Z, titled umbra X.Y.Z. It
-reads the directory that release --assets wrote. The release's notes are
-notes.md. Its assets, in order, are these (see release_assets):
+A GitHub Release is the page of a release on GitHub: a title, notes on what
+changed, and files to download, its assets. This command creates that of the
+tag vX.Y.Z, titled umbra X.Y.Z.
+
+It reads the directory that release --assets wrote. The release's notes are
+notes.md. Its assets, in order, are these (forge/release_assets.py says what
+each is):
 
 - the build provenance and the signature bundle of the image index;
 - the build provenance, the signature bundle and the SBOM of each platform
@@ -15,10 +19,10 @@ notes.md. Its assets, in order, are these (see release_assets):
 An umbra asset is named umbra-X.Y.Z, then -<arch> for a platform image, then
 its suffix. A penumbra asset is named penumbra-X.Y.Z, then its suffix.
 
-Every asset must be there, and the tag must have no release. A release is
-created whole, once. The tag is that of the GitHub Actions run. The command
-needs gh, with a token in ``GH_TOKEN`` that may write the repository's
-contents.
+Every asset must be there, and the tag must have no release. The command
+creates a release whole, once, so nobody finds one with a part missing. The
+tag is that of the GitHub Actions run. The command needs gh, with a token in
+``GH_TOKEN`` that may write the repository's contents.
 
 Usage: python3 -m forge release --github DIR
 """
@@ -34,7 +38,10 @@ from forge import release_tag
 
 
 def has_release(tag: str, repository: str) -> bool:
-    """Returns whether a tag of a repository has a GitHub Release.
+    """Returns whether gh finds the GitHub Release of a tag.
+
+    A gh that fails for another reason, such as no network, also counts as
+    no release.
 
     Raises:
         github.StepError: gh cannot start.

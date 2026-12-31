@@ -4,18 +4,19 @@
 // How the render products of the render settings are committed.
 // include/umbra/render/frontend/commit/commit_products.h says what a product
 // is, and how it frames its camera.
-// include/umbra/contract/product/settings_products.h holds the rules that
+// include/umbra/shared/product/settings_products.h holds the rules that
 // convert the settings into products.
 //
-// 1. Describe the synced settings prim to the product module, which
-//    converts it into products. Each product's file is its productName,
-//    with the frame expanded. The file names the product in the render's
-//    lines. The coordinator node writes the file, on its own machine.
+// 1. Describe the synced settings prim to the product module, which converts it
+//    into products. Each product's file is its productName, with the frame's
+//    number put in. The file names the product in the render's lines. The
+//    coordinator node writes the file, on its own machine.
 // 2. Tally the render vars the conversion left out. Also tally the lpe and
 //    primvar vars it kept, which every device renders as 0.
-// 3. Index each product's camera, so that the devices hold it. The
-//    implicit product sees through the settings' camera.
-// 4. From the camera's transforms at the frame, give the product its
+// 3. Index each product's camera, so that the devices hold it. Settings that
+//    name no product have an implicit one, which sees through the settings'
+//    camera.
+// 4. From the camera's transform at the frame, give the product its
 //    worldToCamera and worldToNDC, and its file's pixel aspect ratio.
 
 #include "umbra/render/frontend/commit/commit_products.h"
@@ -29,20 +30,16 @@
 #include <expected>
 #include <format>
 #include <optional>
-#include <ranges>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "umbra/base/core/error.h"
+#include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/plural.h"
 #include "umbra/base/math/projection.h"
 #include "umbra/base/math/spaces.h"
 #include "umbra/base/math/transform.h"
-#include "umbra/contract/prim/render_data.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/render_vars.h"
-#include "umbra/contract/product/settings_products.h"
 #include "umbra/render/backend/camera/camera_rays.h"
 #include "umbra/render/frontend/commit/commit.h"
 #include "umbra/render/frontend/commit/commit_cameras.h"
@@ -52,11 +49,15 @@
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/render_settings_prim.h"
 #include "umbra/render/frontend/scene/host_copy.h"
+#include "umbra/shared/prim/render_data.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/render_vars.h"
+#include "umbra/shared/product/settings_products.h"
 
 namespace umbra::render::frontend::commit {
 std::optional<delegate::RenderVarSource> SourceOf(
     const pxr::TfToken& source_type, std::string_view source_name) {
-  return contract::product::SourceOf(source_type.GetString(), source_name);
+  return shared::product::SourceOf(source_type.GetString(), source_name);
 }
 
 namespace {
@@ -84,16 +85,17 @@ void ReportVars(const Tally& vars, std::string_view what,
 
 // Gives `product` its file's pixel aspect ratio and the transforms of its
 // camera at the frame, `at_frame`. Fails with kInvalidArgument, naming
-// `owner`, when the camera's transform is singular. A singular transform
-// has a determinant that is 0 or not finite. It has no inverse to be the
-// product's worldToCamera.
+// `owner`, when the camera's transform is singular. The transform takes
+// points from the camera to the world, and worldToCamera undoes it. The
+// determinant is the factor by which a transform scales volumes. When it is
+// 0, the transform flattens the scene, and nothing can undo that. A
+// determinant that is not finite is refused too.
 std::expected<void, Error> PlaceCamera(delegate::RenderProduct& product,
                                        const scene::Camera& at_frame,
                                        std::string_view owner) {
   const base::math::Transformd<base::math::Camera, base::math::World>&
       camera_to_world = at_frame.camera_to_world.at(0);
-  // A transform with no inverse maps the scene onto a plane or a point. No
-  // world-to-camera transform exists to record.
+  // Without an inverse, there is no world-to-camera transform to record.
   const double determinant = base::math::Determinant(camera_to_world);
   if (!std::isfinite(determinant) || determinant == 0.0) {
     return std::unexpected(
@@ -104,19 +106,19 @@ std::expected<void, Error> PlaceCamera(delegate::RenderProduct& product,
   }
   // A view of the camera at the frame, for the camera model's projection.
   // Its id is unused.
-  const contract::prim::Camera view =
-      ChangeSetBuilder::CameraOf(contract::prim::CameraId{}, at_frame);
+  const shared::prim::Camera view =
+      ChangeSetBuilder::CameraOf(shared::prim::CameraId{}, at_frame);
   const base::math::Transformd<base::math::World, base::math::Camera>
       world_to_camera = base::math::Inverse(camera_to_world);
   product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
       world_to_camera *
-      backend::camera::CameraToNdc(view, contract::product::ImageOf(product));
+      backend::camera::CameraToNdc(view, shared::product::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels. The file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio =
-      static_cast<float>(contract::product::ConformAperture(
+      static_cast<float>(shared::product::ConformAperture(
                              at_frame.aperture, product.resolution,
                              static_cast<double>(product.pixel_aspect_ratio),
                              product.aspect_ratio_conform_policy)
@@ -128,8 +130,8 @@ std::expected<void, Error> PlaceCamera(delegate::RenderProduct& product,
 // device leaves at 0.
 void CountZero(const delegate::RenderProduct& product, Tally& zero) {
   for (const delegate::RenderVar& var : product.vars) {
-    if (contract::product::RenderVarOf(var.source).kind ==
-        contract::product::RenderVarKind::kNamed) {
+    if (shared::product::RenderVarOf(var.source).kind ==
+        shared::product::RenderVarKind::kNamed) {
       zero.Add(pxr::SdfPath(product.path), var.source_name);
     }
   }
@@ -144,8 +146,8 @@ void ProductConverter::Report(Warnings& warnings) const {
 }
 
 void ProductConverter::Count(
-    const contract::product::SettingsProducts& converted) {
-  for (const contract::product::LeftOutVar& var : converted.left_out) {
+    const shared::product::SettingsProducts& converted) {
+  for (const shared::product::LeftOutVar& var : converted.left_out) {
     unsupported_.Add(pxr::SdfPath(var.product), var.what);
   }
   for (const delegate::RenderProduct& product : converted.products) {
@@ -166,10 +168,11 @@ std::expected<void, Error> ProductConverter::SeeThrough(
 
 std::expected<std::vector<delegate::RenderProduct>, Error>
 ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
-                           contract::prim::CameraId camera) {
-  auto converted = contract::product::ProductsOf(
+                           shared::prim::CameraId camera) {
+  auto converted = shared::product::ProductsOf(
       delegate::DescriptionOf(settings),
-      {.scene = inputs_->scene_path, .time_code = inputs_->time_code});
+      {.scene = inputs_->scene_path, .time_code = inputs_->time_code},
+      inputs_->crop);
   if (!converted.has_value()) {
     return std::unexpected(converted.error());
   }
@@ -188,8 +191,25 @@ ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
     }
     return std::move(products);
   }
-  for (auto&& [product, authored] :
-       std::views::zip(products, settings.GetRenderProducts())) {
+  if (auto seen = SeeThroughEach(products, settings); !seen.has_value()) {
+    return std::unexpected(seen.error());
+  }
+  return std::move(products);
+}
+
+std::expected<void, Error> ProductConverter::SeeThroughEach(
+    std::vector<delegate::RenderProduct>& products,
+    const delegate::RenderSettingsPrim& settings) {
+  const auto& authored_products = settings.GetRenderProducts();
+  auto authored_product = authored_products.begin();
+  for (delegate::RenderProduct& product : products) {
+    while (authored_product != authored_products.end() &&
+           authored_product->productPath.GetString() != product.path) {
+      ++authored_product;
+    }
+    UMBRA_ASSERT(authored_product != authored_products.end(),
+                 "a product has no prim among the settings' products");
+    const auto& authored = *authored_product;
     if (auto seen = SeeThrough(
             product, authored.cameraPath,
             std::format("render product {}", authored.productPath.GetString()));
@@ -197,7 +217,7 @@ ProductConverter::Products(const delegate::RenderSettingsPrim& settings,
       return std::unexpected(seen.error());
     }
   }
-  return std::move(products);
+  return {};
 }
 
 }  // namespace umbra::render::frontend::commit

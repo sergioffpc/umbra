@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The mesh prim syncs a Mesh that Hydra gives. It reads the mesh's source
-// from the scene delegate, and samples its points over the shutter. It
-// converts the mesh into its host copy, with its instances
-// (include/umbra/render/frontend/delegate/mesh.h). Later syncs update what
-// Hydra marks dirty.
+// The mesh prim: the object that Hydra creates for each mesh of the scene, and
+// syncs as the mesh changes.
 //
-// Triangulation, winding and primvar rates are explained in
-// include/umbra/render/frontend/delegate/mesh.h. A mesh whose subdivisionScheme
-// is not none stands for its limit surface. It is refined into triangles diced
-// for the active camera
-// (include/umbra/render/frontend/subdivision/subdivision.h,
-// include/umbra/render/frontend/subdivision/dicing.h). The mesh's points and
-// transform move within the shutter as motion samples
-// (include/umbra/render/frontend/delegate/motion.h). Its instances place it as
-// a prototype (include/umbra/render/frontend/delegate/instancer.h).
+// A first sync reads everything about the mesh and converts it. In the next
+// frame, perhaps only its color changed. Converting a mesh of ten million
+// triangles again for that would be a waste, and so would sending it to every
+// device again. So a later sync converts only what Hydra marks dirty
+// (include/umbra/render/frontend/delegate/hydra.h). It records what that was as
+// change flags, for the commit.
+//
+// The parts of the work are explained elsewhere:
+//
+// - triangles, primvars and normals:
+//   include/umbra/render/frontend/delegate/mesh.h;
+// - smooth surfaces, cut into triangles for the view:
+//   include/umbra/render/frontend/subdivision/subdivision.h and
+//   include/umbra/render/frontend/subdivision/dicing.h;
+// - motion while the shutter is open:
+//   include/umbra/render/frontend/delegate/motion.h;
+// - instances: include/umbra/render/frontend/delegate/instancer.h.
 
 #pragma once
 
@@ -38,13 +43,13 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/prim/change_set.h"
 #include "umbra/render/frontend/delegate/light.h"
 #include "umbra/render/frontend/delegate/mesh.h"
 #include "umbra/render/frontend/delegate/motion_samples.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/scene/host_copy.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/prim/change_set.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -64,7 +69,8 @@ enum class MeshState : std::uint8_t {
   kInvalid,
 };
 
-// A GeomSubset of a mesh bound to a material.
+// Some of a mesh's faces, which take a material of their own. USD calls such a
+// set of faces a GeomSubset.
 struct MaterialSubset {
   // The path of the material the subset's faces take instead of the
   // mesh's.
@@ -83,8 +89,9 @@ enum class DisplayColor : std::uint8_t {
   kPresent,
 };
 
-// The dirty bit of a mesh whose MeshLightAPI changed. Hydra has no such bit.
-// The render delegate maps a change of a mesh's light data source to it.
+// The dirty bit of a mesh whose light changed. USD marks a mesh that glows with
+// the MeshLightAPI. Hydra has no bit for it. The render delegate maps a change
+// of a mesh's light data source to this one.
 inline constexpr pxr::HdDirtyBits kDirtyEmission =
     pxr::HdChangeTracker::CustomBitsBegin;
 
@@ -94,27 +101,27 @@ inline constexpr pxr::HdDirtyBits kDirtyEmission =
 // mappings.
 void MapEmissionToDirtyBit();
 
-// A Mesh prim. When it is visible and valid, it syncs into its host copy,
-// with its instances. The instances are those its instancer places,
-// flattened, or one of its own when it has no instancer. Implicit surfaces
-// reach it as meshes.
+// A Mesh prim. When it is visible and valid, it syncs into its host copy, with
+// its instances. The instances are those its instancer places, flattened, or
+// one of its own when it has no instancer. Spheres, cubes and the like reach it
+// as meshes.
 //
-// - Points. A mesh with an ext computation primvar `points` takes its points
-//   from that computation's output, as a skinned mesh does.
+// - Points. The points may be the result of an ext computation, a calculation
+//   that Hydra runs, as for a character's skin that follows its bones. The mesh
+//   then takes them from the computation's output.
 // - Motion. The points and the transform are sampled over the shutter.
 // - Color. The displayColor is converted into ACEScg.
-// - Materials. The mesh takes the material bound to it. Each GeomSubset
-//   bound to a material keeps that material. Each triangle gets the index
-//   of its material: 0 for the mesh's own, i + 1 for that of the i-th
-//   subset.
+// - Materials. The mesh takes the material bound to it. Each GeomSubset bound
+//   to a material keeps that material. Each triangle gets the index of its
+//   material: 0 for the mesh's own, i + 1 for that of the i-th subset.
 // - Emission. A mesh light's emission is read as a Light's is, and every
 //   instance emits it.
-// - Subdivision. A mesh that asks for subdivision is placed first. Then it
-//   is refined for the dicing view, on its closest instance (RefineMesh).
+// - Subdivision. A mesh that asks for subdivision is placed first. Then it is
+//   refined for the dicing view, on the instance that looks largest
+//   (RefineMesh).
 //
-// A sync may find the mesh placed and visible, with one instance or more.
-// That sync converts only what Hydra marked dirty, and records it as change
-// flags:
+// A sync may find the mesh placed and visible, with one instance or more. That
+// sync converts only what Hydra marked dirty, and records it as change flags:
 //
 //   dirty                              change flags
 //   transform, or instancer's          kPlacement
@@ -126,14 +133,18 @@ void MapEmissionToDirtyBit();
 //   topology or sidedness              kTopology, kPrimvars, kMaterials
 //   MeshLightAPI                       kEmission
 //
-// A subdivided mesh is refined again in two cases. One is when its
-// topology, subdivision tags, points, primvars, placement or sidedness are
-// dirty. The other is when the render delegate has it refined for a new
-// dicing view. The refinement sets kTopology, kPrimvars and kMaterials. It
-// sets kPlacement too when the placement, or the outcome of the points'
-// sampling, changed. It sets kEmission when the MeshLightAPI is dirty. The
-// host copy then holds
-// only the members those flags name. Any other sync converts all of it.
+// The host copy then holds only the members that those flags name. Any other
+// sync converts all of the mesh.
+//
+// A subdivided mesh is refined again in two cases:
+//
+// - its topology, subdivision tags, points, primvars, placement or sidedness
+//   are dirty;
+// - the render delegate has it refined for a new dicing view.
+//
+// The refinement gives new triangles, so it sets kTopology, kPrimvars and
+// kMaterials. It also sets kPlacement when the placement, or the outcome of the
+// points' sampling, changed, and kEmission when the MeshLightAPI is dirty.
 class MeshPrim final : public pxr::HdMesh {
  public:
   // Counts the prim's syncs into `counter`, and scales its lengths by
@@ -178,7 +189,7 @@ class MeshPrim final : public pxr::HdMesh {
   // What the host copy holds since it was last committed. scene::kWholeMesh
   // when a sync converted all of it. The members of its updates otherwise.
   // kNone when the mesh did not sync since.
-  [[nodiscard]] contract::prim::ChangeFlags changes() const { return changes_; }
+  [[nodiscard]] shared::prim::ChangeFlags changes() const { return changes_; }
   // The host copy, once converted. The commit gives its materials.
   [[nodiscard]] scene::Mesh& mesh() UMBRA_LIFETIMEBOUND { return mesh_; }
   // The mesh's GeomSubsets bound to a material, once converted.
@@ -195,7 +206,7 @@ class MeshPrim final : public pxr::HdMesh {
   }
   // The count of instances at the last placement. The host copy no longer
   // holds them once committed.
-  [[nodiscard]] contract::prim::InstanceCount instance_count() const {
+  [[nodiscard]] shared::prim::InstanceCount instance_count() const {
     return instance_count_;
   }
   // Frees the host copy, once committed.
@@ -239,17 +250,17 @@ class MeshPrim final : public pxr::HdMesh {
   void Refine(pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
   // The members of the host copy that `bits` dirty. kPoints brings kPrimvars
   // with it when the normals are computed.
-  [[nodiscard]] contract::prim::ChangeFlags DirtiedOf(
+  [[nodiscard]] shared::prim::ChangeFlags DirtiedOf(
       pxr::HdDirtyBits bits) const;
   // Converts the geometry again, with `dirtied` dirty, and returns what
   // changed. Empty when the mesh no longer converts.
-  std::optional<contract::prim::ChangeFlags> ReconvertGeometry(
-      pxr::HdSceneDelegate& delegate, contract::prim::ChangeFlags dirtied);
+  std::optional<shared::prim::ChangeFlags> ReconvertGeometry(
+      pxr::HdSceneDelegate& delegate, shared::prim::ChangeFlags dirtied);
   // Converts what `bits` mark dirty, except the placement, and returns the
   // update's flags. When only the points changed, and keep their count, it
   // converts the points alone. Otherwise it converts all the geometry.
   // Empty when the mesh turns out invalid.
-  std::optional<contract::prim::ChangeFlags> UpdateGeometry(
+  std::optional<shared::prim::ChangeFlags> UpdateGeometry(
       pxr::HdSceneDelegate& delegate, pxr::HdDirtyBits bits);
   // What converting the points alone gave.
   enum class PointsConversion : std::uint8_t {
@@ -310,11 +321,11 @@ class MeshPrim final : public pxr::HdMesh {
   DisplayColor display_color_ = DisplayColor::kAbsent;
   // The count of the host copy's points at the last conversion, refined
   // points when subdivided. A change of count needs a whole conversion.
-  contract::prim::PointCount point_count_;
+  shared::prim::PointCount point_count_;
   // See instance_count().
-  contract::prim::InstanceCount instance_count_;
+  shared::prim::InstanceCount instance_count_;
   // See changes().
-  contract::prim::ChangeFlags changes_ = contract::prim::ChangeFlags::kNone;
+  shared::prim::ChangeFlags changes_ = shared::prim::ChangeFlags::kNone;
   // The subdivisionScheme the mesh asks for, once synced. Empty for none.
   std::string subdivision_scheme_;
   // See invalid_reason().

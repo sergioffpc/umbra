@@ -2,36 +2,93 @@
 # Copyright The Umbra Authors
 """The target graph (modules, executables, tests) must be acyclic.
 
-CMake accepts cycles between static libraries. So this command checks the
-graph that the debug configure writes with --graphviz, in build/graph/.
-That graph holds the links. The configure also writes the edges that link
-nothing, which --graphviz leaves out (UmbraModules.cmake). A loadable
-module, or a LOADABLE bridge, sees the headers of the modules in its
-HEADERS, and a loadable module compiles sources of other modules. Both
-kinds are edges of the graph below, under the same rules. The command
-prints every edge of the graph, and reports a cycle with the targets along
-it. It makes four more checks:
+This file owns the module graph: which modules of umbra may use which.
 
-- No module reaches a group that its own group does not stand on. GROUPS
-  and BELOW hold the groups and their order, which docs/architecture.md
-  (Level 1) draws and explains.
-- No module reaches a target that it must stay apart from. APART holds
-  those rules, which the same section states. Examples are Hydra in the
-  render frontend alone, and no bridge under the render backend.
-- Only tests and benchmarks reach test-only code. That is a test-support
-  library (umbra_add_test_support), FuzzTest, or RE2. FuzzTest is the
-  framework of the property tests, and links RE2. No code that umbra ships
-  exists only for the tests (Testing policy in CONTRIBUTING.md).
-- A module includes the headers of its own module and of the modules it
-  depends on directly, and no other. A module's files are those under
-  src/<module>/ and include/umbra/<module>/, and the include
-  "umbra/<module>/<header>.h" names the module. A module reached only
-  through another is not one of them: the build sees its headers through
-  the other, and loses them when the other drops it.
+The problem. umbra's C++ is cut into modules. A module is a directory of
+src/, such as src/render/backend/sampler. A module depends on another when
+its code uses the other's. Suppose that any module could use any other. Each
+would soon need most of the rest. No one could read, test or change one
+module without the others. Two modules that need each other are the worst
+case: neither can be understood, or built, before the other.
 
-A rule that names no target of the graph is an error: a rule about a
-renamed target would hold of nothing, and pass. So is an edge that links
-nothing to a module the graph does not hold.
+The solution. Draw each dependency as an arrow, from a module to the one it
+uses. The modules and their arrows form a graph. Two rules hold it:
+
+- The arrows form no cycle: whoever follows them never comes back to where
+  they started. Such a graph is called acyclic.
+- The modules lie in groups, and an arrow leads to a module of the same
+  group, or of a group below it:
+
+    render/frontend      denoise
+           │                │
+           ▼                ▼
+        device        coordinator
+           │               │
+           ▼               ▼
+    render/backend      network     movie
+           │               │          │
+           └───────┬───────┘          │
+                   ▼                  │
+                shared                │
+                   │                  │
+                   └─────▶ base ◀─────┘
+
+A group reaches every group along its arrows. So device reaches
+render/backend, shared and base. It reaches neither coordinator nor
+network. GROUPS and BELOW hold the groups and their order, and
+docs/architecture.md (Level 1) explains them.
+
+Where the graph comes from. CMake builds umbra. What it builds is a target:
+the library of a module, an executable or a test. CMake accepts a cycle
+between libraries like these, so this command looks for one itself. It
+configures the debug build, and reads two files that the configure writes:
+
+- build/graph/umbra.dot, from CMake's option --graphviz. It holds the links:
+  a target links a library when the library's code goes into it.
+- build/debug/unlinked-edges.txt, from UmbraModules.cmake. It holds the
+  dependencies without a link, which --graphviz leaves out. They come from
+  the loadable modules, libraries that umbra opens as it runs, and from the
+  bridges marked LOADABLE. Both see the headers of the modules in their
+  HEADERS. A loadable module also compiles sources of other modules.
+
+Both kinds are arrows of the one graph, and obey the same rules. The command
+prints every arrow. Then it makes these checks:
+
+1. The graph has no cycle. If it has one, the command names the targets
+   along it, and stops.
+2. No module reaches a group that its own group does not stand on. A target
+   reaches another when a path of arrows leads to it, however long.
+3. No module reaches a target that it must stay apart from. APART holds
+   these rules, which docs/architecture.md (Level 1) states. For example,
+   only the render frontend reaches Hydra, and the render backend reaches
+   no bridge.
+4. Only tests and benchmarks reach test-only code. That is a test-support
+   library (umbra_add_test_support), or FuzzTest, the framework of the
+   property tests, or RE2, which FuzzTest links. No code that umbra ships
+   exists only for the tests (Testing policy in CONTRIBUTING.md).
+5. A module includes its own headers, and those of the modules it depends on
+   directly. A module's files are those under src/<module>/ and
+   include/umbra/<module>/. The include "umbra/<module>/<header>.h" names
+   the module it is of. The program's files, under apps/umbra/, are held to
+   the same rule, each by the target that compiles it.
+
+The program. apps/umbra/ builds the executable umbra and the libraries it
+links, umbra_app_diagnostics and umbra_app_stats. They stand above every
+group, so they may reach any module, and no group or APART rule holds of
+them. Check 5 holds of their files: a file includes the headers of the
+modules its own target depends on directly. The debug configure's
+compile_commands.json says which target compiles each source file. A header
+belongs to the target of the source file with its name, and a header
+without one, as program.h, to the executable.
+
+Why check 5 says directly. Suppose that a uses b, and b uses c. The build
+then lets a include c's headers, though a never says that it needs c. When b
+stops using c, a stops building, and nobody changed a.
+
+A rule must also be about something. A rule that names a module which has
+another name by now matches nothing, so it always passes and protects
+nothing. The command therefore reports a rule that names no target of the
+graph, and an arrow without a link that leads to none.
 
 Usage: python3 -m forge lint --only modules
 """
@@ -39,6 +96,8 @@ Usage: python3 -m forge lint --only modules
 import argparse
 from collections.abc import Iterable, Sequence
 import fnmatch
+import json
+import pathlib
 import re
 
 from checks import git
@@ -46,23 +105,35 @@ from checks import sources
 from forge import github
 
 GRAPH = "build/graph/umbra.dot"
-# Each dependency edge ends in a comment: // <target> -> <target>.
+# An edge is an arrow of the graph. CMake numbers the targets, and writes an
+# edge between two numbers. The names follow in a comment:
+# // <target> -> <target>.
 EDGE = re.compile(
     r'^\s*"node[0-9]+" -> "node[0-9]+".*// (?P<source>.+) -> (?P<target>.+)$'
 )
 # Each target is a node labelled with its name, then its alias if it has
 # one, after an escaped line break.
 NODE = re.compile(r'^\s*"node[0-9]+" \[ label = "(?P<target>[^"\\]+)')
-# The edges that link nothing, one a line: <target> <module's target>. The
+# The edges that link nothing, one per line: <target> <module's target>. The
 # debug configure writes them in its build tree.
 UNLINKED = "build/debug/unlinked-edges.txt"
 # An include of a module's header: umbra/<module>/<header>.h.
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]umbra/(?P<header>[^">]+)[">]')
 # The roots of a module's files, each followed by the module's path.
 MODULE_ROOTS = ("src/", "include/umbra/")
+# The root of the program's files, and its executable, the target of a
+# header that no source file of the program shares its name with.
+APP_ROOT = "apps/umbra/"
+APP_EXECUTABLE = "umbra"
+# The compile commands of the debug build, one per source file.
+COMPILE_COMMANDS = "build/debug/compile_commands.json"
+# The directory of a target's object files in a compile command's output:
+# .../CMakeFiles/<target>.dir/<file>.o.
+OBJECT_DIRECTORY = re.compile(r"/CMakeFiles/(?P<target>[^/]+)\.dir/")
 
 
-# Hydra's libraries, which only the render frontend links.
+# The libraries of Hydra, the part of OpenUSD that hands a scene to a
+# renderer. Only the render frontend links them.
 HYDRA = ("hd", "hdsi", "hdx", "hf", "usdImaging")
 # OpenUSD's libraries, Hydra's among them. The list holds the pxr targets
 # that umbra links and those below them. A pxr target that umbra starts to
@@ -91,7 +162,8 @@ OPENUSD = HYDRA + (
     "vt",
     "work",
 )
-# Every bridge module, as an fnmatch pattern.
+# Every bridge module: a module that wraps one library that umbra uses. The
+# name is an fnmatch pattern, where * stands for any text.
 BRIDGES = ("umbra_base_bridge_*",)
 
 # The groups of modules, each with the fnmatch pattern of its modules'
@@ -99,13 +171,14 @@ BRIDGES = ("umbra_base_bridge_*",)
 # src/render/backend/sampler builds umbra_render_backend_sampler.
 GROUPS: dict[str, str] = {
     "base": "umbra_base_*",
-    "contract": "umbra_contract_*",
+    "shared": "umbra_shared_*",
     "network": "umbra_network_*",
     "coordinator": "umbra_coordinator_*",
     "render/backend": "umbra_render_backend_*",
     "device": "umbra_device_*",
     "render/frontend": "umbra_render_frontend_*",
     "movie": "umbra_movie",
+    "denoise": "umbra_denoise",
 }
 # The groups each group stands on. A module reaches its own group and these
 # alone. The render frontend stands on the devices, and the devices on the
@@ -113,13 +186,14 @@ GROUPS: dict[str, str] = {
 # reaches the other.
 BELOW: dict[str, tuple[str, ...]] = {
     "base": (),
-    "contract": ("base",),
-    "network": ("contract", "base"),
-    "coordinator": ("network", "contract", "base"),
-    "render/backend": ("contract", "base"),
-    "device": ("render/backend", "contract", "base"),
-    "render/frontend": ("device", "render/backend", "contract", "base"),
+    "shared": ("base",),
+    "network": ("shared", "base"),
+    "coordinator": ("network", "shared", "base"),
+    "render/backend": ("shared", "base"),
+    "device": ("render/backend", "shared", "base"),
+    "render/frontend": ("device", "render/backend", "shared", "base"),
     "movie": ("base",),
+    "denoise": ("coordinator", "shared", "base"),
 }
 
 # What a module of base other than a bridge must not reach: OpenUSD and
@@ -140,7 +214,7 @@ APART: dict[str, tuple[str, ...]] = {
     # OpenUSD is under the render frontend, the bridge to it, and the run of
     # a coordinator node, which reads the stage's render settings. BASE_APART
     # holds what the other modules of base stay apart from.
-    "umbra_contract_*": OPENUSD,
+    "umbra_shared_*": OPENUSD,
     "umbra_network_*": OPENUSD,
     "umbra_coordinator_checkpoint": OPENUSD,
     "umbra_coordinator_directory": OPENUSD,
@@ -148,15 +222,18 @@ APART: dict[str, tuple[str, ...]] = {
     "umbra_coordinator_run": HYDRA,
     "umbra_device_*": OPENUSD,
     "umbra_movie": OPENUSD,
+    "umbra_denoise": OPENUSD,
     # The render backend stands on no bridge. Both clang and nvcc compile
     # its code.
     "umbra_render_backend_*": OPENUSD + BRIDGES,
-    # What a device's code reads of the contract stands on no bridge, and
-    # neither do a device's check and its memory.
-    "umbra_contract_film": BRIDGES,
-    "umbra_contract_pass": BRIDGES,
-    "umbra_contract_prim": BRIDGES,
-    "umbra_contract_product": BRIDGES,
+    # What a device's code reads of shared stands on no bridge, and
+    # neither do a device's check and its memory. The stage identity's values
+    # stand on none either: the network carries them without computing them.
+    "umbra_shared_film": BRIDGES,
+    "umbra_shared_pass": BRIDGES,
+    "umbra_shared_prim": BRIDGES,
+    "umbra_shared_product": BRIDGES,
+    "umbra_shared_stage_identity": BRIDGES,
     "umbra_device_memory": BRIDGES,
     "umbra_device_validation": BRIDGES,
 }
@@ -200,7 +277,7 @@ def unlinked_edges(text: str) -> list[tuple[str, str]]:
     """Returns the edges that link nothing, as the configure wrote them.
 
     Args:
-        text: The edges, one a line: a target and a module's target.
+        text: The edges, one per line: a target and a module's target.
 
     Returns:
         The edges, sorted, each once.
@@ -233,8 +310,14 @@ def find_cycle(pairs: Iterable[tuple[str, str]]) -> list[str]:
     for root, targets in successors.items():
         if root in done:
             continue
-        # A depth-first search. It keeps the path from the root, and for each
-        # target on the path, the successors not visited yet.
+        # A depth-first search: from each target, it goes on to one that the
+        # target depends on, as deep as it can, and then steps back.
+        # - `path` holds the targets from the root to where the search is.
+        # - `pending` holds, for each target of the path, the dependencies
+        #   that the search has still to visit.
+        # - `done` holds the targets that the search has left. No cycle goes
+        #   through them.
+        # A dependency that is on the path already closes a cycle.
         path = [root]
         pending = [iter(targets)]
         while path:
@@ -399,11 +482,12 @@ def naming_nothing(targets: Iterable[str]) -> list[str]:
         targets: The targets of the graph.
 
     Returns:
-        The patterns of GROUPS, the keys of APART and the umbra targets in
-        its values that match no module target, sorted.
+        The patterns of GROUPS, the keys of APART, the umbra targets in
+        its values and the program's executable that match no module
+        target, sorted.
     """
     names = sorted(set(targets))
-    patterns = set(GROUPS.values()) | set(APART)
+    patterns = set(GROUPS.values()) | set(APART) | {APP_EXECUTABLE}
     for apart in APART.values():
         patterns.update(name for name in apart if name.startswith("umbra_"))
     return sorted(
@@ -494,6 +578,57 @@ def file_modules(directories: Iterable[str]) -> dict[str, str]:
     return found
 
 
+def app_file_targets(commands: str) -> dict[str, str]:
+    """Returns the C++ files of the program, each with its target.
+
+    Args:
+        commands: The text of the debug build's compile_commands.json.
+
+    Returns:
+        Each tracked C++ file under apps/umbra/, with the target that
+        compiles it: for a source file, the target its compile command
+        names; for a header, the target of the source file with its name,
+        or the executable when there is none.
+    """
+    compiled = {}
+    for entry in json.loads(commands):
+        path = pathlib.Path(entry["directory"], entry["file"]).resolve()
+        if not path.is_relative_to(git.REPO_ROOT):
+            continue
+        file = path.relative_to(git.REPO_ROOT).as_posix()
+        match = OBJECT_DIRECTORY.search(entry.get("output", ""))
+        if file.startswith(APP_ROOT) and match is not None:
+            compiled[file] = match["target"]
+    found = {}
+    for file in sources.tracked():
+        if not file.startswith(APP_ROOT) or not sources.is_cpp(file):
+            continue
+        stem = file.rsplit(".", 1)[0]
+        found[file] = compiled.get(
+            file, compiled.get(stem + ".cc", APP_EXECUTABLE)
+        )
+    return found
+
+
+def file_targets(directories: dict[str, str]) -> dict[str, str]:
+    """Returns the C++ files that check 5 holds to, each with its target.
+
+    Args:
+        directories: The modules' paths, each with its target.
+
+    Returns:
+        The files of the modules and of the program, each with the target
+        whose includes it is held to.
+    """
+    found = {
+        file: directories[module]
+        for file, module in file_modules(directories).items()
+    }
+    commands = (git.REPO_ROOT / COMPILE_COMMANDS).read_text(encoding="utf-8")
+    found.update(app_file_targets(commands))
+    return found
+
+
 def includes_of(file: str) -> list[tuple[int, str]]:
     """Returns the includes of module headers in a file.
 
@@ -520,17 +655,18 @@ def stray_includes(
     A module includes its own headers and those of the modules it depends on
     directly: those it links, those whose headers it sees and those whose
     sources it compiles. A module it reaches only through another is not one
-    of them. The files of a module with no target, as the GPU module in a
-    build without CUDA, are left out.
+    of them. A file of the program is held to the same rule by its target.
+    The files of a module with no target, as the GPU module in a build
+    without CUDA, are left out.
 
     Args:
         pairs: The edges, from a target to a target it depends on.
         targets: The targets of the graph.
 
     Returns:
-        Each include of a module's file that names another module, or no
-        module, as the file and a message, in the order of the files and
-        their lines.
+        Each include of a module's or the program's file that names a module
+        its target does not depend on, or no module, as the file and a
+        message, in the order of the files and their lines.
     """
     directories = module_directories()
     names = set(targets)
@@ -538,8 +674,7 @@ def stray_includes(
     for source, target in pairs:
         allowed.setdefault(source, {source}).add(target)
     found = []
-    for file, module in file_modules(directories).items():
-        target = directories[module]
+    for file, target in sorted(file_targets(directories).items()):
         if target not in names:
             continue
         for number, header in includes_of(file):
@@ -572,14 +707,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         The process exit status:
-        - 0 when the graph is acyclic, every module stays apart from what
-          the order of the groups and APART say, only tests and benchmarks
-          reach test-only code, and every module includes only the modules
-          it depends on;
+        - 0 when every check of the module's description passes;
         - the configure's status when the configure fails;
-        - 1 on a cycle, on a target that reaches what it must not, on an
-          include of a module it does not depend on, or on a rule or an
-          edge that names no target.
+        - 1 when a check fails, or when a rule or an edge names no target.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv

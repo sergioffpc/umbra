@@ -1,42 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a TcpConnection moves bytes over its socket, and how a socket gets
-// the options of its role.
+// How a TcpConnection moves bytes over its socket, and how a socket gets its
+// options.
 //
-// Every socket is nonblocking from its creation. So a call never waits in
-// the kernel where a deadline cannot reach it. A wait is always a poll.
+// Waiting. By default, a call on a socket waits inside the operating system
+// until it can finish, however long that takes. umbra's waits have deadlines.
+// So every socket is nonblocking: a call that would wait returns at once, and
+// says so. To wait, umbra calls poll, which ends when the socket is ready or a
+// given time is over.
 //
-// WriteSome sends what the socket's buffer takes. When the buffer is full,
-// WriteSome polls until it has room, as long as it takes, then sends again.
-// It polls a slice of kStallSlice at a time, and counts each slice's wait
-// as a stall. So a stall shows in the figures while it lasts.
-// A Close in another thread shuts the socket down. That ends the poll, and
-// the next send fails. MSG_NOSIGNAL turns a peer that closed into an error.
-// Without it, the peer would raise SIGPIPE, which ends umbra.
+// WriteSome gives bytes to the socket's buffer:
+// 1. Send what the buffer takes, and return how much it was.
+// 2. If the buffer takes nothing, poll until it has room, and go back to step
+//    1. Each poll lasts at most kStallSlice, and is counted as a stall when it
+//    ends. So a long stall shows in the figures while it lasts.
 //
-// ReadSome:
-// 1. Take what the socket holds. A large message then streams in without a
-//    poll per read.
-// 2. Only when the socket holds nothing, poll for at most the wait. Then
-//    take what arrived. A read of 0 bytes is the end of the stream.
+// The buffer takes nothing when it is full, or when it holds kUnsentLimit not
+// yet sent (include/umbra/network/transport/tcp_transport.h). In the second
+// case Linux ends the poll once the bytes not yet sent fall below half the
+// limit. So the socket always has bytes to send next, and the bytes that wait
+// beyond the limit stay with the caller.
 //
-// The connection sizes each of its two buffers in turn:
-// 1. Read the kernel's limits. The last value of net.ipv4.tcp_wmem or
-//    tcp_rmem says how far Linux grows the buffer by itself.
+// Another thread may Close the connection during the wait. Close shuts the
+// socket down, which ends the poll, and the next send fails. A send to a peer
+// that has gone would by default raise the signal SIGPIPE, which ends the
+// program. MSG_NOSIGNAL makes it an error instead.
+//
+// ReadSome takes bytes from the socket's buffer:
+// 1. Take what is there. When a large message streams in, this alone finds
+//    bytes, and saves a poll for each read.
+// 2. Only when nothing is there, poll for at most the given time, and take what
+//    has arrived. A read of 0 bytes means that the stream has ended.
+//
+// The bytes not yet sent. The connection limits them to kUnsentLimit with
+// TCP_NOTSENT_LOWAT. A kernel that refuses the option leaves them unlimited,
+// and the connection works on. Only the first refusal of the process is
+// logged, at debug, since every connection of the machine would be refused
+// alike.
+//
+// The buffers. The connection sizes its two buffers one after the other:
+// 1. Read the two limits of Linux for the buffer. The last value of
+//    net.ipv4.tcp_wmem or tcp_rmem says how far Linux grows it by itself.
 //    net.core.wmem_max or rmem_max says how large a program may set it.
-// 2. When Linux grows the buffer to kBufferSize by itself, leave it. A
-//    buffer that a program sets no longer grows, so setting it can only cap
-//    it.
-// 3. Otherwise, set the buffer to kBufferSize when the program's limit
-//    allows. Leave it to Linux when the limit does not allow it, or when a
-//    limit cannot be read.
-// 4. Log the sizes the socket ends with.
+// 2. If Linux grows the buffer to kBufferSize by itself, leave it. A buffer
+//    that a program has set does not grow any more, so setting it could only
+//    make it smaller.
+// 3. Otherwise, set the buffer to kBufferSize if a program may. If it may not,
+//    or if a limit cannot be read, leave the buffer to Linux.
+// 4. Log the sizes that the socket ends with.
 //
-// The link's figures read the socket's TCP_INFO, and the same limits again.
-// The ceiling of a buffer is kBufferSize when step 3 sets it. Otherwise,
-// the ceiling is as far as Linux grows the buffer by itself. A ceiling below
-// kBufferSize means the kernel caps what umbra wants.
+// The figures of the link. link() reads what Linux knows of the connection
+// (TCP_INFO), the bytes not yet sent among it, and the limits above again. The
+// ceiling of a buffer is the largest that it can become: kBufferSize when step
+// 3 sets it, and otherwise as far as Linux grows it. A ceiling below
+// kBufferSize means that the limits of this machine keep the buffer smaller
+// than umbra wants.
 
 #include "tcp_connection.h"
 
@@ -49,6 +68,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <chrono>
@@ -82,8 +102,8 @@ using base::core::Error;
 using base::core::ErrorCode;
 using base::identity::Port;
 
-// The connections a listening socket queues before it accepts them. All
-// the render nodes of a cluster may connect at once.
+// The most connections that wait on a listening socket until the program
+// accepts them. All the render nodes of a cluster may connect at once.
 constexpr int kBacklog = 128;
 
 // The value of a socket option that is on.
@@ -154,7 +174,7 @@ Endpoint ToEndpoint(const sockaddr_in& address) {
 
 // The milliseconds poll waits for `wait`, rounded up. A wait of less than a
 // millisecond then still waits.
-// NOLINTNEXTLINE(umbra-unit-time): poll takes its timeout as an int.
+// NOLINTNEXTLINE(custom-umbra-unit-time): poll takes its timeout as an int.
 int PollMilliseconds(std::chrono::nanoseconds wait) {
   const auto milliseconds =
       std::chrono::ceil<std::chrono::milliseconds>(wait).count();
@@ -281,6 +301,23 @@ std::expected<void, Error> SizeBuffers(int socket) {
   return {};
 }
 
+// Limits the bytes that `socket` holds and has not yet sent to
+// kUnsentLimit. Where the kernel lacks the option or refuses it, the
+// connection goes on without the limit, and the first refusal of the process
+// is logged at debug.
+void LimitUnsent(int socket) {
+  static std::atomic_flag refused;
+  // setsockopt takes the limit as an int of bytes.
+  const auto limit = static_cast<int>(kUnsentLimit.Value());
+  if (auto set = SetOption(socket, IPPROTO_TCP, TCP_NOTSENT_LOWAT, limit);
+      !set.has_value() && !refused.test_and_set()) {
+    UMBRA_LOG_DEBUG(kCluster,
+                    "connections hold any bytes not yet sent, with no limit: "
+                    "TCP_NOTSENT_LOWAT refused: {}",
+                    set.error().message());
+  }
+}
+
 // Waits at most `timeout` for the connect of `socket` in progress. Returns
 // its errno, 0 when it connected, or ETIMEDOUT when the time runs out.
 int AwaitConnect(int socket, std::chrono::milliseconds timeout) {
@@ -311,6 +348,16 @@ bool IsPeerGone(int error) {
   return error == ECONNREFUSED || error == ECONNRESET || error == EPIPE;
 }
 
+// Says why a socket cannot listen. The socket call `what` failed with errno
+// `error`.
+std::unexpected<ListenFailure> ListenFailed(std::string_view what, int error) {
+  return std::unexpected(ListenFailure{
+      .fault =
+          error == EADDRINUSE ? ListenFault::kPortTaken : ListenFault::kOther,
+      .error = SocketError(what, error),
+  });
+}
+
 }  // namespace
 
 Error SocketError(std::string_view what, int error) {
@@ -331,26 +378,30 @@ std::expected<int, Error> OpenSocket() {
   return socket;
 }
 
-std::expected<Port, Error> Listen(int socket, const Endpoint& where) {
-  // SO_REUSEADDR lets a coordinator node that starts again at once take its
-  // port back. The old coordinator node's connections still wait out TIME_WAIT.
+std::expected<Port, ListenFailure> Listen(int socket, const Endpoint& where) {
+  // After a connection closes, Linux keeps its port in use for a while, in the
+  // state TIME_WAIT, in case late packets of it arrive. SO_REUSEADDR lets a
+  // coordinator node that starts again at once take its port all the same.
   if (setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &kOn, sizeof(kOn)) != 0) {
-    return std::unexpected(SocketError("setsockopt", errno));
+    return ListenFailed("setsockopt", errno);
   }
   sockaddr_in address = ToSockaddr(where);
   socklen_t length = sizeof(address);
   // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the sockets
   // API takes every address family's address as a sockaddr.
   if (bind(socket, reinterpret_cast<const sockaddr*>(&address), length) != 0) {
-    return std::unexpected(
-        SocketError(std::format("bind to {}", FormatEndpoint(where)), errno));
+    const int error = errno;
+    return ListenFailed(std::format("bind to {}", FormatEndpoint(where)),
+                        error);
   }
   if (listen(socket, kBacklog) != 0) {
-    return std::unexpected(SocketError("listen", errno));
+    const int error = errno;
+    return ListenFailed(std::format("listen at {}", FormatEndpoint(where)),
+                        error);
   }
   if (getsockname(socket, reinterpret_cast<sockaddr*>(&address), &length) !=
       0) {
-    return std::unexpected(SocketError("getsockname", errno));
+    return ListenFailed("getsockname", errno);
   }
   // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
   return ToEndpoint(address).port;
@@ -416,6 +467,7 @@ std::expected<void, Error> SetLinkOptions(int socket) {
       !set.has_value()) {
     return set;
   }
+  LimitUnsent(socket);
   return SizeBuffers(socket);
 }
 
@@ -450,6 +502,7 @@ std::optional<LinkFigures> TcpConnection::link() const {
           Ceiling(ReadLimits("core/wmem_max", "ipv4/tcp_wmem")),
       .receive_buffer_ceiling =
           Ceiling(ReadLimits("core/rmem_max", "ipv4/tcp_rmem")),
+      .unsent = base::quantity::Bytes(info.tcpi_notsent_bytes),
   };
 }
 

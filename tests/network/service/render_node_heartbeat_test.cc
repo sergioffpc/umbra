@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests a render node's heartbeats
+// Tests the heartbeats of a render node
 // (include/umbra/network/service/render_node.h). Every second of its clock, a
-// render node sends its coordinator node a heartbeat. The heartbeat says how
-// many passes the devices have finished of each product of the current frame.
-// The counts are cumulative. So the coordinator node's progress moves between
-// two partial films.
+// render node tells the coordinator node that it is alive. Once it is ready, it
+// also tells how many passes its devices have finished of each product of the
+// frame, counted from the frame's start. So the coordinator node's progress
+// moves between two partial films. While its devices compile their programs,
+// it tells since when, so the coordinator node shows the compile.
 //
-// The test scripts the coordinator node. The render node's stage renders
-// nothing. Its one device takes the passes of the first product from its
-// feed, batch by batch, as a device's loop does.
+// The test plays the coordinator node. The render node's stage renders nothing.
+// Its one device takes the passes of the first product from its feed, batch by
+// batch, as a device's loop does.
 
 #include <gtest/gtest.h>
 
@@ -36,20 +37,21 @@
 #include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/time_code.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/device_kind.h"
-#include "umbra/contract/pass/batch_log.h"
-#include "umbra/contract/pass/batch_size.h"
-#include "umbra/contract/pass/pass_counter.h"
-#include "umbra/contract/pass/pass_feed.h"
-#include "umbra/contract/pass/product_passes.h"
-#include "umbra/contract/provenance/stage_identity.h"
 #include "umbra/network/protocol/liveness.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
 #include "umbra/network/transport/transport.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/film/zone_passes.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/pass/image_tile_counter.h"
+#include "umbra/shared/pass/pass_feed.h"
+#include "umbra/shared/pass/product_passes.h"
+#include "umbra/shared/product/image_tiles.h"
+#include "umbra/shared/stage_identity/stage_identity.h"
 
 namespace umbra::network::service {
 namespace {
@@ -67,7 +69,7 @@ protocol::ProductFrame ProductFrameOf(std::uint32_t frame,
 }
 
 // The batch of the passes from `first` up to, and not including, `end`.
-contract::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
+shared::film::PassBatch BatchOf(std::uint32_t first, std::uint32_t end) {
   return {
       .first = base::quantity::PassIndex(first),
       .end = base::quantity::PassIndex(end),
@@ -95,16 +97,16 @@ class SteppedClock {
 };
 
 // A stage of one product, /beauty, that renders nothing. Its device takes
-// every pass of the product from the feed that its sync took. It takes one
-// pass per batch, until the feed ends.
+// every image tile of the product from the feed that its sync took, and
+// renders it at once, until the feed ends.
 class TakingStage final : public NodeStage {
  public:
-  explicit TakingStage(contract::pass::ProductPasses& passes)
+  explicit TakingStage(shared::pass::ProductPasses& passes)
       : passes_(&passes) {}
 
-  std::expected<contract::provenance::StageIdentity, base::core::Error>
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
   Identity() const override {
-    return contract::provenance::StageIdentity{};
+    return shared::stage_identity::StageIdentity{};
   }
 
   std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
@@ -124,20 +126,70 @@ class TakingStage final : public NodeStage {
       return std::unexpected(
           base::core::Error(base::core::ErrorCode::kInternal, "no feed"));
     }
-    contract::pass::PassCounter counter(base::quantity::SampleCount(kPasses),
-                                        *feed_);
-    contract::pass::BatchLog unrecorded;
-    return counter.ForEachBatch(
-        contract::pass::BatchSize::Fixed(base::quantity::PassCount(1)),
-        unrecorded,
-        [](contract::film::PassBatch)
-            -> std::expected<void, base::core::Error> { return {}; });
+    shared::pass::ImageTileCounter counter(base::quantity::SampleCount(kPasses),
+                                           *feed_);
+    // The image is one image tile.
+    const shared::product::Zone image{
+        .first = base::quantity::ImageTileIndex(0),
+        .end = base::quantity::ImageTileIndex(1),
+    };
+    NoIdle idle;
+    for (shared::pass::TakenZone zone = counter.TakeZone(image, {}, idle);
+         !zone.IsEmpty(); zone = counter.TakeZone(image, {}, idle)) {
+      counter.Rendered(zone, image.size());
+    }
+    return {};
   }
 
  private:
-  contract::pass::ProductPasses* passes_;
+  // A device that hands nothing over before it waits.
+  class NoIdle final : public shared::pass::FeedIdle {
+   public:
+    void BeforeWait() override {}
+  };
+
+  shared::pass::ProductPasses* passes_;
   // The feed of the product synced last; null before the first sync.
-  contract::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  shared::pass::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+};
+
+// A TakingStage whose devices compile their programs before the first frame.
+// The compile waits for the test, and then says it took 8.125 s.
+class CompilingStage final : public NodeStage {
+ public:
+  CompilingStage(shared::pass::ProductPasses& passes,
+                 std::shared_future<void> compiled)
+      : taking_(passes), compiled_(std::move(compiled)) {}
+
+  std::expected<shared::stage_identity::StageIdentity, base::core::Error>
+  Identity() const override {
+    return taking_.Identity();
+  }
+
+  std::optional<shared::metric::PhaseTime> CompilePrograms() override {
+    compiled_.wait();
+    return shared::metric::PhaseTime(8.125);
+  }
+
+  std::expected<std::vector<std::string>, base::core::Error> SyncFrame(
+      base::quantity::FrameIndex number,
+      std::optional<base::quantity::TimeCode> time_code) override {
+    return taking_.SyncFrame(number, time_code);
+  }
+
+  std::expected<std::vector<protocol::DeviceCommit>, base::core::Error>
+  CommitFrame() override {
+    return taking_.CommitFrame();
+  }
+
+  std::expected<void, base::core::Error> FinishFrame() override {
+    return taking_.FinishFrame();
+  }
+
+ private:
+  TakingStage taking_;
+  // Ready once the test lets the compile end.
+  std::shared_future<void> compiled_;
 };
 
 // Returns the next message on `connection` within 10 s. It returns kNone
@@ -177,10 +229,10 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
     end = ServeRun(
         link,
         {.devices = {{.name = "cpu0",
-                      .kind = contract::metric::DeviceKind::kCpu,
+                      .kind = shared::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
-        [&open](std::string_view, std::string_view,
-                contract::pass::ProductPasses& passes)
+        [&open](const protocol::RunMessage& /*run*/,
+                shared::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           open.get_future().wait();
           return std::make_unique<TakingStage>(passes);
@@ -188,14 +240,11 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
         clock.AsClock());
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  EXPECT_TRUE(
-      protocol::Send(
-          coordinator_node,
-          protocol::RunMessage{.scene = "scene.usda",
-                               .settings = "/Render/final",
-                               .time_codes = {std::nullopt},
-                               .current_frame = base::quantity::FrameIndex(0)})
-          .has_value());
+  EXPECT_TRUE(protocol::Send(coordinator_node,
+                             protocol::RunMessage{.scene = "scene.usda",
+                                                  .settings = "/Render/final",
+                                                  .time_codes = {std::nullopt}})
+                  .has_value());
 
   int bare = 0;
   for (int beat = 0; beat < 3; ++beat) {
@@ -223,8 +272,77 @@ TEST(RenderNodeHeartbeatTest, BeatsWhileItsStageOpens) {
   EXPECT_EQ(end, RunEnd::kCoordinatorNodeLost);
 }
 
+// A render node's heartbeats name its GPUs, and say how long they have compiled
+// their programs, while they do, so the coordinator node can show the compile.
+// The compile waits for the test. Meanwhile the coordinator node hears
+// heartbeats whose compile grows, by the second of the stepped clock. Once the
+// compile ends, the render node says it is ready, with the time the stage gave.
+TEST(RenderNodeHeartbeatTest, SaysHowLongItsDevicesHaveCompiled) {
+  transport::ConnectionPair pair = transport::MakeConnectionPair();
+  transport::Link link{
+      .render_node = base::identity::RenderNodeId{1},
+      .peer = {},
+      .host = base::identity::HostName("render-01"),
+      .control = std::move(pair.render_node),
+  };
+  SteppedClock clock;
+  std::promise<void> compile;
+  const std::shared_future<void> compiled = compile.get_future().share();
+  std::thread serving([&] {
+    static_cast<void>(ServeRun(
+        link,
+        {.devices = {{.name = "gpu0",
+                      .kind = shared::metric::DeviceKind::kGpu,
+                      .memory_bytes = base::quantity::Bytes()}}},
+        [&compiled](const protocol::RunMessage& /*run*/,
+                    shared::pass::ProductPasses& passes)
+            -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
+          return std::make_unique<CompilingStage>(passes, compiled);
+        },
+        clock.AsClock()));
+  });
+  transport::Connection& coordinator_node = *pair.coordinator_node;
+  EXPECT_TRUE(protocol::Send(
+                  coordinator_node,
+                  protocol::RunMessage{.scene = "scene.usda",
+                                       .settings = "/Render/final",
+                                       .kind = shared::metric::DeviceKind::kGpu,
+                                       .time_codes = {std::nullopt}})
+                  .has_value());
+
+  std::vector<std::chrono::nanoseconds> compiling;
+  for (int message = 0; message < 50 && compiling.size() < 3; ++message) {
+    const transport::Received received = Next(coordinator_node);
+    ASSERT_EQ(received.kind, MessageKind::kHeartbeat)
+        << transport::MessageKindName(received.kind);
+    const auto heartbeat = protocol::ReadHeartbeat(received.payload);
+    ASSERT_TRUE(heartbeat.has_value()) << heartbeat.error().message();
+    if (heartbeat->compiling.has_value()) {
+      EXPECT_EQ(heartbeat->compiling->devices,
+                std::vector<std::string>{"gpu0"});
+      compiling.push_back(heartbeat->compiling->time);
+    }
+  }
+  ASSERT_EQ(compiling.size(), 3U);
+  EXPECT_TRUE(std::ranges::is_sorted(compiling));
+  EXPECT_LT(compiling.front(), compiling.back());
+
+  compile.set_value();
+  transport::Received received = Next(coordinator_node);
+  while (received.kind == MessageKind::kHeartbeat) {
+    received = Next(coordinator_node);
+  }
+  ASSERT_EQ(received.kind, MessageKind::kReady)
+      << transport::MessageKindName(received.kind);
+  const auto ready = protocol::ReadReady(received.payload);
+  ASSERT_TRUE(ready.has_value()) << ready.error().message();
+  EXPECT_EQ(ready->compile_time, std::chrono::nanoseconds(8'125'000'000));
+  coordinator_node.Close();
+  serving.join();
+}
+
 // A heartbeat says the passes that the devices have finished so far. The
-// render node gets all 4 passes of its product in one block. The counts
+// render node gets all 4 passes of its product in one zone. The counts
 // it sends never fall, and the last one holds all 4 passes.
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   transport::ConnectionPair pair = transport::MakeConnectionPair();
@@ -240,30 +358,27 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
     end = ServeRun(
         link,
         {.devices = {{.name = "cpu0",
-                      .kind = contract::metric::DeviceKind::kCpu,
+                      .kind = shared::metric::DeviceKind::kCpu,
                       .memory_bytes = base::quantity::Bytes()}}},
-        [](std::string_view, std::string_view,
-           contract::pass::ProductPasses& passes)
+        [](const protocol::RunMessage& /*run*/,
+           shared::pass::ProductPasses& passes)
             -> std::expected<std::unique_ptr<NodeStage>, base::core::Error> {
           return std::make_unique<TakingStage>(passes);
         },
         clock.AsClock());
   });
   transport::Connection& coordinator_node = *pair.coordinator_node;
-  ASSERT_TRUE(
-      protocol::Send(
-          coordinator_node,
-          protocol::RunMessage{.scene = "scene.usda",
-                               .settings = "/Render/final",
-                               .time_codes = {std::nullopt},
-                               .current_frame = base::quantity::FrameIndex(0)})
-          .has_value());
+  ASSERT_TRUE(protocol::Send(coordinator_node,
+                             protocol::RunMessage{.scene = "scene.usda",
+                                                  .settings = "/Render/final",
+                                                  .time_codes = {std::nullopt}})
+                  .has_value());
 
   // The coordinator node accepts the render node's join and announces the
-  // frame. At the first block request, the coordinator node sends every pass of
-  // the product in one block. Then it sends the empty block that ends the
+  // frame. At the first zone request, the coordinator node sends every pass of
+  // the product in one zone. Then it sends the empty zone that ends the
   // feed.
-  std::vector<std::uint32_t> heard;
+  std::vector<std::uint64_t> heard;
   bool joined = false;
   bool handed = false;
   while (heard.empty() || heard.back() < kPasses) {
@@ -281,19 +396,21 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
                                      .time_code = {},
                                      .products = {"/beauty"}})
                       .has_value());
-    } else if (received.kind == MessageKind::kBlockRequest && !handed) {
+    } else if (received.kind == MessageKind::kZoneRequest && !handed) {
       handed = true;
       const protocol::ProductFrame product = ProductFrameOf(0, 0);
+      ASSERT_TRUE(protocol::Send(
+                      coordinator_node,
+                      protocol::HandedZone{
+                          .product = product,
+                          .zone = {.first = base::quantity::ImageTileIndex(0),
+                                   .end = base::quantity::ImageTileIndex(1)},
+                          .passes = BatchOf(0, kPasses),
+                          .film_interval = protocol::kFirstFilmInterval})
+                      .has_value());
       ASSERT_TRUE(
           protocol::Send(coordinator_node,
-                         protocol::PassBlock{
-                             .product = product,
-                             .passes = BatchOf(0, kPasses),
-                             .film_interval = protocol::kFirstFilmInterval})
-              .has_value());
-      ASSERT_TRUE(
-          protocol::Send(coordinator_node,
-                         protocol::PassBlock{
+                         protocol::HandedZone{
                              .product = product,
                              .passes = BatchOf(0, 0),
                              .film_interval = protocol::kFirstFilmInterval})

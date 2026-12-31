@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The mark of the figures of waiting. What it marks, and when, is in
+// How the figures of waiting get their marks. Which are marked, and when, is in
 // apps/umbra/figure_marks.h.
 //
-// FigureMarks keeps two sets of keys: the figures marked at the redraw
-// before, and those marked at this one. A figure is marked at this redraw
-// when its share reaches the upper share, or when it was marked before and
-// its share is not below the lower one. A new redraw makes this redraw's
-// set the one before, so a figure not drawn loses its mark.
+// FigureMarks keeps two sets of keys: the figures marked at the redraw before,
+// and those marked at this one.
+//
+// 1. BeginRedraw makes this redraw's set the one before, and starts an empty
+//    one.
+// 2. MarkWaiting marks a figure when its share is 25% or more. It also marks it
+//    when the share is 15% or more and the key is in the set of the redraw
+//    before. A marked figure's key goes into this redraw's set.
+//
+// So a figure that a redraw leaves out is not in its set, and has lost its
+// mark.
 
 #include "figure_marks.h"
 

@@ -6,7 +6,10 @@
 // response over the transport in memory
 // (tests/network/transport/in_memory_transport.h).
 //
-// A cluster with a token lets in exactly the machines that hold the token:
+// The cluster token is a secret that every machine of a cluster holds. The two
+// ends of a connection prove to each other that they hold it, and never send
+// it. So a cluster with a token lets in exactly the machines that hold the
+// token:
 //
 // - A render node with the right token joins.
 // - Both ends refuse a wrong token, a token on one end alone, and an answer

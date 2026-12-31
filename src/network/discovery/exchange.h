@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the drivers of both halves of discovery do on the sockets of
-// include/umbra/base/bridge/mdns/socket.h, around their state machines. A
-// driver waits for the next deadline or the next datagram. Then it hands every
-// mDNS message heard to its state machine. Announcer
-// (include/umbra/network/discovery/announcer.h) and Finder
-// (include/umbra/network/discovery/finder.h) share this code.
+// The two steps that both drivers of discovery repeat on their sockets: wait
+// until something happens, then read what arrived. A driver runs a state
+// machine over the network (include/umbra/network/discovery/cluster.h).
+//
+// 1. WaitUntil sleeps until a message arrives, or until the time when the state
+//    machine next has something to do.
+// 2. ReceiveAll decodes each message that arrived, and hands it to the state
+//    machine.
+//
+// Announcer (include/umbra/network/discovery/announcer.h) and Finder
+// (include/umbra/network/discovery/finder.h) share this code. The sockets are
+// those of include/umbra/base/bridge/mdns/socket.h.
 
 #pragma once
 
@@ -46,8 +52,9 @@ using MessageSink =
 // Hands every message that arrived on `sockets` to `sink`, in the order
 // that each socket received them. ReceiveAll drops two kinds of datagram:
 //
-// - A datagram from a port other than 5353, which is not a responder's.
-//   RFC 6762 (section 6) has a receiver drop such a response.
+// - A datagram from a port other than 5353. Everyone who takes full part in
+//   mDNS sends from that port, and RFC 6762 (section 6) has a receiver drop a
+//   response from any other. ReceiveAll drops the queries too.
 // - A datagram that does not decode, with a trace line.
 //
 // Fails when a socket fails to receive.

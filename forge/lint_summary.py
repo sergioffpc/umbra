@@ -2,13 +2,17 @@
 # Copyright The Umbra Authors
 """Writes the failures of a lint, from its JSON records, to the job's summary.
 
-The command reads the records that ``forge lint --json FILE`` writes (see
-``checks.report``). It writes a Markdown table of the failures. Each
-failure has its file and line, its rule and its message. Under GitHub
-Actions, the table goes to the job's summary (GITHUB_STEP_SUMMARY).
-Elsewhere, it is printed.
+A lint that fails in CI leaves its messages deep in the job's log. This
+command shows them on the run's page instead, as a table.
 
-The summary says when the file is missing, and that is not a failure. The
+It reads the records that ``forge lint --json FILE`` writes, one per failure
+(see ``checks.report``). It writes a Markdown table of them. Each row holds
+the file and line of a failure, the rule that it breaks and the message.
+Under GitHub Actions, the table goes to the job's summary, the page of
+Markdown that GitHub shows for a job (forge/github.py). Elsewhere, it is
+printed.
+
+When the file is missing, the summary says so, and the command passes. The
 summary only informs, and the lint step has failed already.
 
 Usage: python3 -m forge lint --summary FILE

@@ -2,22 +2,31 @@
 # Copyright The Umbra Authors
 """Pins the deps image in the devcontainer configuration of a branch.
 
-The command creates the pin commit through the GraphQL API instead of
-pushing it, so GitHub signs it. The commit goes on top of the branch's
-current head, and edits the file as it is there.
+The deps workflow builds a new deps image when its inputs change. The
+devcontainer of the branch must then name that image (forge/image.py). This
+command commits the new pin to the branch.
 
-Commits made with the workflow's token start no workflow runs, except
-workflow_dispatch. So the command then dispatches the ci and pull-request
-workflows on the branch, and their jobs report on the pin commit
-(forge/dispatch.py). When the branch already pins the image, the command
-dispatches them only when CI has something new to check:
+How it commits. Every commit of umbra is signed. The workflow has no key to
+sign with, so it does not commit and push. It asks GitHub to create the
+commit, through the GraphQL API, and GitHub signs it. The commit goes on top
+of the branch's current head, and edits the file as it is there.
+
+How CI runs on the commit. GitHub starts no run for what a workflow does with
+its own token, or workflows could start one another forever. An exception is
+workflow_dispatch, a start on request. So the command requests the ci and
+pull-request workflows on the branch, and their jobs report on the pin commit
+(forge/dispatch.py).
+
+When the branch already pins the image, there is nothing to commit. The
+command then requests the two workflows only when CI has something new to
+check:
 
 - the run published the image (``--published``), which CI may have lacked
   when it last ran on the branch;
 - the last ci run of the branch's head failed for want of the image: its
   IMAGE_JOB job, which resolves the pinned image, failed.
 
-Otherwise it dispatches nothing: a run of the head is there already. The
+Otherwise it requests nothing: a run of the head is there already. The
 command needs gh, authenticated with ``GH_TOKEN`` with ``actions: write``
 and ``contents: write``.
 
@@ -44,6 +53,8 @@ IMAGE_LINE = re.compile(
     r'^(?P<start>[^\S\n]*"image":[^\S\n]*")(?P<ref>[^"\n]*)(?P<end>".*)$',
     re.MULTILINE,
 )
+# The GraphQL request that creates the commit. GitHub refuses it when the
+# branch's head is not $head, so a commit pushed meanwhile is never undone.
 CREATE_COMMIT = """
 mutation($repository: String!, $branch: String!, $head: GitObjectID!,
          $path: String!, $contents: Base64String!, $headline: String!,

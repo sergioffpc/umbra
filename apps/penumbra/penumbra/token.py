@@ -1,15 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The farm token, which the engine, its agents and its clients share.
+"""The farm token. This file owns what it is and where it comes from.
 
-The engine answers nothing without the farm token
-(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). Each
-program reads the token from PENUMBRA_TOKEN. Otherwise it reads a file that
-only its owner can read: PENUMBRA_TOKEN_FILE, or ~/.config/penumbra/token.
-The program refuses a file that grants its group or others any access, as
-umbra refuses such a cluster token file. A client sends the token as a
-bearer token, ``Authorization: Bearer <token>``. The engine compares it in
-constant time.
+The problem. Anyone who can call the engine can queue renders on the farm's
+machines, and stop the renders of others. The engine listens on the network,
+so any machine there can call it.
+
+The solution. The farm token is a secret, a long random text. The engine,
+the agents and the users' command lines all hold the same one. Every call
+carries it, in the HTTP header ``Authorization: Bearer <token>``. The engine
+refuses a call without it, or with another
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+
+Each program takes the token from the first of these that is there:
+
+1. the file that the option --token-file names;
+2. the environment variable PENUMBRA_TOKEN, which holds the token itself;
+3. the file that PENUMBRA_TOKEN_FILE names, or ~/.config/penumbra/token if
+   the variable is not set.
+
+A file that others could read would give the secret away. So penumbra refuses
+a token file that gives any access to its group or to others, as umbra does
+with the file of a cluster token.
+
+The comparison. A comparison of two texts usually ends at the first letter
+that differs. The more letters a guess has right, the longer it takes, and
+someone who measures the time could find the token letter by letter. The
+engine's comparison takes the same time wherever the texts differ.
 """
 
 import hmac
@@ -23,7 +40,7 @@ DEFAULT_FILE = pathlib.Path("~/.config/penumbra/token")
 
 
 class TokenError(Exception):
-    """The farm token cannot be read, or is refused."""
+    """There is no farm token, or its file cannot be read or is refused."""
 
 
 def default_file() -> pathlib.Path:
@@ -40,7 +57,7 @@ def read_file(path: pathlib.Path) -> str:
         path: The file.
 
     Returns:
-        The file's first line, stripped.
+        The file's first line, without the spaces around it.
 
     Raises:
         TokenError: The file cannot be read, is empty, or grants its group
@@ -68,8 +85,8 @@ def load(path: pathlib.Path | None = None) -> str:
     """Returns the farm token.
 
     Args:
-        path: The token file, which wins over the environment. None takes
-            PENUMBRA_TOKEN, or else the file of default_file.
+        path: The token file of --token-file. None takes PENUMBRA_TOKEN, or
+            else the file of default_file.
 
     Raises:
         TokenError: There is no token, or its file is refused.
@@ -90,8 +107,9 @@ def load(path: pathlib.Path | None = None) -> str:
 def matches(given: str, token: str) -> bool:
     """Returns whether a token that a client gives is the farm's.
 
-    The time the comparison takes does not depend on where the tokens
-    differ.
+    Args:
+        given: The client's token.
+        token: The farm token.
     """
     return hmac.compare_digest(given.encode(), token.encode())
 

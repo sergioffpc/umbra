@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The render nodes' shares of time waiting, for the IO line. What they are
-// is in apps/umbra/node_shares.h.
+// How the render nodes' shares of time waiting are computed. What they are is
+// in apps/umbra/node_shares.h.
 //
-// For a resource of a sample:
-// 1. Take the board's render nodes of the sample's host.
-// 2. Skip a render node heard once, or whose time did not grow between its
-//    last two heartbeats: a sampled time of zero is no share.
-// 3. Divide the growth by the time between the two heartbeats, and keep
-//    the largest share.
+// For one resource of a sample:
+// 1. Take the render nodes on the board whose host is the sample's.
+// 2. Leave out one that was heard only once, since a growth needs two
+//    heartbeats. Leave out one whose time did not grow. The sampler sees only
+//    the waits on some file systems, so a growth of zero does not say that
+//    nothing waited.
+// 3. Divide each growth by the time between the two heartbeats, and keep the
+//    largest share.
 
 #include "node_shares.h"
 
@@ -30,7 +32,7 @@ using base::machine::NodeWaits;
 using base::quantity::Fraction;
 
 // The growth of the time that `time` picks, from `older` to `newer`. None
-// when either lacks it. It is 0 when the time fell.
+// when either lacks it. It is 0 when the time is smaller in `newer`.
 std::optional<std::chrono::nanoseconds> Growth(const NodeWaits& older,
                                                const NodeWaits& newer,
                                                NodeTime time) {

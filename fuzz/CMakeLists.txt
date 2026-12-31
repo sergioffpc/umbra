@@ -73,7 +73,7 @@ if(UMBRA_SANITIZER STREQUAL "address")
     ${UMBRA_SANITIZE_FLAGS} ${UMBRA_SANITIZE_COMPILE_FLAGS}
     -fsanitize=fuzzer-no-link
     # The optimization of ClusterFuzzLite's builds: fast enough to run many
-    # inputs a second, with every frame kept for the reports.
+    # inputs per second, with every frame kept for the reports.
     -O1)
   set(umbra_fuzz_link_flags ${UMBRA_SANITIZE_FLAGS})
 elseif(NOT UMBRA_SANITIZER STREQUAL "")
@@ -144,11 +144,17 @@ set(umbra_fuzz_cluster_sources
   "${PROJECT_SOURCE_DIR}/src/network/transport/handshake.cc"
   "${PROJECT_SOURCE_DIR}/src/network/transport/message.cc"
   "${PROJECT_SOURCE_DIR}/src/network/transport/transport.cc")
-# The decoders of a run's messages, with the pass ranges they read; they
-# send through the connection of src/network/transport.
+# The decoders of a run's messages, with the zone passes they read and the
+# pixels of the image tiles a partial film is sent as; they send through the
+# connection of src/network/transport.
 set(umbra_fuzz_remote_sources
-  "${PROJECT_SOURCE_DIR}/src/contract/film/pass_ranges.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/film/zone_passes.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/film/zone_pixels.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/product/image_tiles.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/pass/learning.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/figures_wire.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/protocol/film_sender.cc"
+  "${PROJECT_SOURCE_DIR}/src/network/protocol/learning_messages.cc"
   "${PROJECT_SOURCE_DIR}/src/network/protocol/protocol.cc")
 set(umbra_fuzz_ies_profile_sources
   "${PROJECT_SOURCE_DIR}/src/render/frontend/ies/ies_photometry.cc")
@@ -157,7 +163,8 @@ set(umbra_fuzz_ies_tilt_sources
 # The checkpoint's read and its write, over the file in memory.
 set(umbra_fuzz_checkpoint_sources
   memory_exr.cc
-  "${PROJECT_SOURCE_DIR}/src/contract/film/pass_ranges.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/film/zone_passes.cc"
+  "${PROJECT_SOURCE_DIR}/src/shared/product/image_tiles.cc"
   "${PROJECT_SOURCE_DIR}/src/coordinator/checkpoint/checkpoint_file.cc"
   "${PROJECT_SOURCE_DIR}/src/coordinator/checkpoint/resume.cc")
 # The directories of the parsers' private headers.

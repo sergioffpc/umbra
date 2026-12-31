@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests Lambert's BSDF, the BSDF of the fallback material. See
-// include/umbra/render/backend/material/lambert.h. The tests check these
-// properties:
+// Tests Lambert's BSDF, which says how a matte surface scatters light
+// (include/umbra/render/backend/material/lambert.h). In the comments, ωᵢ is the
+// direction that light arrives from, ωₒ the one it leaves to, f the BSDF, θ the
+// angle between ωᵢ and the normal, and p the density that ωᵢ is drawn with. The
+// tests check these properties:
 //
-// - The BSDF is reciprocal: swapping the two directions changes nothing.
-//   The test of tests/render/backend/integrator/reciprocity.h draws random
-//   pairs of directions.
-// - The BSDF sends back the share of the light that its albedo says, and no
-//   more. The test adds up f cos θ over the hemisphere.
+// - The BSDF is reciprocal: swapping ωᵢ and ωₒ changes nothing. The test of
+//   tests/render/backend/integrator/reciprocity.h draws random pairs of
+//   directions, and compares both orders.
+// - The BSDF sends back the share of the light that its albedo says. The test
+//   adds up f cos θ over all directions above the surface. More than the albedo
+//   would make light out of nothing, and less would lose some.
 // - The BSDF lets no light through, from either side.
-// - Sample draws its directions from the density that Density gives. The
-//   chi-square test of tests/render/backend/integrator/chi_square.h checks this
-//   on either side of the surface. Its chart is (cos θ, φ) about the normal.
-// - Each drawn direction lies on the side of the outgoing direction. It
-//   carries the albedo, f cos θ / p = ρ. Its density is the one that Density
-//   gives it.
+// - Sample draws its directions with the density that Density gives. A path
+//   divides its light by that density, so a wrong one makes the image too
+//   bright or too dark. The chi-square test of
+//   tests/render/backend/integrator/chi_square.h sorts many draws into cells,
+//   and compares the count of each cell with the count that the density
+//   foretells.
+// - Each drawn direction lies on the side of ωₒ, and carries the albedo:
+//   f cos θ / p = ρ. The density that comes with it is the one that Density
+//   gives.
 
 #include "umbra/render/backend/material/lambert.h"
 
@@ -66,14 +72,18 @@ TEST(LambertTest, IsReciprocal) {
       }));
 }
 
-// The BSDF sends back its albedo at each wavelength. The test sums
-// f cos θ over the hemisphere above the normal +Z, for one outgoing
-// direction. With z = cos θ, the integral becomes a sum:
+// The BSDF sends back its albedo at each wavelength. The case is the normal +Z
+// and one outgoing direction. The test cuts the hemisphere above the surface
+// into 256 flat rings, and adds up f cos θ times the size of each ring:
 //
-//   ∫ f cos θ dω = Σ f z Δz Δφ
+// - z, the height of a ring's middle, is the cosine of its directions.
+// - On a sphere of radius 1, a ring of height Δz has the area 2π Δz, at any
+//   height. That is its size in steradians.
+// - f is the same all around a ring, so one direction stands for the ring.
 //
-// f does not depend on φ, so the test takes one φ and weighs it by 2π. It
-// takes 256 steps of z.
+// The sum is
+//
+//   Σ f z · 2π Δz,   Δz = 1/256
 TEST(LambertTest, SendsBackItsAlbedo) {
   const Lambert<base::math::World> bsdf = BsdfAbout({0.0F, 0.0F, 1.0F});
   const Direction outgoing =
@@ -101,9 +111,10 @@ TEST(LambertTest, SendsBackItsAlbedo) {
   }
 }
 
-// The BSDF lets no light through, and both sides reflect alike. The case
-// is the normal +Z and then −Z. Opposite directions give 0. The same
-// direction gives the same value above 0 on either side.
+// The BSDF lets no light through, and both sides reflect alike. The case is
+// the normal +Z and then −Z. Light that arrives from one side and leaves to
+// the other gives 0. Light that leaves to where it came from gives the same
+// value, above 0, on either side.
 TEST(LambertTest, LetsNoLightThrough) {
   const Direction above = Direction::FromUnit({0.0F, 0.0F, 1.0F});
   const spectrum::SampledSpectrum none;
@@ -123,8 +134,11 @@ TEST(LambertTest, LetsNoLightThrough) {
 // - the normal −Z, with ωₒ below it, which takes the other branch of the
 //   axes across the normal in base::math::AboutAxis.
 //
-// The chart is (cos θ, φ) about the side of ωₒ. There, a density per
-// steradian is also a density per unit of the chart's area.
+// The chi-square test counts draws in the cells of a rectangle. So the test
+// writes each direction as two numbers: cos θ, from 0 to 1, and φ, the angle
+// around the normal, from 0 to 2π. Cells of equal area in that rectangle cover
+// equal solid angles, so a density per steradian is also a density per unit of
+// the rectangle's area.
 TEST(LambertTest, DrawsFromItsDensity) {
   using integrator::testing::ChartDensity;
   using integrator::testing::ChartPoint;
@@ -205,8 +219,8 @@ TEST(LambertTest, DrawsWhatItsDensityAndAlbedoSay) {
   }
 }
 
-// Sample draws nothing for an ωₒ that lies in the surface, since ωₒ has no
-// side to draw on. Density is 0 on the side opposite ωₒ. The case is the
+// Sample draws nothing for an ωₒ that lies along the surface, since ωₒ is then
+// on neither side of it. Density is 0 on the side opposite ωₒ. The case is the
 // normal +Z. Sample gets ωₒ along +X. Density gets ωᵢ = −Z and ωₒ = +Z.
 TEST(LambertTest, DrawsNothingAlongTheSurface) {
   const Lambert<base::math::World> bsdf = BsdfAbout({0.0F, 0.0F, 1.0F});

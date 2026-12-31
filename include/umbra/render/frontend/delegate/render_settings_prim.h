@@ -1,27 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A RenderSettings prim, as Hydra gives it, synced. The prim holds:
-// - the attributes its products inherit, as UsdRender resolves them;
-// - its dicing rate;
-// - the samples per pixel it and its products author;
-// - whether each of their vars authors its dataType;
-// - the images of the products that see through its camera.
-// It also describes the whole prim to `product`, which converts it into
-// render products (include/umbra/contract/product/settings_products.h).
+// The RenderSettings prim: what the stage says about how to render it.
 //
-// UsdRender describes a render on the stage. A RenderSettings prim names its
-// camera and its products. Each product names its file, camera, framing and
-// render vars. A product inherits from the settings each framing attribute
-// it does not author. Hydra flattens that inheritance for the products it
-// lists. Besides them, this prim reads what Hydra does not give:
-// - the settings' own framing, which the implied product uses when the
-//   settings list none;
-// - umbra's namespaced attributes.
-// include/umbra/contract/product/render_vars.h explains render products and
-// render vars. include/umbra/render/frontend/subdivision/dicing.h explains the
-// dicing rate. include/umbra/render/backend/sampler/sampler.h explains the
-// samples per pixel, the N of a pixel's Monte Carlo estimate.
+// What the stage says. The settings of a render are part of the scene, as prims
+// of USD's UsdRender. A RenderSettings prim names a camera and one or more
+// products. A product is an image file to write. It has a camera, a framing
+// (its resolution and the part of the view that it shows), and the render vars
+// that it holds, such as color and depth.
+// include/umbra/shared/product/render_vars.h explains products and vars.
+//
+// A product need not repeat what the settings say. If it gives no resolution,
+// it takes the settings'. Hydra works this out, and hands over each product
+// with its framing complete.
+//
+// What this prim adds. Hydra leaves out some things that umbra needs, so the
+// prim reads them itself:
+//
+// - The settings' own framing. When the settings list no product, umbra makes
+//   one image with that framing.
+// - umbra:dicingRate, how finely smooth surfaces are cut into triangles
+//   (include/umbra/render/frontend/subdivision/dicing.h).
+// - umbra:samplesPerPixel, of the settings and of each product: how many rays
+//   each pixel averages (include/umbra/render/backend/sampler/sampler.h).
+// - Whether each var says itself what type of number it holds (dataType), or
+//   leaves it to the default.
+//
+// It only describes what it read. The rules that turn the description into
+// render products are in include/umbra/shared/product/settings_products.h.
+// The coordinator node of a distributed render reads the settings without
+// Hydra, and follows the same rules.
 
 #pragma once
 
@@ -38,11 +46,11 @@
 #include <vector>
 
 #include "umbra/base/core/safety.h"
-#include "umbra/contract/product/image.h"
-#include "umbra/contract/product/settings_products.h"
 #include "umbra/render/frontend/delegate/render_settings.h"
 #include "umbra/render/frontend/delegate/sync_counter.h"
 #include "umbra/render/frontend/subdivision/dicing.h"
+#include "umbra/shared/product/image.h"
+#include "umbra/shared/product/settings_products.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -52,7 +60,7 @@ namespace pxr = PXR_NS;
 
 // The framing of a flattened product, which inherits the settings'. The
 // fields are as Hydra's flattening resolved them.
-[[nodiscard]] contract::product::SettingsFraming FramingOf(
+[[nodiscard]] shared::product::SettingsFraming FramingOf(
     const pxr::HdRenderSettings::RenderProduct& product);
 
 // The dicing rate of subdivision surfaces, umbra:dicingRate, as a
@@ -71,11 +79,11 @@ struct DicingRate {
 struct ProductAttributes {
   // The product's own umbra:samplesPerPixel, which takes precedence over
   // the settings'.
-  contract::product::AuthoredSamples samples_per_pixel;
+  shared::product::AuthoredSamples samples_per_pixel;
   // The product's vars, in order. Each says whether its prim authors its
   // dataType, which Hydra does not tell. An unauthored color3f, the
   // schema's fallback, gives half channels.
-  std::vector<contract::product::VarDescription> vars;
+  std::vector<shared::product::VarDescription> vars;
 };
 
 // A RenderSettings prim, synced. It holds Hydra's flattened products, the
@@ -92,7 +100,7 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
                      const pxr::UsdStage* UMBRA_NULLABLE stage);
 
   // See framing_. It holds the fallbacks before the first sync.
-  [[nodiscard]] const contract::product::SettingsFraming& framing() const
+  [[nodiscard]] const shared::product::SettingsFraming& framing() const
       UMBRA_LIFETIMEBOUND {
     return framing_;
   }
@@ -101,7 +109,7 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
     return dicing_rate_;
   }
   // See samples_per_pixel_.
-  [[nodiscard]] const contract::product::AuthoredSamples& samples_per_pixel()
+  [[nodiscard]] const shared::product::AuthoredSamples& samples_per_pixel()
       const UMBRA_LIFETIMEBOUND {
     return samples_per_pixel_;
   }
@@ -132,25 +140,25 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
   // prim, whose vars are all half.
   const pxr::UsdStage* UMBRA_NULLABLE stage_;
   // The prim's own framing, which its products inherit.
-  contract::product::SettingsFraming framing_;
+  shared::product::SettingsFraming framing_;
   // The prim's umbra:dicingRate.
   DicingRate dicing_rate_;
   // The prim's umbra:samplesPerPixel. A product's own overrides it.
-  contract::product::AuthoredSamples samples_per_pixel_;
+  shared::product::AuthoredSamples samples_per_pixel_;
   // One per product of GetRenderProducts(), in order.
   std::vector<ProductAttributes> product_attributes_;
 };
 
 // `settings`, synced, described for `product` to convert into render
-// products (include/umbra/contract/product/settings_products.h).
-[[nodiscard]] contract::product::SettingsDescription DescriptionOf(
+// products (include/umbra/shared/product/settings_products.h).
+[[nodiscard]] shared::product::SettingsDescription DescriptionOf(
     const RenderSettingsPrim& settings);
 
 // The images of the products of `settings` that see through its camera, or
 // the settings' own when none does. The limit surfaces are diced for these
 // images (see include/umbra/render/frontend/subdivision/dicing.h). Their data
 // windows are left empty.
-[[nodiscard]] std::vector<contract::product::Image> ImagesOf(
+[[nodiscard]] std::vector<shared::product::Image> ImagesOf(
     const RenderSettingsPrim& settings);
 
 }  // namespace umbra::render::frontend::delegate

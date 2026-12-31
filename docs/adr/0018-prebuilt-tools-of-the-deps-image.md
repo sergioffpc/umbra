@@ -4,6 +4,10 @@ Revised by docs/adr/0029-linux-arm64-is-a-native-target.md. Each tool is
 taken for the image's architecture, amd64 or arm64, and pinned per
 architecture.
 
+Revised by docs/adr/0082-viewers-run-on-the-host.md. tev left the deps
+image, with its window libraries and Mesa: viewers run on the host. The
+rule below stays for a tool a developer runs in the image.
+
 The deps image is the development environment. tev is its best HDR viewer
 for comparing renders. tev follows none of the image's rules for what it
 builds:

@@ -1,39 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device commits a change set into what it holds. See
-// src/device/cpu/commit.h for what a commit does and why.
+// How a CPU device commits a change set into what it holds.
+// src/device/cpu/commit.h says what a commit does, and why.
 //
 // How Commit applies a change set. It stops at the first error.
 //
 // 1. It logs the BVHs of the prototypes removed, while it still holds them.
-// 2. It applies the ids of every kind to its tables (memory::ApplyIds).
-//    a. It removes the ids removed.
-//    b. It checks the ids updated.
-//    c. It makes a fresh value for each id added.
-//    The first id that does not apply fails the commit. The message is the
-//    one a GPU device gives too (include/umbra/device/memory/held_prims.h).
-// 3. It copies each prototype added, and applies each update to its copy.
-//    It plans to keep, refit or rebuild the BVH, as memory::PlanAccelUpdate
-//    decides. The prototypes run in parallel on the arena, so each copy is
-//    allocated on the node.
-// 4. It copies each light added or updated, whole. Then it copies the
-//    cameras, material networks and textures, whole.
-// 5. It builds, refits or rebuilds the BVH of each prototype as planned, in
-//    parallel on the arena. Then it builds the BVH of each light's shape.
-// 6. It rebuilds the TLAS from the instances of every prototype and shaped
-//    light. Each placement holds the prototype's materials, or the light's
-//    emitter. The emitters of every light are made anew too. The TLAS's box
-//    gives the sphere around the scene, and with it the probability of
-//    choosing each emitter (include/umbra/render/backend/light/emitter.h).
-// 7. It fills two tables by id (memory::ValuesById). One holds the base
-//    color of every material network held, which
-//    include/umbra/render/backend/material/base_color.h resolves. The other
-//    holds every light's color.
+// 2. It applies the ids of every kind of prim to the device's tables
+//    (memory::ApplyIds in include/umbra/device/memory/id_table.h).
+//    a. It drops what it holds under each id removed.
+//    b. It checks that it holds each id updated.
+//    c. It makes a new, empty record for each id added.
+//    When an id does not apply, the commit fails, with the message that a GPU
+// device gives too (include/umbra/device/memory/held_prims.h).
+// 3. It copies each prototype added, and what changed of each one updated. The
+//    threads of the arena share this work, one prototype each at a time, so
+//    each copy lies on the node. For each prototype updated, it decides what to
+//    do with the BVH: keep it, refit it or rebuild it
+//    (memory::PlanAccelUpdate). It decides here because the decision compares
+//    the points before and after the copy.
+// 4. It copies the lights, cameras, material networks and textures, each one
+//    whole.
+// 5. It builds, refits or rebuilds the BVH of each prototype, as step 3
+//    decided, on the threads of the arena. Then it builds the BVH of each
+//    light's shape.
+// 6. It builds the TLAS over the instances of every prototype and of every
+//    light that has a shape. It also makes the emitters, the table of the
+//    lights that a path may choose from
+//    (include/umbra/render/backend/light/emitter.h). How likely each one is
+//    chosen depends on the size of the scene, which is known once the TLAS has
+//    a box.
+// 7. It fills two tables by id: the base color of every material network
+//    (include/umbra/render/backend/material/base_color.h), and the color of
+//    every light. A render then finds a color by its id alone.
 // 8. It counts what it copied and built, and logs it at trace level.
 //
-// The copies all come before the builds. So the commit's figures time the
-// BVHs apart from the copies, which run in parallel too.
+// All the copies come before all the builds. So the commit can time the two
+// apart, although each of them runs on many threads at once.
 
 #include "commit.h"
 
@@ -60,16 +64,19 @@
 #include "umbra/base/colorimetry/color.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
+#include "umbra/base/math/spaces.h"
+#include "umbra/base/math/transform.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/prim/render_data.h"
 #include "umbra/device/memory/accel_update.h"
 #include "umbra/device/memory/held_prims.h"
 #include "umbra/device/memory/id_table.h"
 #include "umbra/render/backend/light/emitter.h"
 #include "umbra/render/backend/light/light_shapes.h"
 #include "umbra/render/backend/material/base_color.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/prim/instance.h"
+#include "umbra/shared/prim/render_data.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -97,14 +104,14 @@ Error InternalError(std::string message) {
 // `table`. It fails at the first id that does not apply, with the message a
 // GPU device gives too (include/umbra/device/memory/held_prims.h).
 template <typename Changes, typename T, typename Id>
-Status ApplyKind(PrimKind kind, contract::prim::IdCount<Id> count,
+Status ApplyKind(PrimKind kind, shared::prim::IdCount<Id> count,
                  const Changes& changes, memory::IdTable<T, Id>& table) {
   return memory::ApplyKindIds(changes, count, table, kind)
       .transform_error(InternalError);
 }
 
 // Applies the ids of `changes` to every table of `held`.
-Status ApplyAllIds(Held& held, const contract::prim::ChangeSet& changes) {
+Status ApplyAllIds(Held& held, const shared::prim::ChangeSet& changes) {
   return ApplyKind(PrimKind::kPrototype, changes.ids.prototypes,
                    changes.prototypes, held.prototypes)
       .and_then([&] {
@@ -160,11 +167,11 @@ memory::HeldAccel HeldOf(const PrototypeRecord& record) {
   };
 }
 
-// Applies `updated` to `record`'s copy. It plans in the record's event what
-// to do with its BVH. memory::PlanAccelUpdate decides from what the BVH was
-// built from. Returns the bytes it copied.
+// Applies `updated` to `record`'s copy. It writes into the record's event what
+// to do with its BVH, which memory::PlanAccelUpdate decides from the points
+// that the BVH was built from and the new ones. Returns the bytes it copied.
 Bytes CopyUpdate(PrototypeRecord& record,
-                 const contract::prim::UpdatedPrototype& updated) {
+                 const shared::prim::UpdatedPrototype& updated) {
   // What the BVH was built from, read before the copy changes.
   const memory::HeldAccel held = HeldOf(record);
   const Bytes copied = UpdatePrototype(updated, record.copy);
@@ -209,12 +216,12 @@ Status FirstError(std::span<const Status> statuses) {
 
 // The id of a prototype, added or updated.
 struct PrototypeIdOf {
-  contract::prim::PrototypeId operator()(
-      const contract::prim::Prototype& prototype) const {
+  shared::prim::PrototypeId operator()(
+      const shared::prim::Prototype& prototype) const {
     return prototype.id;
   }
-  contract::prim::PrototypeId operator()(
-      const contract::prim::UpdatedPrototype& updated) const {
+  shared::prim::PrototypeId operator()(
+      const shared::prim::UpdatedPrototype& updated) const {
     return updated.prototype.id;
   }
 };
@@ -243,8 +250,7 @@ Status ForEachRecord(Held& held, const Prototypes& prototypes, const Run& run) {
 // Copies the prototypes added and updated into the records their ids
 // applied hold, in parallel on the arena. It plans what to do with each
 // BVH. It counts the bytes copied into `copied`.
-Status CopyPrototypes(Held& held,
-                      const contract::prim::PrototypeChanges& changes,
+Status CopyPrototypes(Held& held, const shared::prim::PrototypeChanges& changes,
                       Bytes& copied) {
   // The count the arena's threads add to at once, as a number of bytes.
   std::atomic<std::uint64_t> bytes{0};
@@ -276,7 +282,7 @@ Status CopyPrototypes(Held& held,
 // Builds, refits or rebuilds the BVH of each prototype added and updated,
 // as CopyPrototypes planned, in parallel on the arena.
 Status BuildPrototypes(Held& held,
-                       const contract::prim::PrototypeChanges& changes,
+                       const shared::prim::PrototypeChanges& changes,
                        RTCDevice device) {
   const auto build = [device](PrototypeRecord& record,
                               std::size_t /*position*/) {
@@ -290,9 +296,9 @@ Status BuildPrototypes(Held& held,
 // Copies each of `lights`, added or updated, whole, one after another. Each
 // goes into a fresh record that its id applied holds. It counts the bytes
 // copied into `copied`. BuildLights builds the BVHs later.
-Status CopyLights(Held& held, std::span<const contract::prim::Light> lights,
+Status CopyLights(Held& held, std::span<const shared::prim::Light> lights,
                   Bytes& copied) {
-  for (const contract::prim::Light& light : lights) {
+  for (const shared::prim::Light& light : lights) {
     if (auto done =
             HeldValue(held.lights, light.id, PrimKind::kLight)
                 .transform([&](LightRecord* record) {
@@ -325,9 +331,9 @@ Status BuildShape(LightRecord& record, RTCDevice device) {
 
 // Builds the BVH of the shape of each of `lights` that has one, one after
 // another. It reads the record CopyLights copied the light into.
-Status BuildLights(Held& held, std::span<const contract::prim::Light> lights,
+Status BuildLights(Held& held, std::span<const shared::prim::Light> lights,
                    RTCDevice device) {
-  for (const contract::prim::Light& light : lights) {
+  for (const shared::prim::Light& light : lights) {
     if (auto done = HeldValue(held.lights, light.id, PrimKind::kLight)
                         .and_then([&](LightRecord* record) {
                           return BuildShape(*record, device);
@@ -369,7 +375,7 @@ Status CommitEachCopy(memory::IdTable<Copy<View>, Id>& table,
 // bytes copied into `copied`.
 template <typename View, typename Id>
 Status CommitCopies(memory::IdTable<Copy<View>, Id>& table,
-                    const contract::prim::Changes<View, Id>& changes,
+                    const shared::prim::Changes<View, Id>& changes,
                     PrimKind kind, Bytes& copied) {
   return CommitEachCopy(table, changes.added, kind, copied).and_then([&] {
     return CommitEachCopy(table, changes.updated, kind, copied);
@@ -379,11 +385,11 @@ Status CommitCopies(memory::IdTable<Copy<View>, Id>& table,
 // Places every instance of every prototype of `prototypes` in `top`, in the
 // order of its instances.
 void PlacePrototypes(
-    const memory::IdTable<PrototypeRecord, contract::prim::PrototypeId>&
+    const memory::IdTable<PrototypeRecord, shared::prim::PrototypeId>&
         prototypes,
     Tlas& top) {
   prototypes.ForEach(
-      [&](contract::prim::PrototypeId prim, const PrototypeRecord& record) {
+      [&](shared::prim::PrototypeId prim, const PrototypeRecord& record) {
         Placement placement{
             .prim = prim,
             .instance = {},
@@ -400,15 +406,16 @@ void PlacePrototypes(
       });
 }
 
-// Makes an emitter of each instance of every light of `lights`. Places in
-// `top` every instance of every light that has a shape, in the order of its
-// emitters. So a hit on an instance names its emitter. The emitters are not
-// finished until the TLAS gives the scene's size.
+// Makes an emitter of each instance of every light of `lights`. Places in `top`
+// every instance of every light that has a shape, in the order of its emitters.
+// So a placement can name its emitter, and with it a ray that meets the light.
+// FinishEmitters completes the emitters once the TLAS gives the size of the
+// scene.
 render::backend::light::EmitterArrays PlaceLights(
-    const memory::IdTable<LightRecord, contract::prim::LightId>& lights,
+    const memory::IdTable<LightRecord, shared::prim::LightId>& lights,
     Tlas& top) {
   render::backend::light::EmitterArrays emitters;
-  lights.ForEach([&](contract::prim::LightId prim, const LightRecord& record) {
+  lights.ForEach([&](shared::prim::LightId prim, const LightRecord& record) {
     if (!record.shape.has_value()) {
       // A point, a distant light or a dome: an emitter that no ray meets.
       render::backend::light::AddEmitters(record.copy.view, emitters);
@@ -440,10 +447,10 @@ render::backend::light::EmitterArrays PlaceLights(
 //   network holds gets the fallback material's color.
 // - The color of every light held. A light id that no light holds gets
 //   black.
-void ResolveColors(Held& held, const contract::prim::IdCounts& ids) {
+void ResolveColors(Held& held, const shared::prim::IdCounts& ids) {
   held.base_colors = memory::ValuesById(
       held.materials, ids.materials, render::backend::material::kFallbackColor,
-      [](const Copy<contract::prim::MaterialNetwork>& material) {
+      [](const Copy<shared::prim::MaterialNetwork>& material) {
         return render::backend::material::BaseColorOf(material.view);
       });
   held.light_colors = memory::ValuesById(
@@ -451,8 +458,9 @@ void ResolveColors(Held& held, const contract::prim::IdCounts& ids) {
       [](const LightRecord& light) { return light.copy.view.color; });
 }
 
-// Builds a new TLAS of every instance of every prototype and shaped light
-// held, and the emitters of those lights. They replace the old ones.
+// Builds a new TLAS over every instance of every prototype and of every light
+// with a shape, and makes the emitters of every light. They replace the old
+// ones.
 Status RebuildTlas(Held& held, RTCDevice device) {
   Tlas top(device);
   PlacePrototypes(held.prototypes, top);
@@ -476,7 +484,7 @@ Status RebuildTlas(Held& held, RTCDevice device) {
 // prototypes with triangles.
 template <typename Prototypes>
 void CountBuilt(const Held& held, const Prototypes& prototypes,
-                contract::metric::CommitFigures& figures) {
+                shared::metric::CommitFigures& figures) {
   for (const auto& prototype : prototypes) {
     const PrototypeRecord* const record =
         held.prototypes.Find(PrototypeIdOf()(prototype));
@@ -485,50 +493,50 @@ void CountBuilt(const Held& held, const Prototypes& prototypes,
     }
     // A record with no event is a prototype added, whose BVH was built.
     if (record->event == memory::AccelUpdate::kRefit) {
-      figures.structures_refit += contract::metric::StructureCount(1);
+      figures.structures_refit += shared::metric::StructureCount(1);
     } else if (record->event != memory::AccelUpdate::kKeep) {
-      figures.structures_rebuilt += contract::metric::StructureCount(1);
+      figures.structures_rebuilt += shared::metric::StructureCount(1);
     }
   }
 }
 
 // Returns the number of BLASes `held` holds: one per prototype with
 // triangles, and one per shaped light.
-contract::metric::StructureCount CountStructures(const Held& held) {
+shared::metric::StructureCount CountStructures(const Held& held) {
   std::uint64_t structures = 0;
   held.prototypes.ForEach(
-      [&](contract::prim::PrototypeId /*prim*/, const PrototypeRecord& record) {
+      [&](shared::prim::PrototypeId /*prim*/, const PrototypeRecord& record) {
         structures += record.copy.view.triangles.empty() ? 0 : 1;
       });
   held.lights.ForEach(
-      [&](contract::prim::LightId /*prim*/, const LightRecord& record) {
+      [&](shared::prim::LightId /*prim*/, const LightRecord& record) {
         structures += record.shape.has_value() ? 1 : 0;
       });
-  return contract::metric::StructureCount(structures);
+  return shared::metric::StructureCount(structures);
 }
 
 // Counts into `figures` what the commit of `changes` built in `held`: the
 // BVHs refitted, rebuilt and kept, and the TLAS's instances.
-void CountCommit(const Held& held, const contract::prim::ChangeSet& changes,
-                 contract::metric::CommitFigures& figures) {
+void CountCommit(const Held& held, const shared::prim::ChangeSet& changes,
+                 shared::metric::CommitFigures& figures) {
   CountBuilt(held, changes.prototypes.added, figures);
   CountBuilt(held, changes.prototypes.updated, figures);
-  for (const std::span<const contract::prim::Light> lights :
+  for (const std::span<const shared::prim::Light> lights :
        {changes.lights.added, changes.lights.updated}) {
-    for (const contract::prim::Light& light : lights) {
+    for (const shared::prim::Light& light : lights) {
       const LightRecord* const record = held.lights.Find(light.id);
-      figures.structures_rebuilt += contract::metric::StructureCount(
+      figures.structures_rebuilt += shared::metric::StructureCount(
           record != nullptr && record->shape.has_value() ? 1U : 0U);
     }
   }
-  const contract::metric::StructureCount built =
+  const shared::metric::StructureCount built =
       figures.structures_refit + figures.structures_rebuilt;
-  const contract::metric::StructureCount structures = CountStructures(held);
+  const shared::metric::StructureCount structures = CountStructures(held);
   figures.structures_kept = structures > built
                                 ? structures - built
-                                : contract::metric::StructureCount();
+                                : shared::metric::StructureCount();
   figures.tlas_instances =
-      contract::metric::TlasInstanceCount(held.placements.size());
+      shared::metric::TlasInstanceCount(held.placements.size());
 }
 
 // Returns the bytes of the records of `table`, and of the copies they hold.
@@ -544,7 +552,7 @@ Bytes TableBytes(const memory::IdTable<Record, Id>& table,
 
 // Applies the ids of `changes` to `held`, and copies every prim they add
 // and update. It counts the bytes copied into `copied`.
-Status CopyAll(Held& held, const contract::prim::ChangeSet& changes,
+Status CopyAll(Held& held, const shared::prim::ChangeSet& changes,
                Bytes& copied) {
   return ApplyAllIds(held, changes)
       .and_then(
@@ -568,7 +576,7 @@ Status CopyAll(Held& held, const contract::prim::ChangeSet& changes,
 
 // Builds, refits or rebuilds the BVHs of the prototypes and lights of
 // `changes`, as CopyAll planned them.
-Status BuildAll(Held& held, const contract::prim::ChangeSet& changes,
+Status BuildAll(Held& held, const shared::prim::ChangeSet& changes,
                 RTCDevice device) {
   return BuildPrototypes(held, changes.prototypes, device)
       .and_then([&] { return BuildLights(held, changes.lights.added, device); })
@@ -586,11 +594,32 @@ Bytes EmitterBytes(const render::backend::light::EmitterArrays& emitters) {
          base::quantity::BytesOf<float>(emitters.cumulative.capacity());
 }
 
+// Adds the bytes of `prototypes` to `kinds` (PrototypeBytes).
+void AddPrototypeBytes(
+    const memory::IdTable<PrototypeRecord, shared::prim::PrototypeId>&
+        prototypes,
+    shared::metric::HeldByKind& kinds) {
+  prototypes.ForEach(
+      [&](shared::prim::PrototypeId /*prim*/, const PrototypeRecord& record) {
+        kinds += PrototypeBytes(record.copy);
+      });
+}
+
+// Adds the bytes of `lights` to `kinds` (LightBytes).
+void AddLightBytes(
+    const memory::IdTable<LightRecord, shared::prim::LightId>& lights,
+    shared::metric::HeldByKind& kinds) {
+  lights.ForEach(
+      [&](shared::prim::LightId /*prim*/, const LightRecord& record) {
+        kinds += LightBytes(record.copy.view, record.copy.storage.bytes());
+      });
+}
+
 }  // namespace
 
-Status Commit(Held& held, const contract::prim::ChangeSet& changes,
+Status Commit(Held& held, const shared::prim::ChangeSet& changes,
               RTCDevice device, std::string_view name,
-              contract::metric::CommitFigures& figures) {
+              shared::metric::CommitFigures& figures) {
   using Clock = std::chrono::steady_clock;
   figures = {};
   LogDropped(name, held, changes.prototypes.removed);
@@ -617,25 +646,55 @@ Status Commit(Held& held, const contract::prim::ChangeSet& changes,
   return {};
 }
 
-Bytes HeldBytes(const Held& held) {
-  const auto copy_bytes = [](const auto& record) {
-    return record.copy.storage.bytes();
-  };
+shared::metric::HeldByKind PrototypeBytes(const PrototypeCopy& copy) {
+  using enum shared::metric::MemoryKind;
+  shared::metric::HeldByKind kinds;
+  kinds.at(kPoints) = copy.points.bytes();
+  kinds.at(kIndices) = base::quantity::BytesOf<PrototypeRecord>(1) +
+                       copy.path.bytes() + copy.topology.bytes() +
+                       copy.materials.bytes();
+  kinds.at(kPrimvars) = copy.primvars.bytes();
+  kinds.at(kInstances) = copy.placement.bytes();
+  return kinds;
+}
+
+shared::metric::HeldByKind LightBytes(const shared::prim::Light& copy,
+                                      Bytes storage) {
+  using enum shared::metric::MemoryKind;
+  using base::quantity::BytesOf;
+  Bytes instances = BytesOf<shared::prim::LightInstance>(copy.instances.size());
+  for (const shared::prim::LightInstance& instance : copy.instances) {
+    instances +=
+        BytesOf<base::math::Transformd<base::math::Light, base::math::World>>(
+            instance.to_world.size());
+  }
+  // The storage holds the instances. The min guards the subtraction.
+  instances = std::min(instances, storage);
+  shared::metric::HeldByKind kinds;
+  kinds.at(kInstances) = instances;
+  kinds.at(kLights) = BytesOf<LightRecord>(1) + (storage - instances);
+  return kinds;
+}
+
+shared::metric::HeldByKind CountHeld(const Held& held) {
+  using enum shared::metric::MemoryKind;
+  using base::quantity::BytesOf;
   const auto storage_bytes = [](const auto& copy) {
     return copy.storage.bytes();
   };
-  return TableBytes(held.prototypes,
-                    [](const PrototypeRecord& record) {
-                      return BytesOf(record.copy);
-                    }) +
-         TableBytes(held.lights, copy_bytes) +
-         TableBytes(held.cameras, storage_bytes) +
-         TableBytes(held.materials, storage_bytes) +
-         TableBytes(held.textures, storage_bytes) +
-         base::quantity::BytesOf<Placement>(held.placements.capacity()) +
-         EmitterBytes(held.emitters) +
-         base::quantity::BytesOf<base::colorimetry::Color>(
-             held.base_colors.capacity() + held.light_colors.capacity());
+  shared::metric::HeldByKind kinds;
+  AddPrototypeBytes(held.prototypes, kinds);
+  AddLightBytes(held.lights, kinds);
+  kinds.at(kLights) +=
+      EmitterBytes(held.emitters) +
+      BytesOf<base::colorimetry::Color>(held.light_colors.capacity());
+  kinds.at(kCameras) = TableBytes(held.cameras, storage_bytes);
+  kinds.at(kMaterials) =
+      TableBytes(held.materials, storage_bytes) +
+      BytesOf<base::colorimetry::Color>(held.base_colors.capacity());
+  kinds.at(kTextures) = TableBytes(held.textures, storage_bytes);
+  kinds.at(kInstances) += BytesOf<Placement>(held.placements.capacity());
+  return kinds;
 }
 
 }  // namespace umbra::device::cpu::internal

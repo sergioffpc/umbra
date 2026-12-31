@@ -1,71 +1,103 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The weight that multiple importance sampling (MIS) gives a sample two
-// strategies could have drawn. The code is single-source, and never allocates
-// (docs/adr/0003-no-allocations-on-the-hot-path.md). This file owns the theory
-// of multiple importance sampling.
+// The weight of a sample that two strategies could have drawn. This file owns
+// multiple importance sampling (MIS), which joins the samples of the two, and
+// what a firefly is.
 //
-// Two strategies draw the samples of the light a surface reflects, and each is
-// bad where the other is good. That light is an integral over directions of a
-// product: the BSDF times the light arriving. One strategy draws a direction by
-// the BSDF. It follows a glossy lobe, but finds a small light only by chance.
-// The other strategy draws a point on a light. It always finds the light, but
-// ignores the lobe. A bad strategy shows as fireflies. A sample of large
-// contribution f, which its density p says is rare, makes f/p huge.
+// The problem. The light that a surface sends to the camera comes from every
+// direction above it. Each direction gives the light that arrives from there,
+// times how much of it the surface sends on, its BSDF. umbra estimates the
+// total from a few directions, and has two strategies to draw them. Each is
+// good where the other is bad:
 //
-// So both strategies draw a sample each, and a weight w multiplies each
-// sample's quotient f/p. The sum of the two estimates is
+//                        small light, matte surface   wide light, glossy one
+//   draw by the BSDF     seldom meets the light       good
+//   draw on the light    good                         seldom hits the lobe
+//
+// The lobe is the bundle of directions into which the surface sends most of its
+// light. It is narrow on a glossy surface.
+//
+// Fireflies. A strategy that seldom draws what matters does not make the image
+// evenly noisy. Say that directions drawn by the BSDF meet a small light once
+// in 1000 tries. Then 999 estimates find nothing. The one that finds the light
+// has to stand for all of them, so it counts 1000 times. That pixel is a
+// firefly: a speck far too bright. In the estimate, each sample adds its
+// contribution f divided by its density p
+// (include/umbra/render/backend/density/density.h). A firefly is a sample of
+// large f and small p.
+//
+// Joining two strategies. So each strategy draws a sample, and umbra adds up
+// both. That would count the light twice, so each sample is multiplied by a
+// weight w. With X₁ and X₂ the two samples, p₁ and p₂ the densities of the two
+// strategies, and w₁ and w₂ their weights, the estimate is
 //
 //   ⟨I⟩ = w₁(X₁) f(X₁) / p₁(X₁) + w₂(X₂) f(X₂) / p₂(X₂)
 //
-// Its expected value is ∫ (w₁ + w₂) f. That is the integral if two conditions
-// hold. For every sample x that carries something, w₁(x) + w₂(x) = 1. And a
-// strategy that cannot draw x weighs 0 there.
+// When it is right. Take one direction x. Over many tries, the first strategy
+// adds w₁(x) of the light from x, and the second one adds w₂(x) of it. So the
+// estimate is right on average, or unbiased, on two conditions:
 //
-// The balance heuristic (Veach and Guibas 1995) gives each strategy its share
-// of the two densities:
+// - The two weights of each x that brings light add up to 1.
+// - A strategy that cannot draw x has the weight 0 there.
+//
+// Weights of 1/2 meet the first one, but they leave half of every firefly.
+//
+// The balance heuristic. A better weight trusts the strategy that is more
+// likely to draw the sample. Veach and Guibas (1995) give each strategy its
+// share of the two densities:
 //
 //   w₁(x) = p₁(x) / (p₁(x) + p₂(x))
 //
-// Then w₁ f / p₁ = f / (p₁ + p₂). The quotient is small wherever either
-// strategy draws often. So the fireflies of one strategy vanish where the other
-// covers them. For example, where p₁ = 1 and p₂ = 3, w₁ = 1/4 and w₂ = 3/4. No
-// other weights have a variance lower by more than a bounded amount.
+// For example, x brings f = 4, and p₁ = 1 and p₂ = 3. The weights are 1/4 and
+// 3/4. If the first strategy draws x, it adds 1/4 · 4/1 = 1. If the second one
+// does, it adds 3/4 · 4/3 = 1. Both add f / (p₁ + p₂), whichever drew x.
 //
-// The heuristic compares p₁(x) with p₂(x). They must be the densities of one
-// sample, in one measure and space. A light's density per unit area first
-// becomes one per unit solid angle (ToSolidAngle, in
-// include/umbra/render/backend/density/density.h). MisWeight takes densities of
-// no other kind.
+// That is what stops the fireflies. Let f = 100 with p₁ = 0.01 and p₂ = 50.
+// Alone, a sample of the first strategy adds 100/0.01 = 10000. Weighed, it adds
+// 100/50.01, about 2. The sum of the two densities is small only where both
+// strategies seldom draw. No other weights have a variance, a measure of the
+// noise, that is lower by more than a bounded amount.
 //
-// A path carries four wavelengths. So each strategy has four densities for x,
-// one per wavelength that might have led the path. The heuristic runs over all
-// eight. The density of a strategy is the mean of its four
-// (include/umbra/render/backend/density/spectral_density.h), so
+// One measure. The weight compares p₁(x) with p₂(x), so the two must be per
+// unit of the same thing, in the same space. A light's density per square meter
+// first becomes one per steradian (ToSolidAngle, in
+// include/umbra/render/backend/density/density.h). MisWeight compiles only for
+// two densities of one kind.
+//
+// Four wavelengths. A path carries four wavelengths, and any of them could have
+// led it. So each strategy has four densities for x, and its density is their
+// mean (include/umbra/render/backend/density/spectral_density.h). The weight
+// compares the two means, so all eight densities take part. The 1/4 of each
+// mean cancels:
 //
 //   w₁(x) = Σₖ p₁(x | λₖ) / (Σₖ p₁(x | λₖ) + Σₖ p₂(x | λₖ))
 //
-// The wavelengths together decide this one weight, and every wavelength gets
-// it. Every wavelength divides its contribution by the mean of the strategy
-// that drew the sample (SpectralDensity::Mean). The quotient becomes f over the
-// sum of the two strategies' means.
+// Here p₁(x | λₖ) is the density with which the first strategy draws x when λₖ
+// leads. The four wavelengths share this one weight. Each divides what it
+// brings by the mean of the strategy that drew the sample
+// (SpectralDensity::Mean). So each adds its f divided by the sum of the two
+// means.
 //
-// At a vertex after the first, the hero has led the whole path before it. So
-// each wavelength's density counts in proportion to that wavelength's ratio for
-// the path so far. include/umbra/render/backend/density/hero_ratios.h owns why:
+// Along a path. After the first vertex, the wavelengths are no longer equally
+// likely to have led the path so far. So the density of each counts in
+// proportion to its hero ratio rₖ
+// (include/umbra/render/backend/density/hero_ratios.h):
 //
 //   w₁(x) = Σₖ rₖ p₁(x | λₖ) / (Σₖ rₖ p₁(x | λₖ) + Σₖ rₖ p₂(x | λₖ))
 //
 // At the first vertex every rₖ is 1, which gives the weight above.
 //
-// Two samples are outside the heuristic:
+// Two samples do not follow the heuristic:
 //
 // - A light seen edge on has an infinite density, and gives nothing. Its sample
 //   weighs 0, and so does the direction that meets the light there.
 // - A delta (include/umbra/render/backend/density/sampled_density.h) has no
 //   density, and no other strategy can draw its sample. Its weight is 1, and
 //   never comes from here.
+//
+// The code is single-source (include/umbra/base/core/single_source.h), and
+// never allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Source:
 // - Eric Veach and Leonidas J. Guibas, "Optimally Combining Sampling

@@ -2,20 +2,22 @@
 // Copyright The Umbra Authors
 //
 // How umbra's commands report their errors, read their shared options and
-// initialize the libraries. See apps/umbra/commands/command.h for what
-// they share.
+// initialize the libraries. apps/umbra/commands/command.h says what they share.
 //
-// A command reads the cluster token before any thread starts. `umbra
-// render` reads it before its fork.
+// The cluster token is a secret text that the machines of a cluster share
+// (include/umbra/network/transport/token.h). A command reads it before any
+// thread starts. `umbra render` reads it before its fork. The steps are:
+//
 // 1. Read --cluster-token-file, when given:
 //    a. Open the file.
-//    b. Check the file through its descriptor, so the file checked is the
-//       file read. It must be a regular file that neither its group nor
-//       others may read, write or run. OpenSSH asks the same of a private
-//       key.
+//    b. Check the file through its descriptor, so that the file checked is the
+//       file read. A path could name another file a moment later. It must be a
+//       regular file that neither its group nor others may read, write or run.
+//       OpenSSH asks the same of a private key.
 //    c. Read at most kMaxTokenBytes and a line break.
 // 2. Otherwise, read UMBRA_CLUSTER_TOKEN. Both at once are refused. So a
-//    stray variable never silently replaces the file, or conflicts with it.
+//    variable set for something else never silently replaces the file, or
+//    conflicts with it.
 // 3. Turn the text into a cluster token
 //    (network::transport::ClusterToken::FromText), and wipe the buffer that
 //    held the file's text.
@@ -32,8 +34,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <optional>
+#include <print>
 #include <span>
 #include <string>
 #include <string_view>
@@ -43,16 +47,20 @@
 #include "command_line.h"
 #include "umbra/base/bridge/embree/embree.h"
 #include "umbra/base/bridge/ffmpeg/ffmpeg.h"
+#include "umbra/base/bridge/json/json.h"
 #include "umbra/base/bridge/ocio/ocio.h"
 #include "umbra/base/bridge/oidn/oidn.h"
 #include "umbra/base/bridge/oiio/oiio.h"
+#include "umbra/base/bridge/openpgl/openpgl.h"
 #include "umbra/base/bridge/opensubdiv/opensubdiv.h"
 #include "umbra/base/bridge/openvdb/openvdb.h"
 #include "umbra/base/bridge/osl/osl.h"
 #include "umbra/base/bridge/sodium/sodium.h"
 #include "umbra/base/bridge/usd/usd.h"
+#include "umbra/base/core/build.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/coordinator/directory/run_directory.h"
 #include "umbra/network/discovery/cluster.h"
 #include "umbra/network/transport/token.h"
 #include "umbra/render/frontend/session/session.h"
@@ -85,6 +93,7 @@ std::expected<void, Error> InitializeLibraries() {
       .and_then(base::bridge::ocio::Initialize)
       .and_then(base::bridge::oiio::Initialize)
       .and_then(base::bridge::oidn::Initialize)
+      .and_then(base::bridge::openpgl::Initialize)
       .and_then(base::bridge::openvdb::Initialize)
       .and_then(base::bridge::opensubdiv::Initialize)
       .and_then(base::bridge::embree::Initialize)
@@ -107,6 +116,18 @@ std::expected<std::string_view, Error> SceneOf(
                           command.name(), scenes.size(), command.name())));
   }
   return scenes.front();
+}
+
+std::string SceneCommand(std::string_view command, std::string_view scene,
+                         std::string_view settings, std::string_view root) {
+  std::string line = std::format("umbra {} {}", command, scene);
+  if (!settings.empty()) {
+    line += std::format(" --render-settings={}", settings);
+  }
+  if (root != coordinator::directory::kDefaultRoot) {
+    line += std::format(" --root={}", root);
+  }
+  return line;
 }
 
 std::expected<render::frontend::session::RenderPlan, int> ReadScenePlan(
@@ -341,6 +362,34 @@ void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end) {
                     "--cluster-token-file on every machine of it, and keep "
                     "it on a private network or VPN",
                     *options.cluster, open, kClusterTokenVariable);
+}
+
+base::bridge::json::Object DryRunHead(std::string_view scene,
+                                      std::string settings,
+                                      const std::filesystem::path& directory) {
+  base::core::Build build = base::core::ThisBuild();
+  return {
+      {.name = "version", .value = std::move(build.version)},
+      {.name = "commit", .value = std::move(build.commit)},
+      {.name = "scene", .value = std::filesystem::path(scene).stem().string()},
+      {.name = "settings", .value = std::move(settings)},
+      {.name = "directory", .value = AbsoluteText(directory)},
+  };
+}
+
+std::string AbsoluteText(const std::filesystem::path& path) {
+  std::error_code error;
+  const std::filesystem::path absolute = std::filesystem::absolute(path, error);
+  return (error ? path : absolute).lexically_normal().string();
+}
+
+int PrintDryRunLine(const base::bridge::json::Value& line) {
+  const auto serialized = base::bridge::json::Serialize(line);
+  if (!serialized.has_value()) {
+    return Failure(serialized.error());
+  }
+  std::print(stdout, "{}\n", *serialized);
+  return kExitSuccess;
 }
 
 }  // namespace umbra::commands

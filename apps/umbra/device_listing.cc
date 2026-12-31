@@ -5,22 +5,27 @@
 //
 // 1. Each CPU node gets these lines:
 //    a. a name line, "cpu0  <model>";
-//    b. a line with its cores, threads and memory;
+//    b. a line with its NUMA node, cores, threads and memory;
 //    c. its cache lines;
-//    d. a line with the CPU's vector ISA, Embree's ISA and OSL's batch
-//       width.
-//    The caches print per core and shared when every core of the node is
-//    alike. They print per group of cores when the node mixes kinds of
-//    cores.
+//    d. a line with the CPU's vector ISA, Embree's ISA and OSL's batch width,
+//       the number of points that OSL shades at once.
+//
+//    When every core of the node is alike, one line shows the caches that each
+//    core has to itself, and one line shows each shared cache. When the node
+//    mixes kinds of cores, each kind gets one line with all its caches.
 // 2. Each usable GPU gets these lines:
 //    a. a name line with its compute capability (sm_XY);
 //    b. a line with its memory and NUMA node;
-//    c. a line with the driver, CUDA and OptiX versions;
-//    d. a line that says renders leave it out, when GPU devices cannot
-//       render.
+//    c. a line with the driver, CUDA and OptiX versions.
+//
 //    An unusable GPU gets one line, named "-", with the reason.
-// 3. The render start block gets one line per chosen device. The line holds
-//    a CPU node's model and threads, or a GPU's name and memory.
+// 3. The object for programs has the devices of RenderDevices by name, and the
+//    unusable GPUs with the reason of step 2. Then it has each CPU node with
+//    its caches, each GPU with the same reason when it is unusable, and the
+//    driver's version.
+// 4. The start block gets one line per chosen device. The line holds a CPU
+//    node's model and threads, or a GPU's name and memory.
+//
 // Every detail line is indented to the width of the name column.
 
 #include "device_listing.h"
@@ -37,12 +42,14 @@
 #include <vector>
 
 #include "devices.h"
+#include "umbra/base/bridge/json/json.h"
 #include "umbra/base/identity/identity.h"
 #include "umbra/base/machine/cpu_topology.h"
 #include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::devices {
 namespace {
@@ -96,7 +103,8 @@ std::string PerCoreCaches(const CoreGroup& group) {
   return text.empty() ? text : text + " per core";
 }
 
-// A cache shared by several cores. The text takes three forms:
+// A cache shared by several cores. A node may have several of them, each for
+// some of its cores. They are its slices. The text takes three forms:
 //
 //   "L3 16 MiB per 4 cores, 128 MiB in 8 slices"   several slices
 //   "L3 32 MiB shared by 8 cores"                  one slice
@@ -205,8 +213,8 @@ std::string UnusableReason(const GpuDevice& gpu, const GpuDevices& gpus) {
 }
 
 // Appends the lines of `gpu`, one of `gpus`. `gpus` gives the driver, CUDA
-// and OptiX versions. An unusable GPU has one line. A usable GPU has three,
-// and one more that says renders leave it out.
+// and OptiX versions. An unusable GPU has one line, and a usable GPU has
+// three.
 void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                std::string& text) {
   // A GPU that the runtime cannot read has no name or compute capability.
@@ -235,8 +243,8 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                  driver, gpus.cuda_driver_version, gpus.optix_version);
 }
 
-// Appends the lines of every GPU, or one "gpu  none" line. That line gives
-// the reason when the module or the driver is missing.
+// Appends the lines of every GPU, or one "gpu   none" line. That line gives
+// the reason when the GPU module or the driver is missing.
 void AppendGpus(const Hardware& hardware, std::string& text) {
   if (!hardware.gpus.has_value()) {
     std::format_to(std::back_inserter(text), "{}none: {}\n", NameColumn("gpu"),
@@ -252,7 +260,7 @@ void AppendGpus(const Hardware& hardware, std::string& text) {
   }
 }
 
-// What a render start block says of a device: the model and threads of a
+// What the start block says of a device: the model and threads of a
 // CPU node, or the name and memory of a GPU. Empty when `hardware` does not
 // hold the device.
 std::string DeviceSummary(const Hardware& hardware,
@@ -275,6 +283,126 @@ std::string DeviceSummary(const Hardware& hardware,
              : std::format("{}, {}", gpu->name, gpu->memory_bytes);
 }
 
+// The GPUs that umbra cannot use, each with its name and why, for
+// HardwareObject.
+base::bridge::json::Array UnusableGpus(const GpuDevices& gpus) {
+  base::bridge::json::Array unusable;
+  for (const GpuDevice& gpu : gpus.gpus) {
+    if (gpu.usability == GpuUsability::kUsable) {
+      continue;
+    }
+    unusable.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = gpu.name},
+        {.name = "reason", .value = UnusableReason(gpu, gpus)},
+    });
+  }
+  return unusable;
+}
+
+// The caches of `group` for HardwareObject, in the order that the topology
+// lists them.
+base::bridge::json::Array CachesObject(const CoreGroup& group) {
+  base::bridge::json::Array caches;
+  for (const CacheLevel& cache : group.caches) {
+    caches.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = CacheName(cache)},
+        {.name = "size_bytes", .value = cache.size_bytes},
+        {.name = "cores_per_instance", .value = cache.cores_per_instance},
+        {.name = "instances", .value = cache.instances},
+    });
+  }
+  return caches;
+}
+
+// The CPU node `node` for HardwareObject: what the listing shows of it, but
+// for the ISAs.
+base::bridge::json::Object CpuObject(const CpuNode& node) {
+  base::bridge::json::Array groups;
+  for (const CoreGroup& group : node.core_groups) {
+    groups.emplace_back(base::bridge::json::Object{
+        {.name = "cores", .value = group.cores},
+        {.name = "caches", .value = CachesObject(group)},
+    });
+  }
+  return {
+      {.name = "name", .value = DeviceName(node.node)},
+      {.name = "model", .value = node.model},
+      {.name = "numa_node", .value = std::to_underlying(node.node)},
+      {.name = "cores", .value = node.cores},
+      {.name = "threads", .value = node.threads},
+      {.name = "memory_bytes", .value = node.memory_bytes},
+      {.name = "cache_line_bytes", .value = node.cache_line_bytes},
+      {.name = "core_groups", .value = std::move(groups)},
+  };
+}
+
+// The GPU `gpu`, one of `gpus`, for HardwareObject. Only a usable GPU has a
+// device name; another has the reason of UnusableReason.
+base::bridge::json::Object GpuObject(const GpuDevice& gpu,
+                                     const GpuDevices& gpus) {
+  const bool usable = gpu.usability == GpuUsability::kUsable;
+  return {
+      {
+          .name = "name",
+          .value = usable ? base::bridge::json::Value(DeviceName(gpu.ordinal))
+                          : base::bridge::json::Value(nullptr),
+      },
+      {.name = "ordinal", .value = std::to_underlying(gpu.ordinal)},
+      {.name = "product", .value = gpu.name},
+      {
+          .name = "compute_capability",
+          .value =
+              std::format("{}.{}", gpu.capability.major, gpu.capability.minor),
+      },
+      {.name = "memory_bytes", .value = gpu.memory_bytes},
+      {
+          .name = "numa_node",
+          .value = gpu.numa_node.has_value()
+                       ? base::bridge::json::Value(
+                             std::to_underlying(*gpu.numa_node))
+                       : base::bridge::json::Value(nullptr),
+      },
+      {.name = "usable", .value = usable},
+      {
+          .name = "reason",
+          .value = usable
+                       ? base::bridge::json::Value(nullptr)
+                       : base::bridge::json::Value(UnusableReason(gpu, gpus)),
+      },
+  };
+}
+
+// The devices that --devices can name, by name and kind, for HardwareObject.
+base::bridge::json::Array DevicesObject(const Hardware& hardware) {
+  base::bridge::json::Array devices;
+  for (const RenderDevice& device : RenderDevices(hardware)) {
+    devices.emplace_back(base::bridge::json::Object{
+        {.name = "name", .value = device.name},
+        {
+            .name = "kind",
+            .value = std::string(shared::metric::DeviceKindName(device.kind())),
+        },
+    });
+  }
+  return devices;
+}
+
+// Every GPU of `gpus` for HardwareObject, in CUDA order.
+base::bridge::json::Array GpusObject(const GpuDevices& gpus) {
+  base::bridge::json::Array objects;
+  for (const GpuDevice& gpu : gpus.gpus) {
+    objects.emplace_back(GpuObject(gpu, gpus));
+  }
+  return objects;
+}
+
+// The driver's version for HardwareObject, or null when it is unknown.
+base::bridge::json::Value DriverValue(const GpuDevices& gpus) {
+  return gpus.driver_version.empty()
+             ? base::bridge::json::Value(nullptr)
+             : base::bridge::json::Value(gpus.driver_version);
+}
+
 }  // namespace
 
 std::string FormatHardware(const Hardware& hardware) {
@@ -284,6 +412,35 @@ std::string FormatHardware(const Hardware& hardware) {
   }
   AppendGpus(hardware, text);
   return text;
+}
+
+base::bridge::json::Object HardwareObject(const Hardware& hardware) {
+  base::bridge::json::Array devices = DevicesObject(hardware);
+  base::bridge::json::Array cpus;
+  for (const CpuNode& node : hardware.cpus) {
+    cpus.emplace_back(CpuObject(node));
+  }
+  if (!hardware.gpus.has_value()) {
+    return {
+        {.name = "devices", .value = std::move(devices)},
+        {.name = "unusable_gpus", .value = base::bridge::json::Array{}},
+        {
+            .name = "gpu_error",
+            .value = std::string(hardware.gpus.error().message()),
+        },
+        {.name = "cpus", .value = std::move(cpus)},
+        {.name = "gpus", .value = base::bridge::json::Array{}},
+        {.name = "driver", .value = nullptr},
+    };
+  }
+  return {
+      {.name = "devices", .value = std::move(devices)},
+      {.name = "unusable_gpus", .value = UnusableGpus(*hardware.gpus)},
+      {.name = "gpu_error", .value = nullptr},
+      {.name = "cpus", .value = std::move(cpus)},
+      {.name = "gpus", .value = GpusObject(*hardware.gpus)},
+      {.name = "driver", .value = DriverValue(*hardware.gpus)},
+  };
 }
 
 std::string FormatRenderDevices(const Hardware& hardware,

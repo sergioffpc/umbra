@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render node serves a run's frames, and sends its heartbeat.
-// src/network/service/frame_service.h says what the service is. Within the
-// render node's run, it takes steps 2, 3, 7 and 8 of
+// How a render node serves the frames of a run, and sends its heartbeat.
+// src/network/service/frame_service.h says what the service is, and what its
+// threads do. Within the render node's run, it takes steps 2, 3, 7 and 8 of
 // src/network/service/render_node.cc.
 //
-// The service runs on two threads:
-// 1. The calling thread receives one message at a time, within kPoll, and
-//    acts on it at once. A block or a grant goes to the feeds. A frame
-//    announced goes to the frame's thread, under the service's lock.
-// 2. The frame's thread goes through the frames announced. It says how
-//    they have gone through the service's state. The calling thread reads
-//    that state after each receive, and ends the run once the frames are
-//    done.
+// How the calling thread and the frame's thread work together:
+//
+// 1. The calling thread waits at most kPoll for one message, and acts on it at
+//    once. It adds each frame announced to a list, under the service's lock,
+//    and wakes the frame's thread.
+// 2. The frame's thread takes the frames from the list in order. When the
+//    frames are done with, because the render node leaves or because one
+//    failed, it says so in the service's state.
+// 3. The calling thread reads that state after each receive, and then ends the
+//    run.
 
 #include "frame_service.h"
 
@@ -34,7 +36,6 @@
 #include <vector>
 
 #include "frame_feeds.h"
-#include "outbox.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/diagnostic/log.h"
@@ -44,16 +45,22 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/machine/wait_sampler.h"
 #include "umbra/base/quantity/numbered.h"
+#include "umbra/base/quantity/quantity.h"
 #include "umbra/base/quantity/quantity_format.h"  // IWYU pragma: keep, for the formatters.
 #include "umbra/base/thread/thread_setup.h"
-#include "umbra/contract/metric/frame_statistics.h"
-#include "umbra/contract/metric/peak_rss.h"
+#include "umbra/network/protocol/learning_messages.h"
 #include "umbra/network/protocol/liveness.h"
+#include "umbra/network/protocol/named_figures.h"
+#include "umbra/network/protocol/product_view.h"
 #include "umbra/network/protocol/protocol.h"
 #include "umbra/network/protocol/render_node_figures.h"
+#include "umbra/network/service/outbox.h"
 #include "umbra/network/service/render_node.h"
 #include "umbra/network/transport/connection.h"
 #include "umbra/network/transport/message.h"
+#include "umbra/shared/metric/device_kind.h"
+#include "umbra/shared/metric/frame_statistics.h"
+#include "umbra/shared/metric/peak_rss.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -74,7 +81,7 @@ std::string ListOf(std::span<const std::string> paths) {
 
 // A device's render of a product, `rendered`, as kFigures carries it.
 protocol::DeviceProductFigures ProductFiguresOf(
-    const contract::metric::DeviceRenderStatistics& rendered) {
+    const shared::metric::DeviceRenderStatistics& rendered) {
   return {
       .passes = rendered.passes,
       .batches = rendered.batches,
@@ -82,6 +89,7 @@ protocol::DeviceProductFigures ProductFiguresOf(
       .time = rendered.time,
       .waiting = rendered.waiting,
       .dropped_samples = rendered.dropped_samples,
+      .rays = rendered.rays,
   };
 }
 
@@ -97,13 +105,22 @@ void PostOwnDevices(const RenderNode& node,
       std::chrono::steady_clock::now());
 }
 
-// The heartbeat of `sources` now. It holds the time the process's wait
+// The heartbeat of `sources` at `now`. It holds the time the process's wait
 // sampler has caught so far. Until the render node is ready, it holds
-// nothing else. From then on it says how far the feeds are and what each
+// nothing else, but the time its devices have spent on their programs while
+// they compile. From then on it says how far the feeds are and what each
 // device says of itself, and the devices' figures go on the process's board.
-protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources)
+protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources,
+                                    std::chrono::steady_clock::time_point now)
     UMBRA_REQUIRES(sources.ready) {
   protocol::NodeHeartbeat heartbeat;
+  if (sources.compiling.has_value()) {
+    heartbeat.compiling = protocol::NodeCompile{
+        .devices = sources.compiling->devices,
+        .time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            now - sources.compiling->since),
+    };
+  }
   if (const NodeStage* const stage = sources.stage; stage != nullptr) {
     heartbeat = sources.feeds->Heartbeat();
     heartbeat.devices = stage->LiveFigures();
@@ -118,16 +135,36 @@ protocol::NodeHeartbeat HeartbeatOf(const BeatSources& sources)
   return heartbeat;
 }
 
-// Posts the heartbeat of `sources` now through `outbox`. It builds and
+// Posts the heartbeat of `sources` at `now` through `outbox`. It builds and
 // posts the heartbeat in one hold of `sources.ready`, so that kReady never
 // passes a heartbeat built before it.
-void PostHeartbeat(Outbox& outbox, const BeatSources& sources)
+void PostHeartbeat(Outbox& outbox, const BeatSources& sources,
+                   std::chrono::steady_clock::time_point now)
     UMBRA_EXCLUDES(sources.ready) {
   const std::scoped_lock lock(sources.ready);
-  outbox.Post(
-      [heartbeat = HeartbeatOf(sources)](transport::Connection& connection) {
-        return protocol::Send(connection, heartbeat);
-      });
+  outbox.Post([heartbeat = HeartbeatOf(sources, now)](
+                  transport::Connection& connection) {
+    return protocol::Send(connection, heartbeat);
+  });
+}
+
+// Returns the bytes of `rss` that no figure counts: `rss` less the host
+// copies, `host_copy`, and the bytes the CPU devices of `devices` hold. A
+// GPU's bytes are not in the RSS, so they are not taken out. `node` gives
+// each device's kind, in the order of `devices`. It is 0 when the figures
+// count more than `rss`, or when `rss` is unknown.
+base::quantity::Bytes UncountedBytes(
+    base::quantity::Bytes rss, base::quantity::Bytes host_copy,
+    const RenderNode& node, std::span<const protocol::DeviceFigures> devices) {
+  base::quantity::Bytes counted = host_copy;
+  for (std::size_t index = 0; const protocol::DeviceFigures& device : devices) {
+    if (index < node.devices.size() &&
+        node.devices.at(index).kind == shared::metric::DeviceKind::kCpu) {
+      counted += device.commit.held_bytes;
+    }
+    ++index;
+  }
+  return rss > counted ? rss - counted : base::quantity::Bytes();
 }
 
 }  // namespace
@@ -136,21 +173,51 @@ void Beat(const std::stop_token& stop, Outbox& outbox,
           const BeatSources& sources, const protocol::Clock& clock) {
   base::thread::ConfigureThread("heartbeat");
   // An interruptible sleep. It wakes every kPoll to read the clock, which
-  // may be a test's own, or at once when `stop` is requested.
+  // may be a test's own, or at once when `stop` is requested. Only this
+  // thread takes `sleeping`. So `sleeping` has no order to keep with the
+  // locks that a heartbeat takes while the thread holds it.
   std::mutex sleeping;
   std::condition_variable_any wake;
   std::unique_lock lock(sleeping);
   auto next = clock() + protocol::kHeartbeatInterval;
   while (!wake.wait_for(lock, stop, kPoll, [] { return false; }) &&
          !stop.stop_requested()) {
-    if (clock() < next) {
+    const auto now = clock();
+    if (now < next) {
       continue;
     }
-    PostHeartbeat(outbox, sources);
+    PostHeartbeat(outbox, sources, now);
     next = clock() + protocol::kHeartbeatInterval;
   }
   // The run's devices render no more.
   base::machine::ForgetLiveDevices(base::identity::kNoRenderNode);
+}
+
+bool IsSilent(transport::Connection& connection, ReceiveStatus status,
+              protocol::SilenceWatch& silence) {
+  if (status == ReceiveStatus::kMessage) {
+    silence.Heard();
+    return false;
+  }
+  if (!silence.IsLong()) {
+    return false;
+  }
+  UMBRA_LOG_WARNING(kCluster,
+                    "Lost the coordinator node: it was silent for {} s",
+                    protocol::kSilence.count());
+  connection.Close();
+  return true;
+}
+
+void AwaitCoordinatorNodeClose(transport::Connection& connection) {
+  const auto until = std::chrono::steady_clock::now() + protocol::kSilence;
+  while (std::chrono::steady_clock::now() < until) {
+    const auto received = connection.Receive(kPoll);
+    if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+      return;
+    }
+  }
+  connection.Close();
 }
 
 RunEnd FrameService::Run() {
@@ -167,7 +234,7 @@ RunEnd FrameService::Run() {
 
 std::optional<RunEnd> FrameService::Step() {
   if (leave_.stop_requested()) {
-    StartLeaving("it was asked to stop");
+    StartLeaving(std::string(kAskedToStop));
   }
   const auto received = connection_->Receive(kPoll);
   if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
@@ -178,7 +245,7 @@ std::optional<RunEnd> FrameService::Step() {
     return RunEnd::kCoordinatorNodeLost;
   }
   const std::optional<RunEnd> left = Left();
-  if (!left.has_value() && IsSilent(received->status)) {
+  if (!left.has_value() && IsSilent(*connection_, received->status, silence_)) {
     return RunEnd::kCoordinatorNodeLost;
   }
   if (received->status == ReceiveStatus::kMessage && !left.has_value()) {
@@ -193,21 +260,6 @@ std::optional<RunEnd> FrameService::Step() {
   return AwaitClose(*left);
 }
 
-bool FrameService::IsSilent(ReceiveStatus status) {
-  if (status == ReceiveStatus::kMessage) {
-    silence_.Heard();
-    return false;
-  }
-  if (!silence_.IsLong()) {
-    return false;
-  }
-  UMBRA_LOG_WARNING(kCluster,
-                    "Lost the coordinator node: it was silent for {} s",
-                    protocol::kSilence.count());
-  connection_->Close();
-  return true;
-}
-
 std::optional<RunEnd> FrameService::AwaitClose(RunEnd left) {
   const auto now = std::chrono::steady_clock::now();
   if (!left_at_.has_value()) {
@@ -217,17 +269,6 @@ std::optional<RunEnd> FrameService::AwaitClose(RunEnd left) {
     return left;
   }
   return std::nullopt;
-}
-
-void FrameService::AwaitCoordinatorNodeClose() {
-  const auto until = std::chrono::steady_clock::now() + protocol::kSilence;
-  while (std::chrono::steady_clock::now() < until) {
-    const auto received = connection_->Receive(kPoll);
-    if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
-      return;
-    }
-  }
-  connection_->Close();
 }
 
 std::optional<RunEnd> FrameService::Left() const {
@@ -258,9 +299,10 @@ void FrameService::StartLeaving(std::string reason) {
 std::optional<RunEnd> FrameService::Handle(MessageKind kind,
                                            std::span<const std::byte> payload) {
   switch (kind) {
-    case MessageKind::kBlock:
-      if (const auto block = protocol::ReadBlock(payload); block.has_value()) {
-        feeds_->Give(*block);
+    case MessageKind::kZone:
+      if (const auto taken = protocol::ReadHandedZone(payload);
+          taken.has_value()) {
+        feeds_->Give(*taken);
       }
       return std::nullopt;
     case MessageKind::kFilmSend:
@@ -271,6 +313,13 @@ std::optional<RunEnd> FrameService::Handle(MessageKind kind,
       return std::nullopt;
     case MessageKind::kFrame:
       return Announced(payload);
+    case MessageKind::kLearn:
+      if (const auto round = protocol::ReadLearn(payload); round.has_value()) {
+        feeds_->Learn(*round);
+      }
+      return std::nullopt;
+    case MessageKind::kField:
+      return FieldChunk(payload);
     case MessageKind::kStop:
       StartLeaving("the coordinator node asked it to stop");
       return std::nullopt;
@@ -290,17 +339,36 @@ std::optional<RunEnd> FrameService::Announced(
     std::span<const std::byte> payload) {
   auto frame = protocol::ReadFrame(payload);
   if (!frame.has_value() ||
-      frame->frame.Position() >= run_->time_codes.size()) {
+      std::max(frame->frame, frame->next.value_or(frame->frame)).Position() >=
+          run_->time_codes.size()) {
     UMBRA_LOG_WARNING(kCluster, "A malformed frame from the coordinator node");
     connection_->Close();
     return RunEnd::kFailed;
   }
-  feeds_->Announced(frame->frame);
+  feeds_->Announced(frame->frame, frame->guiding);
   {
     const std::scoped_lock lock(mutex_);
     announced_.push_back(*std::move(frame));
   }
   changed_.notify_all();
+  return std::nullopt;
+}
+
+std::optional<RunEnd> FrameService::FieldChunk(
+    std::span<const std::byte> payload) {
+  auto chunk = protocol::ReadField(payload);
+  auto whole = chunk.has_value() ? field_.Add(*std::move(chunk))
+                                 : std::unexpected(std::move(chunk.error()));
+  if (!whole.has_value()) {
+    UMBRA_LOG_WARNING(kCluster,
+                      "A malformed field from the coordinator node: {}",
+                      whole.error().message());
+    connection_->Close();
+    return RunEnd::kFailed;
+  }
+  if (whole->has_value()) {
+    feeds_->Field(**std::move(whole));
+  }
   return std::nullopt;
 }
 
@@ -331,10 +399,8 @@ void FrameService::Frames() {
       return;
     }
     const base::quantity::FrameIndex number = announced->frame;
-    if (auto rendered =
-            Render(number, base::quantity::ProductCount(
-                               static_cast<std::uint32_t>(synced->size())));
-        !rendered.has_value()) {
+    const std::optional<base::quantity::FrameIndex> next = announced->next;
+    if (auto rendered = Render(*announced); !rendered.has_value()) {
       LeaveFailed(std::format("it failed to render frame {}", number),
                   std::string(rendered.error().message()));
       return;
@@ -343,9 +409,11 @@ void FrameService::Frames() {
     if (!announced.has_value()) {
       return;
     }
-    if (announced->frame != number + base::quantity::FrameCount(1)) {
-      Fail(std::format("Frame {} announced after frame {}", announced->frame,
-                       number));
+    if (announced->frame != next) {
+      Fail(
+          std::format("Frame {} announced after frame {}, not the frame that "
+                      "was synced ahead",
+                      announced->frame, number));
       return;
     }
     synced = std::move(next_);
@@ -394,11 +462,12 @@ std::expected<std::vector<std::string>, base::core::Error> FrameService::Sync(
 protocol::RenderNodeFigures FrameService::FiguresOf(
     base::quantity::FrameIndex number,
     std::chrono::steady_clock::duration tail) {
-  const contract::metric::FrameStatistics stage = stage_->FrameFigures();
+  const shared::metric::FrameStatistics stage = stage_->FrameFigures();
   protocol::RenderNodeFigures figures;
   figures.frame = number;
   if (load_ == Load::kToSend) {
     figures.load = stage_->LoadFigures();
+    figures.compile = compile_;
     load_ = Load::kSent;
   }
   figures.sync = stage.sync;
@@ -406,10 +475,9 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
   for (base::quantity::DeviceIndex index;
        index.Position() < node_->devices.size(); ++index) {
     figures.devices.push_back(
-        DeviceFiguresOf(stage, index, contract::metric::PhaseTime(tail)));
+        DeviceFiguresOf(stage, index, shared::metric::PhaseTime(tail)));
   }
   figures.film_wait = feeds_->film_wait();
-  figures.aside_wait = feeds_->aside_wait();
   if (const auto link = connection_->link(); link.has_value()) {
     figures.send_buffer_ceiling = link->send_buffer_ceiling;
   }
@@ -417,17 +485,20 @@ protocol::RenderNodeFigures FrameService::FiguresOf(
     figures.time = std::chrono::steady_clock::now() - span_->start;
     figures.system = span_->meter.Read();
   }
-  figures.peak_rss_bytes = contract::metric::PeakRssBytes();
+  figures.peak_rss_bytes = shared::metric::PeakRssBytes();
+  figures.rss_bytes = stage.commit.rss_bytes;
+  figures.uncounted_bytes = UncountedBytes(
+      figures.rss_bytes, stage.sync.host_copy_bytes, *node_, figures.devices);
   figures.scene_file_system = base::machine::FileSystemOf(run_->scene);
   return figures;
 }
 
 protocol::DeviceFigures FrameService::DeviceFiguresOf(
-    const contract::metric::FrameStatistics& stage,
-    base::quantity::DeviceIndex index, contract::metric::PhaseTime tail) const {
+    const shared::metric::FrameStatistics& stage,
+    base::quantity::DeviceIndex index, shared::metric::PhaseTime tail) const {
   protocol::DeviceFigures device{
       .name = node_->devices.at(index.Position()).name,
-      .fit = contract::metric::CommitFit::kFits,
+      .fit = shared::metric::CommitFit::kFits,
       .commit = {},
       .products = {},
       .waiting = {},
@@ -435,24 +506,25 @@ protocol::DeviceFigures FrameService::DeviceFiguresOf(
   if (index.Position() < committed_.size()) {
     const protocol::DeviceCommit& committed = committed_.at(index.Position());
     device.fit = committed.fit == protocol::DeviceFit::kFits
-                     ? contract::metric::CommitFit::kFits
-                     : contract::metric::CommitFit::kSatOut;
+                     ? shared::metric::CommitFit::kFits
+                     : shared::metric::CommitFit::kSatOut;
     device.commit.held_bytes = committed.held_bytes;
+    device.commit.held_by_kind = committed.held_by_kind;
   }
   const auto commit =
       std::ranges::find(stage.commit.by_device, device.name,
-                        &contract::metric::DeviceCommitStatistics::name);
+                        &shared::metric::DeviceCommitStatistics::name);
   if (commit != stage.commit.by_device.end()) {
     device.fit = commit->fit;
     device.commit = commit->figures;
   }
-  if (device.fit == contract::metric::CommitFit::kSatOut) {
+  if (device.fit == shared::metric::CommitFit::kSatOut) {
     return device;
   }
-  for (const contract::metric::ProductStatistics& product : stage.products) {
+  for (const shared::metric::ProductStatistics& product : stage.products) {
     const auto rendered =
         std::ranges::find(product.render.devices, device.name,
-                          &contract::metric::DeviceRenderStatistics::name);
+                          &shared::metric::DeviceRenderStatistics::name);
     const protocol::DeviceProductFigures& figures =
         device.products.emplace_back(rendered != product.render.devices.end()
                                          ? ProductFiguresOf(*rendered)
@@ -472,10 +544,12 @@ void FrameService::PostFigures(protocol::RenderNodeFigures figures) {
 }
 
 std::expected<void, base::core::Error> FrameService::Render(
-    base::quantity::FrameIndex number, base::quantity::ProductCount products) {
+    const protocol::FrameAnnouncement& announced) {
+  const base::quantity::FrameIndex number = announced.frame;
   span_ = std::move(next_span_);
   next_span_.reset();
-  feeds_->Begin(number, products);
+  feeds_->Begin(number, base::quantity::ProductCount(static_cast<std::uint32_t>(
+                            announced.products.size())));
   const auto committed = stage_->CommitFrame();
   if (!committed.has_value()) {
     return std::unexpected(committed.error());
@@ -484,6 +558,7 @@ std::expected<void, base::core::Error> FrameService::Render(
   // The frame committed is still the one synced last. The next frame
   // syncs once the commit is said.
   std::vector<protocol::ProductView> views = stage_->Views();
+  const shared::metric::HeldByKind host_copies = stage_->HostCopies();
   const auto fit = static_cast<std::uint32_t>(std::ranges::count(
       *committed, protocol::DeviceFit::kFits, &protocol::DeviceCommit::fit));
   // A commit that cannot be said is the connection's failure. The calling
@@ -494,16 +569,15 @@ std::expected<void, base::core::Error> FrameService::Render(
                      .frame = number,
                      .devices = *committed,
                      .views = std::move(views),
+                     .host_copies = host_copies,
                  }](transport::Connection& connection) {
     return protocol::Send(connection, message);
   });
   feeds_->Committed(fit);
   next_ = std::unexpected(base::core::Error(base::core::ErrorCode::kInternal,
                                             "no frame synced ahead"));
-  if (const base::quantity::FrameIndex next =
-          number + base::quantity::FrameCount(1);
-      next.Position() < run_->time_codes.size()) {
-    next_ = Sync(next);
+  if (announced.next.has_value()) {
+    next_ = Sync(*announced.next);
   }
   return stage_->FinishFrame();
 }
@@ -511,7 +585,12 @@ std::expected<void, base::core::Error> FrameService::Render(
 void FrameService::Leave(const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}", reason);
   SetState(FrameState::kFailed);
-  PostLeave({.reason = reason, .message = {}, .figures = {}});
+  PostLeave({
+      .cause = protocol::LeaveCause::kProblem,
+      .reason = reason,
+      .message = {},
+      .figures = {},
+  });
 }
 
 void FrameService::LeaveFailed(const std::string& reason,
@@ -525,7 +604,12 @@ void FrameService::LeaveFailed(const std::string& reason,
   }
   UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}: {}", reason, message);
   SetState(FrameState::kFailed);
-  PostLeave({.reason = reason, .message = message, .figures = {}});
+  PostLeave({
+      .cause = protocol::LeaveCause::kProblem,
+      .reason = reason,
+      .message = message,
+      .figures = {},
+  });
 }
 
 bool FrameService::IsLeaving() const {
@@ -545,6 +629,7 @@ void FrameService::SayLeaving(
   }
   SetState(FrameState::kLeft);
   PostLeave({
+      .cause = protocol::LeaveCause::kAsked,
       .reason = std::move(reason),
       .message = {},
       .figures = std::move(figures),
@@ -576,7 +661,7 @@ RunEnd FrameService::End(RunEnd how) {
   changed_.notify_all();
   rendering_.reset();
   if (how == RunEnd::kRunEnded) {
-    AwaitCoordinatorNodeClose();
+    AwaitCoordinatorNodeClose(*connection_);
   }
   return how;
 }

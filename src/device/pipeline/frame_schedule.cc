@@ -4,6 +4,11 @@
 // How one frame's schedule moves its devices through its products
 // (src/device/pipeline/frame_schedule.h). Steps 2, 3, 4 and 6 of
 // src/device/pipeline/frame_render.cc run here.
+//
+// One mutex guards every slot, and one condition variable tells that something
+// changed. A thread that waits looks again at what it waits for each time it
+// wakes. That is enough, since a slot changes a few times per product, never
+// within a batch.
 
 #include "frame_schedule.h"
 
@@ -21,9 +26,9 @@
 #include "umbra/base/core/error.h"
 #include "umbra/base/core/safety.h"
 #include "umbra/base/quantity/numbered.h"
-#include "umbra/contract/pass/pass_counter.h"
 #include "umbra/device/pipeline/device.h"
 #include "umbra/device/pipeline/frame_render.h"
+#include "umbra/shared/pass/image_tile_counter.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -129,10 +134,12 @@ void FrameSchedule::LeaveSlot(Slot& slot, const ProductRender& render,
     return;
   }
   slot.returned = now;
-  // A counter stopped after every pass was taken leaves the product whole.
+  // A counter stopped after every image tile was handed out leaves the
+  // product whole. A counter with a feed counts nothing as handed out, so its
+  // product then counts as stopped, whole or not.
   if (slot.stage == Stage::kStarted) {
     slot.end = render.passes->IsStopped() &&
-                       render.passes->taken() < render.passes->count()
+                       !render.passes->HasHandedOutEveryImageTile()
                    ? ProductEnd::kStopped
                    : ProductEnd::kRendered;
   } else if (slot.stage == Stage::kFailed) {
@@ -169,6 +176,7 @@ void FrameSchedule::Halt() {
       render.passes->Stop();
     }
   }
+  events_->Halted();
 }
 
 void FrameSchedule::CountCommitted(DeviceIndex index, Entry entry) {
@@ -204,6 +212,11 @@ void FrameSchedule::AwaitCommitted() {
   while (committed_ < devices_) {
     changed_.wait(mutex_);
   }
+}
+
+std::optional<FrameSchedule::Entry> FrameSchedule::EntryOf(DeviceIndex index) {
+  const std::scoped_lock lock(mutex_);
+  return entries_.at(index.Position());
 }
 
 FrameSchedule::Stage FrameSchedule::AwaitStart(ProductIndex product) {

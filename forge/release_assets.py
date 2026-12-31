@@ -2,20 +2,47 @@
 # Copyright The Umbra Authors
 """The assets and the release notes of a release's GitHub Release.
 
+The problem. Anyone can publish an image and call it umbra. A user wants to
+know three things of the one they pulled: who made it, how, and what is in
+it. A release answers each with a file:
+
+- Who: the signature. It is made from the image's digest, the code computed
+  from the image's content. Changing one byte of the image changes the
+  digest, and the signature fits no longer. cosign makes it.
+- How: the build provenance. It says what workflow built the image, from what
+  commit. SLSA defines what it holds.
+- What: the SBOM, the list of everything in the image (forge/sbom.py).
+
+An attestation is a signed statement about an image. The provenance is one.
+
+No secret key. A key that signs releases could be stolen. So the workflow
+signs without one of its own, through Sigstore, a public service. Sigstore
+gives the workflow a certificate, which says that the signer is this
+workflow of this repository. It also writes each signature into its
+transparency log, a public list that anyone can read. A signature made in
+umbra's name shows there. The signature, the certificate and the log's entry
+together are a Sigstore bundle, all that a user needs for the check (README.md,
+"Verify the image").
+
 A release publishes its image as an image index of one platform image per
-architecture (docs/adr/0029-linux-arm64-is-a-native-target.md). The GitHub
-Release of its tag carries the notes. It also carries the files that
-describe and sign each image. A platform image of architecture ARCH has
-three:
+architecture (forge/manifest_list.py). The GitHub Release of its tag carries
+the notes, and the files above as its assets:
+
+  the image index           provenance   signature
+    ├─ the amd64 image      provenance   signature   SBOM
+    └─ the arm64 image      provenance   signature   SBOM
+  the penumbra image        provenance   signature   SBOM
+
+A platform image of architecture ARCH has three assets:
 
 - ``umbra-X.Y.Z-ARCH.intoto.jsonl``, its SLSA build provenance. That is the
   Sigstore bundle of its attestation, one JSON object on one line. The
-  bundle's DSSE envelope holds the in-toto statement.
+  bundle's DSSE envelope holds the statement, in the format of in-toto.
 - ``umbra-X.Y.Z-ARCH.sigstore.json``, the Sigstore bundle of its cosign
   signature. The bundle holds the signature of the image's digest, the
   certificate of the workflow's identity and the entry of Sigstore's
   transparency log.
-- ``umbra-X.Y.Z-ARCH.spdx.json``, its SPDX SBOM.
+- ``umbra-X.Y.Z-ARCH.spdx.json``, its SBOM, in the format SPDX.
 
 The release's tags name the index. The index has the first two assets,
 without the architecture: ``umbra-X.Y.Z.intoto.jsonl`` and
@@ -26,18 +53,19 @@ The penumbra image is the image of the engine and the agents
 (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md). It is one
 image index too. With --penumbra, the command writes its three assets:
 ``penumbra-X.Y.Z.intoto.jsonl``, ``penumbra-X.Y.Z.sigstore.json`` and
-``penumbra-X.Y.Z.spdx.json``. The dry run gives only the SBOM. The release
-also carries penumbra's command line as a wheel,
-``penumbra-X.Y.Z-py3-none-any.whl``. ``python3 -m forge release --wheel``
-writes it (forge.penumbra).
+``penumbra-X.Y.Z.spdx.json``. The release also carries penumbra's command
+line as a wheel, ``penumbra-X.Y.Z-py3-none-any.whl``. ``python3 -m forge
+release --wheel`` writes it (forge/penumbra.py).
 
 X.Y.Z is the CMake project version. The notes are the body of the version's
 section of CHANGELOG.md, without its heading. The command writes them to
 ``notes.md``. It reads each asset before it copies it, so that a file of the
-wrong kind fails the step. The provenance and the signature are records of
-Sigstore's public transparency log. So they are made only when the release
-is published. The dry run of a release pull request gives only the SBOM of
-each platform image.
+wrong kind fails the step.
+
+The dry run. A release pull request runs the release's jobs without
+publishing anything. What Sigstore's log holds is public. So the provenance
+and the signature are made only when the release is published. The dry run
+gives only the SBOM of each platform image and of the penumbra image.
 
 Usage: python3 -m forge release --assets DIR --arch ARCH --sbom FILE
        python3 -m forge release --assets DIR --penumbra --sbom FILE ...

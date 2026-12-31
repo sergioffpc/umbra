@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How OpenUSD is initialized for the process.
+// How OpenUSD is set up for the process.
 //
-// 1. Initialize registers a diagnostic delegate with Tf, OpenUSD's base
-//    library, once. The delegate logs each error, warning and status that
-//    OpenUSD posts, as the usd component, at the matching level. It skips
-//    those posted quiet.
+// 1. Initialize registers a delegate with Tf, OpenUSD's base library, once. Tf
+//    hands the delegate each error, warning and status that OpenUSD posts. The
+//    delegate logs it as the usd component, at the matching level. It skips the
+//    messages that OpenUSD posts as quiet.
 // 2. TF_DEBUG output goes to stderr, which keeps stdout for results.
-// 3. Initialize loads the plugin registry and looks up the .usda file
-//    format. Finding the format proves that OpenUSD's plugins are in
-//    place. Without them no stage opens.
-// 4. Initialize logs at debug the plugin count, OpenUSD's thread count on
-//    the process's oneTBB pool, and OpenUSD's version.
+// 3. Initialize loads the plugin registry and looks up the .usda file format.
+//    OpenUSD reads files through plugins, so finding the format proves that
+//    they are in place. Without them no stage opens.
+// 4. Initialize logs at debug the plugin count, OpenUSD's thread count on the
+//    process's oneTBB pool, and OpenUSD's version.
 
 #include "umbra/base/bridge/usd/usd.h"
 

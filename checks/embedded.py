@@ -2,17 +2,27 @@
 # Copyright The Umbra Authors
 """Python embedded in the workflows' run steps.
 
-Python is embedded in a workflow as a quoted heredoc passed to
-``python3 -``::
+A workflow is a YAML file that tells GitHub Actions which commands to run. A
+step of one may hold a short Python script, written in the YAML file itself.
+The linters read only .py files, and would never see it. This module finds
+such scripts, so that they are checked like any Python file.
+
+In a workflow, the script is a heredoc: the lines between ``<<'EOF'`` and
+``EOF``, which the shell gives to a program as its standard input. ``python3
+-`` reads its program from there::
 
     run: |
       python3 - "$ARGUMENT" <<'EOF'
       ...
       EOF
 
-The linter extracts every such script and checks it like a Python file:
-formatting (pyink and isort) and pylint. YAML removes the run block's
-indentation, so the script is what the shell sees, dedented.
+The quotes around the first EOF matter. Without them, the shell would replace
+each ``$name`` in the script before Python reads it. The module finds only
+the quoted form.
+
+The linter (``checks.lint``) checks the formatting of every such script (pyink
+and isort), and runs pylint on it. YAML removes the indentation of the run
+block, so the script is dedented here too: it is what the shell sees.
 
 Usage: python3 -m checks.embedded [PATH...]  (prints the scripts found)
 """

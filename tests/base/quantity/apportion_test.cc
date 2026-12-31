@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests Hamilton's method (include/umbra/base/quantity/apportion.h) on shares
-// worked by hand. The tests check four properties:
+// Tests the method of largest remainders, which rounds shares so that they
+// still add up (include/umbra/base/quantity/apportion.h), on shares worked by
+// hand. A seat is one of the units that the method gives out. The tests check
+// four properties:
 //
 // - The seats add up to those handed out.
-// - The largest remainders get the seats left.
+// - The seats left after the rounding go to the largest remainders.
 // - A tie goes to the earlier part.
-// - A whole of nothing gives no seat.
+// - When the whole is 0, no part gets a seat.
 
 #include "umbra/base/quantity/apportion.h"
 

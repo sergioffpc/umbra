@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's own materials: the networks umbra builds for a prim that binds no
-// material, or whose material does not translate. They are the fallback
-// material and the display color material. The display color that the
-// second reads is converted into ACEScg.
-// include/umbra/render/frontend/delegate/material.h says what a material and a
-// BSDF are.
+// The two materials that umbra builds itself, for the meshes that have none.
+//
+// A mesh may name no material, or one that does not translate. It still has to
+// look like something. There are two cases:
+//
+// - The mesh names no material, but has a display color, a color of its own to
+//   show it in. It is then matte in that color, by the display color material.
+// - Any other is a matte gray that sends back 18% of the light, by the fallback
+//   material. Photographers take 18% as the average of a scene.
+//
+// include/umbra/render/frontend/delegate/material.h explains materials and
+// networks.
 
 #pragma once
 
@@ -38,9 +44,9 @@ inline constexpr std::string_view kFallbackMaterial = "fallback";
 // The key of the display color material (see DisplayColorMaterial).
 inline constexpr std::string_view kDisplayColorMaterial = "displayColor";
 
-// The fallback material: an 18% gray diffuse. It is Lambert's BRDF of
-// albedo 0.18 in ACEScg, as MaterialX's Oren-Nayar at roughness 0, into a
-// surface.
+// The fallback material: a matte 18% gray. It is MaterialX's Oren-Nayar node
+// with the color 0.18 in ACEScg and the roughness 0, which makes it Lambert's,
+// into a surface.
 [[nodiscard]] scene::MaterialNetwork FallbackMaterial();
 
 // The material of meshes that bind none and have a display color. It is a

@@ -2,11 +2,16 @@
 # Copyright The Umbra Authors
 """The release tag that publishes the release image, and the image's tags.
 
-The command checks five rules of the tag:
+Pushing a tag vX.Y.Z publishes a release: the release workflow builds the
+images and gives them to the world. What is published cannot be taken back
+from those who have it. So this command checks the tag first, before the
+workflow builds anything.
+
+It checks five rules of the tag:
 
 - It is named vX.Y.Z.
 - It is annotated and signed. The command checks only that a signature is
-  there, since no allowed-signers file is committed.
+  there, since no file of the allowed signers is committed.
 - It points to a commit on main.
 - The CMakeLists.txt of that commit declares the version X.Y.Z.
 - The ci workflow's run for the push of that commit to main ended in success.
@@ -33,6 +38,11 @@ the whole history, the tags and origin/main. It also needs gh with a token,
 GH_TOKEN or gh's own login, and GITHUB_REPOSITORY, which names the repository.
 By hand, the command checks the fifth rule as in GitHub Actions. Without gh, a
 token or GITHUB_REPOSITORY the command fails: it never skips the rule.
+
+The image's tags. A user may want exactly one version, or the newest of a
+series. So the image gets four tags. For 1.4.2 they are ``1.4.2``, ``1.4``,
+``1`` and ``latest``. The next release moves the ones that fit it too. 1.4.3
+moves ``1.4``, ``1`` and ``latest``, and ``1.4.2`` stays.
 
 On success, the command writes these step outputs:
 

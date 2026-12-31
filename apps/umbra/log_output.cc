@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's log output: the UMBRA_LOG parser, the format of the lines, and
-// the sink that writes them. See apps/umbra/log_output.h for what a line
-// looks like and which levels show.
+// umbra's log output: the UMBRA_LOG parser, the format of the lines, and the
+// sink that writes them. See apps/umbra/log_output.h for what a line looks like
+// and which levels show.
 //
-// 1. Parsing. ParseLogSettings splits UMBRA_LOG at commas. It splits each
-//    entry into a component before '=', a level, and a destination after
-//    ':'. The component and the destination are optional. It checks each
-//    entry and applies the entries in order onto the settings.
+// 1. Parsing. ParseLogSettings splits UMBRA_LOG at commas. Each entry has up to
+//    three parts. The level is always there, and the other two are optional:
+//
+//      gpu=trace:/tmp/gpu.log      <component>=<level>:<destination>
+//
+//    It checks each entry, and applies the entries in order onto the settings.
 // 2. Installing. InstallLogging installs the sink with every component on
 //    stderr. ConfigureLogging does more:
 //    a. It opens each distinct destination once.
 //    b. It stores each component's file descriptor in the sink's relaxed
 //       atomics. Every message reads them without a lock.
-//    c. It sets diagnostic's thresholds and installs the sink.
-// 3. Writing. The sink gets each message that core enabled:
+//    c. It sets the log's thresholds, and installs the sink.
+// 3. Writing. The sink gets each message that the log's filter let through:
 //    a. For a trace line, it takes the time of day.
 //    b. It formats every line of the message with its prefix.
 //    c. It writes all the lines in one write. Debug and trace go to the
@@ -44,10 +46,12 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "stderr_output.h"
 #include "umbra/base/core/error.h"
 #include "umbra/base/diagnostic/log.h"
+#include "umbra/base/diagnostic/word_list.h"
 
 namespace umbra::diagnostics {
 namespace {
@@ -100,15 +104,13 @@ std::optional<LogComponent> ParseComponent(std::string_view name) {
 // last>". The list reads LogComponentName, so the error and ParseComponent
 // cannot drift apart.
 std::string ComponentList() {
-  std::string list;
+  std::vector<std::string_view> names;
+  names.reserve(kLogComponentCount);
   for (std::size_t index = 0; index < kLogComponentCount; ++index) {
-    if (index > 0) {
-      list += index + 1 == kLogComponentCount ? " and " : ", ";
-    }
-    list +=
-        base::diagnostic::LogComponentName(static_cast<LogComponent>(index));
+    names.push_back(
+        base::diagnostic::LogComponentName(static_cast<LogComponent>(index)));
   }
-  return list;
+  return base::diagnostic::WordList(names);
 }
 
 // The error for an entry that UMBRA_LOG rejects. It quotes the entry and
@@ -297,8 +299,8 @@ std::string TimeOfDay() {
                      std::int64_t{now.tv_nsec} / kNanosecondsPerMicrosecond);
 }
 
-// The sink of diagnostic's log. It formats each message as lines and writes
-// them in one write, so the lines of concurrent messages do not interleave.
+// The sink of umbra's log. It formats each message as lines and writes them in
+// one write, so the lines of concurrent messages do not interleave.
 class StderrLog final : public base::diagnostic::LogSink {
  public:
   // Sends every component's debug and trace messages to stderr.

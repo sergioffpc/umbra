@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The chi-square goodness-of-fit test of chi_square.h. FollowsDensity runs
-// it in five steps:
+// How the chi-square test of chi_square.h runs. FollowsDensity takes five
+// steps:
 //
-// 1. Check that the density integrates to 1 over the rectangle.
-// 2. Integrate the density over each cell, for the expected counts.
-// 3. Draw the samples, and count them into a histogram of the cells.
-// 4. Pool the sparse cells.
-// 5. Compute χ², and its p-value from the regularized incomplete gamma
-//    function.
+// 1. Check that the density adds up to 1 over the rectangle.
+// 2. Add up the density over each cell, for the number of samples it expects.
+// 3. Draw the samples, and count those that land in each cell.
+// 4. Join the cells that expect too few samples.
+// 5. Compute χ² and its p-value.
+//
+// The p-value comes from the function Q, the incomplete gamma function. No
+// short formula gives it. Two long sums do, and each is quick where the other
+// is slow: a series for small arguments, and a continued fraction for large
+// ones.
 
 #include "chi_square.h"
 
@@ -32,20 +36,20 @@
 namespace umbra::render::backend::integrator::testing {
 namespace {
 
-// The midpoints per side of a cell in Integrate. Integrate evaluates the
-// density 32² times per cell. So it places a jump of the density, such as
-// a disk's edge, within a thirty-second of a cell.
+// The pieces per side into which Integrate cuts a cell. Integrate takes the
+// density in the middle of each piece, 32² times per cell. So it places a jump
+// of the density, such as a disk's edge, within a thirty-second of a cell.
 constexpr int kMidpoints = 32;
 
-// When the series and the continued fraction of the incomplete gamma
-// function stop. They stop once a term changes the sum by less than this
-// fraction of the sum.
+// When the series and the continued fraction stop: once a term changes the
+// result by less than this fraction of the result.
 constexpr double kGammaTolerance = 1e-15;
 // The most terms either one takes. Any argument here needs far fewer.
 constexpr int kGammaTerms = 10000;
 
-// The regularized lower incomplete gamma function P(a, x), by its series.
-// The series converges quickly for x < a + 1:
+// P(a, x) = 1 − Q(a, x), as a sum of ever smaller terms. The function is
+// called the regularized lower incomplete gamma function. The sum needs few
+// terms for x < a + 1:
 //
 //   P(a, x) = e⁻ˣ xᵃ / Γ(a + 1) · Σₙ xⁿ / ((a + 1)⋯(a + n))
 double LowerGammaSeries(double shape, double x) {
@@ -61,9 +65,9 @@ double LowerGammaSeries(double shape, double x) {
   return sum * std::exp((shape * std::log(x)) - x - std::lgamma(shape));
 }
 
-// The regularized upper incomplete gamma function Q(a, x), by its continued
-// fraction. The modified Lentz method evaluates the fraction. It converges
-// quickly for x ≥ a + 1.
+// Q(a, x), as a continued fraction: a fraction whose denominator holds another
+// fraction, and so on. The modified Lentz method computes it from the outside
+// in. It needs few terms for x ≥ a + 1.
 double UpperGammaFraction(double shape, double x) {
   constexpr double kTiny = std::numeric_limits<double>::min() / kGammaTolerance;
   double b = x + 1.0 - shape;
@@ -91,13 +95,13 @@ double UpperGammaFraction(double shape, double x) {
 struct Cell {
   // O: the samples that landed in the cell.
   double observed = 0.0;
-  // E: N times the density's integral over the cell.
+  // E: the density added up over the cell, times the number of samples.
   double expected = 0.0;
 };
 
-// The index of the cell of `rectangle` that `point` lands in. It is −1 when
-// the point lies outside the rectangle, or is not a number. A point on the
-// rectangle's greatest edge belongs to the last cell.
+// The number of the cell of `rectangle` that `point` lands in, counted row by
+// row from 0. It is −1 when the point lies outside the rectangle, or is not a
+// number. A point on the rectangle's greatest edge belongs to the last cell.
 std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
                       const ChartPoint& point) {
   // Where the point lies across the rectangle, from 0 to 1 along each axis.
@@ -118,8 +122,8 @@ std::ptrdiff_t CellOf(const SampledRectangle& rectangle,
   return (static_cast<std::ptrdiff_t>(row) * rectangle.columns) + column;
 }
 
-// The cells of `rectangle`, each with 0 observed. Each cell holds the samples
-// expected in it, among `samples` drawn from `density`.
+// The cells of `rectangle` before any sample is drawn. Each holds how many
+// samples it expects, of `samples` drawn as `density` says.
 std::vector<Cell> ExpectedCells(const DensityAt& density,
                                 const SampledRectangle& rectangle,
                                 std::size_t samples) {
@@ -146,10 +150,10 @@ std::vector<Cell> ExpectedCells(const DensityAt& density,
   return cells;
 }
 
-// The cells that the test counts. A cell expected to hold kFewestExpected
-// samples or more stays alone. The other cells pool into one. A pool still
-// short of kFewestExpected joins the sparsest cell kept. So every cell of
-// the test meets the approximation's condition.
+// The cells that the test counts. A cell that expects kFewestExpected samples
+// or more stays alone. The others join into one, the pool. When the pool
+// itself expects fewer, it joins the cell kept that expects the fewest. So
+// every cell expects enough samples for the p-value to hold.
 std::vector<Cell> Pooled(std::vector<Cell> cells) {
   std::ranges::sort(cells, {}, &Cell::expected);
   Cell pool;
@@ -216,8 +220,7 @@ double Integrate(const DensityAt& density, const ChartPoint& min,
 
 ::testing::AssertionResult IntegratesToOne(const DensityAt& density,
                                            const SampledRectangle& rectangle) {
-  // The test integrates the rectangle's cells one by one, as FollowsDensity
-  // does.
+  // The density adds up cell by cell, as in FollowsDensity.
   const std::vector<Cell> cells = ExpectedCells(density, rectangle, 1);
   double integral = 0.0;
   for (const Cell& cell : cells) {
@@ -260,8 +263,7 @@ double Integrate(const DensityAt& density, const ChartPoint& min,
     cell.observed += 1.0;
   }
   const std::vector<Cell> tested = Pooled(std::move(cells));
-  // One cell holds every sample, whatever the density. It has no degree of
-  // freedom, and tests nothing.
+  // A single cell holds every sample, whatever the density. It tests nothing.
   if (tested.size() < 2) {
     return ::testing::AssertionFailure()
            << "the grid leaves " << tested.size()

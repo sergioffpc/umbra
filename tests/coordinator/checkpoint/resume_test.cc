@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the check that a resumed run is the run of its checkpoint
-// (include/umbra/coordinator/checkpoint/resume.h). A film with samples from two
-// versions of a scene is an image of neither. So the check is right when it
-// accepts the run as it was. It must also refuse the resume when any one part
-// of the identity changes alone, with an error that names the part. The parts
-// are umbra's version, the commit, the scene, the render settings prim, a
-// layer's contents, a layer gone or added, and a texture's size or time.
-// The checkpoint holds the commit abbreviated, so the check compares it
-// abbreviated.
+// Tests of the check that a resumed run is the run of its checkpoint, and of
+// the search for the frame that a checkpoint holds
+// (include/umbra/coordinator/checkpoint/resume.h).
 //
-// The resumed run starts at the checkpoint's frame among the frames to
-// render. The tests check that start, and the refusal when the frame in
-// progress is not among the frames.
+// The check. A film with samples from two versions of a scene shows neither. So
+// the check must accept the run as it was, and refuse it when any one part of
+// its identity changes, even alone. Each test changes one part, and expects an
+// error that names that part. The parts are umbra's version, the commit, the
+// scene, the render settings prim, a layer's contents, a layer gone or added,
+// the color configuration's contents or path, and a texture's size or time. The
+// checkpoint holds the commit abbreviated, so one test gives the run the whole
+// hash of the same commit.
+//
+// The search. The resumed run finds the checkpoint's frame among the frames to
+// render. The tests look for a frame in the middle, for the last one, and
+// for the default time. They also expect a refusal when the frame is not among
+// them.
 
 #include "umbra/coordinator/checkpoint/resume.h"
 
@@ -39,6 +43,7 @@
 #include "umbra/base/quantity/time_code.h"
 #include "umbra/coordinator/checkpoint/checkpoint.h"
 #include "umbra/coordinator/checkpoint/checkpoint_file.h"
+#include "umbra/shared/metric/device_kind.h"
 
 namespace umbra::coordinator::checkpoint {
 namespace {
@@ -51,6 +56,7 @@ CheckpointIdentity RunIdentity() {
       .build = {.version = "1.4.0", .commit = "8bf805a"},
       .scene = "/shots/shot010.usda",
       .settings = "/Render/final",
+      .kind = shared::metric::DeviceKind::kGpu,
       .layers =
           {
               {.identifier = "/shots/shot010.usda",
@@ -58,6 +64,8 @@ CheckpointIdentity RunIdentity() {
               {.identifier = "/shots/lights.usda",
                .sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d"},
           },
+      .color_config = {.source = "/configs/aces.ocio",
+                       .sha1 = "84983e441c3bd26ebaae4aa1f95129e5e54670f1"},
   };
 }
 
@@ -183,6 +191,30 @@ TEST(CheckSameRunTest, RefusesOtherRenderSettings) {
       "the render settings changed");
 }
 
+// The check refuses the other kind of device. The error names both kinds, and
+// the option that asks for the checkpoint's.
+TEST(CheckSameRunTest, RefusesTheOtherKindOfDevice) {
+  CheckpointIdentity now = RunIdentity();
+  now.kind = shared::metric::DeviceKind::kCpu;
+
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the kind of device changed: the checkpoint's run had GPU devices, this "
+      "one has CPU devices; resume it with --devices=all,gpu");
+  ExpectRefused(CheckpointOf(now, {base::quantity::TimeCode(1001.0)}, {}),
+                RunIdentity(), "resume it with --devices=all,cpu");
+}
+
+// The check refuses a checkpoint that does not say its kind of device.
+TEST(CheckSameRunTest, RefusesACheckpointWithoutAKindOfDevice) {
+  CheckpointIdentity then = RunIdentity();
+  then.kind = std::nullopt;
+
+  ExpectRefused(CheckpointOf(then, {base::quantity::TimeCode(1001.0)}, {}),
+                RunIdentity(),
+                "the kind of device changed: the checkpoint's run had none");
+}
+
 // The check refuses a layer whose digest changed, and names the layer.
 TEST(CheckSameRunTest, RefusesALayerWhoseContentsChanged) {
   CheckpointIdentity now = RunIdentity();
@@ -211,6 +243,48 @@ TEST(CheckSameRunTest, RefusesALayerTheStageDidNotHave) {
   ExpectRefused(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
       "the stage has a layer it did not have: /shots/fx.usda");
+}
+
+// The check refuses a color configuration of other contents. The error names
+// both configurations.
+TEST(CheckSameRunTest, RefusesAnotherColorConfiguration) {
+  CheckpointIdentity now = RunIdentity();
+  now.color_config = {
+      .source = "ocio://cg-config-latest",
+      .sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+  };
+
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the color configuration changed: the checkpoint's run had "
+      "/configs/aces.ocio (SHA-1 84983e441c3bd26ebaae4aa1f95129e5e54670f1), "
+      "this one has ocio://cg-config-latest "
+      "(SHA-1 da39a3ee5e6b4b0d3255bfef95601890afd80709)");
+}
+
+// The check refuses a color configuration edited in place: its path is the
+// same, and its contents are others.
+TEST(CheckSameRunTest, RefusesAColorConfigurationEditedInPlace) {
+  CheckpointIdentity now = RunIdentity();
+  now.color_config.sha1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the color configuration changed");
+}
+
+// The check refuses the same color configuration at another path. A run resumes
+// only as it was started.
+TEST(CheckSameRunTest, RefusesTheSameColorConfigurationAtAnotherPath) {
+  CheckpointIdentity now = RunIdentity();
+  now.color_config.source = "/mnt/configs/aces.ocio";
+
+  ExpectRefused(
+      CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1001.0)}, {}), now,
+      "the color configuration changed: the checkpoint's run had "
+      "/configs/aces.ocio (SHA-1 84983e441c3bd26ebaae4aa1f95129e5e54670f1), "
+      "this one has /mnt/configs/aces.ocio "
+      "(SHA-1 84983e441c3bd26ebaae4aa1f95129e5e54670f1)");
 }
 
 // The check refuses a texture whose size changed. The case keeps the
@@ -261,7 +335,7 @@ TEST(CheckSameRunTest, RefusesATextureGoneSince) {
 }
 
 // The time codes of the frames 1001 to 1010, one apart, as
-// FirstFrameToRender reads them.
+// FrameOfCheckpoint reads them.
 std::optional<base::quantity::TimeCode> TenFrames(
     base::quantity::FrameIndex index) {
   return base::quantity::TimeCode(1001.0 + static_cast<double>(index.Value()));
@@ -270,10 +344,10 @@ std::optional<base::quantity::TimeCode> TenFrames(
 // last frame.
 constexpr base::quantity::FrameCount kTenFrames(10);
 
-// The resumed run starts at the index of the frame in progress: 1004 is
-// index 3 of 1001 to 1010.
-TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
-  const auto first = FirstFrameToRender(
+// The checkpoint's frame has the index of its time code: 1004 is index 3 of
+// 1001 to 1010.
+TEST(FrameOfCheckpointTest, IsTheFrameInProgress) {
+  const auto first = FrameOfCheckpoint(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1004.0)}, {}),
       kTenFrames, TenFrames);
 
@@ -282,8 +356,8 @@ TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
 }
 
 // The search reaches the last frame: 1010 is index 9.
-TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
-  const auto first = FirstFrameToRender(
+TEST(FrameOfCheckpointTest, TakesTheLastFrame) {
+  const auto first = FrameOfCheckpoint(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1010.0)}, {}),
       kTenFrames, TenFrames);
 
@@ -292,8 +366,8 @@ TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
 }
 
 // A run of the default time alone starts at its one frame, index 0.
-TEST(FirstFrameToRenderTest, TakesTheDefaultTime) {
-  const auto first = FirstFrameToRender(
+TEST(FrameOfCheckpointTest, TakesTheDefaultTime) {
+  const auto first = FrameOfCheckpoint(
       CheckpointOf(RunIdentity(), {std::nullopt}, {}),
       base::quantity::FrameCount(1), [](base::quantity::FrameIndex) {
         return std::optional<base::quantity::TimeCode>();
@@ -305,10 +379,10 @@ TEST(FirstFrameToRenderTest, TakesTheDefaultTime) {
 
 // The search refuses a frame in progress outside the frames to render,
 // after --frames changed.
-TEST(FirstFrameToRenderTest, RefusesAFrameNotAmongTheFramesToRender) {
+TEST(FrameOfCheckpointTest, RefusesAFrameNotAmongTheFramesToRender) {
   // The run of 1001..1020 suspended at 1012, and resumes with
   // --frames=1001..1010.
-  const auto first = FirstFrameToRender(
+  const auto first = FrameOfCheckpoint(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1012.0)}, {}),
       kTenFrames, TenFrames);
 
@@ -320,10 +394,10 @@ TEST(FirstFrameToRenderTest, RefusesAFrameNotAmongTheFramesToRender) {
 }
 
 // The search refuses a frame in progress that a new step skips.
-TEST(FirstFrameToRenderTest, RefusesAFrameAStepChangedSkips) {
+TEST(FrameOfCheckpointTest, RefusesAFrameAStepChangedSkips) {
   // The run of step 1 suspended at 1004, and resumes with --step=2. The
   // frames are 1001, 1003, 1005 and so on.
-  const auto first = FirstFrameToRender(
+  const auto first = FrameOfCheckpoint(
       CheckpointOf(RunIdentity(), {base::quantity::TimeCode(1004.0)}, {}),
       kTenFrames, [](base::quantity::FrameIndex index) {
         return std::optional(base::quantity::TimeCode(

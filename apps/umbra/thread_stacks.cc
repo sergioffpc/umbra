@@ -1,91 +1,102 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How umbra gathers and writes the thread stacks. See thread_stacks.h for
-// what a report holds, and when umbra writes one.
+// How umbra gathers and writes the thread stacks. See thread_stacks.h for what
+// a report holds, and when umbra writes one.
 //
-// A thread can walk only its own stack, and only while it runs. The unwinder
-// starts from the registers of the thread that calls it. The reporter is the
-// thread that receives SIGUSR1 or SIGQUIT. It asks every other thread for
-// its stack, with a signal sent to that thread alone. Each thread walks its
-// own stack in its handler, as the crash report walks the crashing thread's
-// stack (stack_trace.h). Only the reporter writes, so the threads' stacks
-// never interleave. No handler takes a lock, since it could wait on the
-// very code it interrupted.
+// A thread can walk only its own stack, and only while it runs, since a walk
+// starts from the registers of the thread that makes it (stack_trace.h). The
+// reporter is the thread that receives SIGUSR1 or SIGQUIT. It asks every other
+// thread for its stack, with a signal sent to that thread alone. Each thread
+// walks its own stack in its handler, as the crash report walks the crashing
+// thread's stack. Only the reporter writes, so the threads' stacks never
+// interleave. The threads speak to each other through atomics, not locks, since
+// a handler that takes a lock could wait on the very code it interrupted.
 //
 // Signals and requests:
-// - The handler of SIGUSR1 and SIGQUIT runs with both blocked. So a thread
-//   is never asked again while it answers.
-// - SA_RESTART resumes the calls the signal interrupts, where the kernel
-//   allows it. The rest return EINTR, which umbra's calls retry
-//   (CONTRIBUTING.md).
-// - The sender tells a request from a person's signal. A request is a
-//   SIGUSR1 that this process sent with rt_tgsigqueueinfo(2). Its si_code
-//   is SI_QUEUE, and its value carries the request. A person's kill(1) is
-//   SI_USER.
-// - SIGUSR1 is a standard signal, so the kernel holds one pending at most.
-//   A thread may already have a request pending, because it blocks the
-//   signal. That thread gets no second request, and stays "no answer". It
-//   ignores the first request as too late once it takes it.
 //
-// Each listed thread gets a slot, which holds a Walk and a word. The word
-// holds the generation of the report that asked the thread, and the phase
-// of the request. The generation counts the reports. The phase is idle,
-// asked, walking or walked. The request names the slot and the generation.
+// - The handler of SIGUSR1 and SIGQUIT runs with both blocked. So a thread is
+//   never asked again while it answers.
+// - SA_RESTART resumes the calls the signal interrupts, where the kernel allows
+//   it. The rest return EINTR, which umbra's calls retry (CONTRIBUTING.md).
+// - The sender tells a request from a person's signal. A request is a SIGUSR1
+//   that this process sent with rt_tgsigqueueinfo(2). Its si_code is SI_QUEUE,
+//   and its value carries the request. A person's kill(1) is SI_USER.
+// - SIGUSR1 is a standard signal, so the kernel holds one pending at most. A
+//   thread may already have a request pending, because it blocks the signal.
+//   That thread gets no second request, and stays "no answer". It ignores the
+//   first request as too late once it takes it.
 //
-// On a request, the asked thread's handler does this:
-// 1. Move the slot's word from asked to walking, for the request's
-//    generation, with a compare-and-swap. A request that comes too late
-//    finds the word changed, since the reporter has given up on it. The
-//    handler then ignores the request. So a late answer never overwrites a
-//    slot that a later report uses.
+// Slots. Each listed thread gets a slot, a place for its answer. It holds a
+// Walk and one atomic word. The word holds two things. The generation is the
+// number of the report that asked: 1 for the first report, 2 for the second.
+// The phase says how far the answer is:
+//
+//             the reporter      the thread         the thread
+//             asks              takes it           is done
+//   idle ────────────▶ asked ────────▶ walking ────────▶ walked
+//     ▲                  │
+//     └──────────────────┘
+//      three seconds are over, or the thread has ended
+//
+// A later report may ask through the slot again once it is idle or walked. The
+// request names the slot and the generation. On a request, the asked thread's
+// handler does this:
+// 1. Move the slot's word from asked to walking, for the request's generation,
+//    with a compare-and-swap: one atomic step that changes the word only if it
+//    still holds what is expected. A request that comes too late finds the word
+//    changed, since the reporter has given up on it. The handler then ignores
+//    the request. So a late answer never overwrites a slot that a later report
+//    uses.
 // 2. Walk the stack into the slot (WalkStack), and set the word to walked.
 //
 // The reporter's handler does this:
-// 1. Claim the report with an atomic flag. A thread that finds the flag
-//    claimed ignores a SIGUSR1. On a SIGQUIT, it waits up to ten seconds
-//    for the report to end, then dies of SIGQUIT.
+// 1. Claim the report with an atomic flag. A thread that finds the flag claimed
+//    ignores a SIGUSR1. On a SIGQUIT, it waits up to ten seconds for the report
+//    to end, then dies of SIGQUIT.
 // 2. List the threads from /proc/self/task, with getdents64(2). opendir
 //    allocates, which a handler cannot do.
 // 3. Walk its own stack into its slot, and ask every other thread. A thread
 //    that has ended since the listing is left out.
-// 4. Wait, in 1 ms steps, until every asked thread has walked, or three
-//    seconds have passed. Then move each word still asked back to idle.
+// 4. Wait, in 1 ms steps, until every asked thread has walked, or three seconds
+//    have passed. Then move each word still asked back to idle.
 // 5. Write the header, then each thread: its name from
-//    /proc/self/task/<tid>/comm, then its frames or "no answer". Then
-//    write the objects of all the frames (stack_trace.h).
-// 6. On SIGQUIT, restore its default action and raise it again. That dumps
-//    core and ends the process as it would have without the report. On
-//    SIGUSR1, release the flag.
+//    /proc/self/task/<tid>/comm, then its frames or "no answer". Then write the
+//    objects of all the frames (stack_trace.h).
+// 6. On SIGQUIT, restore its default action and raise it again. That dumps core
+//    and ends the process as it would have without the report. On SIGUSR1,
+//    release the flag.
 //
-// The calls are those of signal-safety(7), plus three Linux system calls
-// that only enter the kernel: getdents64, gettid and rt_tgsigqueueinfo. The
+// The calls are those of signal-safety(7), plus three Linux system calls that
+// only enter the kernel: getdents64, gettid and rt_tgsigqueueinfo. The
 // exceptions are those stack_trace.h lists, which may wait on a lock:
-// - Every thread may wait on the unwinder's lock. An asked thread that
-//   waits is listed with no answer once three seconds pass.
-// - The reporter alone looks up the names, so it may wait on the loader's
-//   lock too. Its waits last until the holder lets go, such as a dlopen or
-//   an exception being unwound. That is soon, unless the reporter
-//   interrupted a thread that holds a lock the holder then needs.
+//
+// - Every thread may wait on the unwinder's lock. An asked thread that waits is
+//   listed with no answer once three seconds pass.
+// - The reporter alone looks up the names, so it may wait on the loader's lock
+//   too. Its waits last until the holder lets go, such as a dlopen or an
+//   exception being unwound. That is soon, unless the reporter interrupted a
+//   thread that holds a lock the holder then needs.
+//
+// No watchdog bounds the reporter's waits, unlike the crash report's, because
+// SIGUSR1 must not end the process. Ctrl-\ is bounded, though. A second
+// Ctrl-\, while the first report hangs, ends the process after ten seconds
+// (step 1), if another thread receives it.
 //
 // Where the report goes. A report goes to stderr. A process whose stderr is a
 // pipe that its parent relays writes SIGQUIT's report elsewhere
 // (WriteQuitStacksTo):
-// - Ctrl-\ sends SIGQUIT to the parent too, which then relays nothing more.
-//   So the report goes to the descriptor given, the terminal itself.
-// - The parent writes a report of its own there. The reporter first waits
-//   for the parent to end, so that the two reports do not mix. A pipe with
-//   no reader left tells it so: poll(2) then reports an error on the write
-//   end. The wait lasts five seconds at most.
-// - A parent that still reads after the wait did not get the signal. It
-//   still relays the pipe, so the report goes to stderr after all.
-// - A shell says how a command died as soon as the command has. The
-//   reporter gives that line 200 ms, so that it does not land in the report.
 //
-// No watchdog bounds the reporter's waits, unlike the crash report's.
-// SIGUSR1 must not end the process. Ctrl-\ is bounded, though. A second
-// Ctrl-\, while the first report hangs, ends the process after ten seconds
-// (step 1).
+// - Ctrl-\ sends SIGQUIT to the parent too, which then relays nothing more. So
+//   the report goes to the descriptor given, the terminal itself.
+// - The parent writes a report of its own there. The reporter first waits for
+//   the parent to end, so that the two reports do not mix. A pipe with no
+//   reader left tells it so: poll(2) then reports an error on the write end.
+//   The wait lasts five seconds at most.
+// - A parent that still reads after the wait did not get the signal. It still
+//   relays the pipe, so the report goes to stderr after all.
+// - A shell says how a command died as soon as the command has. The reporter
+//   gives that line 200 ms, so that it does not land in the report.
 
 #include "thread_stacks.h"
 

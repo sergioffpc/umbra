@@ -2,7 +2,9 @@
 # Copyright The Umbra Authors
 """Runs every file validator.
 
-The validators check:
+A file validator checks one rule of the project's files (``checks``). This
+module runs them one after the other, all of them even when one fails, so that
+one run shows every mistake. The validators check:
 
 - SPDX headers;
 - the NOLINT format;
@@ -11,22 +13,29 @@ The validators check:
 - #pragma once in headers;
 - namespaces that match their directory;
 - Imath named only in umbra::base::math and the bridges;
+- the default visibility of the files that reach oneTBB;
 - the limits of lines of sources and headers;
 - prose in the present tense;
 - the size budget of the reference images.
 
-This module validates the given files, or all tracked files when none is
-given. With --staged, it validates the staged content of the staged files,
-as the pre-commit hook does. --json FILE also writes the failures as JSON
-records (see ``checks.report``).
+One is not here: file_description, which ``forge lint --only descriptions``
+runs.
 
-Usage: python3 -m checks.conventions [--staged] [--json FILE] [PATH...]
+This module validates the given files, or all tracked files when none is
+given. With --staged, it reads the staged content instead, and takes the
+staged files when none is given (``checks.sources``). The pre-commit hook does
+the same through ``run``. --kind keeps the files of one kind. --json FILE also
+writes the failures as JSON records (see ``checks.report``).
+
+Usage: python3 -m checks.conventions [--staged] [--kind KIND] [--json FILE]
+                                     [PATH...]
 """
 
 from collections.abc import Sequence
 import sys
 
 from checks import assume_nonnull
+from checks import default_visibility
 from checks import file_length
 from checks import imath
 from checks import namespace
@@ -48,6 +57,10 @@ VALIDATORS = (
     ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
     ("Imath named outside umbra::base::math", imath),
+    (
+        "default visibility not kept where oneTBB is reached",
+        default_visibility,
+    ),
     ("file over its limit of lines", file_length),
     ("prose about the past or the future", tense),
 )

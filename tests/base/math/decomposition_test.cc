@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Checks the polar decomposition of include/umbra/base/math/decomposition.h on
-// transforms built by hand:
+// Checks the polar decomposition, which splits a transform into a stretch, a
+// rotation and a translation (include/umbra/base/math/decomposition.h). The
+// transforms are built by hand, so their parts are known:
 //
 // - A stretch, a quarter turn and a translation decompose into those three,
 //   and compose back.
-// - A transform with a mirror keeps a proper rotation. The mirror goes into
-//   the stretch, and the parts compose back.
-// - A singular transform has no decomposition.
+// - The rotation of a transform that mirrors does not mirror. The mirror goes
+//   into the stretch, and the parts compose back.
+// - A singular transform, which flattens space, has no decomposition.
 // - Stretches interpolate number by number.
 
 #include "umbra/base/math/decomposition.h"
@@ -61,9 +62,9 @@ TEST(DecompositionTest, SplitsIntoAStretchARotationAndATranslation) {
   ExpectNear(Recompose(*parts), transform);
 }
 
-// The rotation of a decomposition is proper, with a positive determinant,
-// even when the transform mirrors. The case mirrors x, then turns a
-// quarter about +Z.
+// The rotation of a decomposition never mirrors, even when the transform does.
+// A matrix that mirrors has a negative determinant, so the test asks for a
+// positive one. The case mirrors x, then turns a quarter about +Z.
 TEST(DecompositionTest, KeepsAProperRotationForAMirror) {
   const ObjectToWorld transform =
       Transformd<Object, Object>::Scaling(-1.0, 1.0, 1.0) * QuarterTurn();
@@ -74,7 +75,8 @@ TEST(DecompositionTest, KeepsAProperRotationForAMirror) {
   ExpectNear(Recompose(*parts), transform);
 }
 
-// A singular transform has no decomposition. The case scales z by 0.
+// A singular transform has no decomposition. The case scales z by 0, which
+// flattens space onto a plane.
 TEST(DecompositionTest, HasNoneForASingularTransform) {
   EXPECT_FALSE(
       Decompose(Transformd<Object, World>::Scaling(1.0, 1.0, 0.0)).has_value());

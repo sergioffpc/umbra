@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The GPU module, libumbra-gpu.so: the entry point that umbra loads (see
-// include/umbra/device/gpu/module_abi.h). It runs over the CUDA runtime and
-// OptiX, through their bridges. It describes the GPUs, and which of them are
-// usable. It turns each call of the module's table into a call of a
-// ModuleDevice (device.h). It turns the device's errors into a ModuleStatus:
-// - kOutOfMemory for a commit's message in which the CUDA or OptiX bridge
-//   says it ran out of memory;
+// The functions that the GPU module, libumbra-gpu.so, gives to umbra
+// (include/umbra/device/gpu/module_abi.h). The module exports one symbol,
+// umbra_gpu_module, at the end of this file. It returns a table of the
+// functions here. Each turns a call of plain data into a call of a ModuleDevice
+// (device.h), and the device's error into a ModuleStatus:
+// - kOutOfMemory when a commit fails with a message in which the CUDA or OptiX
+//   bridge says that it ran out of memory;
 // - kFailed for the others.
 //
-// 1. set_log hands the log function to the module and to both bridges.
-// 2. describe_devices reads each GPU's properties from the CUDA runtime. It
-//    marks the GPUs older than sm_120. Then it loads OptiX once. If OptiX
-//    cannot load, it marks the other GPUs unusable.
-// 3. The other entries create a device, commit to it, prepare and render
-//    with it, hand back its last commit's figures, and destroy it.
+// 1. set_log hands umbra's log function to the module and to both bridges.
+// 2. describe_devices reads each GPU's properties from the CUDA runtime, and
+//    marks the GPUs older than sm_120. Then, if a GPU is left, it loads OptiX
+//    once. If OptiX cannot load, it marks those GPUs unusable.
+// 3. The other functions create a device, compile its programs, commit to
+//    it, hand it a guiding field, prepare and render with it, trace a learning
+//    phase's passes with it, hand back its last commit's figures and its live
+//    figures, and destroy it.
 
 #include <driver_types.h>
 #include <optix.h>
@@ -46,13 +48,16 @@
 #include "umbra/base/machine/live_devices.h"
 #include "umbra/base/quantity/fraction.h"
 #include "umbra/base/quantity/index.h"
-#include "umbra/base/quantity/numbered.h"
 #include "umbra/base/quantity/quantity.h"
-#include "umbra/contract/film/film_layout.h"
-#include "umbra/contract/metric/commit_figures.h"
-#include "umbra/contract/prim/change_set.h"
-#include "umbra/contract/product/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
+#include "umbra/render/backend/guiding/guiding_field.h"
+#include "umbra/shared/film/film_layout.h"
+#include "umbra/shared/metric/byte_range.h"
+#include "umbra/shared/metric/commit_figures.h"
+#include "umbra/shared/pass/learning.h"
+#include "umbra/shared/prim/change_set.h"
+#include "umbra/shared/product/frame_parameters.h"
+#include "umbra/shared/product/image_tiles.h"
 
 namespace umbra::device::gpu::backend {
 namespace {
@@ -233,7 +238,7 @@ ModuleStatus FailedStatusOf(std::string_view message) {
 // Commits `changes` to `gpu`. See ModuleDevice::Commit. Only a commit tells
 // out of memory apart. The device then sits out the rest of the run.
 ModuleStatus Commit(ModuleDevice* const gpu,
-                    const contract::prim::ChangeSet* const changes) {
+                    const shared::prim::ChangeSet* const changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
     return FailedStatusOf(committed.error());
   }
@@ -245,23 +250,67 @@ ModuleStatus StatusOf(const Result<void>& result) {
   return result.has_value() ? ModuleStatus() : FailedStatus(result.error());
 }
 
+// Estimates what a commit of `changes` and a render of `products` would hold
+// on `gpu`. See ModuleDevice::EstimateMemory.
+ModuleStatus EstimateMemory(
+    ModuleDevice* const gpu, const shared::prim::ChangeSet* const changes,
+    std::span<const shared::product::FrameParameters> products,
+    std::span<shared::metric::RangeByKind> prims,
+    shared::metric::RangeByKind* const unowned) {
+  return StatusOf(gpu->EstimateMemory(*changes, products, prims, *unowned));
+}
+
+// See ModuleDevice::CompilePrograms.
+ModuleStatus CompilePrograms(ModuleDevice* const gpu,
+                             ReadiedPrograms* const readied) {
+  const auto compiled = gpu->CompilePrograms();
+  if (!compiled.has_value()) {
+    return FailedStatus(compiled.error());
+  }
+  *readied = *compiled;
+  return {};
+}
+
 // See ModuleDevice::PrepareRender.
 ModuleStatus PrepareRender(
     ModuleDevice* const gpu,
-    const contract::product::FrameParameters* const frame) {
+    const shared::product::FrameParameters* const frame) {
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
-// See ModuleDevice::RenderPasses.
-ModuleStatus RenderPasses(ModuleDevice* const gpu,
-                          contract::film::PassBatch batch,
-                          base::quantity::PassCount rendered,
-                          RenderedBatch* const counted) {
-  const auto rendered_batch = gpu->RenderPasses(batch, rendered);
-  if (!rendered_batch.has_value()) {
-    return FailedStatus(rendered_batch.error());
+// See ModuleDevice::RenderStep.
+ModuleStatus RenderStep(ModuleDevice* const gpu, shared::product::Zone zone,
+                        shared::film::PassBatch passes,
+                        RenderedStep* const counted) {
+  const auto rendered = gpu->RenderStep(zone, passes);
+  if (!rendered.has_value()) {
+    return FailedStatus(rendered.error());
   }
-  *counted = *rendered_batch;
+  *counted = *rendered;
+  return {};
+}
+
+// See ModuleDevice::ClearFilm.
+ModuleStatus ClearFilm(ModuleDevice* const gpu) {
+  return StatusOf(gpu->ClearFilm());
+}
+
+// See ModuleDevice::Guide.
+ModuleStatus Guide(
+    ModuleDevice* const gpu,
+    const render::backend::guiding::GuidingField* UMBRA_NULLABLE const field) {
+  return StatusOf(gpu->Guide(field));
+}
+
+// See ModuleDevice::Learn.
+ModuleStatus Learn(ModuleDevice* const gpu, shared::film::PassBatch batch,
+                   std::span<shared::pass::LightSample> samples,
+                   LearnedBatch* const learned) {
+  const auto learned_batch = gpu->Learn(batch, samples);
+  if (!learned_batch.has_value()) {
+    return FailedStatus(learned_batch.error());
+  }
+  *learned = *learned_batch;
   return {};
 }
 
@@ -272,7 +321,7 @@ ModuleStatus CopyFilm(ModuleDevice* const gpu, std::span<float> film) {
 
 // See ModuleDevice::last_commit.
 void LastCommit(const ModuleDevice* const gpu,
-                contract::metric::CommitFigures* const figures) {
+                shared::metric::CommitFigures* const figures) {
   *figures = gpu->last_commit();
 }
 
@@ -324,12 +373,17 @@ constexpr ModuleApi kApi{
     .describe_devices = DescribeDevices,
     .create_device = CreateDevice,
     .destroy_device = DestroyDevice,
+    .compile_programs = CompilePrograms,
     .commit = Commit,
     .prepare_render = PrepareRender,
-    .render_passes = RenderPasses,
+    .render_step = RenderStep,
+    .clear_film = ClearFilm,
+    .guide = Guide,
+    .learn = Learn,
     .copy_film = CopyFilm,
     .commit_figures = LastCommit,
     .live_figures = LiveFigures,
+    .estimate_memory = EstimateMemory,
 };
 
 }  // namespace

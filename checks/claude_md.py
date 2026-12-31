@@ -2,23 +2,40 @@
 # Copyright The Umbra Authors
 """The copies in CLAUDE.md match what they copy.
 
-CLAUDE.md is the agents' page for the daily work. A person writes it by hand,
-and it owns none of what it says (CONTRIBUTING.md, Pull requests). CLAUDE.md:
+CLAUDE.md is the page that coding agents read before their daily work. A
+person writes it by hand. To be of use at a glance, it copies facts that other
+files own: CLAUDE.md owns none of what it says (CONTRIBUTING.md, Pull
+requests). A copy goes wrong when its owner changes and nobody updates the
+copy. This validator compares the two, and fails when they differ.
 
-- copies the function limits from ``.clang-tidy``;
-- cites forge's command lines;
-- indexes the ADRs of ``docs/adr/`` by module.
+CLAUDE.md copies four things:
 
-This validator fails when a copy differs from its owner:
+- The function limits of ``.clang-tidy``. The validator reads them on the line
+  that names ``readability-function-size``. It fails when a limit is missing
+  there, or is not the number that ``.clang-tidy`` sets.
+- forge's command lines. The validator fails when forge would refuse a
+  ``python3 -m forge`` command line, for a command, a flavor or an option that
+  it does not have.
+- The ADRs. An ADR is a record of one design decision, a file of
+  ``docs/adr/``. The section ``## ADRs by module`` is an index of them. The
+  validator fails when a path ``docs/adr/<file>.md`` names no ADR, when an
+  entry ``NNNN *Title*`` of the index names none by its number and title, and
+  when an ADR is in no entry of the index.
+- The revisions of each ADR. A later ADR may revise an earlier one, and the
+  earlier one then says so in its header, the text before its first ``##``
+  heading. An entry of the index copies them: ``NNNN *Title*, revised by
+  MMMM and PPPP``. The validator fails when an entry's note names other ADRs
+  than the header does. A header names a revision in two ways:
 
-- a function limit, on the line that names ``readability-function-size``,
-  differs from the number ``.clang-tidy`` sets, or is missing;
-- a ``python3 -m forge`` command line is one forge refuses: a command, a
-  flavor or an option it does not have;
-- a path ``docs/adr/<file>.md`` names no ADR;
-- an entry ``NNNN *Title*`` of the index, under the heading
-  ``## ADRs by module``, names no ADR, or not by its title;
-- an ADR is in no entry of the index.
+  - The words ``revised by`` or ``revised in turn by``, followed by the paths
+    of the ADRs that revise it. ``as revised by`` speaks of another ADR, and
+    names none.
+  - A list that ``revise this one:``, ``revise or extend this one:``,
+    ``revise it:`` or ``is revised by <count> ADRs:`` opens. Each item names
+    the ADRs that revise it where its first path is: that path, and the paths
+    that follow it with only a comma or ``and`` between them. A path further
+    on in the item names none, and neither does an item that starts with
+    ``Extended by``.
 
 The rules in prose are not checked: each names its owner in CONTRIBUTING.md.
 
@@ -50,8 +67,44 @@ INDEX_HEADING = "## ADRs by module"
 ADR_FILE = re.compile(r"^docs/adr/(\d{4})-[\w.-]+\.md$")
 # A path to an ADR cited anywhere in CLAUDE.md.
 ADR_PATH = re.compile(r"docs/adr/[\w.-]+\.md")
-# An entry of the index: an ADR's number and its title in italics.
-INDEX_ENTRY = re.compile(r"\b(\d{4}) \*([^*]+)\*")
+# An entry of the index: an ADR's number, its title in italics, and the
+# numbers of the ADRs that revise it, if any.
+INDEX_ENTRY = re.compile(
+    r"\b(\d{4}) \*([^*]+)\*" r"(?:, revised by (\d{4}(?:(?:, | and )\d{4})*))?"
+)
+# The number of an ADR in its path.
+ADR_NUMBER = re.compile(r"docs/adr/(\d{4})-[\w.-]+\.md")
+# The paths of one or more ADRs, with only a comma or ``and`` between them.
+ADR_PATHS = (
+    ADR_NUMBER.pattern
+    + r"(?:(?:,\s+(?:and\s+)?|\s+and\s+)"
+    + ADR_NUMBER.pattern
+    + r")*"
+)
+# A note of an ADR's header, with its whitespace collapsed, that names the
+# ADRs that revise it. The first group holds their paths.
+REVISED_BY = re.compile(
+    r"(?<!\bas )\brevised(?: in turn)? by (" + ADR_PATHS + r")",
+    re.IGNORECASE,
+)
+# A list of an ADR's header whose items name the ADRs that revise it. The
+# first group holds the items, each from its ``- `` to its last indented
+# line.
+REVISIONS_LIST = re.compile(
+    r"(?:revise(?:\s+or\s+extend)?\s+(?:this\s+one|it)"
+    r"|is\s+revised\s+by\s+\w+\s+ADRs):[ \t]*\n(?:[ \t]*\n)*"
+    r"((?:(?:- |  ).*\n?)+)"
+)
+# Where an item of such a list starts.
+ITEM_START = re.compile(r"^- ", re.MULTILINE)
+# The paths that an item names where its first path is.
+ITEM_PATHS = re.compile(ADR_PATHS)
+# What opens an item that adds to an ADR without revising it.
+EXTENDED_BY = "Extended by"
+# The first heading of an ADR after its title: where its header ends.
+HEADER_END = re.compile(r"^## ", re.MULTILINE)
+# The number of an ADR in a "revised by" note of the index.
+INDEX_NUMBER = re.compile(r"\d{4}")
 # A forge command line, in an inline code span or on a line of a code block.
 FORGE_SPAN = re.compile(r"`python3 -m forge\b([^`]*)`")
 FORGE_LINE = re.compile(r"^\s*python3 -m forge\b(.*)$")
@@ -259,6 +312,95 @@ def adr_titles(
     return titles
 
 
+def header_revisers(adr: str) -> frozenset[str]:
+    """Returns the numbers of the ADRs that an ADR's header says revise it.
+
+    Args:
+        adr: The content of the ADR.
+    """
+    heading = HEADER_END.search(adr)
+    header = adr[: heading.start()] if heading else adr
+    found = set()
+    for note in REVISED_BY.finditer(" ".join(header.split())):
+        found.update(ADR_NUMBER.findall(note.group(1)))
+    for listed in REVISIONS_LIST.finditer(header):
+        for item in ITEM_START.split(listed.group(1)):
+            named = ITEM_PATHS.search(item)
+            if named and not item.startswith(EXTENDED_BY):
+                found.update(ADR_NUMBER.findall(named.group(0)))
+    return frozenset(found)
+
+
+def adr_revisers(
+    titles: dict[str, tuple[str, str]], read: sources.Reader
+) -> dict[str, frozenset[str]]:
+    """Returns the ADRs that revise each ADR, by the number of the revised.
+
+    Args:
+        titles: The ADRs, by path (adr_titles).
+        read: Reads the content of a file.
+
+    Returns:
+        For each ADR's number, the numbers of the ADRs that its header says
+        revise it.
+    """
+    return {
+        number: header_revisers(read(path))
+        for path, (number, _) in titles.items()
+    }
+
+
+def listed_numbers(numbers: frozenset[str]) -> str:
+    """Returns ADR numbers as an entry of the index lists them.
+
+    Args:
+        numbers: The numbers, in any order.
+
+    Returns:
+        ``0078``, ``0078 and 0088``, ``0078, 0088 and 0092``, or ``no ADR``.
+    """
+    ordered = sorted(numbers)
+    if not ordered:
+        return "no ADR"
+    if len(ordered) == 1:
+        return ordered[0]
+    leading = ", ".join(ordered[:-1])
+    return f"{leading} and {ordered[-1]}"
+
+
+def revision_errors(
+    claude: str, revisers: dict[str, frozenset[str]]
+) -> list[report.Failure]:
+    """Returns the entries of the index whose revisions differ from the ADR's.
+
+    Args:
+        claude: The content of CLAUDE.md.
+        revisers: The ADRs that revise each ADR, by the number of the revised.
+
+    Returns:
+        An error for each entry of the index that says an ADR is revised by
+        other ADRs than its header names. An entry of no ADR gives none here.
+    """
+    errors = []
+    for number, line in index_section(claude):
+        for entry in INDEX_ENTRY.finditer(line):
+            named = revisers.get(entry.group(1))
+            cited = frozenset(INDEX_NUMBER.findall(entry.group(3) or ""))
+            if named is not None and cited != named:
+                errors.append(
+                    report.Failure(
+                        RULE,
+                        f"ADR {entry.group(1)} *{entry.group(2).strip()}* is"
+                        f" revised by {listed_numbers(named)}, as its"
+                        f" header says; the entry says"
+                        f" {listed_numbers(cited)}",
+                        CLAUDE_MD,
+                        number,
+                    )
+                )
+    return errors
+
+
 def index_section(claude: str) -> list[tuple[int, str]]:
     """Returns the numbered lines of the index of the ADRs by module."""
     lines = []
@@ -353,10 +495,12 @@ def run(read: sources.Reader, paths: Sequence[str]) -> int:
         The process exit status: 0 when every copy is true, 1 otherwise.
     """
     claude = read(CLAUDE_MD)
+    titles = adr_titles(paths, read)
     errors = [
         *limit_errors(claude, read(CLANG_TIDY)),
         *forge_errors(claude),
-        *adr_errors(claude, adr_titles(paths, read)),
+        *adr_errors(claude, titles),
+        *revision_errors(claude, adr_revisers(titles, read)),
     ]
     return report.fail(f"{CLAUDE_MD} differs from what it copies", errors)
 

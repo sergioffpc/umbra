@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra help [<command>]` prints a help on stdout. So does -h, before or
-// after a command. umbra's help gives its usage and commands, then how to
-// choose its diagnostics. A command's help gives its usage and options.
-// Both come from the commands' tables (apps/umbra/command_line.h), which
-// apps/umbra/main.cc gathers. The command touches neither the hardware nor
-// the libraries.
+// `umbra help [<command>]` prints a help on stdout. So does -h, before or after
+// a command.
+//
+// The help of umbra gives its usage and commands, then how to choose its
+// diagnostics. The help of a command gives its usage and options. Both come
+// from the tables of the commands (apps/umbra/command_line.h), which
+// apps/umbra/program.h puts together. The command touches neither the hardware
+// nor the libraries.
 
 #pragma once
 
