@@ -844,13 +844,18 @@ denoise job in the same way.
 | `umbra denoise` exits with | The task |
 | --- | --- |
 | 0 | is completed |
-| 75 | is stopped. The frames that it denoised keep their layer |
+| 75 | goes back into the queue, without counting a retry. The frames that it denoised keep their layer |
 | 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
 | 2 | has failed: a usage error, which another try would repeat |
 
 A task that goes back into the queue runs `umbra denoise` again. It skips the
 frames that have the layer `umbraDenoise`, so it goes on where the last
 invocation stopped. With `--overwrite`, it denoises every frame again.
+
+umbra exits with 75 on SIGTERM, whether someone stopped the job or its host
+went down. If someone stopped the task, with `penumbra stop` of the denoise job
+or of the job that it follows, every status but 0 leaves it stopped, as for
+every task.
 
 To go on with a render job that was stopped, render it again (see [Stopping and
 resuming a job](#stopping-and-resuming-a-job)), and submit the denoise job

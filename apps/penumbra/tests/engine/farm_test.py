@@ -519,11 +519,35 @@ class DenoiseExitStatusTest(fixtures.FarmTestCase):
             self.run_denoise(exit_status.SUCCESS), TaskState.COMPLETED
         )
 
-    def test_seventy_five_stops(self):
-        """75 stops the task: it is not queued again."""
+    def test_seventy_five_queues_it_again_without_a_retry(self):
+        """75 with no stop asked queues the task again, and a host takes it.
+
+        No retry is counted. The job that follows the denoise job still waits
+        for it.
+        """
+        job = self.farm.submit(fixtures.denoise()).id
+        after = self.farm.submit(fixtures.denoise(after=job)).id
+        self.introduce()
+        self.report(self.take(), exit_status.SUSPENDED)
+        task = self.farm.task(job, "denoise")
+        self.assertEqual(task.state, TaskState.QUEUED)
+        self.assertEqual(task.attempts, 0)
         self.assertEqual(
-            self.run_denoise(exit_status.SUSPENDED), TaskState.STOPPED
+            self.farm.job(after).waits, f"job {job} has to complete first"
         )
+        assignment = self.take()
+        self.assertEqual((assignment.job, assignment.task), (job, "denoise"))
+
+    def test_seventy_five_after_a_stop_stops_it(self):
+        """75 after penumbra stop of the denoise job leaves its task
+        stopped."""
+        job = self.farm.submit(fixtures.denoise()).id
+        self.introduce()
+        assignment = self.take()
+        self.farm.stop_job(job)
+        self.report(assignment, exit_status.SUSPENDED)
+        self.assertEqual(self.state(job, "denoise"), TaskState.STOPPED)
+        self.assertEqual(self.farm.job(job).state, models.JobState.STOPPED)
 
     def test_two_fails_at_once(self):
         """2, a usage error, fails the task."""

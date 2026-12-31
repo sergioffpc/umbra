@@ -143,7 +143,11 @@ class DenoiseTest(render_test.CommandTestCase):
         self.assertEqual(exited.exception.code, 2)
 
     def test_wait_exits_as_penumbra_render_wait_does(self):
-        """--wait exits with 0, 75 or 1, as the denoise task ends."""
+        """--wait exits with 0, 75 or 1, as the denoise task ends.
+
+        A 75 stops the job only when someone stopped it, so the 75 follows a
+        stop of the job.
+        """
         for status, expected in (
             (exit_status.SUCCESS, 0),
             (exit_status.SUSPENDED, 75),
@@ -155,7 +159,10 @@ class DenoiseTest(render_test.CommandTestCase):
 
                 def job(job_id, status=status, real=real):
                     if self.farm.job(job_id).state == models.JobState.QUEUED:
-                        self.report(self.take(), status)
+                        assignment = self.take()
+                        if status == exit_status.SUSPENDED:
+                            self.farm.stop_job(job_id)
+                        self.report(assignment, status)
                     return real(job_id)
 
                 self.client.job = job

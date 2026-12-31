@@ -6,7 +6,10 @@ docs/adr/0054-penumbra-is-umbras-render-farm-manager.md. penumbra runs
 another job, which ADR 0054 did not have: its queue had no order between jobs
 but their age.
 
-The maintainer decided this on 2026-12-30, in the triage of #1571.
+The maintainer decided this on 2026-12-30, in the triage of #1571. The rule
+for a denoise task that exits with 75 was changed on 2026-12-30, in the triage
+of #1641: such a task goes back into the queue, as a render's does, where it
+was stopped before.
 
 ## Why
 
@@ -58,13 +61,17 @@ follows it in the same way.
   | `umbra denoise` exits with | The task |
   | --- | --- |
   | 0 | is completed |
-  | 75 | is stopped |
+  | 75 | goes back into the queue, without counting a retry |
   | 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
   | 2 | has failed |
 
   A task that goes back into the queue runs the same command again, which skips
   the frames that have the layer `umbraDenoise`. So it goes on where the last
-  invocation stopped.
+  invocation stopped. umbra exits with 75 on SIGTERM, whether someone stopped
+  the job or its host went down: a reboot, `penumbra host sync`, or the agent
+  stopping. If someone stopped the task, every status but 0 leaves it stopped,
+  as for every task. So only a stop that someone asked for stops a denoise, and
+  the jobs that follow it wait while it is queued again.
 - **Going on is submitting both again.** Rendering the scene again resumes the
   render job, as ADR 0054 decides, under a new number. A denoise job that was
   stopped with it is submitted again, after that new number. The engine does
@@ -116,7 +123,8 @@ penumbra denoise shot010.usda --after=12          job 13: waits for job 12
   of one scene may be queued at once. `umbra denoise` leaves alone a frame that
   changed while it denoised it, and its figures have no lock, so a user runs
   one at a time.
-- A denoise with `--overwrite` that is tried again denoises every frame again,
-  since `--overwrite` is part of the job.
+- A denoise with `--overwrite` that is tried again, or queued again after a
+  75, denoises every frame again, since `--overwrite` is part of the job. A
+  host that goes down mid-denoise costs such a job every frame it denoised.
 - `penumbra encode` can follow a denoise job, or a render job, in the same way:
   one more kind of job, with its own task and its own exit statuses.
