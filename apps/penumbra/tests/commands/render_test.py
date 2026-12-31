@@ -63,7 +63,9 @@ class FakePodman:
     Every image has the digest of fixtures.IMAGE. The dry run of umbra render
     prints the time codes that the test sets. Each dry run prints the build
     that the test sets: penumbra's own by default, or none. With ``refusal``
-    set, umbra refuses the job with that message.
+    set, umbra refuses the job with that message. The dry run of umbra encode
+    names the movie of the scene, and refuses it without --overwrite while
+    ``movie_exists`` is set, as umbra does.
     """
 
     def __init__(self):
@@ -73,6 +75,7 @@ class FakePodman:
             "commit": penumbra.__commit__,
         }
         self.refusal: str | None = None
+        self.movie_exists = False
         # The kind of each checkpoint, by its run directory's name.
         self.checkpoints: dict[str, str | None] = {}
         self.dry_runs: list[list[str]] = []
@@ -95,6 +98,17 @@ class FakePodman:
         }
         if arguments[0] == "render":
             line |= {"frames": self.time_codes, "checkpoints": self.checkpoints}
+        if arguments[0] == "encode":
+            movie = f"{line["directory"]}/{scene}-beauty.mp4"
+            if self.movie_exists and "--overwrite" not in arguments:
+                return subprocess.CompletedProcess(
+                    arguments,
+                    2,
+                    "",
+                    f"error: encode: '{movie}' exists already; give"
+                    " --overwrite to replace it",
+                )
+            line |= {"movies": [movie]}
         if self.build is not None:
             line = {**self.build, **line}
         return subprocess.CompletedProcess(arguments, 0, json.dumps(line), "")

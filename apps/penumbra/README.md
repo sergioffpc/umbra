@@ -31,6 +31,9 @@ These words name the parts of a farm:
 - A **denoise job** takes the noise out of the frames that a render job left,
   with `umbra denoise`. It has one task, and may **follow** the render job:
   it then waits until that job completed.
+- An **encode job** makes the movies of the frames, with `umbra encode`. It
+  has one task, and may follow the denoise job, or the render job, in the same
+  way.
 
 ```text
 your machine             the engine's machine      each host
@@ -72,6 +75,7 @@ Release. In this manual, `X.Y.Z` stands for the version.
 - [Rendering a job](#rendering-a-job)
 - [What happens to a task](#what-happens-to-a-task)
 - [Denoising a job](#denoising-a-job)
+- [Encoding a job](#encoding-a-job)
 - [Following a job](#following-a-job)
 - [Stopping and resuming a job](#stopping-and-resuming-a-job)
 - [Looking at the farm](#looking-at-the-farm)
@@ -865,6 +869,80 @@ With `--wait`, `penumbra denoise` waits for the job, and exits as
 `penumbra render --wait` does: 0 when the denoise completed, 75 when it was
 stopped, 1 when it failed, and 2 when it was refused.
 
+## Encoding a job
+
+```sh
+penumbra render  /mnt/shots/shot010.usda --frames=1..240 --root=/mnt/renders
+# job 12 queued: 240 tasks
+penumbra denoise /mnt/shots/shot010.usda --root=/mnt/renders --after=12
+# job 13 queued, after job 12
+penumbra encode  /mnt/shots/shot010.usda --root=/mnt/renders --after=13
+# job 14 queued, after job 13
+```
+
+`penumbra encode` submits a job that makes a movie of each render product,
+with `umbra encode` (see
+[Making a movie](../umbra/README.md#making-a-movie)). The job has one task,
+which runs `umbra encode` once, on one host, over the frames of the scene's run
+directories under the root. It has no run directory of its own. The movies go
+into the settings' directory, beside the run directories.
+
+The options are:
+
+- `--after=<job>`, the job to follow, as for `penumbra denoise`: a denoise job,
+  for movies of the denoised frames, or a render job. Without it, the job may
+  run at once, on the frames that are on disk;
+- `--render-settings`, `--root`, `--layer` and `--overwrite`, which mean the
+  same as for `umbra encode`. `--render-settings` and `--root` have to be those
+  of the job that it follows. `--layer` names the layer that the movies show.
+  Without it, umbra chooses: `umbraDenoise` when every frame has it. Without
+  `--overwrite`, penumbra replaces no movie that exists, as umbra does;
+- `--image`, `--name` and `--wait`, as for `penumbra render`.
+
+`umbra encode` encodes on the CPU, so an encode job is a CPU job, and takes no
+`--devices`. A host without a GPU takes it, and a host with one takes it when
+no task of a GPU job waits.
+
+Before it queues the job, penumbra checks it on your machine, in the job's
+image, with `umbra encode --dry-run`, given `--overwrite` when you give it (see
+[Checking an encode without encoding](../umbra/README.md#checking-an-encode-without-encoding)).
+The dry run reads no frame, so the job can be checked before its frames are
+rendered. A movie that exists makes umbra refuse the job, and penumbra queues
+nothing:
+
+```text
+penumbra: umbra refuses the job: error: encode: '/mnt/renders/shot010/final/shot010-beauty.mp4' exists already; give --overwrite to replace it
+```
+
+The engine refuses an `--after` as for a denoise job. The job that it follows
+decides the encode job as it decides a denoise job: the encode job waits while
+that job is queued or running, runs once it completed, is stopped when it is
+stopped, and fails when it fails. `penumbra stop` of that job stops it too.
+
+**The task.** `umbra encode`'s exit status decides what comes next, as for a
+denoise task:
+
+| `umbra encode` exits with | The task |
+| --- | --- |
+| 0 | is completed |
+| 75 | goes back into the queue, without counting a retry. The movies that it wrote are complete |
+| 1, a signal, or any other | goes back into the queue, up to `retries` times, and then has failed |
+| 2 | has failed: a usage error, which another try would repeat |
+
+A movie always has the same name, so a task that goes back into the queue
+finds the movies that its last invocation wrote. Every invocation after the
+first gives `--overwrite`, and encodes every movie again (see [Stopping an
+encode](../umbra/README.md#stopping-an-encode)). The check before the job was
+queued refused any movie that was there, so the movies that the task replaces
+are its own.
+
+If someone stopped the task, with `penumbra stop` of the encode job or of the
+job that it follows, every status but 0 leaves it stopped, as for every task.
+
+With `--wait`, `penumbra encode` waits for the job, and exits as
+`penumbra render --wait` does: 0 when the encode completed, 75 when it was
+stopped, 1 when it failed, and 2 when it was refused.
+
 ## Following a job
 
 ```sh
@@ -876,8 +954,8 @@ penumbra log -f 12         # job 12's output as it comes; every job without one
 ```
 
 `penumbra status` shows how many tasks of each job are done, out of all, and
-how many have failed or were cancelled. `KIND` is the job's kind, `render` or
-`denoise`, `DEVICES` its kind of device, and `AFTER` the job that it follows.
+how many have failed or were cancelled. `KIND` is the job's kind, `render`,
+`denoise` or `encode`, `DEVICES` its kind of device, and `AFTER` the job that it follows.
 Here job 12 has 24 frames, 8 per task, and job 13 denoises them once job 12
 completed:
 
@@ -904,7 +982,8 @@ job 13 failed: job 12, which it follows, failed
 
 For one job, it shows each task with the host that ran it last. The one task
 of a denoise job is named `denoise`, and its frames are those of its
-`--frames`, or `all`. `ATTEMPTS`
+`--frames`, or `all`. The one task of an encode job is named `encode`, and
+its frames are `all`. `ATTEMPTS`
 counts how often the task failed in a way that is worth a retry:
 
 ```text
@@ -946,8 +1025,10 @@ them, and the same `--chunk`. These give the same run directories, and what
 each holds says where its task goes on (see [Rendering a
 job](#rendering-a-job)). The tasks that completed are left out. This also
 works after a task failed and you corrected the cause, and after the engine
-has forgotten the job. A denoise job that was stopped with it is submitted
-again too, after the new job's number.
+has forgotten the job. A denoise job and an encode job that were stopped with
+it are submitted again too, each after the new number of the job that it
+follows. An encode job that was stopped may have left movies, so it is
+submitted again with `--overwrite`.
 
 ## Looking at the farm
 
@@ -1158,9 +1239,35 @@ api -X POST -H 'Content-Type: application/json' \
 JSON
 ```
 
+**Submit an encode job.** It has `"kind": "encode"` and no `tasks`, as a
+denoise job. `layer` is the `--layer` of `umbra encode`, or `null` for umbra's
+choice, and `overwrite` is `true` or `false`. Its `device_kind` is `cpu`, and
+it has no `frames`. Check it first with `umbra encode --dry-run`, given
+`--overwrite` when `overwrite` is `true`:
+
+```sh
+api -X POST -H 'Content-Type: application/json' \
+  "${PENUMBRA_ENGINE}/api/v1/jobs" -d @- <<'JSON'
+{
+  "kind": "encode",
+  "after": 13,
+  "name": "shot010/final",
+  "user": "ana",
+  "scene": "/mnt/shots/shot010.usda",
+  "settings": null,
+  "root": "/mnt/renders",
+  "image": "ghcr.io/sergioffpc/umbra@sha256:…",
+  "layer": null,
+  "overwrite": false
+}
+JSON
+```
+
 The engine answers 409 to an `after` that it does not know, to a job of another
 `scene`, `settings` or `root`, and to a job that was stopped or failed. It
-answers 422 to a render without `tasks`, and to a denoise with them.
+answers 422 to a render without `tasks`, to a denoise or an encode with them,
+to a `layer` of another kind than an encode, and to an encode with `frames` or
+on GPUs.
 
 **Follow its state and its output:**
 
@@ -1174,9 +1281,11 @@ api -N "${PENUMBRA_ENGINE}/api/v1/output?job=12"      # its output as it comes
 ```
 
 `waits` in a job says why no host can take its queued tasks, and is `null` when
-one can. `kind` is `render` or `denoise`, and `after` the job that it follows.
+one can. `kind` is `render`, `denoise` or `encode`, and `after` the job that it
+follows.
 `reason` says why it ended without running, when the job that it follows did
-not complete. The task of a denoise job has no `first`, `last` or `directory`:
+not complete. The task of a denoise or an encode job has no `first`, `last` or
+`directory`:
 they are `null`. The `state` of a job is `queued`, `running`, `completed`, `failed` or
 `stopped`. That of a task may also be `cancelled`. A job with a cancelled
 task, and with none that waits or runs, is `failed`.

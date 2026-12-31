@@ -156,13 +156,20 @@ class RefusalTest(ClientTestCase):
         self.assertIn("no job 41", refused.exception.message)
 
     def test_fields_that_do_not_fit_the_kind_are_422(self):
-        """A render without tasks, and a denoise with tasks, get 422."""
+        """A render without tasks, a denoise with tasks or a layer, and an
+        encode with frames, on GPUs or with an empty layer, get 422."""
         render = fixtures.job().model_dump()
         denoise = fixtures.denoise().model_dump()
+        encode = fixtures.encode().model_dump()
         for body in (
             {**render, "tasks": []},
             {**render, "frames": "1..2"},
             {**denoise, "tasks": render["tasks"]},
+            {**denoise, "layer": "umbraDenoise"},
+            {**encode, "tasks": render["tasks"]},
+            {**encode, "frames": "1..2"},
+            {**encode, "device_kind": "gpu"},
+            {**encode, "layer": ""},
         ):
             with self.subTest(body=body):
                 response = testclient.TestClient(

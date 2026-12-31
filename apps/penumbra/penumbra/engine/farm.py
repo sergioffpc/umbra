@@ -70,15 +70,15 @@ host with a GPU, even while other hosts are free. When no enabled host has one,
 the job's view says so.
 
 A job that follows another. A job may follow another job, as a denoise job
-follows the render job whose frames it denoises (penumbra.models). No host
-takes its tasks until the job that it follows has finished. The job followed
-decides as it finishes: when it completed, the tasks may be taken; when it was
-stopped or failed, the tasks that follow it end at once, stopped or failed, and
-never run. Each job so ended ends the jobs that follow it in turn. A stop of a
-job stops the jobs that follow it at once, those that wait and those that run,
-also once the job itself has ended. The engine refuses a job that follows a
-job that it does not know, one of another scene, settings or root, and one
-that ended without completing:
+follows the render job whose frames it denoises, and an encode job the denoise
+job (penumbra.models). No host takes its tasks until the job that it follows
+has finished. The job followed decides as it finishes: when it completed, the
+tasks may be taken; when it was stopped or failed, the tasks that follow it end
+at once, stopped or failed, and never run. Each job so ended ends the jobs that
+follow it in turn. A stop of a job stops the jobs that follow it at once, those
+that wait and those that run, also once the job itself has ended. The engine
+refuses a job that follows a job that it does not know, one of another scene,
+settings or root, and one that ended without completing:
 
     job 12, render  ──▶  job 13, denoise, after 12  ──▶  job 14, after 13
     12 completed:        13 may run
@@ -283,8 +283,28 @@ def tasks_of(job: models.JobSubmission) -> list[dict[str, object]]:
     ]
 
 
-def arguments_of(job: sa.Row, task: sa.Row) -> list[str]:
-    """Returns the arguments of umbra that run a task of a job."""
+def arguments_of(job: sa.Row, task: sa.Row, earlier: int) -> list[str]:
+    """Returns the arguments of umbra that run a task of a job.
+
+    Args:
+        job: The job's row.
+        task: The task's row.
+        earlier: The invocations that the task had before this one.
+
+    An encode passes --overwrite from its second invocation on, so that a
+    task that goes on encodes every movie again. Its submission was refused
+    if a movie existed, unless it gave --overwrite, so a movie there is the
+    task's own
+    (docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md).
+    """
+    if job.kind == models.JobKind.ENCODE:
+        return frames.encode_arguments(
+            job.scene,
+            job.root,
+            job.settings,
+            job.layer,
+            job.overwrite == 1 or earlier > 0,
+        )
     if job.kind == models.JobKind.DENOISE:
         return frames.denoise_arguments(
             job.scene,
@@ -303,6 +323,12 @@ def arguments_of(job: sa.Row, task: sa.Row) -> list[str]:
         task.last,
         task.step,
     )
+
+
+def kind_text(kind: models.JobKind) -> str:
+    """Returns how an event names a job of one task by its kind: ``a
+    denoise`` or ``an encode``."""
+    return f"{"an" if kind == models.JobKind.ENCODE else "a"} {kind}"
 
 
 def describe(scene: str, settings: str | None, root: str) -> str:
@@ -469,7 +495,7 @@ class Farm:
     def submit(self, job: models.JobSubmission) -> models.JobView:
         """Queues a resolved job, which its client has checked.
 
-        A denoise job gets its one task here.
+        A denoise job and an encode job get their one task here.
 
         Raises:
             Invalid: Two of its tasks share a name or a run directory.
@@ -501,6 +527,7 @@ class Farm:
                     after_job=job.after,
                     frames=job.frames,
                     overwrite=int(job.overwrite),
+                    layer=job.layer,
                     device_kind=job.device_kind,
                     submitted=now,
                     finished=None,
@@ -528,7 +555,7 @@ class Farm:
                 + (
                     f" {len(tasks)} tasks"
                     if job.kind == models.JobKind.RENDER
-                    else f" a {job.kind}"
+                    else f" {kind_text(job.kind)}"
                 )
                 + ("" if job.after is None else f", after job {job.after}"),
                 job=job_id,
@@ -927,6 +954,11 @@ class Farm:
             if task is None:
                 return None
             job = self._job_row(c, task.job_id)
+            earlier = c.execute(
+                sa.select(sa.func.count())
+                .select_from(schema.invocations)
+                .where(schema.invocations.c.task_id == task.id)
+            ).scalar_one()
             invocation = c.execute(
                 schema.invocations.insert().values(
                     task_id=task.id,
@@ -953,7 +985,7 @@ class Farm:
                 task=task.name,
                 image=job.image,
                 device_kind=models.DeviceKind(job.device_kind),
-                arguments=arguments_of(job, task),
+                arguments=arguments_of(job, task, earlier),
             )
 
     def _next_task(self, c: sa.Connection, host: sa.Row) -> sa.Row | None:
@@ -1465,7 +1497,7 @@ class Farm:
             return models.TaskState.COMPLETED, 0, task.attempts, "completed"
         if task.stop:
             return models.TaskState.STOPPED, 0, task.attempts, "stopped"
-        if kind == models.JobKind.DENOISE and status == exit_status.SUSPENDED:
+        if kind != models.JobKind.RENDER and status == exit_status.SUSPENDED:
             return models.TaskState.QUEUED, 1, task.attempts, "queued again"
         if status == exit_status.SUSPENDED:
             return (
@@ -1659,6 +1691,7 @@ class Farm:
             after=row.after_job,
             frames=row.frames,
             overwrite=row.overwrite == 1,
+            layer=row.layer,
             device_kind=models.DeviceKind(row.device_kind),
             state=state,
             waits=self._waits(c, row, state),

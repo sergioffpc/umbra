@@ -627,7 +627,7 @@ builds none of umbra's C++, and CMake does not configure it.
 | --- | --- | --- |
 | `penumbra engine` | One process per farm. It holds the queue, the hosts and the history of every invocation, in an SQL database that Alembic migrates as the engine starts. The database is SQLite, PostgreSQL or MariaDB ([ADR 0083](adr/0083-the-engine-runs-on-sqlite-postgresql-and-mariadb.md)). It keeps what each invocation prints in a file of its own. It serves the farm as JSON over HTTP ([The farm's engine](#the-farms-engine)). | `penumbra/engine/` |
 | `penumbra agent` | One on every host. It asks the engine for tasks, and runs each as a container of umbra's release image, through podman's REST API ([ADR 0079](adr/0079-the-agent-drives-podman-through-its-rest-api.md), [A host's agent](#a-hosts-agent)). | `penumbra/agent/` |
-| `penumbra render`, `denoise`, `status`, `log`, `stop`, `host`, `setup` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `denoise` checks a denoise job with `umbra denoise --dry-run`, and queues it, after the job of `--after` if given ([ADR 0104](adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)), and records the host's SSH destination with the engine. `host sync` runs the steps of `host add` again on every host at its recorded destination, one host at a time unless told otherwise, so that each agent has the engine's configuration. `setup` sets up the engine on its own machine, and shares its Quadlet steps with `host add` (`commands/quadlet.py`). | `penumbra/commands/` |
+| `penumbra render`, `denoise`, `encode`, `status`, `log`, `stop`, `host`, `setup` | The user's commands. `render` checks a job, resolves its image to a digest, runs `umbra render --dry-run` in that image, and splits the frames into tasks. It reads each task's run directory, refuses work of the other kind of device, and queues the tasks that did not complete ([ADR 0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). `denoise` checks a denoise job with `umbra denoise --dry-run`, and queues it, after the job of `--after` if given ([ADR 0104](adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md)). `encode` checks an encode job with `umbra encode --dry-run`, and queues it in the same way, as a CPU job ([ADR 0099](adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md)). `host add` installs the agent on a host over the administrator's SSH ([ADR 0103](adr/0103-penumbra-host-add-installs-the-agent-over-ssh.md)), and records the host's SSH destination with the engine. `host sync` runs the steps of `host add` again on every host at its recorded destination, one host at a time unless told otherwise, so that each agent has the engine's configuration. `setup` sets up the engine on its own machine, and shares its Quadlet steps with `host add` (`commands/quadlet.py`). | `penumbra/commands/` |
 
 The engine's API has a public part and one for the agents alone, which is
 internal to a release. The user's commands use the public part, through
@@ -2917,8 +2917,9 @@ that has not finished. A GPU job never moves to CPUs. While no enabled
 host has a GPU, its view says that it waits for one.
 
 **What becomes of a task.** The exit status of umbra decides
-(`apps/penumbra/penumbra/exit_status.py`). The task of a denoise job differs:
-75 stops it, and 130 counts as 1.
+(`apps/penumbra/penumbra/exit_status.py`). The task of a denoise job and that
+of an encode job differ in one status: 130 counts as 1. An encode task gives `--overwrite` from its second invocation on, so that it
+encodes every movie again.
 
 ```text
             take
@@ -2963,8 +2964,10 @@ of a job stops the jobs that follow it at once:
 ```text
  penumbra render  shot010.usda            job 12: tasks 1-1 … 240-240
  penumbra denoise shot010.usda --after=12 job 13: one task, waits for 12
+ penumbra encode  shot010.usda --after=13 job 14: one task, waits for 13
      12 completed ──► 13 may be taken by a host of its kind of device
-     12 stopped   ──► 13 stopped
+     13 completed ──► 14 may be taken by a host, as a CPU job
+     12 stopped   ──► 13 stopped ──► 14 stopped
      12 failed    ──► 13 failed: "job 12, which it follows, failed"
 ```
 

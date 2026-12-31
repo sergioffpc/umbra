@@ -70,8 +70,9 @@ rendered and denoised. Three things stood in its way:
 - `umbra join` and `umbra encode` share how a signal requests a stop
   (`apps/umbra/stop_signals.h`). `umbra join` keeps its rule: a second signal
   ends it at once.
-- penumbra can submit an encode job, checked with the dry run, and run it
-  again after a stop.
+- `penumbra encode` submits an encode job, checked with the dry run, and runs
+  it again after a stop, with `--overwrite`
+  (docs/adr/0104-a-denoise-is-a-job-that-follows-the-job-it-needs.md).
 
 ## Considered options
 

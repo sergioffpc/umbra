@@ -340,6 +340,54 @@ class MigrationsTest(unittest.TestCase):
             ).one()
         self.assertEqual(tuple(row), ("render", None, None, 0, None))
 
+    def test_the_jobs_there_get_no_layer(self):
+        """The revision that adds an encode's layer keeps the jobs there.
+
+        A job of the revision before it has no layer. If the revision is run
+        again after its change, it changes nothing.
+        """
+        database.migrate(self.engine, "0006")
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.insert(
+                    sa.table(
+                        "jobs",
+                        *(
+                            sa.column(name)
+                            for name in (
+                                "name",
+                                "user",
+                                "scene",
+                                "root",
+                                "image",
+                                "kind",
+                                "submitted",
+                            )
+                        ),
+                    )
+                ).values(
+                    name="shot",
+                    user="ana",
+                    scene="/a.usda",
+                    root="/r",
+                    image="i",
+                    kind="denoise",
+                    submitted=1.0,
+                )
+            )
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(
+                sa.text("UPDATE alembic_version SET version_num = '0006'")
+            )
+        database.migrate(self.engine)
+        self.assertEqual(self.differences(), [])
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                sa.select(schema.jobs.c.kind, schema.jobs.c.layer)
+            ).one()
+        self.assertEqual(tuple(row), ("denoise", None))
+
     def test_the_hosts_there_get_no_destination(self):
         """The revision that adds a host's destination keeps the hosts there.
 
