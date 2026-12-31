@@ -37,8 +37,15 @@ from penumbra.commands import common
 OLDEST_PODMAN = (4, 6)
 # The directory of the user's Quadlet units, under the home directory.
 UNIT_DIRECTORY = ".config/containers/systemd"
-# The label of a podman secret that holds the SHA-256 of its value.
+# The label of a podman secret that holds the digest of its value
+# (secret_digest).
 DIGEST_LABEL = "penumbra.digest"
+# The cost of the digest of a secret: scrypt's work factor, its block size and
+# its parallelism. They make one digest take about 16 MiB and tens of
+# milliseconds, so that a guess of a value costs as much.
+SCRYPT_COST = 2**14
+SCRYPT_BLOCK_SIZE = 8
+SCRYPT_PARALLELISM = 1
 # How many lines of a service's log a failed start shows.
 LOG_LINES = 30
 
@@ -179,15 +186,44 @@ def version_tuple(version: str) -> tuple[int, ...]:
     return tuple(numbers)
 
 
+def secret_digest(secret: str, value: str) -> str:
+    """Returns the digest of a secret's value, as its label holds it.
+
+    The digest is a number computed from the value, from which the value
+    cannot be found again. A plain hash such as SHA-256 is fast, so someone who
+    reads the label could try billions of guesses of a password a second until
+    one gives the same number. scrypt is slow and needs memory on purpose,
+    which makes each guess cost as much as one digest. The name of the secret
+    is its salt: the same value gives another digest in another secret, so a
+    table of guesses made for one secret serves no other. The same value in
+    the same secret always gives the same digest, which is what lets a second
+    run compare them.
+
+    Args:
+        secret: The name of the secret.
+        value: What the secret holds.
+
+    Returns:
+        The digest, in hexadecimal.
+    """
+    return hashlib.scrypt(
+        value.encode("utf-8"),
+        salt=f"penumbra secret {secret}".encode("utf-8"),
+        n=SCRYPT_COST,
+        r=SCRYPT_BLOCK_SIZE,
+        p=SCRYPT_PARALLELISM,
+    ).hex()
+
+
 def make_secret(
     host: Host, step: str, secret: str, value: str, service: str
 ) -> bool:
     """Makes a podman secret of a value, unless it holds that value.
 
     The value goes on stdin, never on a command line, which other users of a
-    machine can read. The secret carries a label with the value's SHA-256, a
-    number computed from the value, from which the value cannot be found
-    again. So a second run sees whether the secret holds the same value. If
+    machine can read. The secret carries a label with the value's digest
+    (secret_digest), from which the value cannot be found again. So a second
+    run sees whether the secret holds the same value. If
     the service runs, it stops first, since podman keeps a secret that a
     container uses.
 
@@ -201,7 +237,7 @@ def make_secret(
     Returns:
         Whether the secret changed.
     """
-    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    digest = secret_digest(secret, value)
     stdout = run_step(
         host,
         step,

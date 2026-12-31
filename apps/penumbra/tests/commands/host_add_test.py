@@ -13,7 +13,6 @@ scripts the same way.
 
 import contextlib
 import dataclasses
-import hashlib
 import io
 import itertools
 import unittest
@@ -99,7 +98,7 @@ class FakeShell(quadlet.Shell):
         )
 
     def _farm_token(self, script, stdin):
-        digest = hashlib.sha256(stdin.encode()).hexdigest()
+        digest = quadlet.secret_digest(host_add.SECRET, stdin)
         assert digest in script
         if self.host.secret_digest == digest:
             return "unchanged\n"

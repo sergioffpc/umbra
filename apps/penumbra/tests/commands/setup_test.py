@@ -12,7 +12,6 @@ real machine runs the scripts the same way.
 
 import contextlib
 import dataclasses
-import hashlib
 import io
 import itertools
 import os
@@ -78,7 +77,7 @@ class FakeShell(quadlet.Shell):
 
     def _secret(self, script, stdin):
         name = re.search(r"--label \S+ (\S+) -", script).group(1)
-        digest = hashlib.sha256(stdin.encode()).hexdigest()
+        digest = quadlet.secret_digest(name, stdin)
         assert digest in script
         if self.machine.secrets.get(name) == digest:
             return "unchanged\n"
