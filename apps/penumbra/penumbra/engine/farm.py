@@ -293,9 +293,12 @@ def arguments_of(job: sa.Row, task: sa.Row, earlier: int) -> list[str]:
 
     An encode passes --overwrite from its second invocation on, so that a
     task that goes on encodes every movie again. Its submission was refused
-    if a movie existed, unless it gave --overwrite, so a movie there is the
-    task's own
+    if a movie existed, unless it gave --overwrite, and while another encode
+    of the same movies was in the queue (Farm._refuse_busy_movies). So a
+    movie there is the task's own
     (docs/adr/0099-a-movie-has-one-name-and-an-encode-runs-on-a-farm.md).
+    Every earlier invocation counts, also a lost one and a fault, since
+    umbra may have run in it and written movies.
     """
     if job.kind == models.JobKind.ENCODE:
         return frames.encode_arguments(
@@ -500,7 +503,8 @@ class Farm:
         Raises:
             Invalid: Two of its tasks share a name or a run directory.
             Conflict: A run directory of its tasks belongs to a job still in
-                the queue. The message names that job. Or the job that it
+                the queue. The message names that job. Or an encode job of
+                the same movies is still in the queue. Or the job that it
                 follows is unknown, of another scene, settings or root, or
                 ended without completing.
         """
@@ -513,6 +517,7 @@ class Farm:
             raise Invalid("two tasks of the job have the same run directory")
         with self._lock, self._db.begin() as c:
             self._refuse_busy_directories(c, directories)
+            self._refuse_busy_movies(c, job)
             self._refuse_after(c, job)
             now = self._clock()
             job_id = c.execute(
@@ -1143,6 +1148,47 @@ class Farm:
                 + " belong to "
                 + ", ".join(f"job {job}" for job in jobs)
                 + ", still in the queue: stop it, or wait for it to end"
+            )
+
+    def _refuse_busy_movies(
+        self, c: sa.Connection, job: models.JobSubmission
+    ) -> None:
+        """Refuses an encode job of the movies of an encode still in the queue.
+
+        Two encode jobs of one scene, settings and root write the same movies.
+        The tries of an encode task after its first replace the movies that
+        are there, as the task's own (arguments_of). So the engine keeps one
+        such job in the queue at a time.
+
+        Raises:
+            Conflict: An encode job of the same scene, settings and root has a
+                queued or running task. The message names it.
+        """
+        if job.kind != models.JobKind.ENCODE:
+            return
+        settings = schema.jobs.c.settings
+        busy = c.execute(
+            sa.select(schema.jobs.c.id)
+            .join(schema.tasks)
+            .where(
+                schema.jobs.c.kind == models.JobKind.ENCODE,
+                schema.jobs.c.scene == job.scene,
+                schema.jobs.c.root == job.root,
+                (
+                    settings.is_(None)
+                    if job.settings is None
+                    else settings == job.settings
+                ),
+                schema.tasks.c.state.in_(ACTIVE),
+            )
+            .order_by(schema.jobs.c.id)
+            .limit(1)
+        ).scalar()
+        if busy is not None:
+            raise Conflict(
+                f"job {busy} encodes the movies of"
+                f" {describe(job.scene, job.settings, job.root)}, still in the"
+                " queue: stop it, or wait for it to end"
             )
 
     def _refuse_after(

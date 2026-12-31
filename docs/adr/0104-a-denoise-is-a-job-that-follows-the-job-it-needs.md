@@ -2,9 +2,9 @@
 
 This decision revises
 docs/adr/0054-penumbra-is-umbras-render-farm-manager.md. penumbra runs
-`umbra denoise` and `umbra encode` as well as `umbra render`. A job has a kind, and may follow
-another job, which ADR 0054 did not have: its queue had no order between jobs
-but their age.
+`umbra denoise` and `umbra encode` as well as `umbra render`. A job has a kind,
+and may follow another job, which ADR 0054 did not have: its queue had no order
+between jobs but their age.
 
 The maintainer decided this on 2026-12-30, in the triage of #1571. The rule
 for a denoise task that exits with 75 was changed on 2026-12-30, in the triage
@@ -97,7 +97,9 @@ denoised when it is to show the denoised frames
 - **An encode task that goes on encodes every movie again.** Its invocations
   after the first pass `--overwrite`, whatever ended the one before. The check
   at submission refused any movie that was there, so a movie that exists is
-  the task's own (ADR 0099). Its exit statuses move it as those of a denoise
+  the task's own (ADR 0099). So that no other encode writes them meanwhile,
+  the engine refuses an encode job of the scene, settings and root of an
+  encode job still in the queue. Its exit statuses move it as those of a denoise
   task move a denoise: 0 completes it, 75 queues it again without counting a
   retry, 2 fails it, and 1, a signal, or any other retries it. If someone
   stopped it, every status but 0 leaves it stopped.
@@ -143,9 +145,10 @@ penumbra encode  shot010.usda --after=13          job 14: waits for job 13
 ## Consequences
 
 - The engine's database holds the kind of each job, the job that it follows,
-  and the options of a denoise and of an encode. Its HTTP API takes them with a submission, and
-  its views show them. `penumbra status` shows each job's kind and the job that
-  it follows, and for a job that waits, the job that it waits for.
+  and the options of a denoise and of an encode. Its HTTP API takes them with a
+  submission, and its views show them. `penumbra status` shows each job's kind
+  and the job that it follows, and for a job that waits, the job that it waits
+  for.
 - The task of a denoise job has no frames and no run directory. Two denoise jobs
   of one scene may be queued at once. `umbra denoise` leaves alone a frame that
   changed while it denoised it, and its figures have no lock, so a user runs

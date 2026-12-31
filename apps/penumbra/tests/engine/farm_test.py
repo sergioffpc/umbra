@@ -687,6 +687,19 @@ class EncodeTest(fixtures.FarmTestCase):
                 self.report(self.take(), status)
                 self.assertEqual(self.state(job, "encode"), TaskState.FAILED)
 
+    def test_a_second_encode_of_the_same_movies_waits_for_the_first(self):
+        """The engine refuses an encode job of the scene, settings and root of
+        an encode job still in the queue, and takes it once that job ended.
+        An encode of other settings is queued."""
+        first = self.submit_encode()
+        with self.assertRaises(farm_module.Conflict) as refused:
+            self.submit_encode()
+        self.assertIn(f"job {first} encodes the movies", str(refused.exception))
+        self.farm.submit(fixtures.encode())
+        self.introduce()
+        self.report(self.take(), exit_status.SUCCESS)
+        self.submit_encode()
+
     def test_a_host_takes_it_as_a_cpu_job(self):
         """A host without a GPU takes the encode task. A host with one takes a
         GPU job's task first, and the encode task when none waits."""

@@ -914,7 +914,10 @@ nothing:
 penumbra: umbra refuses the job: error: encode: '/mnt/renders/shot010/final/shot010-beauty.mp4' exists already; give --overwrite to replace it
 ```
 
-The engine refuses an `--after` as for a denoise job. The job that it follows
+Two encode jobs of one scene, settings and root would write the same movies,
+so the engine refuses an encode job while another of the same movies is queued
+or running. The engine refuses an `--after` as for a denoise job. The job that
+it follows
 decides the encode job as it decides a denoise job: the encode job waits while
 that job is queued or running, runs once it completed, is stopped when it is
 stopped, and fails when it fails. `penumbra stop` of that job stops it too.
@@ -955,9 +958,9 @@ penumbra log -f 12         # job 12's output as it comes; every job without one
 
 `penumbra status` shows how many tasks of each job are done, out of all, and
 how many have failed or were cancelled. `KIND` is the job's kind, `render`,
-`denoise` or `encode`, `DEVICES` its kind of device, and `AFTER` the job that it follows.
-Here job 12 has 24 frames, 8 per task, and job 13 denoises them once job 12
-completed:
+`denoise` or `encode`, `DEVICES` its kind of device, and `AFTER` the job that
+it follows. Here job 12 has 24 frames, 8 per task, and job 13 denoises them
+once job 12 completed:
 
 ```text
 JOB  NAME           USER  KIND     DEVICES  STATE    DONE  FAILED  AFTER
@@ -1025,10 +1028,10 @@ them, and the same `--chunk`. These give the same run directories, and what
 each holds says where its task goes on (see [Rendering a
 job](#rendering-a-job)). The tasks that completed are left out. This also
 works after a task failed and you corrected the cause, and after the engine
-has forgotten the job. A denoise job and an encode job that were stopped with
-it are submitted again too, each after the new number of the job that it
-follows. An encode job that was stopped may have left movies, so it is
-submitted again with `--overwrite`.
+has forgotten the job. penumbra does not submit again the jobs that followed
+it: submit again the denoise job and the encode job that were stopped with it,
+each with `--after` the new number of the job that it follows. An encode job
+that was stopped may have left movies, so submit it again with `--overwrite`.
 
 ## Looking at the farm
 

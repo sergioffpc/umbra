@@ -2918,8 +2918,9 @@ host has a GPU, its view says that it waits for one.
 
 **What becomes of a task.** The exit status of umbra decides
 (`apps/penumbra/penumbra/exit_status.py`). The task of a denoise job and that
-of an encode job differ in one status: 130 counts as 1. An encode task gives `--overwrite` from its second invocation on, so that it
-encodes every movie again.
+of an encode job differ in one status: 130 counts as 1. An encode task gives
+`--overwrite` from its second invocation on, so that it encodes every movie
+again.
 
 ```text
             take
@@ -2975,10 +2976,10 @@ of a job stops the jobs that follow it at once:
 checked the scene, and gives the image's digest, the tasks, their frames and
 their run directories. The engine refuses only what it can see by itself: a
 malformed job, two tasks with one name or run directory, a run directory
-that a queued or running task has already, and a job to follow that it does
-not know, that is of another scene, settings or root, or that ended without
-completing. It also refuses an agent of another
-version.
+that a queued or running task has already, an encode job of the movies of an
+encode job still in the queue, and a job to follow that it does not know, that
+is of another scene, settings or root, or that ended without completing. It
+also refuses an agent of another version.
 
 **How the state is kept.** Every change of the farm's state is one transaction
 of the database, under one lock, in one process. So two requests never give

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The layer of an encode job, the one option of ``umbra encode`` that the
-jobs did not hold.
+"""The layer of an encode job: the --layer of ``umbra encode``.
 
 A job that is in the database already gets no layer.
 
