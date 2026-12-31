@@ -8,6 +8,166 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
+### ⚠ Breaking Changes
+
+- Draw a run's frames in umbra stats, and rename --against
+- Take the scene in umbra stats, as umbra encode does
+- Render each run on CPU devices unless --devices asks for GPUs
+- **penumbra:** Give each job one kind of device
+- Refuse a product whose file leads out of the run directory
+- Stop every frame at a pass, to review a sequence early
+- **coordinator:** Guide a frame only when its stage asks for it (#1561)
+- **pass:** Size every zone by one share by rate (#1563)
+- **movie:** Run umbra encode on a farm, with one name per movie (#1577)
+- **coordinator:** A run never denoises, and umbra keeps its names (#1595)
+
+### Added
+
+- Name the stats file of a run of one frame
+- Carry each device's rays into the stats report and umbra stats
+- Build ffprobe with FFmpeg's libraries in the deps image
+- **device:** Count each device's held bytes by kind
+- **network:** Send each render node's RSS and its uncounted bytes
+- **metric:** Write the memory by kind to the stats report
+- Show the memory by kind in umbra stats
+- Show a render node's prims by type on one line in umbra stats
+- Name the build type in the stats report
+- Mark the figures that deserve attention in umbra stats
+- Show checkpoints and slowed-down devices in umbra stats
+- List the kind of each checkpoint in the dry run
+- Print the devices as JSON with umbra devices --json
+- **transport:** Keep control messages ahead of film data
+- **bridge:** Train a guiding field with Open PGL
+- **render:** Read a guiding field in code that CPU and GPU share
+- **render:** Draw bounces from the material and a guiding field
+- **render:** Refuse lobes too narrow, or at a negative distance
+- **render:** Refuse every lobe narrower than Open PGL writes
+- **coordinator:** Read umbra:pathGuiding and each camera prim
+- **network:** Add the messages of a learning phase
+- **cpu:** Keep the light samples of a learning render
+- **session:** Trace a frame's learning rounds on a render node
+- **network:** Send a guiding field in chunks
+- **coordinator:** Learn each guided frame's field, then guide the nodes
+- **coordinator:** Show and report each frame's learning phase
+- **coordinator:** Say why a frame is unguided, and the field's figures
+- **cpu:** Leave the colors of a learning trace in a film
+- **network:** Add the small image messages of a learning phase
+- **session:** Send each camera's small image after a round
+- **coordinator:** Show the small image of a guided frame first
+- **coordinator:** Give the size of each small image a frame learns on
+- **contract:** Learn the guiding field in 4 rounds
+- **render:** Draw a guided bounce from the field times the cosine
+- **render:** Share the math of a learning phase's light samples
+- **gpu:** Guide and learn on GPU devices
+- **coordinator:** Guide runs on GPUs
+- **device:** Count the guiding field under a kind of memory of its own
+- **guiding:** Leave unauthored stages unguided on GPU devices
+- Render each image tile through all its passes (#1452)
+- **render:** Show the direction that path guiding learned as a var (#1493)
+- **movie:** Write the movies' figures, and show them in umbra stats (#1576)
+- **denoise:** Add umbra denoise, which denoises the frames on disk (#1578)
+- **lint:** Hold the includes of apps/umbra to the module check (#1582)
+- **movie:** Choose umbraDenoise or the color for a whole product (#1592)
+- **product:** Render a rectangle of the image with --crop (#1593)
+- **denoise:** Write stats.denoise.json, and show it in umbra stats (#1597)
+- **penumbra:** Add host add, and let the agent follow the engine (#1603)
+- **denoise:** Take --devices, and keep one kind of device per product (#1600)
+- **penumbra:** Add setup, which sets up the farm's engine (#1612)
+- **penumbra:** Add host sync, which brings every host up to date (#1613)
+- Name the frames to look at in umbra stats (#1615)
+- Run umbra denoise on a farm, with --dry-run and exit status 75 (#1596)
+- **penumbra:** Show each host's devices and software in penumbra host (#1614)
+- **device:** Estimate a frame's memory by prim and by kind (#1619)
+- **penumbra:** Add penumbra farm, which shows the farm as a whole (#1622)
+- **penumbra:** Denoise a job's frames in a job that follows it (#1625)
+- **device:** Lay out a memory estimate as a tree of the stage's prims (#1624)
+- **device:** Say what filled a device's memory when it runs out (#1618)
+- Say whether a frame fits each device, with umbra check (#1658)
+- **penumbra:** Queue a denoise task that exits 75 again (#1663)
+- **penumbra:** Encode a job's movies in a job that follows it (#1664)
+- Name frames almost black or that jump in brightness (#1708)
+
+### Fixed
+
+- Show one hint for each rule in umbra stats
+- Name the render command when umbra encode finds no run
+- **ci:** Join the deps manifest list when the toolchain is published
+- Write every rate as per, not a
+- Read the expected clang version from the manifest
+- **devcontainer:** Give dev its runtime dir, drop the early key check
+- **machine:** Leave the page cache out of a CPU device's ram share
+- **metric:** Keep the RSS test's writes in release builds
+- **session:** Free the RSS test's memory to the system
+- **product:** Keep the sign of a time code between -1 and 0
+- **validation:** Check the textures that held materials and lights read
+- **penumbra:** Report no exit status for a container that never ran
+- **transport:** Choose another port when the loopback has it taken
+- End umbra when its crash report hangs
+- **subdivision:** Dice a mesh for its largest-looking instance
+- **coordinator:** Warn of every leave for a problem
+- **directory:** Refuse frames that share a file name
+- **penumbra:** Keep the heartbeats going while an image is pulled
+- **discovery:** Wait longer after each run that fails
+- **penumbra:** End an invocation that its host does not have
+- **checkpoint:** Refuse to resume under another color configuration
+- **checkpoint:** Refuse to resume from another color config path
+- **movie:** Put the color samples where the file says they lie
+- **thread:** Give every pool thread its signal stack
+- **diagnostic:** Leave a checkpoint's passes out of the rate
+- Sum the rays per second of devices of one name
+- Show how often films came in umbra stats
+- **directory:** Refuse to encode a run that lacks frames
+- **penumbra:** Neither repeat nor lose output when an agent restarts
+- **bridge:** Flush each image to the disk before its frame is done
+- **service:** Stop, and notice a silence, before the acceptance
+- **coordinator:** Hold the 5 s between two Ctrl-C while the stage opens
+- Take the CPU throttled share from the quota's periods
+- **movie:** Refuse a layer without R, G and B before the first pass
+- **coordinator:** Warn of a render node slow to open its stage
+- **penumbra:** Run the engine on PostgreSQL and MariaDB too
+- **penumbra:** Let go of an invocation whose container was removed
+- End a hung crash report when SIGALRM starts blocked
+- **quantity:** Write time codes without an exponent
+- Set the crash report's alarm after its handler
+- **ci:** Cancel a CodeQL analysis only for a newer one of its language
+- Mark only the figures that a hint or a wait is really about
+- Say when a device's slowdown is unknown in a comparison
+- **penumbra:** Ask umbra for the GPUs on the host's network
+- Create the directory of a movie that its product names
+- **service:** Drop the played link's bytes once its far end closes
+- **network:** Time a frame's first film from its first block
+- **coordinator:** Begin a guided frame's product lines after learning
+- **coordinator:** Guide the surfaces that bound a field's samples
+- **render:** Let roulette judge a guided bounce as its material's own
+- **render:** Read a guiding region whose weights do not add up to 1
+- **coordinator:** Fail a learning phase that Open PGL refuses
+- **gpu:** Compile GPU programs before the render, keep OptiX's cache (#1471)
+- **gpu:** Start rays off a triangle where the OptiX Toolkit bounds it (#1472)
+- **run:** Count a render node's passes once, whatever its films hold (#1488)
+- Suppress TSan on OpenImageIO's thread pool in read_image (#1490)
+- **deps:** Instrument Open PGL with ThreadSanitizer for the tsan preset (#1492)
+- **coordinator:** Set up the thread that trains a guiding field (#1518)
+- **coordinator:** Checkpoint a frame that ends on an error (#1520)
+- **coordinator:** Let a free render node take a frame's tail (#1521)
+- **coordinator:** Bound a suspend's wait for a render node that hangs (#1523)
+- **coordinator:** Refuse counts that wrap, and bound what it keeps (#1565)
+- **pipeline:** Make the pipeline the one owner of a device's standing (#1591)
+- **penumbra:** Bring a host's agent back after a reboot (#1594)
+- **release:** Describe the release archives in the image's SBOM (#1610)
+- **protocol:** Build the fuzzers with the source of FilmImageTiles (#1611)
+- Keep OpenImageIO off a thread pool of its own (#1617)
+- The stop handler writes nothing, the stop watcher says so (#1653)
+
+### Performance
+
+- **device:** Trace a CPU device's camera rays in coherent packets
+- **render:** Turn a guiding region's lobes once, and sum 8 at a time
+- **device:** Trace a learning phase into an array made once
+- **gpu:** Make a guided GPU pass cheaper, and guide GPU runs by default (#1481)
+- **protocol:** Send a partial film as the image tiles of its zones (#1559)
+
 ## [0.6.1] - 2026-12-21
 
 ### Fixed

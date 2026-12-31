@@ -99,9 +99,9 @@ Each run directory also holds a file of figures per frame,
 
 `showcase.usda` is the scene of the image in the repository's README, which
 shows what the latest release renders. Each release changes the scene to show
-what it adds. Here, it is the Cornell box, written as `showcase.exr`. For
-umbra's developers, `python3 -m forge release --showcase` renders and denoises
-it into `docs/images/showcase.png`.
+what it adds. Here, it is the sunlit room, which path guiding renders, written
+as `showcase.exr`. For umbra's developers, `python3 -m forge release
+--showcase` renders and denoises it into `docs/images/showcase.png`.
 
 ## The sunlit room
 

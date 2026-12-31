@@ -75,7 +75,7 @@ IMAGE_REPOSITORY is the part before the ``:``. An agent runs the image of the
 engine's version (penumbra.agent.upgrade).
 """
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 __commit__ = "unknown"
 IMAGE_REPOSITORY = "ghcr.io/sergioffpc/penumbra"
 

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 (
-    doc = "The showcase: the scene of the README's image, which shows what the latest release of umbra renders. python3 -m forge release --showcase renders it into docs/images/showcase.png. Its content is the Cornell box of cornell_box.usda."
-    metersPerUnit = 0.001
+    doc = "The showcase: the scene of the README's image, which shows what the latest release of umbra renders. python3 -m forge release --showcase renders it into docs/images/showcase.png. Its content is the room lit through one window of sunlit_room.usda, which path guiding renders, with the albedo and the normal that umbra denoise reads."
+    metersPerUnit = 1
     upAxis = "Y"
     defaultPrim = "World"
     renderSettingsPrimPath = "/Render/final"
     subLayers = [
-        @cornell_box.usda@
+        @sunlit_room.usda@
     ]
 )
 
@@ -17,5 +17,18 @@ over "Render"
     over "beauty"
     {
         token productName = "showcase.exr"
+        rel orderedVars = [</Render/vars/color>, </Render/vars/albedo>, </Render/vars/normal>]
+    }
+
+    over "vars"
+    {
+        def RenderVar "albedo"
+        {
+            uniform string sourceName = "albedo"
+        }
+        def RenderVar "normal"
+        {
+            uniform string sourceName = "normal"
+        }
     }
 }
